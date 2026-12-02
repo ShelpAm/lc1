@@ -3,6 +3,7 @@
 #include "lc1/game/character/animation-motion.hpp"
 #include "lc1/game/character/bag.hpp"
 #include "lc1/game/character/character-pose.hpp"
+#include "lc1/game/character/character-proportions.hpp"
 #include "lc1/game/character/combat.hpp"
 #include "lc1/game/character/equipment.hpp"
 #include "lc1/game/character/model-config.hpp"
@@ -32,8 +33,12 @@ struct CharacterSnapshot {
     float max_health = 0;
     bool dead = false;
     float attack_progress = 1;
+    bool pointing = false;
+    glm::vec3 point_direction{0, 0, -1};
     bool running = false;
     bool moving = false;
+    float crouch_amount = 0;
+    float prone_amount = 0;
     float reaction_time = combat::death_duration;
     std::optional<TimedCharacterAnimation> timed_animation;
     // Full world speech; each observer decides whether to show it overhead or in the HUD.
@@ -48,6 +53,7 @@ struct CharacterSnapshot {
     std::optional<std::uint32_t> main_hand;
     game::Bag bag{0};
     bool flashlight_on = false;
+    CharacterProportions proportions;
 };
 
 struct DialogSnapshot {

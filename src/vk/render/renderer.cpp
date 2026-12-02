@@ -262,9 +262,10 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
     graph.add_attachment_pass(
         "HDR lighting", std::move(hdr_inputs),
         {{"hdr.color", resources.hdr_image}, {"scene.depth", resources.depth_image}},
-        [this, &resources, extent = target.extent, scene,
-         text](CommandBuffer &commands, std::span<vk::AttachmentStoreOp const> stores) {
-            record_hdr(commands, resources, extent, *scene, text, stores[0], stores[1]);
+        [this, &resources, extent = target.extent, scene, text,
+         output](CommandBuffer &commands, std::span<vk::AttachmentStoreOp const> stores) {
+            record_hdr(commands, resources, extent, *scene, text, stores[0], stores[1],
+                       output.transparent_background);
         });
     // Clouds stand between the lit scene and the output chain: Bloom and tone mapping
     // both read the composited HDR image, so the layer's radiance is bloomed and tone
@@ -350,7 +351,8 @@ void Renderer::prepare_materials(FrameResources &resources, std::span<DrawItem c
 
 void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Extent2D extent,
                           FrameScene const &scene, TextFrameInput const &text,
-                          vk::AttachmentStoreOp color_store, vk::AttachmentStoreOp depth_store)
+                          vk::AttachmentStoreOp color_store, vk::AttachmentStoreOp depth_store,
+                          bool transparent_background)
 {
     auto &command_buffer = cmd.raii();
     ensure_attachments(resources, extent);
@@ -379,7 +381,8 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
     };
     // The scene's sky is the background every uncovered pixel keeps.
     vk::ClearColorValue const clear_color{
-        std::array<float, 4>{scene.sky_color.x, scene.sky_color.y, scene.sky_color.z, 1.0F}};
+        std::array<float, 4>{scene.sky_color.x, scene.sky_color.y, scene.sky_color.z,
+                             transparent_background ? 0.0F : 1.0F}};
 
     // Preserve the dependency on prior shader reads when this frame slot is reused.
     resources.hdr_image->transition_layout(
@@ -481,7 +484,7 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
         text_pass_.draw_world(cmd, resources, *text.font, text.world,
                               scene.camera.view_projection_matrix());
 
-    record_particles(cmd, scene.camera, scene.particles, scene.fog);
+    record_particles(cmd, resources, scene.camera, scene.particles, scene.fog);
     command_buffer.endRendering();
 }
 

@@ -108,26 +108,40 @@ void ModelInstance::update_animation(float delta_seconds)
 
 std::vector<Vertex> ModelInstance::skin_vertices(SkinnedMesh const &mesh) const
 {
-    auto const matrices = model_matrices();
+    return skin_vertices(mesh, model_matrices());
+}
+
+std::vector<Vertex> ModelInstance::skin_vertices(SkinnedMesh const &mesh,
+                                                 std::span<glm::mat4 const> matrices) const
+{
     auto const inverse_mesh = glm::inverse(matrices[mesh.node]);
-    std::vector<glm::mat4> palette;
+    // Only the top three rows contribute to positions, normals and tangents.
+    std::vector<glm::mat4x3> palette;
+    palette.reserve(mesh.skin.joints.size());
     for (std::size_t i = 0; i < mesh.skin.joints.size(); ++i)
-        palette.push_back(inverse_mesh * matrices[mesh.skin.joints[i]] *
-                          mesh.skin.inverse_bind_matrices[i]);
+        palette.emplace_back(inverse_mesh * matrices[mesh.skin.joints[i]] *
+                             mesh.skin.inverse_bind_matrices[i]);
     auto vertices = mesh.vertices;
     for (std::size_t i = 0; i < vertices.size(); ++i) {
         auto const &influence = mesh.influences[i];
-        glm::mat4 transform{0};
+        glm::mat4x3 transform{0};
         for (int j = 0; j < 4; ++j)
-            transform += palette[influence.joints[j]] * influence.weights[j];
+            if (influence.weights[j] != 0.0F)
+                transform += palette[influence.joints[j]] * influence.weights[j];
         auto &vertex = vertices[i];
         vertex.position = glm::vec3{transform * glm::vec4{vertex.position, 1}};
         // Inverse transpose of the blended linear map also handles scaled joints.
         auto const linear = glm::mat3{transform};
-        float const determinant = glm::determinant(linear);
+        // Cofactor columns serve both determinant and inverse-transpose normal direction.
+        // Normalization cancels division by |det|; retain its sign for reflected joints.
+        glm::mat3 const cofactors{glm::cross(linear[1], linear[2]),
+                                  glm::cross(linear[2], linear[0]),
+                                  glm::cross(linear[0], linear[1])};
+        float const determinant = glm::dot(linear[0], cofactors[0]);
         if (!std::isfinite(determinant) || determinant == 0)
             fail("skin pose produces a singular vertex transform");
-        vertex.normal = glm::normalize(glm::transpose(glm::inverse(linear)) * vertex.normal);
+        vertex.normal =
+            glm::normalize((cofactors * vertex.normal) * (determinant < 0 ? -1.0F : 1.0F));
         if (vertex.tangent.w != 0) {
             auto tangent = linear * glm::vec3{vertex.tangent};
             tangent = glm::normalize(tangent - vertex.normal * glm::dot(vertex.normal, tangent));
@@ -163,7 +177,12 @@ glm::quat ModelInstance::node_rotation(std::size_t node) const
 
 std::vector<MeshInstance> ModelInstance::mesh_instances(glm::mat4 const &world_transform) const
 {
-    auto const matrices = model_matrices();
+    return mesh_instances(world_transform, model_matrices());
+}
+
+std::vector<MeshInstance> ModelInstance::mesh_instances(glm::mat4 const &world_transform,
+                                                        std::span<glm::mat4 const> matrices) const
+{
     std::vector<MeshInstance> instances;
     instances.reserve(model_->draw_count());
     for (std::size_t i = 0; i < model_->nodes().size(); ++i) {

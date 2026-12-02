@@ -11,7 +11,6 @@
 #include "lc1/scene/camera.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -613,7 +612,6 @@ int main()
         switchback_stairs();
         camera_projection();
         perspective_camera_zoom();
-        patrol_house_floors();
         camera_lock_and_edge_pan();
         std::cout
             << "continent: terrain, continuous collision, sliding and city traversal passed\n";

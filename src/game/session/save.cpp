@@ -422,6 +422,8 @@ void Save::validate_references()
         if (state.patrol && id != session_.example &&
             !std::ranges::binary_search(*patrols, id, {}, &AmbientPatrolBinding::character))
             fail("character {} has no assigned patrol route", id);
+        if (state.patrol && controlled_characters.contains(id))
+            fail("player character {} cannot patrol", id);
         if (state.companion_order != CompanionOrder::None &&
             state.companion_order != CompanionOrder::Follow &&
             state.companion_order != CompanionOrder::Wait)

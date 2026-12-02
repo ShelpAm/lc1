@@ -64,6 +64,10 @@ WorldSnapshot interpolate_world(WorldSnapshot const &previous, WorldSnapshot con
             from.body_yaw() + std::remainder(to.body_yaw() - from.body_yaw(), 360.0F) * alpha;
         pose.relative_look_yaw = glm::mix(from.look_yaw(), to.look_yaw(), alpha);
         pose.relative_look_pitch = glm::mix(from.look_pitch(), to.look_pitch(), alpha);
+        pose.body.height = glm::mix(from.body.height, to.body.height, alpha);
+        pose.body.eye_height = glm::mix(from.body.eye_height, to.body.eye_height, alpha);
+        character.prone_amount = glm::mix(prior->prone_amount, character.prone_amount, alpha);
+        character.crouch_amount = glm::mix(prior->crouch_amount, character.crouch_amount, alpha);
         auto const &previous_animation = prior->timed_animation;
         auto &animation = character.timed_animation;
         if (animation && previous_animation && animation->clip == previous_animation->clip &&
@@ -108,8 +112,12 @@ WorldSnapshot capture_world(GameWorld const &world)
              .max_health = character->config().max_health(),
              .dead = character->dead(),
              .attack_progress = character->attack_progress(),
+             .pointing = character->pointing(),
+             .point_direction = character->point_direction(),
              .running = character->running(),
              .moving = character->moving(),
+             .crouch_amount = character->crouch_amount(),
+             .prone_amount = character->prone_amount(),
              .reaction_time = character->reaction_time(),
              .timed_animation = character->timed_animation(),
              .speech = std::move(speech),
@@ -128,7 +136,8 @@ WorldSnapshot capture_world(GameWorld const &world)
                               ? std::optional{character->config().main_hand->keyid()}
                               : std::nullopt,
              .bag = character->bag(),
-             .flashlight_on = character->flashlight_on()});
+             .flashlight_on = character->flashlight_on(),
+             .proportions = character->proportions()});
         auto &view = snapshot.characters.back();
         for (auto const &[slot, equipment] : character->config().equipment)
             view.equipment.emplace(slot, equipment->keyid());

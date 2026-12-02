@@ -178,6 +178,9 @@ directory. `make run` uses the build directory, including for Release.
 - `game_config` sets the asset root, dialogue root, [save root and initial slot name](docs/save-data.md),
   and UI settings file.
 
+`--device SUBSTRING` filters GPUs by device name. Pass options through `make run`
+or `make run-gdb` with `ARGS`, for example `make run ARGS='--device Radeon --player-id 1'`.
+
 ## Windows builds
 
 ### Cross-compiling on Linux
@@ -248,6 +251,10 @@ cd build/linux-x86_64/Debug
 . ./generators/conanrun.sh
 ./lc1_pbr_tests
 ```
+
+`./lc1_pbr_tests --inventory` checks every catalog item for visible 3D geometry and transparent background, then renders
+the character/item preview through the real ImGui Vulkan backend
+and writes `artifacts/inventory.ppm` for layout review. It requires the normal validation-enabled GPU environment.
 
 Other explicit GPU targets are `lc1_temporal_shadow_tests`, `lc1_shadow_path_tests`,
 `lc1_descriptor_heap_tests`, and `lc1_descriptor_heap_bulk_tests`. See the

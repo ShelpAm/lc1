@@ -1,5 +1,7 @@
 #include "lc1/game/player/player-view.hpp"
 
+#include "lc1/game/character/character.hpp"
+#include "lc1/game/physics/world-collision.hpp"
 #include "lc1/platform/input.hpp"
 
 #include <algorithm>
@@ -31,7 +33,7 @@ glm::vec2 edge_motion(glm::vec2 cursor, glm::vec2 size)
 PlayerView::PlayerView(Continent const &continent, glm::vec3 player_position)
     : continent_{&continent}, oblique_camera_{player_position}
 {
-    camera_.set_zfar(12800.0F);
+    camera_.set_zfar(128000.0F);
     oblique_camera_.apply(camera_);
 }
 
@@ -67,7 +69,7 @@ void PlayerView::update_view_mode(CameraActions actions, CharacterPose const &pl
     if (actions.toggle_view)
         toggle(player);
 
-    oblique_camera_.set_recenter_held(oblique() && actions.recenter_held);
+    oblique_camera_.set_recenter_held(oblique() && !player.debug_flying && actions.recenter_held);
     if (oblique() && actions.toggle_lock) {
         oblique_camera_.toggle_lock();
         spdlog::info("[camera] {}", oblique_camera_.locked() ? "locked to player" : "free camera");
@@ -121,7 +123,7 @@ void PlayerView::update_camera(float delta_seconds, CharacterPose const &player,
         first_person_camera_.update(camera_, player, eye_transform);
         break;
     case ViewMode::ThirdPerson:
-        third_person_camera_.update(camera_, player.eye_position());
+        third_person_camera_.update(camera_, player, *continent_);
         break;
     }
 }

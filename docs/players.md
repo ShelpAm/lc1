@@ -11,8 +11,7 @@
 未知身份在绑定入口报错；之后只通过 `connection.submit(PlayerControls)` 提交操作，
 输入消息不携带可更换的玩家 ID。句柄借用模拟，模拟必须比句柄长寿。
 这是本地输入句柄，不是认证服务或网络连接，不提供独占登录语义。
-GameSimulation 从存档确定玩家名单及其角色绑定，绑定在本次 simulation 内保持不变。
-GameWorld 能生成和移除 NPC；Connection 提交玩家输入和装备请求。
+GameSimulation 从存档确定玩家名单和初始角色绑定。人物面板可以请求控制存活且未被其他玩家控制的角色，simulation 在下一 tick 消费请求，释放原角色的 controller，并把 player controller 交给目标角色。当前绑定随七文件 save 保存。GameWorld 可以生成和移除 NPC；Connection 提交玩家输入和装备请求。
 释放控制时通过绑定句柄提交空输入；销毁句柄本身不改变持久玩家身份。
 
 每个玩家分别维护待消费输入、输入序号和消费确认，tick 仍属于整个世界。

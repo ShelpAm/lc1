@@ -157,7 +157,8 @@ std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection) con
             if (!model->model || &model->pose.model() != &model->model->definition() ||
                 (!model->material && !model->model->has_embedded_materials()))
                 fail("scene model has invalid resource bindings");
-            auto const instances = model->pose.mesh_instances(model->world_transform);
+            auto const matrices = model->pose.model_matrices();
+            auto const instances = model->pose.mesh_instances(model->world_transform, matrices);
             bool outside_view = false;
             if (view_projection && model->local_bounds) {
                 auto const &[lower, upper] = *model->local_bounds;
@@ -200,7 +201,7 @@ std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection) con
                     if (skin.node == node) {
                         result.back().skinned_vertices =
                             std::make_shared<std::vector<Vertex> const>(
-                                model->pose.skin_vertices(skin));
+                                model->pose.skin_vertices(skin, matrices));
                         result.back().skin_indices = skin.indices;
                         if (model->use_view_indices && !result.back().view_index_count)
                             result.back().view_index_count = skin.view_index_count;

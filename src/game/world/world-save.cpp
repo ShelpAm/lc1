@@ -21,6 +21,11 @@ SerializedCharacter serialize_character(Character const &character)
                                .equipment = {},
                                .main_hand = config.main_hand ? config.main_hand->keyid() : 0,
                                .model = config.model,
+                               .body = character.body(),
+                               .proportions = character.proportions(),
+                               .base_walk_speed = config.base_walk_speed,
+                               .run_speed_bonus = config.run_speed_bonus,
+                               .jump_height = character.jump_height(),
                                .x = position.x,
                                .y = position.y,
                                .z = position.z,
@@ -32,7 +37,8 @@ SerializedCharacter serialize_character(Character const &character)
                                .bag_capacity = character.bag().max_weight(),
                                .bag = {},
                                .health_lost = config.health_lost,
-                               .flashlight_on = character.flashlight_on()};
+                               .flashlight_on = character.flashlight_on(),
+                               .crouch_amount = character.crouch_amount()};
     for (auto const &[slot, equipment] : config.equipment)
         record.equipment.emplace(slot, equipment->keyid());
     for (auto const &[keyid, quantity] : character.bag().quantities())

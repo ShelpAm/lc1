@@ -28,27 +28,28 @@
       metallic: 0.25
       roughness: 0.65
   x: 0.717997
-  y: 0.000000
+  y: 0.0
   z: 29.686089
-  body_yaw: 0.000000
-  look_yaw: 0.000000
-  look_pitch: 0.000000
+  body_yaw: 0.0
+  look_yaw: 0.0
+  look_pitch: 0.0
   patrol: false
   companion_order: None
   bag_capacity: 20000
   bag:
-    - keyid: 1
-      quantity: 10
-    - keyid: 2
-      quantity: 2
-    - keyid: 3
-      quantity: 3
-    - keyid: 1005
-      quantity: 1
-    - keyid: 1006
-      quantity: 1
-  health_lost: 0.000000
+  - keyid: 1
+    quantity: 10
+  - keyid: 2
+    quantity: 2
+  - keyid: 3
+    quantity: 3
+  - keyid: 1005
+    quantity: 1
+  - keyid: 1006
+    quantity: 1
+  health_lost: 0.0
   flashlight_on: false
+
 - keyid: 2
   name: yyx
   sex: true
@@ -75,19 +76,19 @@
     material:
       metallic: 0
       roughness: 0.8
-  x: 30.000000
-  y: 0.600000
-  z: 34.000000
-  body_yaw: 0.000000
-  look_yaw: 0.000000
-  look_pitch: 0.000000
+  x: 30.0
+  y: 0.6
+  z: 34.0
+  body_yaw: 0.0
+  look_yaw: 0.0
+  look_pitch: 0.0
   patrol: true
   companion_order: None
   bag_capacity: 20000
-  bag:
-    []
-  health_lost: 0.000000
+  bag: []
+  health_lost: 0.0
   flashlight_on: false
+
 - keyid: 3
   name: 北极星使者_彗
   sex: true
@@ -115,19 +116,19 @@
       metallic: 0
       roughness: 0.8
   x: -1.074908
-  y: 0.000000
+  y: 0.0
   z: 28.474581
-  body_yaw: 0.000000
-  look_yaw: 0.000000
-  look_pitch: 0.000000
+  body_yaw: 0.0
+  look_yaw: 0.0
+  look_pitch: 0.0
   patrol: false
   companion_order: None
   bag_capacity: 20000
-  bag:
-    []
-  health_lost: 0.000000
+  bag: []
+  health_lost: 0.0
   flashlight_on: false
-- keyid: 6
+
+- keyid: 12
   name: 村民
   sex: true
   age: 30
@@ -138,19 +139,19 @@
   model:
     path: models/characters/runtime/villager.glb
     first_person_hidden_nodes: [head]
-  x: -3.000000
-  y: 0.000000
-  z: 34.000000
-  body_yaw: 0.000000
-  look_yaw: 0.000000
-  look_pitch: 0.000000
+  x: -3
+  y: 0
+  z: 34
+  body_yaw: 0
+  look_yaw: 0
+  look_pitch: 0
   patrol: true
   companion_order: None
-  bag_capacity: 20000
-  bag:
-    []
-  health_lost: 0.000000
+  bag_capacity: 10000
+  bag: []
+  health_lost: 0.0
   flashlight_on: false
+
 - keyid: 4
   name: Blacksmith
   sex: false
@@ -177,18 +178,18 @@
       metallic: 0
       roughness: 0.8
   x: 2.340244
-  y: 0.000000
+  y: 0.0
   z: 35.765923
-  body_yaw: 0.000000
-  look_yaw: 0.000000
-  look_pitch: 0.000000
+  body_yaw: 0.0
+  look_yaw: 0.0
+  look_pitch: 0.0
   patrol: false
   companion_order: None
   bag_capacity: 20000
-  bag:
-    []
-  health_lost: 0.000000
+  bag: []
+  health_lost: 0.0
   flashlight_on: false
+
 - keyid: 5
   name: 乞丐
   sex: true
@@ -215,15 +216,56 @@
       metallic: 0
       roughness: 0.8
   x: 0.799059
-  y: 0.000000
+  y: 0.0
   z: 33.391876
-  body_yaw: 0.000000
-  look_yaw: 0.000000
-  look_pitch: 0.000000
+  body_yaw: 0.0
+  look_yaw: 0.0
+  look_pitch: 0.0
   patrol: false
   companion_order: None
   bag_capacity: 20000
-  bag:
-    []
-  health_lost: 0.000000
+  bag: []
+  health_lost: 0.0
   flashlight_on: false
+
+- keyid: 11
+  name: 心月狐
+  sex: true
+  age: 18
+  party: 2
+  level: 1
+  equipment: []
+  main_hand: 0
+  body:
+    half_width: 0.3
+    height: 1.75
+    eye_height: 1.45
+    step_height: 0.35
+    ground_snap_distance: 0.35
+  model:
+    path: models/xinyuehu/xinyuehu.glb
+    eyes: RootNode
+    transform:
+      rotation_degrees: [0, 180, 0]
+    eyes_offset:
+      translation: [0, 1.45, 0.03]
+      rotation_degrees: [0, 180, 0]
+    first_person_hidden_nodes: [Bip001Head]
+    weapon_mount: Bip001RHand
+    idle_animation: Idle
+    move_animation: Walk
+    run_animation: Run
+    material:
+      base_color_texture: textures/xinyuehu/base-color.png
+      metallic: 0
+      roughness: 0.8
+  x: 2
+  y: 0
+  z: 100
+  body_yaw: 0
+  look_yaw: 0
+  look_pitch: 0
+  patrol: true
+  companion_order: None
+  bag_capacity: 10000
+  bag: []

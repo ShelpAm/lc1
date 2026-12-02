@@ -493,6 +493,7 @@ if(BUILD_TESTING)
     lc1_enable_warnings(lc1_game_world_tests)
     add_test(NAME game_world COMMAND lc1_game_world_tests
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/tests/fixtures")
+    add_test(NAME villager_locomotion COMMAND lc1_character_tests --villager-activity)
     add_test(NAME villager_activity COMMAND lc1_game_world_tests "${CMAKE_CURRENT_BINARY_DIR}/runtime"
         "${PROJECT_SOURCE_DIR}/runtime/saves/01"
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/tests/fixtures")
@@ -554,7 +555,9 @@ if(BUILD_TESTING)
         lc1_enable_warnings(lc1_shadow_path_tests)
         add_dependencies(lc1_shadow_path_tests shaders copy_assets)
         add_executable(lc1_pbr_tests EXCLUDE_FROM_ALL tests/pbr.cpp)
-        target_link_libraries(lc1_pbr_tests PRIVATE lc1_game)
+        target_link_libraries(lc1_pbr_tests PRIVATE lc1_game imgui_backend Freetype::Freetype)
+        target_sources(lc1_pbr_tests PRIVATE "${IMGUI_FREETYPE_DIR}/imgui_freetype.cpp")
+        target_include_directories(lc1_pbr_tests PRIVATE "${IMGUI_FREETYPE_DIR}")
         lc1_enable_warnings(lc1_pbr_tests)
         add_dependencies(lc1_pbr_tests shaders copy_assets)
         add_executable(lc1_cloud_tests EXCLUDE_FROM_ALL tests/clouds.cpp)

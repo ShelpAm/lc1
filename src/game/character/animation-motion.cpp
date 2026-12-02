@@ -113,7 +113,7 @@ std::optional<TimedCharacterAnimation> Character::timed_animation() const
                                                                     attack_progress() * duration}}
                             : std::nullopt;
     }
-    return timed_motion_;
+    return debug_flying() ? std::nullopt : timed_motion_;
 }
 
 void Character::update_animation_motion(float delta_seconds, Continent const &continent,
@@ -126,12 +126,13 @@ void Character::update_animation_motion(float delta_seconds, Continent const &co
         animation_turn_start_ = body_yaw();
     };
     WorldCollision const collision{continent};
+    auto const body = collision_body();
     auto const before = position();
     running_ = false;
 
     if (dead() || reacting_to_hit() || attack_progress() < 1) {
         animation = {};
-        motion_.update(delta_seconds, collision, body_, transform_.position, {});
+        motion_.update(delta_seconds, collision, body, transform_.position, {});
         moving_ = false;
         return;
     }
@@ -139,6 +140,9 @@ void Character::update_animation_motion(float delta_seconds, Continent const &co
     glm::vec3 const move{intent.move.x, 0, intent.move.y};
     float const strength = std::min(glm::length(move), 1.0F);
     bool const wants_move = strength > 0;
+    bool const sprint = intent.sprint && crouch_amount_ == 0 && prone_amount_ == 0;
+    float const posture_speed =
+        glm::mix(glm::mix(1.0F, 0.5F, crouch_amount_), 0.15F, prone_amount_);
     auto const facing =
         wants_move && intent.face_movement ? move : intent.body_direction.value_or(glm::vec3{});
     auto const target_yaw = facing.x != 0 || facing.z != 0
@@ -167,9 +171,8 @@ void Character::update_animation_motion(float delta_seconds, Continent const &co
             }
             else if (idle && wants_move) {
                 set_body_yaw(target_yaw);
-                start(intent.sprint ? CharacterAnimation::SprintStart
-                                    : CharacterAnimation::WalkStart,
-                      intent.sprint ? CharacterAnimation::Sprint : CharacterAnimation::Walk);
+                start(sprint ? CharacterAnimation::SprintStart : CharacterAnimation::WalkStart,
+                      sprint ? CharacterAnimation::Sprint : CharacterAnimation::Walk);
             }
             else if (!idle && planted &&
                      (!wants_move || (turn_size >= 67.5F && intent.face_movement))) {
@@ -179,7 +182,7 @@ void Character::update_animation_motion(float delta_seconds, Continent const &co
                                              : CharacterAnimation::WalkStopRight),
                       CharacterAnimation::Idle);
             }
-            else if (!idle && left_foot && sprinting != intent.sprint) {
+            else if (!idle && left_foot && sprinting != sprint) {
                 start(sprinting ? CharacterAnimation::SprintToWalk
                                 : CharacterAnimation::WalkToSprint,
                       sprinting ? CharacterAnimation::Walk : CharacterAnimation::Sprint);
@@ -221,10 +224,10 @@ void Character::update_animation_motion(float delta_seconds, Continent const &co
             animation_move_direction_ = body_heading();
         }
         float const speed = std::lerp(clip.speed_from, clip.speed_to, (previous + progress) * 0.5F);
-        motion_.update(step, collision, body_, transform_.position,
-                       animation_move_direction_ * speed *
+        motion_.update(step, collision, body, transform_.position,
+                       animation_move_direction_ * speed * posture_speed *
                            (wants_move && !stopping ? strength : 1));
-        running_ = speed > profile[CharacterAnimation::Walk].speed_to;
+        running_ = posture_speed == 1 && speed > profile[CharacterAnimation::Walk].speed_to;
         delta_seconds -= step;
         if (animation.seconds == clip.duration)
             animation = looping ? TimedCharacterAnimation{animation.clip}

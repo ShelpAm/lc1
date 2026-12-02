@@ -133,6 +133,7 @@ bool ModelConfig::operator==(ModelConfig const &other) const
            run_animation.value() == other.run_animation.value() &&
            attack_animation.value() == other.attack_animation.value() &&
            death_animation.value() == other.death_animation.value() &&
+           crouch_animation.value() == other.crouch_animation.value() &&
            animation_bindings.value() == other.animation_bindings.value();
 }
 

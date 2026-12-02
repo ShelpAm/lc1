@@ -108,8 +108,10 @@ class Renderer {
     void prepare_materials(FrameResources &resources, std::span<DrawItem const> draws);
     void record_hdr(CommandBuffer &commands, FrameResources &resources, vk::Extent2D extent,
                     FrameScene const &scene, TextFrameInput const &text,
-                    vk::AttachmentStoreOp color_store, vk::AttachmentStoreOp depth_store);
-    void record_particles(CommandBuffer &commands, scene::FpsCamera const &camera,
+                    vk::AttachmentStoreOp color_store, vk::AttachmentStoreOp depth_store,
+                    bool transparent_background);
+    void record_particles(CommandBuffer &commands, FrameResources &resources,
+                          scene::FpsCamera const &camera,
                           std::span<scene::Particle const> particles,
                           std::optional<scene::DistanceFog> const &fog);
     void record_bloom(CommandBuffer &commands, FrameResources &resources, vk::Extent2D extent,

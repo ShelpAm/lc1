@@ -89,6 +89,7 @@ struct ModelConfig {
     rfl::DefaultVal<std::string> run_animation;
     rfl::DefaultVal<std::string> attack_animation;
     rfl::DefaultVal<std::string> death_animation;
+    rfl::DefaultVal<std::string> crouch_animation;
 
     rfl::DefaultVal<std::map<std::string, std::string>> animation_bindings;
 

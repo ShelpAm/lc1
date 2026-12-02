@@ -1,5 +1,7 @@
 #include "lc1/game/camera/third-person-camera-controller.hpp"
 
+#include "lc1/game/character/character-pose.hpp"
+#include "lc1/game/physics/world-collision.hpp"
 #include "lc1/scene/camera.hpp"
 
 #include <algorithm>
@@ -24,12 +26,19 @@ glm::vec3 ThirdPersonCameraController::heading() const
     return {-std::sin(yaw), 0.0F, -std::cos(yaw)};
 }
 
-void ThirdPersonCameraController::update(scene::FpsCamera &camera, glm::vec3 target) const
+void ThirdPersonCameraController::update(scene::FpsCamera &camera, CharacterPose const &player,
+                                         Continent const &continent) const
 {
-    auto const direction = heading();
-    camera.set_position(target - direction * 4.0F + glm::vec3{0, 2.0F, 0});
-    camera.look_at(target + direction * 2.0F +
-                   glm::vec3{0, std::tan(glm::radians(angles_.y)) * 2.0F, 0});
+    auto const target = player.position() + glm::vec3{0, player.body.height * 0.5F, 0};
+    auto const pitch = glm::radians(std::clamp(25.0F - angles_.y, -35.0F, 85.0F));
+    auto const offset =
+        -heading() * (10.0F * std::cos(pitch)) + glm::vec3{0, 10.0F * std::sin(pitch), 0};
+    auto const fraction =
+        player.debug_flying
+            ? 1.0F
+            : WorldCollision{continent}.camera_fraction(target, target + offset, 0.25F);
+    camera.set_position(target + offset * fraction);
+    camera.look_at(target);
 }
 
 } // namespace lc1

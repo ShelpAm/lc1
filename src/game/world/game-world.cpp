@@ -188,6 +188,8 @@ void GameWorld::build_world(Save const &save)
             .model = record.model.value(),
             .animation_motion = {},
         };
+        config.base_walk_speed = record.base_walk_speed.value();
+        config.run_speed_bonus = record.run_speed_bonus.value();
         resolve_character_motion(config, asset_root_);
         for (auto const &slot : record.equipment)
             config.equipment[slot.first] = equipments_.at(slot.second).get();
@@ -196,7 +198,10 @@ void GameWorld::build_world(Save const &save)
         scene::Transform const pose{.position = {record.x, record.y, record.z},
                                     .rotation = {0, record.body_yaw, 0}};
         config.health_lost = record.health_lost.value();
-        auto character = std::make_unique<Character>(setup_.continent, pose, std::move(config));
+        auto character = std::make_unique<Character>(
+            setup_.continent, pose, std::move(config), record.body.value(),
+            CharacterMotionSettings{.jump_height = record.jump_height.value()},
+            record.crouch_amount.value(), record.proportions.value());
         character->set_look_angles(record.look_yaw, record.look_pitch);
         character->set_flashlight_on(record.flashlight_on.value());
         character->bag() = game::Bag{record.bag_capacity};
@@ -429,6 +434,13 @@ void GameWorld::update(float delta_seconds, std::map<PlayerId, PlayerControls> c
     for (auto &[id, player] : players_) {
         auto &actor = *player.character;
         auto &input = player.controls;
+        if (input.proportions) {
+            auto const request = *input.proportions;
+            if (auto target = characters_.find(request.character.value);
+                target != characters_.end())
+                target->second->set_proportions(setup_.continent, request.proportions);
+            input.proportions.reset();
+        }
         auto const [first, last] = equipment_requests.equal_range(id);
         for (auto request = first; request != last; ++request)
             apply_equipment(actor, request->second);
@@ -446,6 +458,8 @@ void GameWorld::update(float delta_seconds, std::map<PlayerId, PlayerControls> c
         }
         dialog_players.push_back(
             {&actor, input.view.keyboard_enabled && actor.accepts_ambient_requests()});
+        input.toggle_debug_flight = false;
+        input.toggle_prone = false;
         input.jump = false;
         input.swing_weapon = false;
         input.nod = false;
@@ -523,4 +537,26 @@ Faction const &GameWorld::faction(std::uint32_t id) const
 {
     return *factions_.at(id);
 }
+
+bool GameWorld::transfer_control(PlayerId id, CharacterId target)
+{
+    auto &player = players_.at(id);
+    auto found = characters_.find(target.value);
+    if (found == characters_.end() || found->second->dead() ||
+        std::ranges::any_of(players_, [&](auto const &entry) {
+            return entry.first != id && entry.second.character == found->second.get();
+        }))
+        return false;
+    auto *next = found->second.get();
+    if (next == player.character)
+        return true;
+    auto *controller = player.character->controller();
+    player.character->set_controller(nullptr);
+    next->set_controller(controller);
+    player.character = next;
+    player.controls = {};
+    player.interaction_target = nullptr;
+    return true;
+}
+
 } // namespace lc1

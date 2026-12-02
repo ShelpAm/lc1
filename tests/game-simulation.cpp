@@ -287,7 +287,45 @@ void independent_players()
           "releasing one connection preserves the other player's held input and acknowledgement");
     second.submit({});
     auto const saved = simulation.save_data().get();
-    check(saved.session.players.size() == 2, "host save includes both players");
+    check(saved.session.players.size() == 2, "host checkpoint includes both players");
+}
+
+void control_transfer_requests_are_consumed_once()
+{
+    TestSaveSlot checkpoint;
+    lc1::GameSimulation simulation{lc1::Save{checkpoint.directory}, "dialogs/catalog.yaml"};
+    auto connection = simulation.connect(lc1::PlayerId{1});
+    auto const original = simulation.snapshot()->players.at(lc1::PlayerId{1}).character_id;
+    auto const second = lc1::CharacterId{2};
+    auto const third = lc1::CharacterId{100024};
+    connection.transfer_control(second);
+    auto const first_change = wait_for(simulation, [&](auto const &state) {
+        return state.players.at(lc1::PlayerId{1}).character_id == second;
+    });
+    connection.transfer_control(third);
+    auto const next_change = wait_for(simulation, [&](auto const &state) {
+        return state.tick > first_change->tick &&
+               state.players.at(lc1::PlayerId{1}).character_id == third;
+    });
+    auto const following_tick = wait_for(
+        simulation, [&](auto const &state) { return state.tick >= next_change->tick + 1; });
+    check(following_tick->players.at(lc1::PlayerId{1}).character_id == third,
+          "a consumed transfer request does not return on the next tick");
+    auto const settled = wait_for(
+        simulation, [&](auto const &state) { return state.tick >= next_change->tick + 6; });
+    check(settled->players.at(lc1::PlayerId{1}).character_id == third &&
+              settled->players.at(lc1::PlayerId{1}).character_id != original,
+          "successive control transfers do not replay an earlier request");
+    connection.submit({.crouch = true});
+    auto const crouched = wait_for(simulation, [&](auto const &state) {
+        return state.player(lc1::PlayerId{1}).crouch_amount == 1;
+    });
+    check(crouched->player(lc1::PlayerId{1}).keyid == third.value &&
+              crouched->character(second).crouch_amount == 0,
+          "held crouch follows the current player binding after control transfer");
+    connection.submit({});
+    wait_for(simulation,
+             [&](auto const &state) { return state.player(lc1::PlayerId{1}).crouch_amount == 0; });
 }
 
 void equipment_and_tool_messages()
@@ -382,6 +420,7 @@ int main()
 {
     try {
         presentation_interpolation();
+        control_transfer_requests_are_consumed_once();
         fixed_rate_and_messages();
         one_shot_inputs();
         independent_players();

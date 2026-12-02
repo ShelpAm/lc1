@@ -38,6 +38,7 @@ class GameWorld {
     ~GameWorld() = default;
 
     Continent const &continent() const;
+    bool transfer_control(PlayerId id, CharacterId target);
     Character &character(CharacterId id);
     Character const &character(CharacterId id) const;
     Faction const &faction(std::uint32_t id) const;

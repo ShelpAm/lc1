@@ -62,6 +62,39 @@ WorldSetup world_setup(ContinentIdentity const &identity)
                         {.position = spawn + glm::vec3{1.58F, 0, 4.03F}, .wait_seconds = 2.92F},
                         {.position = spawn + glm::vec3{-2.96F, 0, -3.41F}, .wait_seconds = 1.61F}};
     }
+    if (identity.id == "present") {
+        // Out-and-back paths follow the authored road bends; staggered stops keep
+        // villagers from moving as one synchronized group.
+        setup.ambient_routes.insert({
+            {"resident_11",
+             {.route = {{{2, 0, 100}, 6}, {{0, 0, 112}, 5}},
+              .arrival_radius = 0.35F,
+              .resume_nearest = true}},
+            {"resident_10",
+             {.route = {{{-18, 0, 72}, 10}}, .arrival_radius = 0.35F, .resume_nearest = true}},
+            {"resident_6",
+             {.route = {{{0, 0, 112}, 3}, {{5, 0, 119}, 0}, {{10, 0, 125}, 8}, {{5, 0, 119}, 0}},
+              .arrival_radius = 0.35F,
+              .resume_nearest = true}},
+            {"resident_7",
+             {.route = {{{-13, 0, 110}, 6}, {{-5, 0, 115}, 2}, {{0, 0, 112}, 4}, {{-5, 0, 115}, 0}},
+              .arrival_radius = 0.35F,
+              .resume_nearest = true}},
+            {"resident_8",
+             {.route = {{{10, 0, 125}, 5}, {{12, 0, 145}, 2}, {{6, 0, 161}, 7}, {{12, 0, 145}, 0}},
+              .arrival_radius = 0.35F,
+              .resume_nearest = true}},
+            {"resident_9",
+             {.route = {{{-8, 0, 183}, 9}, {{-8, 0, 174}, 0}, {{6, 0, 161}, 4}, {{-8, 0, 174}, 0}},
+              .arrival_radius = 0.35F,
+              .resume_nearest = true}},
+        });
+        for (auto &[name, patrol] : setup.ambient_routes) {
+            for (auto &point : patrol.route)
+                point.position.y =
+                    *setup.continent.ground_height({point.position.x, point.position.z});
+        }
+    }
     return setup;
 }
 } // namespace lc1::demo

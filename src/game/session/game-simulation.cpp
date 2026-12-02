@@ -40,6 +40,20 @@ InputStamp GameSimulation::Connection::submit(PlayerControls input,
     return simulation_->submit(id_, std::move(input), equipment);
 }
 
+void GameSimulation::Connection::transfer_control(CharacterId target) const
+{
+    simulation_->transfer_control(id_, target);
+}
+
+void GameSimulation::transfer_control(PlayerId id, CharacterId target)
+{
+    std::scoped_lock lock{mutex_};
+    if (failure_)
+        std::rethrow_exception(failure_);
+    transfer_requests_.insert_or_assign(id, target);
+    inputs_.at(id).pending = PlayerControls{};
+}
+
 PlayerId GameSimulation::Connection::player_id() const
 {
     return id_;
@@ -47,7 +61,7 @@ PlayerId GameSimulation::Connection::player_id() const
 
 GameSimulation::Connection GameSimulation::connect(PlayerId id)
 {
-    // Player IDs and their character bindings are fixed for this simulation's lifetime.
+    // Player IDs are fixed; control transfers change only their character bindings.
     if (!inputs_.contains(id))
         fail("unknown player {}", id.value);
     return Connection{*this, id};
@@ -64,10 +78,14 @@ InputStamp GameSimulation::submit(PlayerId id, PlayerControls input,
     // accumulate mouse motion, and retain edges across a subsequent release/UI-gated frame.
     if (slot.pending) {
         auto const &previous = *slot.pending;
+        input.toggle_debug_flight ^= previous.toggle_debug_flight;
+        input.toggle_prone ^= previous.toggle_prone;
         input.jump |= previous.jump;
         input.swing_weapon |= previous.swing_weapon;
         input.nod |= previous.nod;
         input.interact |= previous.interact;
+        if (!input.proportions)
+            input.proportions = previous.proportions;
         if (input.response_index < 0)
             input.response_index = previous.response_index;
         if (!input.view.view_changed) {
@@ -140,6 +158,7 @@ void GameSimulation::run(std::stop_token stop)
             std::chrono::time_point_cast<std::chrono::duration<double>>(Clock::now()) + period;
         std::map<PlayerId, PlayerControls> controls;
         std::multimap<PlayerId, EquipmentRequest> equipment;
+        std::map<PlayerId, CharacterId> transfers;
         while (!stop.stop_requested()) {
             std::uint64_t tick;
             {
@@ -158,7 +177,11 @@ void GameSimulation::run(std::stop_token stop)
                 }
                 requests.swap(save_requests_);
                 equipment.swap(equipment_requests_);
+                transfers.clear();
+                transfers.swap(transfer_requests_);
             }
+            for (auto const &[id, target] : transfers)
+                world_.transfer_control(id, target);
             world_.update(step_seconds, controls, equipment);
             equipment.clear();
             auto state = capture_world(world_);

@@ -1,7 +1,9 @@
 #pragma once
 
 #include "lc1/game/character/bag.hpp"
+#include "lc1/game/character/character-body.hpp"
 #include "lc1/game/character/character-level.hpp"
+#include "lc1/game/character/character-proportions.hpp"
 #include "lc1/game/character/equipment.hpp"
 #include "lc1/game/character/weapon.hpp"
 #include "lc1/game/continent/identity.hpp"
@@ -96,6 +98,11 @@ struct SerializedCharacter {
     std::map<EquipmentType, std::uint32_t> equipment;
     std::uint32_t main_hand = 0; // 0 means empty.
     rfl::DefaultVal<ModelConfig> model;
+    rfl::DefaultVal<CharacterBody> body;
+    rfl::DefaultVal<CharacterProportions> proportions;
+    rfl::DefaultVal<float> base_walk_speed{4.5F};
+    rfl::DefaultVal<float> run_speed_bonus{4.5F};
+    rfl::DefaultVal<float> jump_height{0.5F};
     float x;
     float y;
     float z;
@@ -108,6 +115,7 @@ struct SerializedCharacter {
     std::vector<SerializedResourceStack> bag = {};
     rfl::DefaultVal<float> health_lost{0.0F};
     rfl::DefaultVal<bool> flashlight_on{false};
+    rfl::DefaultVal<float> crouch_amount{0};
 };
 
 // Complete in-memory world data, validated before writing its separate record files.
