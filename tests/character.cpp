@@ -550,16 +550,6 @@ void recruitment_dialog()
         world, {.position = world.spawn()}, config(6, "New recruit", other)};
     auto const characters =
         character_lookup({&player, &npc, &stranger, &outsider, &captive, &reordered_recruit});
-    rejects([&] { party.restore_roster(&player, {&player}, {}); },
-            "leader cannot also be a member");
-    rejects([&] { party.restore_roster(&player, {}, {&player}); },
-            "leader cannot also be a captive");
-    rejects([&] { party.restore_roster(&player, {&stranger}, {}); },
-            "foreign members are rejected");
-    rejects([&] { party.restore_roster(&player, {nullptr}, {}); }, "null members are rejected");
-    rejects([&] { party.restore_roster(&player, {&npc, &npc}, {}); },
-            "duplicate members are rejected");
-    check(!party.leader() && party.members().empty(), "failed assembly does not partially commit");
     party.restore_roster(&player, {}, {&npc});
     rejects([&] { party.restore_roster(nullptr, {}, {}); },
             "assembly cannot overwrite a live roster");

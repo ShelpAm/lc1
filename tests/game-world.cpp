@@ -767,7 +767,8 @@ void village_residents()
     data.parties.push_back(
         {.keyid = 4, .faction = 1, .leader = 6, .members = {7, 8, 9, 11}, .captives = {}});
     data.parties.push_back({.keyid = 5, .faction = 1, .leader = 10, .members = {}, .captives = {}});
-    auto &bindings = data.session.ambient_patrols.value().emplace();
+    auto &bindings = data.session.ambient_patrols.value();
+    bindings.clear();
     auto const seed = data.characters.front();
     for (std::uint32_t id = 6; id <= 11; ++id) {
         auto record = seed;

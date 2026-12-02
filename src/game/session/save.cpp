@@ -310,21 +310,13 @@ void Save::validate_references()
 
     Continent::validate_identity(continent_);
     auto &patrols = session_.ambient_patrols.value();
-    if (!patrols) {
-        // Older character files assigned this route from the model on the present map.
-        patrols.emplace();
-        if (continent_.id == "present")
-            for (auto const &[id, record] : characters_)
-                if (record.model.value().path.value() == "models/characters/runtime/villager.glb")
-                    patrols->push_back({id, "village_square"});
-    }
-    std::ranges::sort(*patrols, {}, &AmbientPatrolBinding::character);
-    for (std::size_t i = 0; i < patrols->size(); ++i) {
-        auto const &binding = (*patrols)[i];
+    std::ranges::sort(patrols, {}, &AmbientPatrolBinding::character);
+    for (std::size_t i = 0; i < patrols.size(); ++i) {
+        auto const &binding = patrols[i];
         character(binding.character, "ambient patrol");
         if (binding.route.empty())
             fail("character {} has an empty ambient patrol route", binding.character);
-        if (i > 0 && (*patrols)[i - 1].character == binding.character)
+        if (i > 0 && patrols[i - 1].character == binding.character)
             fail("duplicate ambient patrol for character {}", binding.character);
     }
     std::ranges::sort(session_.players, {}, &SerializedPlayer::keyid);
@@ -420,7 +412,7 @@ void Save::validate_references()
             std::abs(state.look_pitch) > 89.0F)
             fail("character {} has invalid saved pose", id);
         if (state.patrol && id != session_.example &&
-            !std::ranges::binary_search(*patrols, id, {}, &AmbientPatrolBinding::character))
+            !std::ranges::binary_search(patrols, id, {}, &AmbientPatrolBinding::character))
             fail("character {} has no assigned patrol route", id);
         if (state.patrol && controlled_characters.contains(id))
             fail("player character {} cannot patrol", id);
@@ -479,7 +471,7 @@ std::uint32_t Save::example() const
 
 std::vector<AmbientPatrolBinding> const &Save::ambient_patrols() const
 {
-    return *session_.ambient_patrols.value();
+    return session_.ambient_patrols.value();
 }
 
 bool Save::has_example() const

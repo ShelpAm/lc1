@@ -29,13 +29,6 @@ void resolve_character_motion(CharacterInit &config, std::filesystem::path const
                                             asset_root);
 }
 
-template <typename Map, typename Value>
-void insert_unique(Map &map, std::uint32_t keyid, Value value, std::string_view kind)
-{
-    if (!map.try_emplace(keyid, std::move(value)).second)
-        fail("duplicate {} keyid {}", kind, keyid);
-}
-
 } // namespace
 
 GameWorld::GameWorld(Save const &save, std::filesystem::path const &dialog_catalog,
@@ -83,7 +76,7 @@ void GameWorld::load(Save const &save)
     definitions_ = std::move(definitions);
     std::vector<Character *> controlled;
     for (auto const &binding : save.players()) {
-        auto *character = character_by_id(binding.character, "player binding");
+        auto *character = characters_.at(binding.character).get();
         auto &player =
             players_.emplace(PlayerId{binding.keyid}, WorldPlayer{character, {}}).first->second;
         controlled.push_back(character);
@@ -92,7 +85,7 @@ void GameWorld::load(Save const &save)
         character->set_controller(controller.get());
     }
     if (save.has_example()) {
-        example_ = character_by_id(save.example(), "AI example");
+        example_ = characters_.at(save.example()).get();
         if (example_->controller() == nullptr && save.characters().at(save.example()).patrol) {
             auto &controller = controllers_.emplace_back(demo::make_example_controller(
                 continent_, dialogs_, lookup, controlled, example_->position()));
@@ -117,7 +110,7 @@ void GameWorld::load(Save const &save)
     }
     for (auto const &[id, state] : save.characters()) {
         if (state.companion_order != CompanionOrder::None) {
-            auto *character = character_by_id(id, "companion order");
+            auto *character = characters_.at(id).get();
             auto *party = character->party();
             party->command(this->character(*party->leader()), *character, state.companion_order);
         }
@@ -130,15 +123,13 @@ void GameWorld::build_world(Save const &save)
     // dangling keyid fails the load before this runs.
     for (auto const &entry : save.factions()) {
         auto const &record = entry.second;
-        insert_unique(factions_, record.keyid, std::make_unique<Faction>(record.keyid, record.name),
-                      "faction");
+        factions_.emplace(record.keyid, std::make_unique<Faction>(record.keyid, record.name));
     }
     for (auto const &entry : save.equipments()) {
         auto const &record = entry.second;
-        insert_unique(equipments_, record.keyid,
-                      std::make_unique<Equipment>(record.keyid, record.type,
-                                                  EquipmentProperty{.armor = record.armor}),
-                      "equipment");
+        equipments_.emplace(record.keyid,
+                            std::make_unique<Equipment>(record.keyid, record.type,
+                                                        EquipmentProperty{.armor = record.armor}));
     }
     for (auto const &entry : save.weapons()) {
         auto const &record = entry.second;
@@ -164,13 +155,13 @@ void GameWorld::build_world(Save const &save)
             weapon = std::make_unique<Flashlight>(record.keyid, property, record.model.value());
             break;
         }
-        insert_unique(weapons_, record.keyid, std::move(weapon), "weapon");
+        weapons_.emplace(record.keyid, std::move(weapon));
     }
 
     // Parties precede characters because a character record names the party it belongs to.
     for (auto const &entry : save.parties()) {
         auto const &record = entry.second;
-        insert_unique(parties_, record.keyid, Party{record.keyid, record.faction}, "party");
+        parties_.emplace(record.keyid, Party{record.keyid, record.faction});
     }
 
     for (auto const &entry : save.characters()) {
@@ -207,7 +198,7 @@ void GameWorld::build_world(Save const &save)
         for (auto const &stack : record.bag)
             if (!character->bag().add(*game::find_resource(stack.keyid), stack.quantity))
                 fail("cannot restore character {} bag", record.keyid);
-        insert_unique(characters_, record.keyid, std::move(character), "character");
+        characters_.emplace(record.keyid, std::move(character));
     }
 
     link_party_members(save);
@@ -288,11 +279,10 @@ void GameWorld::link_party_members(Save const &save)
         std::vector<Character *> members;
         std::vector<Character *> captives;
         for (auto const member : record.members)
-            members.push_back(character_by_id(member, "party member"));
+            members.push_back(characters_.at(member).get());
         for (auto const captive : record.captives)
-            captives.push_back(character_by_id(captive, "party captive"));
-        party.restore_roster(record.leader == 0 ? nullptr
-                                                : character_by_id(record.leader, "party leader"),
+            captives.push_back(characters_.at(captive).get());
+        party.restore_roster(record.leader == 0 ? nullptr : characters_.at(record.leader).get(),
                              std::move(members), std::move(captives));
     }
 }

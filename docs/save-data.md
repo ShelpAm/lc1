@@ -218,7 +218,7 @@ ambient_patrols:
 `ambient_patrols` 按 character keyid 把 NPC 绑定到当前 scenario 的命名路线。每个角色最多绑定一条，空列表表示该世界没有 ambient patrol。
 路线名称保存在 `session.yaml`，角色是否仍执行它由 `characters.yaml` 的 `patrol` 保存。对话暂停巡逻时该值保持为 true；队员命令取代巡逻后为 false。清除命令再读档，角色保持待机。
 角色出生位置和当前的位置都来自 `characters.yaml`。当前 `present` 提供 `village_square`。
-省略整个路线列表的早期角色文件沿用原来的村民绑定，下一次保存会明确写出列表。
+省略 `ambient_patrols` 等同于空列表，不根据角色模型推断路线。开启 ambient patrol 的角色必须显式绑定路线；旧文件需要补齐配置。
 
 ## 读取、校验与装配
 
@@ -227,10 +227,10 @@ ambient_patrols:
 1. `Save` 读七个职责文件，检查同类编号重复。
 2. `Save::validate_references` 检查每个引用：会话的各条 `players` 绑定、`example`，队伍的 `faction`、
    `leader`、`members`、`captives`，以及角色的 `party`、`equipment`、`main_hand`。玩家编号为零或重复、角色重复绑定或不存在，都会在这一步失败。悬空引用是数据错误，
-   在碰任何运行期对象之前就失败。
+   在碰任何运行期对象之前就失败。`GameWorld` 从已校验的记录装配对象，不重复检查 ID 唯一性和引用是否存在。
 3. `GameWorld::build_world` 按依赖顺序建对象：势力 → 装备/武器 → 队伍 → 角色。因为第 2
    步已经保证引用成立，这里的查表不会再失败。
-4. `GameWorld::link_party_members` 最后通过 `Party::restore_roster()` 一次性链接每队的队长、成员和俘虏。
+4. `GameWorld::link_party_members` 最后通过 `Party::restore_roster()` 一次性链接每队的队长、成员和俘虏。该装配接口使用入口已校验的归属和唯一性，不再次遍历检查。
 5. `GameWorld` 从玩家绑定表装配各自的控制器，用 `save.example()` 取出 AI 示例（`0` 时跳过）。
    `GameSession` 根据应用选定的玩家建立 Connection，并以该角色的位置构造本地 `PlayerView`。
 

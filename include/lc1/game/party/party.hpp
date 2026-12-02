@@ -19,8 +19,9 @@ class Party {
   public:
     Party(std::uint32_t keyid, std::uint32_t faction);
 
-    // One-time assembly. Every non-null character must already name this party.
-    // Validates before committing, then retains IDs only.
+    // One-time assembly from validated records; retains IDs only.
+    // Members/captives are non-null, unique, disjoint from the leader and name this party.
+    // Save checks these invariants at the input boundary.
     void restore_roster(Character *leader, std::vector<Character *> members,
                         std::vector<Character *> captives);
 

@@ -71,7 +71,7 @@ SerializedWorld GameWorld::snapshot() const
         .weapons = {},
         .parties = {},
         .characters = {}};
-    auto &patrols = world.session.ambient_patrols.value().emplace();
+    auto &patrols = world.session.ambient_patrols.value();
     for (auto const &[id, route] : ambient_patrols_)
         patrols.push_back({id, route});
     for (auto const &[id, player] : players_)
