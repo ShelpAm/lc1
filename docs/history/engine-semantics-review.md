@@ -12,11 +12,14 @@ Scene、资源管理和角色代码；区分已经可以复现的问题与尚未
 
 ## 1. 优先处理：资源引用的有效期与 unload 冲突
 
+2026-12-03 更新：未被使用的 `ResourceManager`、`Resource` base class 和泛型加载接口已删除。
+以下保留历史结论，当前资源 ownership 与借用约定见[资源管理](../resources.md)。
+
 2026-10-22 更新：保留单项卸载，撤销引用一直有效到管理器销毁的承诺。当前契约规定，
 引用在对应资源卸载或管理器销毁时失效；调用者负责先停止借用并等待相关 GPU 使用完成。
 以下为原审查发现及当时建议。
 
-位置：[resource-manager.hpp](../../include/lc1/resource-manager.hpp)，`load<T>`、`unload<T>`。
+位置：[resource-manager.hpp（删除前版本）](https://github.com/ShelpAm/lc1/blob/3b5e49e30ff6025278c51479a8c078a9107dc7ad/include/lc1/resource-manager.hpp)，`load<T>`、`unload<T>`。
 
 类注释承诺引用一直有效到管理器销毁，并明确说没有单独卸载。但 `unload<T>` 对拥有
 `unique_ptr<Resource>` 的 map 调用 `extract`，又不保留返回的 node handle。临时 node handle

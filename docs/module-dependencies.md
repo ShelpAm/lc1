@@ -84,7 +84,7 @@ flowchart TD
 - 主游戏循环与离屏录制统一向 Renderer 提供持久 `scene::Scene` 与显式相机；Scene 保存灯光与网格实例，Renderer 注册时生成帧快照，所有权见[资源管理](resources.md#持久渲染场景)。
   `Model` 保存模型内部层级，`ModelInstance` 保存独立姿态；WorldPresentation 的占位角色已使用实例，
   节点动画和多网格绘制已接通，世界场景图与骨骼蒙皮尚未实现，详见[模型资源与实例](resources.md#模型资源与实例)。
-- `ResourceManager` 已编入引擎，但当前游戏资源由表现对象直接构造；它不是现行统一加载入口。
+- 游戏资源由表现对象直接构造和持有，模型与纹理缓存也归表现对象管理；借用约束见[资源管理](resources.md)。
 
 构建、生成 shader、复制运行数据和测试的操作见[构建指南](../BUILD.zh-cn.md)；
 地图离线生成链见[地图工具](map/README.md)。完整专题入口见[文档导航](README.md)。

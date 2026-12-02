@@ -13,8 +13,7 @@
 
 `GpuFont` 只负责上传：构造参数是一个已经光栅化好的 `GlyphAtlas`（CPU 资源），和
 `GpuTexture` 接收 `Image` 的分工一致——路径、字符集、像素尺寸都属于 `GlyphAtlas` 的构造参数。
-`GpuFont` 直接构造，不经 `ResourceManager`：文字是渲染线程独占的资源，
-而 `ResourceManager` 目前在本仓库中未被使用。
+`WorldPresentation` 在渲染线程直接构造并持有 `GpuFont`，资源借用约束见[资源管理](resources.md)。
 
 ## 图集
 

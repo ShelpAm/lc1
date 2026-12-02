@@ -131,7 +131,6 @@ add_library(lc1_engine STATIC
     src/image.cpp
     src/vertex.cpp
     src/tangent-space.cpp
-    src/resource-manager.cpp
     src/cloud-noise.cpp
 
     # Scene data, model loading and per-instance poses.
