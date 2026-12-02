@@ -1,6 +1,6 @@
 import ddgi_common;
 import ddgi_emission;
-import shadow_values;
+import octahedral;
 
 // Evaluate the low-frequency irradiance once at half resolution. Reject taps
 // across depth/normal discontinuities; thin edges fall back to a probe query.
@@ -21,9 +21,11 @@ float3 ddgi_screen_irradiance(uint data_index, float2 pixel, float3 position, fl
         int2 offset = int2(i & 1u, i >> 1u);
         int2 tap = clamp(base + offset, int2(0), half_size - 1);
         float4 irradiance = values.Load(int3(tap, 0));
+        if (irradiance.a == 0.0)
+            continue;
         float4 surface = surfaces.Load(int3(min(tap * 2, full_size - 1), 0));
         float3 n = unpack_normal(surface.w);
-        if (irradiance.a == 0.0 || dot(n, normal) < 0.9 ||
+        if (dot(n, normal) < 0.9 ||
             abs(dot(surface.xyz - position, normal)) > threshold ||
             abs(dot(surface.xyz - position, n)) > threshold)
             continue;

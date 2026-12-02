@@ -1,10 +1,22 @@
-import pass_data;
+import frame_uniforms;
 import lights;
 import ray_shadows;
+import octahedral;
 import shadow_values;
 
 // SamplerDescriptorHeap
 // ResourceDescriptorHeap
+
+struct VisibilityPushData {
+    uint camera;
+    uint lights;
+    uint object;
+    uint temporal;
+    uint64_t scene;
+    uint surface_id;
+    uint moving;
+};
+[[vk::push_constant]] ConstantBuffer<VisibilityPushData> pass_data;
 
 struct VSInput {
     float3 position;
@@ -13,32 +25,6 @@ struct VSInput {
     float2 uv;
     float4 tangent;
 };
-
-struct Camera {
-    float4x4 view;
-    float4x4 proj;
-    float4 position;
-    float4 fog_radiance;
-    float4 fog_distances;
-};
-
-struct LightsData {
-    uint32_t count;
-    Light lights[10];
-};
-
-struct ShadowSceneData {
-    uint64_t address;
-};
-
-
-struct ObjectData {
-    float4x4 model;
-    float4x4 normal_transform;
-    uint4 shadow_identity;
-};
-
-
 
 struct VSOutput {
     float4 pos : SV_Position;
@@ -52,7 +38,7 @@ struct VSOutput {
 [shader("vertex")]
 VSOutput vertMain(VSInput input)
 {
-    ConstantBuffer<Camera> camera = ResourceDescriptorHeap[pass_data.camera];
+    ConstantBuffer<CameraData> camera = ResourceDescriptorHeap[pass_data.camera];
     ConstantBuffer<ObjectData> object_data = ResourceDescriptorHeap[pass_data.object];
     VSOutput output;
     // Read GLM's stored columns explicitly: whole-matrix loads through heap
@@ -78,10 +64,8 @@ VSOutput vertMain(VSInput input)
 ShadowOutput visibilityMain(VSOutput input)
 {
     ConstantBuffer<LightsData> lights = ResourceDescriptorHeap[pass_data.lights];
-    ConstantBuffer<ObjectData> object_data = ResourceDescriptorHeap[pass_data.object];
     ConstantBuffer<TemporalShadowData> temporal = ResourceDescriptorHeap[pass_data.temporal];
-    ConstantBuffer<ShadowSceneData> scene_data = ResourceDescriptorHeap[pass_data.scene];
-    RaytracingAccelerationStructure shadow_scene = RaytracingAccelerationStructure(scene_data.address);
+    RaytracingAccelerationStructure shadow_scene = RaytracingAccelerationStructure(pass_data.scene);
     float3 normal =
         input.world_normal * rsqrt(max(dot(input.world_normal, input.world_normal), 1e-8));
     uint4 visibility = uint4(0xffffffffu);
@@ -106,8 +90,8 @@ ShadowOutput visibilityMain(VSOutput input)
                               uint2(input.pos.xy), i, temporal.frame_info.y);
         pack_visibility(visibility, i, value);
     }
-    visibility.z = (visibility.z & 65535u) | (object_data.shadow_identity.x << 16);
-    visibility.w = object_data.shadow_identity.y;
+    visibility.z = (visibility.z & 65535u) | (pass_data.surface_id << 16);
+    visibility.w = pass_data.moving;
     ShadowOutput output;
     output.visibility = visibility;
     output.surface = float4(input.world_position, pack_normal(normal));

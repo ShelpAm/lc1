@@ -1,18 +1,8 @@
 import ddgi_common;
-import shadow_values;
-import lights;
+import octahedral;
 import ray_shadows;
 #include "generated/modules/material.slang"
 
-struct DdgiObject {
-    float4x4 model;
-    float4x4 normal_transform;
-    uint4 shadow_identity;
-};
-struct DdgiLights {
-    uint count;
-    Light lights[10];
-};
 uint ddgi_index_at(DdgiGeometry geometry, uint index)
 {
     uint word = geometry.indices[(index * geometry.index_stride) / 4u];

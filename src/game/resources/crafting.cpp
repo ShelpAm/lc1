@@ -1,4 +1,5 @@
 #include "lc1/game/resources/crafting.hpp"
+#include "lc1/game/resources/catalog.hpp"
 
 namespace lc1::game {
 

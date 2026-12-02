@@ -45,6 +45,8 @@ class ModelInstance {
     std::vector<glm::mat4> model_matrices() const;
     // Query any node, including mesh-less mounts, without retaining the world transform.
     glm::mat4 node_world_matrix(std::size_t node, glm::mat4 const &world_transform) const;
+    // Animated orientation in model space, independent of scale along the node hierarchy.
+    glm::quat node_rotation(std::size_t node) const;
     // One entry per mesh-bearing node, including repeated uses of a shared mesh.
     // The external world transform is composed here, never retained by the instance.
     std::vector<MeshInstance> mesh_instances(glm::mat4 const &world_transform) const;

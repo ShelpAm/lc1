@@ -31,9 +31,8 @@
 `GpuImage` 新增三维构造，`extent()` 仍按二维返回，`extent_3d()` 保留深度；二维 mipmap
 生成拒绝多层体数据，而不是把深度当高度展平。
 
-深度附件现在带 `SAMPLED_BIT`，且只在启用体积云时把 `storeOp` 设为 `eStore`：云的遮挡
-需要它，其余帧仍丢弃深度。这两个改动都属于深度附件既有契约的扩展，见
-[RenderGraph](render-graph.md)。
+Depth attachment 带 `SAMPLED_BIT`。两个 Cloud pass 都声明读取 `scene.depth`，由 RenderGraph
+保留它并准备 fragment sampling。关闭 Cloud 后，是否保留 depth 取决于本帧的其他 reader。[RenderGraph](render-graph.md)
 
 ## 密度场
 
@@ -136,7 +135,7 @@ single = exp(-Extinction * opticalDepth) * HenyeyGreenstein(cos(视向, 日光),
 
 ```
 场景不透明几何 + 深度
-  → HDR 光照（hdr.color）
+  → HDR 光照（hdr.color、scene.depth）
   → Cloud ray marching（cloud.result）
   → Cloud composite（hdr.cloud）
   → Bloom（可选）
@@ -146,9 +145,8 @@ single = exp(-Extinction * opticalDepth) * HenyeyGreenstein(cos(视向, 日光),
 合成 pass 与步进 pass 分开：`cloud.result` 保存真正的辐亮度与透射率，调试视图和后续
 低分辨率路径都直接读它；合成先为未被几何覆盖的像素计算天空与太阳，再做
 `radiance + transmittance * background`，读写同分辨率
-像素，不需要采样器。合成节点产出新的 HDR 资源名，并把 `pass_data.hdr_image` 指向它，
-Bloom 与色调映射据此读合成结果。该指向每帧由 `ensure_attachments` 重设，否则复用的帧槽
-会从上一帧的合成图开始。
+像素，不需要采样器。合成节点从本帧的 `hdr.color` 读取场景颜色，并将结果写入 `hdr.cloud`。
+Renderer 在注册 Bloom 和 Tone mapping 时把 `hdr.cloud` 选作它们的 HDR 输入。
 
 `CloudSettings::enabled` 默认为 false：引擎不为关闭云层的场景生成形态体、中间图和 pass。
 游戏在 `GameSession` 构造时显式启用，GPU 测试与工具保持单张 HDR 图。

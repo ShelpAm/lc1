@@ -6,6 +6,7 @@
 #include "lc1/game/character/character-controller.hpp"
 #include "lc1/game/character/character-id.hpp"
 #include "lc1/game/character/character-intent.hpp"
+#include "lc1/game/character/character-level.hpp"
 #include "lc1/game/character/combat.hpp"
 #include "lc1/game/character/equipment.hpp"
 #include "lc1/game/character/weapon.hpp"
@@ -47,7 +48,7 @@ struct CharacterConfig {
     bool sex;
     int age;
     Party *party;
-    int level;
+    CharacterLevel level;
 
     std::map<EquipmentType, Equipment *> equipment;
     Weapon *main_hand = nullptr;
@@ -57,15 +58,15 @@ struct CharacterConfig {
     float attack_animation_duration = 0; // Resolved from CPU animation data during world assembly.
     float health_lost = 0;
 
-    float max_health() const { return 1.0F * static_cast<float>(level) + 100.F; }
+    float max_health() const { return level.max_health(); }
 
     float health() const { return max_health() - health_lost; }
 
-    float strenth() const { return 0.1F * static_cast<float>(level); }
+    float strenth() const { return 0.1F * static_cast<float>(level.value()); }
 
-    float agility() const { return 0.1F * static_cast<float>(level); }
+    float agility() const { return level.agility(); }
 
-    float walk_speed() const { return 4.5F + glm::log(1.0F + agility()); }
+    float walk_speed() const { return level.walk_speed(); }
 
     float run_speed() const { return walk_speed() + 4.5F; }
 };

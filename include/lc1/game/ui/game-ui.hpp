@@ -1,6 +1,6 @@
 #pragma once
 
-#include "lc1/game/player/player-character-controller.hpp"
+#include "lc1/game/player/equipment-request.hpp"
 #include "lc1/game/world/world-snapshot.hpp"
 #include "lc1/platform/window.hpp"
 #include "lc1/vk/render/text-pass.hpp"
@@ -40,7 +40,6 @@ struct GameUiActions {
     std::optional<float> time_rate;
     std::optional<int> grass_density;
     std::optional<EquipmentRequest> equipment;
-    std::optional<CharacterId> control_target;
 };
 
 class GameUi {

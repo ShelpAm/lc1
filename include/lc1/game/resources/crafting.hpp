@@ -1,6 +1,5 @@
 #pragma once
 
-#include "lc1/game/resources/catalog.hpp"
 #include "lc1/game/resources/recipe.hpp"
 
 namespace lc1::game {

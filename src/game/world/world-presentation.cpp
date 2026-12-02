@@ -115,9 +115,7 @@ WorldPresentation::WorldPresentation(Device const &device, std::filesystem::path
                                      {.codepoints = font_codepoints(world, dialogs)}}},
       white_{device, Image::load_from_file(asset_root / "textures/prototype-white.png")},
       continent_view_{device, white_, continent},
-      showcase_{device, continent.spawn() + (continent.identity().id == "present"
-                                                 ? demo::present_showcase_offset
-                                                 : glm::vec3{0})},
+      showcase_{device, continent.spawn() + demo::showcase_offset(continent.identity())},
       helmet_model_(device, make_helmet_model()), output_(output)
 {
     output_.bloom_strength = 0.12F;
@@ -249,9 +247,7 @@ void WorldPresentation::sync_character_models()
                 fail("character model is missing eyes mount {}", config.eyes.value());
         }
         std::map<std::uint32_t, WeaponModel> weapons;
-        scene::SceneModel *weapon_model = nullptr;
-        std::optional<std::size_t> attack_animation;
-        bool uses_flashlight = false;
+        std::optional<WeaponModel> equipped;
         // Preload definition assets and retain hidden placements. Switching equipment
         // does not destroy resources borrowed by in-flight frames or grow frame capacity.
         for (auto const &[id, definition] : world_->weapons) {
@@ -273,12 +269,11 @@ void WorldPresentation::sync_character_models()
                 if (!animation)
                     fail("model is missing animation {}", name);
             }
-            weapons.emplace(id, WeaponModel{placement, animation, definition.action()});
-            if (character.main_hand && character.main_hand->keyid() == id) {
+            WeaponModel const weapon{placement, animation, definition.action()};
+            weapons.emplace(id, weapon);
+            if (character.main_hand == id) {
                 placement->visible = true;
-                weapon_model = placement;
-                attack_animation = animation;
-                uses_flashlight = definition.action() == WeaponAction::ToggleLight;
+                equipped = weapon;
             }
         }
         auto *helmet = scene_.add_model(
@@ -292,16 +287,14 @@ void WorldPresentation::sync_character_models()
         hand_light->enabled = character.flashlight_on;
         next.push_back({.keyid = character.keyid,
                         .character = model,
-                        .weapon = weapon_model,
+                        .weapon = equipped,
                         .mount = mount,
-                        .attack_animation = attack_animation,
                         .attack_sequence = character.attack_sequence,
                         .nod_sequence = character.nod_sequence,
                         .hit_sequence = character.hit_sequence,
                         .dead = character.dead,
                         .weapons = std::move(weapons),
                         .hand_light = hand_light,
-                        .uses_flashlight = uses_flashlight,
                         .particles = {},
                         .helmet = helmet,
                         .head_mount = resources.model.definition().find_node("Head"),
@@ -325,7 +318,7 @@ scene::SceneModel const *WorldPresentation::weapon_model(std::uint32_t keyid) co
     auto const found = std::ranges::find(character_models_, keyid, &CharacterModels::keyid);
     if (found == character_models_.end())
         fail("unknown character model {}", keyid);
-    return found->weapon;
+    return found->weapon ? found->weapon->model : nullptr;
 }
 
 scene::Scene const &WorldPresentation::scene() const
@@ -353,18 +346,20 @@ void WorldPresentation::update_instances()
     for (std::size_t i = 0; i < character_models_.size(); ++i) {
         auto const &state = world_->characters[i];
         auto &models = character_models_[i];
+        auto const body = state.pose.transform().rigid_matrix();
+        auto const reaction =
+            (state.dead && models.animation(CharacterAnimation::Death)) ||
+                    (!state.dead && models.animation(CharacterAnimation::HitReact))
+                ? glm::mat4{1}
+                : character_reaction_transform(state.dead, state.reaction_time, state.pose.body);
         models.character->world_transform =
-            state.pose.transform().model_matrix() *
-            ((state.dead && models.animation(CharacterAnimation::Death)) ||
-                     (!state.dead && models.animation(CharacterAnimation::HitReact))
-                 ? glm::mat4{1}
-                 : character_reaction_transform(state.dead, state.reaction_time, state.pose.body));
+            glm::scale(body, state.pose.transform().scale) * reaction;
         auto const observer = first_person_ && state.keyid == world_->player(observer_).keyid;
         models.character->use_view_indices = observer;
         models.helmet->view_visible = !observer;
         auto const head = state.equipment.find(EquipmentType::Head);
         models.helmet->visible =
-            head != state.equipment.end() && head->second.keyid() == game::iron_helmet.keyid;
+            head != state.equipment.end() && head->second == game::iron_helmet.keyid;
         auto const radius = state.pose.body.half_width * 1.08F;
         auto const head_transform =
             models.head_mount
@@ -383,23 +378,18 @@ void WorldPresentation::update_instances()
                                   : state.pose.position() +
                                         glm::vec3{0, state.pose.body.eye_height - 0.3F, 0} +
                                         state.pose.right() * 0.35F;
-            if (models.uses_flashlight)
-                models.weapon->world_transform =
-                    glm::translate(glm::mat4{1}, hand) *
-                    glm::mat4_cast(
-                        glm::quatLookAt(state.pose.look_direction(), glm::vec3{0, 1, 0}));
-            else if (state.main_hand && state.main_hand->action() == WeaponAction::Torch)
-                models.weapon->world_transform =
-                    glm::translate(glm::mat4{1}, hand) *
-                    glm::rotate(glm::mat4{1}, glm::radians(state.pose.body_yaw()),
-                                glm::vec3{0, 1, 0});
-            else if (models.mount)
-                models.weapon->world_transform = models.character->node_world_matrix(*models.mount);
+            glm::mat4 orientation;
+            if (models.weapon->action == WeaponAction::ToggleLight)
+                orientation = glm::mat4_cast(
+                    glm::quatLookAt(state.pose.look_direction(), glm::vec3{0, 1, 0}));
+            else if (models.mount && models.weapon->action != WeaponAction::Torch)
+                orientation = glm::mat4{glm::mat3{body} * glm::mat3{reaction}} *
+                              glm::mat4_cast(models.character->pose.node_rotation(*models.mount));
             else
-                models.weapon->world_transform =
-                    glm::translate(glm::mat4{1}, hand) *
-                    glm::rotate(glm::mat4{1}, glm::radians(state.pose.body_yaw()),
-                                glm::vec3{0, 1, 0});
+                orientation = glm::rotate(glm::mat4{1}, glm::radians(state.pose.body_yaw()),
+                                          glm::vec3{0, 1, 0});
+            models.weapon->model->world_transform =
+                glm::translate(glm::mat4{1}, hand) * orientation;
         }
     }
 }
@@ -502,12 +492,12 @@ void WorldPresentation::update_lighting()
         auto &models = character_models_[i];
         auto &light = *models.hand_light;
         auto const &state = world_->characters[i];
-        bool const burning = models.weapon && state.main_hand &&
-                             state.main_hand->action() == WeaponAction::Torch && !state.dead;
+        bool const burning =
+            models.weapon && models.weapon->action == WeaponAction::Torch && !state.dead;
         auto const phase = flame_time_ + static_cast<float>(models.keyid) * 1.73F;
         auto const flicker = std::sin(phase * 9.1F) * 0.07F + std::sin(phase * 15.7F) * 0.04F;
         glm::vec3 const tip =
-            burning ? glm::vec3{models.weapon->world_transform * glm::vec4{0, 0.46F, 0, 1}}
+            burning ? glm::vec3{models.weapon->model->world_transform * glm::vec4{0, 0.46F, 0, 1}}
                     : glm::vec3{0};
         if (burning) {
             light.parameters = to_light(scene::SphereLight{
@@ -522,13 +512,14 @@ void WorldPresentation::update_lighting()
             to_light(scene::SpotLight{.base = {.color = {1.0F, 0.95F, 0.8F}, .intensity = 64},
                                       .inner_angle = glm::radians(15.0F),
                                       .outer_angle = glm::radians(30.0F)});
-        light.enabled = world_->characters[i].flashlight_on && models.weapon &&
-                        models.uses_flashlight && (lighting_mode_ == 0 || lighting_mode_ == 3);
+        light.enabled = state.flashlight_on && models.weapon &&
+                        models.weapon->action == WeaponAction::ToggleLight &&
+                        (lighting_mode_ == 0 || lighting_mode_ == 3);
         if (light.enabled) {
             light.parameters.position =
-                glm::vec3{models.weapon->world_transform * glm::vec4{0, 0, -0.25F, 1}};
-            light.parameters.direction =
-                glm::normalize(glm::vec3{models.weapon->world_transform * glm::vec4{0, 0, -1, 0}});
+                glm::vec3{models.weapon->model->world_transform * glm::vec4{0, 0, -0.25F, 1}};
+            light.parameters.direction = glm::normalize(
+                glm::vec3{models.weapon->model->world_transform * glm::vec4{0, 0, -1, 0}});
         }
     }
 }
@@ -541,9 +532,8 @@ GameLocation WorldPresentation::location() const
     auto const *region = continent_->region_at(position);
     auto const *place = continent_->location_at(position);
     auto const *road = continent_->road_at(position);
-    auto const local =
-        world_->player(observer_).pose.position() - continent_->spawn() -
-        (continent_->identity().id == "present" ? demo::present_showcase_offset : glm::vec3{0});
+    auto const local = world_->player(observer_).pose.position() - continent_->spawn() -
+                       demo::showcase_offset(continent_->identity());
     bool const in_showcase = std::abs(local.x) < 24 && std::abs(local.z) < 23;
     return {.region = region->name,
             .place = in_showcase ? "Material Showcase"
@@ -579,26 +569,23 @@ void WorldPresentation::update(float delta_seconds, WorldPresentationInput const
         auto &models = character_models_[i];
         auto const &state = world_->characters[i];
         auto const selected =
-            state.main_hand ? models.weapons.find(state.main_hand->keyid()) : models.weapons.end();
-        auto *placement = selected == models.weapons.end() ? nullptr : selected->second.model;
-        if (models.weapon != placement) {
+            state.main_hand ? models.weapons.find(*state.main_hand) : models.weapons.end();
+        auto const equipped =
+            selected == models.weapons.end() ? std::nullopt : std::optional{selected->second};
+        if (models.weapon != equipped) {
             if (models.weapon)
-                models.weapon->visible = false;
-            models.weapon = placement;
-            models.attack_animation =
-                selected == models.weapons.end() ? std::nullopt : selected->second.attack_animation;
-            models.uses_flashlight = selected != models.weapons.end() &&
-                                     selected->second.action == WeaponAction::ToggleLight;
-            if (placement) {
-                placement->pose.reset_pose();
-                placement->visible = true;
+                models.weapon->model->visible = false;
+            models.weapon = equipped;
+            if (equipped) {
+                equipped->model->pose.reset_pose();
+                equipped->model->visible = true;
             }
             models.attack_sequence = state.attack_sequence;
         }
         if (state.timed_animation && models.animation(state.timed_animation->clip)) {
             if (models.weapon && (state.hit_sequence != models.hit_sequence ||
                                   state.attack_sequence != models.attack_sequence))
-                models.weapon->pose.reset_pose();
+                models.weapon->model->pose.reset_pose();
             models.hit_sequence = state.hit_sequence;
             models.attack_sequence = state.attack_sequence;
             continue;
@@ -614,7 +601,7 @@ void WorldPresentation::update(float delta_seconds, WorldPresentationInput const
                 if (auto const hit = models.animation(CharacterAnimation::HitReact))
                     models.character->pose.play_animation(*hit, false);
             if (models.weapon && (state.hit_sequence != models.hit_sequence || !models.dead))
-                models.weapon->pose.reset_pose();
+                models.weapon->model->pose.reset_pose();
             models.dead = state.dead;
             models.hit_sequence = state.hit_sequence;
             models.nod_sequence = state.nod_sequence;
@@ -630,8 +617,8 @@ void WorldPresentation::update(float delta_seconds, WorldPresentationInput const
         auto const body_attack = models.animation(CharacterAnimation::Attack);
         auto const sequence = state.attack_sequence;
         if (sequence != models.attack_sequence) {
-            if (models.attack_animation)
-                models.weapon->pose.play_animation(*models.attack_animation, false);
+            if (models.weapon && models.weapon->attack_animation)
+                models.weapon->model->pose.play_animation(*models.weapon->attack_animation, false);
             if (body_attack)
                 models.character->pose.play_animation(*body_attack, false);
             models.attack_sequence = sequence;
@@ -670,11 +657,13 @@ void WorldPresentation::update(float delta_seconds, WorldPresentationInput const
             pose.update_animation(state.attack_progress *
                                   pose.model().animations()[*body_attack].duration());
         }
-        if (!state.dead && models.weapon && models.attack_animation && state.attack_progress < 1) {
-            auto &pose = models.weapon->pose;
-            pose.play_animation(*models.attack_animation, false);
-            pose.update_animation(state.attack_progress *
-                                  pose.model().animations()[*models.attack_animation].duration());
+        if (!state.dead && models.weapon && models.weapon->attack_animation &&
+            state.attack_progress < 1) {
+            auto &pose = models.weapon->model->pose;
+            pose.play_animation(*models.weapon->attack_animation, false);
+            pose.update_animation(
+                state.attack_progress *
+                pose.model().animations()[*models.weapon->attack_animation].duration());
         }
     }
     update_instances();
@@ -688,15 +677,16 @@ void WorldPresentation::update_particles(float delta_seconds)
     for (std::size_t i = 0; i < character_models_.size(); ++i) {
         auto &emitter = character_models_[i];
         auto const &state = world_->characters[i];
-        bool const burning = emitter.weapon && state.main_hand && !state.dead &&
-                             state.main_hand->action() == WeaponAction::Torch;
+        bool const burning =
+            emitter.weapon && emitter.weapon->action == WeaponAction::Torch && !state.dead;
         if (!burning) {
             emitter.particles.clear();
             emitter.burning = false;
             emitter.emission = 0;
             continue;
         }
-        auto const tip = glm::vec3{emitter.weapon->world_transform * glm::vec4{0, 0.46F, 0, 1}};
+        auto const tip =
+            glm::vec3{emitter.weapon->model->world_transform * glm::vec4{0, 0.46F, 0, 1}};
         if (!emitter.burning) {
             emitter.previous_tip = tip;
             emitter.emission = 8;

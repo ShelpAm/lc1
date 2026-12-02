@@ -1,4 +1,10 @@
 #include "lc1/game/resources/recipe.hpp"
+#include "lc1/game/character/bag.hpp"
+#include "lc1/game/resources/resource.hpp"
+
+#include <cassert>
+#include <optional>
+#include <utility>
 
 namespace lc1::game {
 
@@ -16,9 +22,7 @@ Recipe::Recipe(std::vector<RecipeStack> inputs, std::vector<RecipeStack> outputs
     }
 }
 
-} // namespace lc1::game
-
-namespace lc1::game::detail {
+namespace {
 
 std::optional<Bag> prepare_recipe(Bag const &bag, Recipe const &recipe)
 {
@@ -37,22 +41,19 @@ std::optional<Bag> prepare_recipe(Bag const &bag, Recipe const &recipe)
     return candidate;
 }
 
-} // namespace lc1::game::detail
-
-namespace lc1::game {
+} // namespace
 
 bool can_craft(Bag const &bag, Recipe const &recipe)
 {
-    return detail::prepare_recipe(bag, recipe).has_value();
+    return prepare_recipe(bag, recipe).has_value();
 }
 
 bool craft(Bag &bag, Recipe const &recipe)
 {
-    auto candidate = detail::prepare_recipe(bag, recipe);
+    auto candidate = prepare_recipe(bag, recipe);
     if (!candidate)
         return false;
-    bag.quantities_.swap(candidate->quantities_);
-    std::swap(bag.total_weight_, candidate->total_weight_);
+    bag = std::move(*candidate);
     return true;
 }
 

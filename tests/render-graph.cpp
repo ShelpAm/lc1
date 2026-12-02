@@ -1,6 +1,7 @@
 #include "lc1/vk/render/render-graph.hpp"
 
 #include "lc1/vk/resources/command-buffer.hpp"
+#include "lc1/vk/resources/gpu-image.hpp"
 
 #include <cstdlib>
 #include <initializer_list>
@@ -108,6 +109,24 @@ void dependency_order()
     check(recorded == expected, "recompilation must not append duplicate scheduled passes");
 }
 
+void unread_attachments()
+{
+    lc1::RenderGraph graph;
+    std::optional<lc1::GpuImage> color, depth;
+    int recordings = 0;
+    graph.add_attachment_pass(
+        "surface", {}, {{"color", color}, {"depth", depth}},
+        [&](lc1::CommandBuffer &, std::span<vk::AttachmentStoreOp const> stores) {
+            check(stores.size() == 2 && stores[0] == vk::AttachmentStoreOp::eDontCare &&
+                      stores[1] == vk::AttachmentStoreOp::eDontCare,
+                  "every unread attachment may be discarded");
+            ++recordings;
+        });
+    compile(graph);
+    execute(graph);
+    check(recordings == 1, "a pass with unread attachments must still run");
+}
+
 void imported_resource_versions()
 {
     lc1::RenderGraph graph;
@@ -125,6 +144,72 @@ void imported_resource_versions()
     execute(graph);
     check(current == 6 && sampled == 11,
           "imports supply external values while new versions keep their producer dependency");
+}
+
+void in_place_versions()
+{
+    lc1::RenderGraph graph;
+    graph.import_resource("target");
+    int image = 3;
+    graph.add_in_place_pass("overlay", {"color"}, "color", "ui",
+                            [&](lc1::CommandBuffer &) { image += 2; });
+    graph.add_in_place_pass("tone map", {}, "target", "color",
+                            [&](lc1::CommandBuffer &) { image = 10; });
+    auto expect = [&](int value) {
+        return [&, value](lc1::CommandBuffer &) {
+            check(image == value, "reader saw another version of the same image");
+        };
+    };
+    // Even readers appended after both writers must see the requested contents.
+    graph.add_pass("present", {"ui"}, {}, expect(12));
+    graph.add_pass("capture color", {"color"}, {}, expect(10));
+    graph.add_pass("capture imported target", {"target"}, {}, expect(3));
+    graph.add_pass("second color reader", {"color", "color"}, {}, expect(10));
+    compile(graph);
+    execute(graph);
+
+    lc1::RenderGraph discard;
+    std::optional<lc1::GpuImage> slot;
+    discard.add_in_place_pass("clear", {}, "old", "new", [&](lc1::CommandBuffer &) { image = 20; });
+    discard.add_attachment_pass(
+        "first write", {}, {{"old", slot}},
+        [&](lc1::CommandBuffer &, std::span<vk::AttachmentStoreOp const> stores) {
+            check(stores.front() == vk::AttachmentStoreOp::eDontCare,
+                  "an overwrite alone must not retain old contents");
+            image = 15;
+        });
+    compile(discard);
+    execute(discard);
+    check(image == 20, "a discard still runs after the previous writer");
+}
+
+void invalid_in_place_versions()
+{
+    auto record = [](lc1::CommandBuffer &) {};
+    {
+        lc1::RenderGraph graph;
+        graph.add_in_place_pass("clear", {}, "absent", "new", record);
+        rejects_compilation(graph, {"clear", "absent"});
+    }
+    {
+        lc1::RenderGraph graph;
+        graph.add_in_place_pass("overwrite", {}, "same", "same", record);
+        rejects_compilation(graph, {"overwrite", "same", "version"});
+    }
+    {
+        lc1::RenderGraph graph;
+        graph.import_resource("raw");
+        graph.add_in_place_pass("filter A", {}, "raw", "a", record);
+        graph.add_in_place_pass("filter B", {}, "raw", "b", record);
+        rejects_compilation(graph, {"filter A", "filter B", "raw"});
+    }
+    {
+        lc1::RenderGraph graph;
+        graph.import_resource("raw");
+        graph.add_in_place_pass("filter", {}, "raw", "filtered", record);
+        graph.add_pass("compare", {"filtered", "raw"}, {}, record);
+        rejects_compilation(graph, {"cycle", "compare", "filter", "raw", "filtered"});
+    }
 }
 
 void invalid_resource_dependencies()
@@ -245,7 +330,10 @@ int main()
     try {
         empty_graph_and_command_reference();
         dependency_order();
+        unread_attachments();
         imported_resource_versions();
+        in_place_versions();
+        invalid_in_place_versions();
         invalid_resource_dependencies();
         invalid_pass_definitions();
         compilation_lifetime_and_recovery();

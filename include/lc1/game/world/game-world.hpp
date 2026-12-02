@@ -1,34 +1,21 @@
 #pragma once
 
-#include "lc1/game/character/ai-character-controller.hpp"
 #include "lc1/game/character/character.hpp"
-#include "lc1/game/continent/continent.hpp"
 #include "lc1/game/dialog/dialog.hpp"
 #include "lc1/game/party/faction.hpp"
 #include "lc1/game/party/party.hpp"
+#include "lc1/game/player/equipment-request.hpp"
 #include "lc1/game/player/player-character-controller.hpp"
 #include "lc1/game/session/save.hpp"
+#include "lc1/game/world/world-setup.hpp"
 
 #include <map>
 #include <memory>
 #include <span>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace lc1 {
-
-// Explicit scenario inputs, independent of presentation and device resources.
-struct PatrolSetup {
-    std::vector<Waypoint> route;
-    std::optional<glm::vec3> spawn;
-    float arrival_radius = 0.5F;
-    bool resume_nearest = false;
-};
-
-struct WorldSetup {
-    Continent continent;
-    std::optional<PatrolSetup> example_patrol;
-    std::vector<SerializedResourceStack> initial_player_resources;
-};
 
 struct WorldPlayer {
     Character *character; // Non-null; owned by the world.
@@ -57,18 +44,16 @@ class GameWorld {
 
     Character &player(PlayerId id);
     Character const &player(PlayerId id) const;
-    bool transfer_control(PlayerId id, CharacterId target);
     Character &spawn_npc(std::uint32_t party_id, CharacterConfig config, scene::Transform pose);
     bool remove_npc(CharacterId id);
 
     std::map<PlayerId, WorldPlayer> const &players() const;
 
-    std::unordered_map<std::uint32_t, std::unique_ptr<Party>> &parties();
-    std::unordered_map<std::uint32_t, std::unique_ptr<Party>> const &parties() const;
+    std::map<std::uint32_t, Party> const &parties() const;
 
     // Keyid-ordered roster views; invalidated by roster changes.
     std::span<Character *const> characters();
-    std::vector<Character const *> const &characters() const;
+    std::span<Character const *const> characters() const;
 
     DialogSystem const &dialogs() const;
 
@@ -76,7 +61,8 @@ class GameWorld {
 
     // Applies player controls, then physics and interactions; update presentation afterward.
     // Both physics and conversations advance by the same full simulation time.
-    void update(float delta_seconds, std::map<PlayerId, PlayerControls> const &inputs);
+    void update(float delta_seconds, std::map<PlayerId, PlayerControls> const &inputs,
+                std::multimap<PlayerId, EquipmentRequest> const &equipment_requests = {});
 
     // Discards runtime state and rebuilds from save, **keeping the continent and dialog catalog**.
     // Rejects a different continent identity before clearing existing state.
@@ -90,6 +76,7 @@ class GameWorld {
     auto const &weapons() const { return weapons_; }
 
   private:
+    void apply_equipment(Character &actor, EquipmentRequest const &request);
     void build_world(Save const &save);
     void link_party_members(Save const &save);
     void refresh_character_roster();
@@ -98,15 +85,17 @@ class GameWorld {
 
     std::filesystem::path asset_root_;
     WorldSetup setup_;
+
+    std::map<std::uint32_t, std::string> ambient_patrols_;
     std::unordered_map<std::uint32_t, std::unique_ptr<Faction>> factions_;
     std::unordered_map<std::uint32_t, std::unique_ptr<Equipment>> equipments_;
     std::unordered_map<std::uint32_t, std::unique_ptr<Weapon>> weapons_;
     // Interactions borrow dialogs_; clear active sessions before destroying characters.
     DialogSystem dialogs_;
+    std::map<std::uint32_t, Party> parties_;
     std::unordered_map<std::uint32_t, std::unique_ptr<Character>> characters_;
-    std::unordered_map<std::uint32_t, std::unique_ptr<Party>> parties_;
-    std::vector<Character *> dialog_participants_;
-    std::vector<Character const *> visible_characters_;
+    std::unordered_set<std::uint32_t> retired_character_ids_;
+    std::vector<Character *> character_roster_;
     // Stable map nodes own the values borrowed by player controllers.
     std::map<PlayerId, WorldPlayer> players_;
     // Destroy controllers before the characters, dialogs and player controls they borrow.

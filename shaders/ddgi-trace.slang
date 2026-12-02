@@ -1,5 +1,6 @@
 import ddgi_emission;
 import ddgi_common;
+import frame_uniforms;
 import lights;
 import ray_shadows;
 
@@ -45,7 +46,7 @@ float4 ddgiTrace(float4 pixel : SV_Position) : SV_Target
     uint c = ddgi_index_at(geometry, triangle + 2u);
     float2 bary = query.CommittedTriangleBarycentrics();
     float3 weights = float3(1.0 - bary.x - bary.y, bary.x, bary.y);
-    ConstantBuffer<DdgiObject> object = ResourceDescriptorHeap[NonUniformResourceIndex(geometry.object_index)];
+    ConstantBuffer<ObjectData> object = ResourceDescriptorHeap[NonUniformResourceIndex(geometry.object_index)];
     float3 pa = ddgi_vertex3(geometry, a, 0);
     float3 pb = ddgi_vertex3(geometry, b, 0);
     float3 pc = ddgi_vertex3(geometry, c, 0);
@@ -73,7 +74,7 @@ float4 ddgiTrace(float4 pixel : SV_Position) : SV_Target
         material.metallic_roughness_texture.SampleLevel(material.metallic_roughness_texture_sampler, uv, 0).b);
     // Emission is integrated separately; adding it here would double count it.
     float3 radiance = float3(0);
-    ConstantBuffer<DdgiLights> lights = ResourceDescriptorHeap[data.outputs.z];
+    ConstantBuffer<LightsData> lights = ResourceDescriptorHeap[data.outputs.z];
     float3 position = origin + direction * distance;
     float bias = max(0.002, max(max(abs(position.x), abs(position.y)), abs(position.z)) * 2e-6);
     for (uint i = 0; i < min(lights.count, 10u); ++i) {

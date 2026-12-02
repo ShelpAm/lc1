@@ -97,8 +97,8 @@ class VolumetricCloudRenderer {
   public:
     explicit VolumetricCloudRenderer(Device const &device);
 
-    // Registers "Cloud ray marching" ("hdr.color" -> "cloud.result") and
-    // "Cloud composite" ("cloud.result" -> "hdr.cloud"). The caller decides what
+    // Both passes sample scene.depth. March produces cloud.result, then composite
+    // combines it with hdr.color to produce hdr.cloud. The caller decides what
     // consumes "hdr.cloud". Validates settings here, once per registration.
     void add_passes(RenderGraph &graph, FrameResources &resources, vk::Extent2D extent,
                     CloudSettings const &settings, std::shared_ptr<FrameScene const> scene);
@@ -106,8 +106,10 @@ class VolumetricCloudRenderer {
   private:
     void ensure_shape_noise();
     void record_march(CommandBuffer &cmd, FrameResources &resources, vk::Extent2D extent,
-                      CloudSettings const &settings, FrameScene const &scene);
-    void record_composite(CommandBuffer &cmd, FrameResources &resources, vk::Extent2D extent);
+                      CloudSettings const &settings, FrameScene const &scene,
+                      vk::AttachmentStoreOp store);
+    void record_composite(CommandBuffer &cmd, FrameResources &resources, vk::Extent2D extent,
+                          vk::AttachmentStoreOp store);
 
     Device const *device_;
     // Generated on first use: the CPU field costs real time, and a disabled pass

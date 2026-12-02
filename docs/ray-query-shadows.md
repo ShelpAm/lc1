@@ -32,7 +32,8 @@ visibility = 未被遮挡的射线数 / shadow_sample_count
 分成三个通道：
 
 1. 单采样通道计算表面的 ray query 可见度，每盏灯量化为 8 位，十盏灯打包进一个
-   `RGBA32Uint` 像素，同时输出 `RGBA32Sfloat` 世界坐标和法线，使用独立单采样深度附件。
+   `RGBA32Uint` 像素，同时输出供 shadow、DDGI 和 HDR 共用的 `scene.surface`，使用独立单采样深度附件。
+   surface 的格式和背景标记见 [RenderGraph](render-graph.md#当前通道)。
 2. 全屏时间累积通道重投影、拒绝无效历史、限制历史值，输出过滤后的阴影。
 3. 主通道使用最多 4× MSAA、完整 sample shading。材质、法线、衰减、高光仍逐采样计算，
    通过像素坐标读取过滤后的可见度，不在每个 MSAA 采样点重复追踪。
@@ -82,14 +83,18 @@ TLAS 实例 custom index 保存当帧 draw 索引，供 DDGI 命中后读取对�
 
 - `Renderer::add_passes()` 向当帧 `RenderGraph` 注册正常光照，输入为相机、灯光和绘制列表；
   应用可以继续追加 UI 节点。离屏入口 `Renderer::record()` 创建并执行同样的场景渲染图。
-- `RayQueryShadows::add_passes()` 注册场景准备／TLAS、单采样可见度、时间累积和空间滤波四个
-  节点；历史缓冲和各通道的屏障仍属于该模块。空间滤波录制完毕后才轮换历史索引并更新上一帧信息。
-- 原始可见度和空间滤波结果使用不同的逻辑资源名；时间累积结果的依赖确保空间滤波覆盖原图前，
-  原始可见度已经被读取。具体图结构见 [RenderGraph](render-graph.md)。
+- 每个 frame slot 的 `RayQueryScene` 管理 TLAS、instance buffer 和最近一次 build 使用的 instance 列表。
+  Renderer 在 Skinned geometry 之后注册 Ray-query scene pass，Shadow visibility 和 DDGI 从中读取同一个 TLAS address。
+- `RayQueryShadows::add_passes()` 注册 shadow frame 准备、单采样可见度、时间累积和空间滤波四个
+  节点。Shadow visibility 读取 Frame uniforms 上传的 camera、lights 和 object transforms。
+  Shadow history 保存上一帧每个 draw 的 mesh identity、model matrix、caster 状态和可见索引数，
+  用于判断拓扑和 receiver 移动。Temporal shadow resolve 写完 history 后轮换索引并保存当前帧信息。
+- Spatial shadow filter 在原始可见度的 image 上写入 filtered visibility。它向 RenderGraph 声明覆盖原版本，
+  因此 temporal resolve 和其他读取 raw visibility 的 pass 都会先于它录制。具体图结构见 [RenderGraph](render-graph.md)。
 
-所有通道均使用 native descriptor heap，`PassData` 的 push data 选择 camera/lights/object、
-TLAS 以及当前与历史图片。每个 draw 在命令流中记录自己的 object 索引；
-各通道不创建 descriptor set 或 pipeline layout。
+各通道使用 native descriptor heap。Shadow visibility 每个 draw 的 `VisibilityPushData` 包含 camera、
+lights、object 和 temporal 的 heap index，以及 TLAS address、receiver ID 和移动标记。
+Temporal shadow resolve 和 Spatial shadow filter 通过 `PassData` 选择所需的 uniform 和 image。
 
 所有绘制通道使用 `GraphicsShaders` 和显式动态状态，不创建 graphics pipeline。
 主通道、可见度、双附件时间累积、单附件空间滤波与色调映射各自重设状态，
@@ -109,13 +114,10 @@ Slang 2026.18 将 `ResourceDescriptorHeap[index]` 转成 acceleration structure 
 确定 Slang 或驱动哪一方有缺陷。同类"分不清编译器还是驱动"的记录集中在
 [外部缺陷记录](external-defects.md)。
 
-生产可见度通道因此让 `PassData.scene` 索引一个 heap uniform-buffer descriptor。
-每个帧槽的 `scene_address` 缓冲保存 8 字节 TLAS 地址，shader 读取
-`ConstantBuffer<ShadowSceneData>` 后构造 `RaytracingAccelerationStructure`。
-地址缓冲随 TLAS 创建，原地址上的重建不需更新它；两者都保留到该槽 GPU 工作完成。
-每槽增加一个 buffer descriptor，不改变 ray query、同步、阴影采样或 native heap 架构。
-`ResourceHeap::allocate_acceleration_structure` 保留为独立接口，生产 Renderer 不使用该路径；
-恢复直接 AS heap 读取前必须重新验证。
+Shadow visibility 现在通过 `VisibilityPushData.scene` 直接传入 frame slot 的 64 位 TLAS address，
+shader 用该地址构造 `RaytracingAccelerationStructure`。DDGI 通过自己的 UBO 传入同一地址。
+两条路径都启用 `shaderInt64`。此前用来间接读取 TLAS address 的独立 heap UBO 已移除。
+直接读取 AS heap descriptor 的设备问题见上文，恢复该路径前需要单独验证。
 
 Linux Debug 的 PBR、阴影切换/resize、时间累积/空间过滤 GPU 测试及主程序运行检查见[历史验证记录](history/ray-query-validation.md)。新增遮挡回归固定可见几何，仅切换高处物体的 `casts_shadow`：加入 TLAS 必须
 产生可见阴影，移除后必须恢复原图，避免仅凭“没有崩溃”认定查询正确。
@@ -161,7 +163,9 @@ cd build/linux-x86_64/Debug
 ## Ray-query 渲染验证
 
 `lc1_shadow_path_tests` 使用真实 GPU 绘制和像素回读，覆盖首次渲染创建 ray-query 资源、
-两个帧槽的一致性、缩放及恢复尺寸、投影资格变化与空 TLAS、镜像物体和真实遮挡效果。
+两个帧槽的一致性、缩放及恢复尺寸、投影资格变化、零容量 frame slot 首帧的空 TLAS、镜像物体和真实遮挡效果。
+另一个用例只移动关节，保持 mesh 的 instance transform、BLAS 和 TLAS address 不变，
+回读地面像素以检查相机隐藏的 mesh 在新位置投射阴影。
 该目标同样不加入 CPU CTest，运行时开启验证层及同步验证：
 
 ```sh

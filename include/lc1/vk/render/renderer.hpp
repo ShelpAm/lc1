@@ -67,6 +67,10 @@ class Renderer {
     CloudSettings &cloud_settings();
     CloudSettings const &cloud_settings() const;
 
+    // Call between frames when replacing the rendered world. The first new frame starts
+    // fresh shadow and probe histories while reusing the renderer's GPU allocations.
+    void reset_history() noexcept;
+
     // Creates one frame slot with its own descriptor heap and buffer cache. The
     // caller decides how many sets to keep and when each is safe to reuse.
     // Capacity counts draws; it is fixed for the lifetime of this resource set.
@@ -103,18 +107,17 @@ class Renderer {
     void ensure_attachments(FrameResources &resources, vk::Extent2D extent) const;
     void prepare_materials(FrameResources &resources, std::span<DrawItem const> draws);
     void record_hdr(CommandBuffer &commands, FrameResources &resources, vk::Extent2D extent,
-                    std::span<DrawItem const> draws, scene::FpsCamera const &camera,
-                    glm::vec3 sky_color, TextFrameInput const &text,
-                    std::span<scene::Particle const> particles,
-                    std::optional<scene::DistanceFog> const &fog);
+                    FrameScene const &scene, TextFrameInput const &text,
+                    vk::AttachmentStoreOp color_store, vk::AttachmentStoreOp depth_store);
     void record_particles(CommandBuffer &commands, scene::FpsCamera const &camera,
                           std::span<scene::Particle const> particles,
                           std::optional<scene::DistanceFog> const &fog);
-    void record_bloom(CommandBuffer &commands, FrameResources &resources, vk::Extent2D extent);
+    void record_bloom(CommandBuffer &commands, FrameResources &resources, vk::Extent2D extent,
+                      HeapIndex hdr_index);
     void record_screen_text(CommandBuffer &commands, FrameResources &resources,
                             RenderTarget const &target, TextFrameInput const &text);
     void tone_map(CommandBuffer &commands, FrameResources &resources, RenderTarget const &target,
-                  OutputSettings output) const;
+                  OutputSettings output, HeapIndex hdr_index) const;
 
     Device const *device_; // Non-owning, non-null; the device outlives this object.
     vk::Format color_format_;

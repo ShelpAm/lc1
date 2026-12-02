@@ -184,12 +184,12 @@ Scene 的 DrawItem 保存本帧变形顶点的不可变快照。Renderer 在各�
 兰博接入资源由 `python scripts/prepare-rumble.py` 从原始 `models/rumble/source.glb` 生成；
 保留内嵌材质、骨架、权重与所选的待机、跑步、攻击、死亡和玩笑动画。
 透明护盾和使用零缩放切换可见性的其他片段属于尚未实现的特效路径，不纳入人物变体；原文件不修改。
-`runtime/saves/01` 和 `blacksmith` 中 lc 使用该变体；已有 checkpoint 保留自己的外观配置，不自动迁移。
+`runtime/saves/01` 和 `blacksmith` 中 lc 使用该变体；已有存档保留自己的外观配置，不自动迁移。
 
 基础永恩和北极星使者彗直接使用各自目录下的 `source.glb`，保留原始 UV 和内嵌贴图。
 铁匠使用 `models/western-yone/western-yone.glb`。`python scripts/prepare-yone.py western-yone`
 从同目录的 `source.glb` 生成，保留原始 UV、内嵌贴图与兼容可逆变换约束的动画。
-旧图集版 GLB 和 PNG 保留原路径，供已有 checkpoint 引用。永恩的旧图集可用 `prepare-yone.py` 的
+旧图集版 GLB 和 PNG 保留原路径，供已有存档引用。永恩的旧图集可用 `prepare-yone.py` 的
 `--legacy-atlas` 重建，彗的旧图集可用 `prepare-winterblessed-hwei.py` 重建。
 
 CPU 导入测试覆盖权重混合、逆绑定矩阵、网格局部空间、独立实例和非法绑定；

@@ -25,7 +25,6 @@ struct CharacterSnapshot {
     std::string faction;
     CharacterPose pose;
     ModelConfig model;
-    std::optional<ModelConfig> weapon_model;
     std::uint64_t attack_sequence;
     std::uint64_t nod_sequence;
     std::uint64_t hit_sequence = 0;
@@ -44,8 +43,9 @@ struct CharacterSnapshot {
     int level;
     std::uint32_t party_id;
     CompanionOrder companion_order;
-    std::map<EquipmentType, Equipment> equipment;
-    std::optional<WeaponDefinition> main_hand;
+    // Resource IDs resolve in this snapshot's equipment and weapon catalogs.
+    std::map<EquipmentType, std::uint32_t> equipment;
+    std::optional<std::uint32_t> main_hand;
     game::Bag bag{0};
     bool flashlight_on = false;
 };
@@ -60,8 +60,6 @@ struct PlayerSnapshot {
     CharacterId character_id;
     std::uint64_t input_sequence = 0;
     std::uint64_t input_tick = 0;
-    game::Bag bag{0};
-    std::size_t companion_count = 0;
     std::string interaction_target;
     std::optional<DialogSnapshot> dialog;
 };
@@ -69,7 +67,7 @@ struct PlayerSnapshot {
 // Owned values only. Public character state and per-player state have separate identities.
 // This local exchange is not a network replication or visibility policy.
 struct WorldSnapshot {
-    std::uint64_t ab;
+    std::uint64_t ab = 0;
     std::uint64_t tick = 0;
     std::vector<CharacterSnapshot> characters;
     std::vector<Party> parties;
@@ -79,6 +77,8 @@ struct WorldSnapshot {
 
     CharacterSnapshot const &character(CharacterId id) const;
     CharacterSnapshot const &player(PlayerId id) const;
+    Party const &party(std::uint32_t id) const;
+    bool can_manage_equipment(PlayerId player, CharacterSnapshot const &target) const;
 };
 
 // Presentation only: interpolate poses of characters present in both keyid-sorted snapshots.

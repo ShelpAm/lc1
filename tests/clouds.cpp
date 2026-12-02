@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -58,7 +59,7 @@ Capture capture(lc1::Device const &device, lc1::Renderer &renderer, lc1::FrameRe
                 lc1::scene::FpsCamera &camera, lc1::scene::Scene const &scene,
                 bool composited = true, vk::Extent2D extent = test_extent,
                 double *frame_ms = nullptr, lc1::TextFrameInput text = {},
-                lc1::OutputSettings output_settings = {})
+                lc1::OutputSettings output_settings = {}, lc1::RenderGraph *graph = nullptr)
 {
     std::optional<vk::raii::QueryPool> timing;
     if (frame_ms)
@@ -90,8 +91,18 @@ Capture capture(lc1::Device const &device, lc1::Renderer &renderer, lc1::FrameRe
             commands.resetQueryPool(**timing, 0, 2);
             commands.writeTimestamp2(vk::PipelineStageFlagBits2::eTopOfPipe, **timing, 0);
         }
-        renderer.record(wrapped, frame, {&output.view(), extent}, scene, camera, output_settings,
-                        std::move(text));
+        if (graph) {
+            renderer.add_passes(*graph, frame, {&output.view(), extent}, scene, camera,
+                                output_settings, std::move(text));
+            auto const result = graph->compile();
+            if (!result)
+                throw std::runtime_error(result.error());
+            graph->execute(wrapped);
+        }
+        else {
+            renderer.record(wrapped, frame, {&output.view(), extent}, scene, camera,
+                            output_settings, std::move(text));
+        }
         if (timing)
             commands.writeTimestamp2(vk::PipelineStageFlagBits2::eBottomOfPipe, **timing, 1);
         output.transition_layout(commands, vk::ImageLayout::eColorAttachmentOptimal,
@@ -233,6 +244,7 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
     // shipped default scale is tuned, so they pin their own.
     clouds.noise_scale = 8000.0F;
     auto const first = capture(device, renderer, frame, camera, scene);
+    check(first.ldr != clear_sky.ldr, "tone mapping must sample the composited HDR image");
     check(frame.hdr_cloud_image.has_value(), "cloud rendering must produce a composited HDR image");
     check(frame.cloud_image.has_value(),
           "cloud rendering must produce a radiance/transmittance image");
@@ -373,6 +385,7 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
     // dangling graph input.
     clouds.enabled = false;
     auto const restored = capture(device, renderer, frame, camera, scene, false);
+    check(restored.ldr == clear_sky.ldr, "tone mapping must return to the original HDR image");
     for (std::size_t i = 0; i < restored.hdr.size(); ++i)
         check(restored.hdr[i] == clear_sky.hdr[i],
               "disabling the cloud pass must restore the cloudless frame");
@@ -567,6 +580,57 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
     check(ground_fog_change > 0.1F,
           "surface fog must still affect ground with the sky path present");
     scene.set_fog(std::nullopt);
+
+    if (samples == vk::SampleCountFlagBits::e1) {
+        clouds.enabled = false;
+        // Give only the test image transfer-src usage so the independent reader can check the
+        // pixels.
+        auto const view = frame.depth_image->view_create_info();
+        frame.depth_image.emplace(device, view.format, test_extent, 1, samples,
+                                  vk::ImageUsageFlagBits::eDepthStencilAttachment |
+                                      vk::ImageUsageFlagBits::eSampled |
+                                      vk::ImageUsageFlagBits::eTransferSrc,
+                                  view.subresourceRange.aspectMask);
+        std::array<std::uint32_t, test_extent.width * test_extent.height> pixels{};
+        auto buffer = device.allocator().createBuffer(
+            {.size = sizeof(pixels), .usage = vk::BufferUsageFlagBits::eTransferDst},
+            {.flags = vma::AllocationCreateFlagBits::eHostAccessRandom,
+             .usage = vma::MemoryUsage::eAuto});
+        lc1::RenderGraph depth_graph;
+        depth_graph.add_pass("Read scene depth", {"scene.depth"}, {}, [&](lc1::CommandBuffer &cmd) {
+            auto const &depth = *frame.depth_image;
+            depth.transition_layout(
+                cmd.raii(), vk::ImageLayout::eShaderReadOnlyOptimal,
+                vk::ImageLayout::eTransferSrcOptimal, vk::PipelineStageFlagBits2::eFragmentShader,
+                vk::AccessFlagBits2::eShaderSampledRead, vk::PipelineStageFlagBits2::eCopy,
+                vk::AccessFlagBits2::eTransferRead);
+            cmd.raii().copyImageToBuffer(
+                *depth.raii(), vk::ImageLayout::eTransferSrcOptimal, *buffer,
+                vk::BufferImageCopy{
+                    .imageSubresource = {.aspectMask = vk::ImageAspectFlagBits::eDepth,
+                                         .layerCount = 1},
+                    .imageExtent = {test_extent.width, test_extent.height, 1}});
+            depth.transition_layout(
+                cmd.raii(), vk::ImageLayout::eTransferSrcOptimal,
+                vk::ImageLayout::eShaderReadOnlyOptimal, vk::PipelineStageFlagBits2::eCopy,
+                vk::AccessFlagBits2::eTransferRead, vk::PipelineStageFlagBits2::eFragmentShader,
+                vk::AccessFlagBits2::eShaderSampledRead);
+        });
+        // capture's transfer-to-host barrier covers both readback buffers in this submission.
+        capture(device, renderer, frame, camera, scene, false, test_extent, nullptr, {}, {},
+                &depth_graph);
+        buffer.getAllocation().copyToMemory(0, pixels.data(), sizeof(pixels));
+        auto depth_bits = [&](std::uint32_t pixel) {
+            return view.format == vk::Format::eD24UnormS8Uint ? pixel & 0xffffffU : pixel;
+        };
+        auto const clear = view.format == vk::Format::eD24UnormS8Uint
+                               ? 0xffffffU
+                               : std::bit_cast<std::uint32_t>(1.0F);
+        auto const sky = depth_bits(pixels[test_extent.width / 2]);
+        auto const ground = depth_bits(pixels[pixels.size() - test_extent.width / 2]);
+        check(sky == clear && ground > 0 && ground < clear,
+              "an independent depth reader must see sky and ground with clouds disabled");
+    }
 
     // Settings are validated once, at registration.
     // Registration alone validates: the rejected frames below never record or execute,

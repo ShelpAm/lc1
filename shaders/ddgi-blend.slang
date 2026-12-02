@@ -1,5 +1,5 @@
 import ddgi_common;
-import shadow_values;
+import octahedral;
 [[vk::push_constant]] uint ddgi_index;
 
 [shader("vertex")]
@@ -49,7 +49,7 @@ DdgiOutput ddgiBlend(float4 position : SV_Position)
         interior.y = clamp(interior.y, 0, 5);
         interior.x = 5 - interior.x;
     }
-    float3 direction = ddgi_oct_decode((float2(interior) + 0.5) / 6.0 * 2.0 - 1.0);
+    float3 direction = oct_decode((float2(interior) + 0.5) / 6.0 * 2.0 - 1.0);
     float3 irradiance = float3(0);
     float2 moments = float2(0);
     float distance_weight = 0.0;

@@ -80,12 +80,11 @@ HDR、深度、阴影和历史图片有各自的转换与访问依赖，不是�
 只有该帧槽 fence 完成后才能更新属于它的可变描述符。结构生成与绑定验证分别见
 [heap 结构生成器](heap-struct-generator.md)和[heap 测试](descriptor-heap-test.md)。
 
-## RenderGraph：组织 pass，不代替 Vulkan 同步
+## RenderGraph 与 Vulkan 同步
 
-Renderer 注册阴影准备、可见度、时间累积、空间滤波、HDR 光照、tone mapping 和 UI text；
-Application 最后注册 ImGui overlay。图检查逻辑资源依赖并同步执行录制回调，不分配图片、不推导物理别名，
-也不自动生成 barrier。增加 pass 时需要同时设计图依赖和实际 GPU 访问同步。
-输入输出表及回调生命周期以 [RenderGraph](render-graph.md) 为准。
+RenderGraph 根据 pass 声明的输入输出安排录制顺序，Application 最后追加 ImGui overlay。
+对注册为 sampled attachment 的输出，图根据 reader 决定 store op 并生成 fragment sampling 所需的 barrier。
+FrameLoop 负责 swapchain 同步，各 pass 负责其余 GPU 访问。具体范围和回调生命周期见 [RenderGraph](render-graph.md)。
 
 ## 修改入口
 

@@ -2,18 +2,13 @@
 
 #include "lc1/game/resources/resource.hpp"
 
-#include <limits>
 #include <unordered_map>
 
 namespace lc1::game {
 
 inline constexpr std::uint32_t default_bag_capacity = 20000; // Grams.
 
-struct Recipe;
-
 class Bag {
-    friend bool craft(Bag &bag, Recipe const &recipe);
-
   public:
     explicit Bag(std::uint32_t max_weight);
 
@@ -24,6 +19,10 @@ class Bag {
     bool add(Resource const &resource, std::uint32_t quantity);
 
     bool remove(Resource const &resource, std::uint32_t quantity);
+
+    // Take one item out before returning one. Either side can be empty.
+    bool can_exchange(Resource const *taken, Resource const *returned) const;
+    bool exchange(Resource const *taken, Resource const *returned);
 
     std::uint32_t quantity_of(std::uint32_t keyid) const;
 

@@ -10,6 +10,7 @@ struct Transform {
     glm::vec3 rotation{0.0F}; // Degrees, counter-clockwise around each axis.
     glm::vec3 scale{1.0F};
 
+    glm::mat4 rigid_matrix() const;
     glm::mat4 model_matrix() const;
 };
 

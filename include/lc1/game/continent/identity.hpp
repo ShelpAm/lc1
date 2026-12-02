@@ -5,7 +5,7 @@
 
 namespace lc1 {
 
-// Content identity and revision, independent of the checkpoint format version.
+// Content identity and revision, independent of the save file layout.
 struct ContinentIdentity {
     std::string id;
     std::uint32_t version;

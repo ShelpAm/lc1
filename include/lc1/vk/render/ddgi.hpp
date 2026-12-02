@@ -26,7 +26,7 @@ struct DdgiData {
     glm::uvec4 outputs; // Current irradiance, distance, lights, half-resolution irradiance.
     vk::DeviceAddress geometry;
     vk::DeviceAddress scene;
-    glm::uvec4 resolve; // Surface, full width/height, visibility.
+    glm::uvec4 resolve; // Scene surface, full width and height, padding.
     std::array<glm::vec4, 64> directions;
     vk::DeviceAddress emitters; // uint2 geometry/triangle indices.
     glm::uvec2 emission_info;   // Sample count, rays per cascade.
@@ -35,12 +35,13 @@ struct DdgiData {
 
 static_assert(sizeof(DdgiData) == 1328 && offsetof(DdgiData, geometry) == 240);
 
-// Local, single-bounce diffuse GI, sharing the shadow TLAS. Device outlives this pass.
-// Histories are shared by consecutive submissions on the renderer's single queue,
-// not by frame slot; all frame resources and borrowed meshes survive GPU use.
+// Local, single-bounce diffuse GI, using the frame slot's shared ray-query scene. Device outlives
+// this pass. Histories are shared by consecutive submissions on the renderer's single queue, not by
+// frame slot; all frame resources and borrowed meshes survive GPU use.
 class Ddgi {
   public:
     explicit Ddgi(Device const &device);
+    void reset_history() noexcept;
     void add_passes(RenderGraph &graph, FrameResources &resources, vk::Extent2D extent,
                     std::shared_ptr<FrameScene const> scene);
 

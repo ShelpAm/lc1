@@ -110,14 +110,15 @@ void sun_light(FrameScene const &scene, glm::vec3 &direction, glm::vec3 &radianc
     }
 }
 
-void draw_fullscreen(CommandBuffer &cmd, GpuImage const &target, GraphicsShaders const &shaders)
+void draw_fullscreen(CommandBuffer &cmd, GpuImage const &target, GraphicsShaders const &shaders,
+                     vk::AttachmentStoreOp store)
 {
     auto const &commands = cmd.raii();
     vk::RenderingAttachmentInfo const attachment{
         .imageView = *target.view(),
         .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
         .loadOp = vk::AttachmentLoadOp::eDontCare,
-        .storeOp = vk::AttachmentStoreOp::eStore,
+        .storeOp = store,
     };
     vk::RenderingInfo rendering{
         .renderArea = {.offset = {.x = 0, .y = 0}, .extent = target.extent()},
@@ -152,19 +153,23 @@ void VolumetricCloudRenderer::add_passes(RenderGraph &graph, FrameResources &res
                                          std::shared_ptr<FrameScene const> scene)
 {
     validate(settings);
-    // The march reads the depth image the HDR pass produced, so "hdr.color" is a real
-    // ordering dependency even though the march never samples that colour.
-    graph.add_pass("Cloud ray marching", {"hdr.color"}, {"cloud.result"},
-                   [this, &resources, extent, settings, scene](CommandBuffer &cmd) {
-                       record_march(cmd, resources, extent, settings, *scene);
-                   });
+    graph.add_attachment_pass(
+        "Cloud ray marching", {"frame.inputs", "scene.depth"},
+        {{"cloud.result", resources.cloud_image}},
+        [this, &resources, extent, settings, scene](CommandBuffer &cmd,
+                                                    std::span<vk::AttachmentStoreOp const> stores) {
+            record_march(cmd, resources, extent, settings, *scene, stores.front());
+        });
     // The composite reads the marched result and the scene it sits in front of, and
     // produces a new version of the HDR colour rather than overwriting it: one image
     // name is one version.
-    graph.add_pass("Cloud composite", {"hdr.color", "cloud.result"}, {"hdr.cloud"},
-                   [this, &resources, extent](CommandBuffer &cmd) {
-                       record_composite(cmd, resources, extent);
-                   });
+    graph.add_attachment_pass(
+        "Cloud composite", {"hdr.color", "scene.depth", "cloud.result"},
+        {{"hdr.cloud", resources.hdr_cloud_image}},
+        [this, &resources, extent](CommandBuffer &cmd,
+                                   std::span<vk::AttachmentStoreOp const> stores) {
+            record_composite(cmd, resources, extent, stores.front());
+        });
 }
 
 void VolumetricCloudRenderer::ensure_shape_noise()
@@ -231,7 +236,7 @@ void VolumetricCloudRenderer::ensure_shape_noise()
 
 void VolumetricCloudRenderer::record_march(CommandBuffer &cmd, FrameResources &resources,
                                            vk::Extent2D extent, CloudSettings const &settings,
-                                           FrameScene const &scene)
+                                           FrameScene const &scene, vk::AttachmentStoreOp store)
 {
     ensure_shape_noise();
     auto &cloud = resources.cloud_image;
@@ -298,13 +303,6 @@ void VolumetricCloudRenderer::record_march(CommandBuffer &cmd, FrameResources &r
     };
     cmd.push_data(std::span{&push, 1});
 
-    // The depth image leaves the HDR pass as an attachment; cloud occlusion is the
-    // only reason its contents survive the pass.
-    scene_depth.transition_layout(
-        cmd.raii(), vk::ImageLayout::eDepthStencilAttachmentOptimal,
-        vk::ImageLayout::eShaderReadOnlyOptimal, vk::PipelineStageFlagBits2::eLateFragmentTests,
-        vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
-        vk::PipelineStageFlagBits2::eFragmentShader, vk::AccessFlagBits2::eShaderSampledRead);
     cloud->transition_layout(
         cmd.raii(), vk::ImageLayout::eUndefined, vk::ImageLayout::eColorAttachmentOptimal,
         vk::PipelineStageFlagBits2::eFragmentShader |
@@ -312,16 +310,11 @@ void VolumetricCloudRenderer::record_march(CommandBuffer &cmd, FrameResources &r
         vk::AccessFlagBits2::eShaderSampledRead | vk::AccessFlagBits2::eColorAttachmentWrite,
         vk::PipelineStageFlagBits2::eColorAttachmentOutput,
         vk::AccessFlagBits2::eColorAttachmentWrite);
-    draw_fullscreen(cmd, *cloud, march_shaders_);
-    cloud->transition_layout(
-        cmd.raii(), vk::ImageLayout::eColorAttachmentOptimal,
-        vk::ImageLayout::eShaderReadOnlyOptimal, vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-        vk::AccessFlagBits2::eColorAttachmentWrite, vk::PipelineStageFlagBits2::eFragmentShader,
-        vk::AccessFlagBits2::eShaderSampledRead);
+    draw_fullscreen(cmd, *cloud, march_shaders_, store);
 }
 
 void VolumetricCloudRenderer::record_composite(CommandBuffer &cmd, FrameResources &resources,
-                                               vk::Extent2D extent)
+                                               vk::Extent2D extent, vk::AttachmentStoreOp store)
 {
     auto &composited = resources.hdr_cloud_image;
     if (!composited || composited->extent() != extent) {
@@ -334,13 +327,11 @@ void VolumetricCloudRenderer::record_composite(CommandBuffer &cmd, FrameResource
     auto &heap = *resources.descriptor_heap;
     auto const cloud_index =
         resources.image_index(resources.cloud_image_index, *resources.cloud_image);
-    // ensure_attachments already published this slot's HDR index for the frame.
-    auto const hdr_index = resources.pass_data.hdr_image;
-    auto const composited_index = resources.image_index(resources.hdr_cloud_index, *composited);
+    resources.image_index(resources.hdr_cloud_index, *composited);
 
     cmd.bind_descriptor_heap(heap);
     CompositePushData const push{.cloud = cloud_index,
-                                 .hdr = hdr_index,
+                                 .hdr = *resources.hdr_index,
                                  .data = resources.cloud_index,
                                  .depth = *resources.cloud_depth_index};
     cmd.push_data(std::span{&push, 1});
@@ -352,15 +343,7 @@ void VolumetricCloudRenderer::record_composite(CommandBuffer &cmd, FrameResource
         vk::AccessFlagBits2::eShaderSampledRead | vk::AccessFlagBits2::eColorAttachmentWrite,
         vk::PipelineStageFlagBits2::eColorAttachmentOutput,
         vk::AccessFlagBits2::eColorAttachmentWrite);
-    draw_fullscreen(cmd, *composited, composite_shaders_);
-    composited->transition_layout(
-        cmd.raii(), vk::ImageLayout::eColorAttachmentOptimal,
-        vk::ImageLayout::eShaderReadOnlyOptimal, vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-        vk::AccessFlagBits2::eColorAttachmentWrite, vk::PipelineStageFlagBits2::eFragmentShader,
-        vk::AccessFlagBits2::eShaderSampledRead);
-    // Bloom and tone mapping read the frame's single sampled HDR image through this
-    // index; from here on that image is the composited one.
-    resources.pass_data.hdr_image = composited_index;
+    draw_fullscreen(cmd, *composited, composite_shaders_, store);
 }
 
 } // namespace lc1

@@ -1,11 +1,7 @@
 import pass_data;
+import octahedral;
 import shadow_values;
-import lights;
-
-struct LightsData {
-    uint count;
-    Light lights[10];
-};
+import frame_uniforms;
 
 [shader("vertex")]
 float4 spatialVert(uint id : SV_VertexID) : SV_Position

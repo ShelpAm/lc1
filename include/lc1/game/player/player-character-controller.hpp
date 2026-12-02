@@ -2,7 +2,6 @@
 
 #include "lc1/game/actions.hpp"
 #include "lc1/game/character/character-controller.hpp"
-#include "lc1/game/character/character-id.hpp"
 
 #include <glm/glm.hpp>
 
@@ -29,12 +28,6 @@ struct PlayerCharacterInput {
     glm::vec3 view_heading{0, 0, -1};
 };
 
-struct EquipmentRequest {
-    CharacterId character;
-    std::uint32_t resource;
-    bool equip = true;
-};
-
 // Device-independent input copied into the simulation at a tick boundary.
 struct PlayerControls {
     PlayerCharacterInput view;
@@ -45,7 +38,6 @@ struct PlayerControls {
     bool nod = false;
     bool interact = false;
     int response_index = -1;
-    std::optional<EquipmentRequest> equipment;
 };
 
 // Turns player actions into a CharacterIntent. It owns device-to-action mapping, mouse

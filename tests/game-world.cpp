@@ -57,26 +57,26 @@ void update_world(lc1::GameWorld &world, float delta_seconds, TestInteraction co
                                    .response_index = input.response_index}}});
 }
 
-class Checkpoint {
+class TestSaveSlot {
   public:
-    Checkpoint()
+    TestSaveSlot()
         : directory_(std::filesystem::temp_directory_path() /
                      std::format("lc1-world-test-{:p}", static_cast<void const *>(this)))
     {
         auto data = lc1::Save{"saves/01"}.data();
-        std::ranges::sort(data.characters, {}, &lc1::SerializedCharacterConfig::keyid);
-        for (auto const &character : data.characters) {
-            auto const index = data.states.size();
-            data.states.push_back({.keyid = character.keyid,
-                                   .x = static_cast<float>(index) * 10.0F,
-                                   .y = 0,
-                                   .z = 64,
-                                   .body_yaw = 0,
-                                   .look_yaw = 0,
-                                   .look_pitch = 0,
-                                   .patrol = false});
+        std::ranges::sort(data.characters, {}, &lc1::SerializedCharacter::keyid);
+        for (std::size_t index = 0; index < data.characters.size(); ++index) {
+            auto &character = data.characters[index];
+            character.x = static_cast<float>(index) * 10.0F;
+            character.y = 0;
+            character.z = 64;
+            character.body_yaw = 0;
+            character.look_yaw = 0;
+            character.look_pitch = 0;
+            character.patrol = false;
+            character.bag.clear();
         }
-        for (auto &state : data.states) {
+        for (auto &state : data.characters) {
             if (state.keyid == data.session.players.front().character) {
                 state.x = 0;
                 state.z = 64;
@@ -89,7 +89,7 @@ class Checkpoint {
         lc1::Save::write(directory_, data);
     }
 
-    ~Checkpoint()
+    ~TestSaveSlot()
     {
         std::error_code ignored;
         std::filesystem::remove_all(directory_, ignored);
@@ -114,8 +114,8 @@ void inventory_equipment_and_flashlight()
 {
     using namespace lc1;
     using namespace lc1::game;
-    Checkpoint checkpoint;
-    GameWorld world{Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    TestSaveSlot save;
+    GameWorld world{Save{save.directory()}, "dialogs/catalog.yaml"};
     auto &player = world.player(PlayerId{1});
     auto &bag = player.bag();
     check(dynamic_cast<MeleeWeapon const *>(world.weapons().at(sword.keyid).get()) &&
@@ -123,7 +123,7 @@ void inventory_equipment_and_flashlight()
               dynamic_cast<Flashlight const *>(world.weapons().at(flashlight.keyid).get()),
           "save discriminators create their concrete weapon definitions");
     auto request = [&](std::uint32_t id, bool equip, CharacterId target) {
-        world.update(0, {{PlayerId{1}, {.equipment = EquipmentRequest{target, id, equip}}}});
+        world.update(0, {}, {{PlayerId{1}, {target, id, equip}}});
     };
     for (auto const &input : iron_helmet_recipe().inputs)
         check(bag.add(*input.resource, input.quantity), "prepare crafting materials");
@@ -132,13 +132,23 @@ void inventory_equipment_and_flashlight()
     check(player.config().equipment.at(EquipmentType::Head)->keyid() == iron_helmet.keyid &&
               bag.quantity_of(iron_helmet.keyid) == 0,
           "crafted resource moves into the head slot");
+    world.update(0, {},
+                 {{PlayerId{1}, {player.id(), iron_helmet.keyid, false}},
+                  {PlayerId{1}, {player.id(), iron_helmet.keyid, true}}});
+    check(player.config().equipment.contains(EquipmentType::Head) &&
+              bag.quantity_of(iron_helmet.keyid) == 0,
+          "unequip followed by equip in the same tick leaves the helmet worn");
+    check(player.unequip(EquipmentType::Head), "return the helmet to the bag");
     world.update(0, {});
-    check(bag.quantity_of(iron_helmet.keyid) == 0, "equipment request is consumed once");
-    Save::write(checkpoint.directory(), world.snapshot());
-    GameWorld restored{Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    check(!player.config().equipment.contains(EquipmentType::Head) &&
+              bag.quantity_of(iron_helmet.keyid) == 1,
+          "a later tick without commands cannot replay the equip request");
+    request(iron_helmet.keyid, true, player.id());
+    Save::write(save.directory(), world.snapshot());
+    GameWorld restored{Save{save.directory()}, "dialogs/catalog.yaml"};
     check(restored.player(PlayerId{1}).config().equipment.at(EquipmentType::Head)->keyid() ==
               iron_helmet.keyid,
-          "equipped crafted helmet survives checkpoint assembly");
+          "equipped crafted helmet survives save assembly");
     check(bag.add(wood, 20), "fill backpack while helmet is equipped");
     request(iron_helmet.keyid, false, player.id());
     check(player.config().equipment.contains(EquipmentType::Head) &&
@@ -177,11 +187,11 @@ void inventory_equipment_and_flashlight()
           "left click toggles tool without a melee attack");
     world.update(0, {});
     check(player.flashlight_on(), "held tick does not repeatedly toggle the light");
-    Save::write(checkpoint.directory(), world.snapshot());
-    GameWorld lit{Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    Save::write(save.directory(), world.snapshot());
+    GameWorld lit{Save{save.directory()}, "dialogs/catalog.yaml"};
     check(lit.player(PlayerId{1}).flashlight_on() &&
               capture_world(lit).player(PlayerId{1}).flashlight_on,
-          "checkpoint restores equipped flashlight and its switch");
+          "save restores equipped flashlight and its switch");
     world.update(0, {{PlayerId{1}, {.swing_weapon = true}}});
     check(!player.flashlight_on(), "second left click turns the flashlight off");
     world.update(0, {{PlayerId{1}, {.swing_weapon = true}}});
@@ -197,32 +207,31 @@ void inventory_equipment_and_flashlight()
     auto const torch_attacks = player.attack_sequence();
     world.update(0, {{PlayerId{1}, {.swing_weapon = true}}});
     check(player.attack_sequence() == torch_attacks, "using a torch never starts melee combat");
-    Save::write(checkpoint.directory(), world.snapshot());
-    GameWorld restored_torch{Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    Save::write(save.directory(), world.snapshot());
+    GameWorld restored_torch{Save{save.directory()}, "dialogs/catalog.yaml"};
     check(restored_torch.player(PlayerId{1}).config().main_hand->action() == WeaponAction::Torch,
-          "equipped torch survives checkpoint loading");
+          "equipped torch survives save loading");
     request(torch.keyid, false, player.id());
     check(!player.config().main_hand && bag.quantity_of(torch.keyid) == 1,
           "torch returns to backpack on unequip");
 }
 
-void melee_damage_and_checkpoint()
+void melee_damage_and_save()
 {
-    Checkpoint checkpoint;
-    auto data = lc1::Save{checkpoint.directory()}.data();
+    TestSaveSlot save;
+    auto data = lc1::Save{save.directory()}.data();
     data.session.example = 0;
     auto &weapon = *std::ranges::find(data.weapons, 1001U, &lc1::SerializedWeapon::keyid);
     weapon.attack = 10;
     weapon.range = 1.5F;
     weapon.model = lc1::ModelConfig{};
-    auto &player_config =
-        *std::ranges::find(data.characters, 1U, &lc1::SerializedCharacterConfig::keyid);
+    auto &player_config = *std::ranges::find(data.characters, 1U, &lc1::SerializedCharacter::keyid);
     player_config.main_hand = 1001;
     auto &target_state =
-        *std::ranges::find(data.states, 100025U, &lc1::SerializedCharacterState::keyid);
+        *std::ranges::find(data.characters, 100025U, &lc1::SerializedCharacter::keyid);
     target_state.z = 63;
-    lc1::Save::write(checkpoint.directory(), data);
-    lc1::GameWorld world{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    lc1::Save::write(save.directory(), data);
+    lc1::GameWorld world{lc1::Save{save.directory()}, "dialogs/catalog.yaml"};
     auto &target = world.character(lc1::CharacterId{100025});
     float const maximum = target.config().max_health();
     update_world(world, 0, {.player_intent = {.swing_weapon = true}});
@@ -238,22 +247,22 @@ void melee_damage_and_checkpoint()
           "damage does not mutate an already published snapshot");
     check(!world.dialogs().can_start(world.player(lc1::PlayerId{1}), target),
           "hit stun prevents conversations");
-    lc1::Save::write(checkpoint.directory(), world.snapshot());
-    lc1::GameWorld injured{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    lc1::Save::write(save.directory(), world.snapshot());
+    lc1::GameWorld injured{lc1::Save{save.directory()}, "dialogs/catalog.yaml"};
     check(injured.character(target.id()).config().health() == maximum - 10,
-          "checkpoint round trip preserves partial damage");
+          "save round trip preserves partial damage");
     target.take_damage(maximum);
     world.update(0.7F, {});
-    lc1::Save::write(checkpoint.directory(), world.snapshot());
-    lc1::GameWorld restored{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    lc1::Save::write(save.directory(), world.snapshot());
+    lc1::GameWorld restored{lc1::Save{save.directory()}, "dialogs/catalog.yaml"};
     auto const dead = lc1::capture_world(restored).character(target.id());
     check(dead.dead && dead.health == 0 && dead.reaction_time == 0.6F,
           "loading a dead character restores the final fallen pose");
     check(!restored.dialogs().can_start(restored.player(lc1::PlayerId{1}),
                                         restored.character(target.id())),
           "a corpse cannot enter a conversation after loading");
-    // Legacy version-5 checkpoints omitted health_lost: only that new field is optional.
-    auto const path = checkpoint.directory() / "checkpoint.yaml";
+    // State records may omit health_lost: only that field defaults to full health.
+    auto const path = save.directory() / "characters.yaml";
     std::ifstream input{path};
     std::string legacy;
     for (std::string line; std::getline(input, line);)
@@ -264,16 +273,16 @@ void melee_damage_and_checkpoint()
         std::ofstream output{path};
         output << legacy;
     }
-    lc1::GameWorld old_save{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    lc1::GameWorld old_save{lc1::Save{save.directory()}, "dialogs/catalog.yaml"};
     check(old_save.character(target.id()).config().health() == maximum,
-          "old checkpoints default to full health");
+          "old saves default to full health");
     data = world.snapshot();
     auto &state =
-        *std::ranges::find(data.states, target.id().value, &lc1::SerializedCharacterState::keyid);
+        *std::ranges::find(data.characters, target.id().value, &lc1::SerializedCharacter::keyid);
     state.health_lost = std::numeric_limits<float>::quiet_NaN();
     bool rejected = false;
     try {
-        lc1::Save::write(checkpoint.directory(), data);
+        lc1::Save::write(save.directory(), data);
     }
     catch (lc1::Error const &) {
         rejected = true;
@@ -283,10 +292,10 @@ void melee_damage_and_checkpoint()
 
 void independent_interactions()
 {
-    Checkpoint checkpoint;
-    auto data = lc1::Save{checkpoint.directory()}.data();
+    TestSaveSlot save;
+    auto data = lc1::Save{save.directory()}.data();
     data.session.players = {{17, 1}, {29, 100024}};
-    for (auto &state : data.states) {
+    for (auto &state : data.characters) {
         if (state.keyid == 100024) {
             state.x = 20;
             state.z = 64;
@@ -296,8 +305,8 @@ void independent_interactions()
             state.z = 62;
         }
     }
-    lc1::Save::write(checkpoint.directory(), data);
-    lc1::GameWorld world{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    lc1::Save::write(save.directory(), data);
+    lc1::GameWorld world{lc1::Save{save.directory()}, "dialogs/catalog.yaml"};
     lc1::PlayerId const first{17};
     lc1::PlayerId const second{29};
     world.player(first).bag().add(lc1::game::wood, 1);
@@ -314,9 +323,9 @@ void independent_interactions()
               !state.players.at(first).dialog->responses.empty() &&
               !state.players.at(second).dialog->responses.empty(),
           "parallel conversations expose choices to their own respondents");
-    check(state.players.at(first).bag.quantity_of(lc1::game::wood.keyid) == 1 &&
-              state.players.at(second).bag.quantity_of(lc1::game::wood.keyid) == 2,
-          "player snapshots preserve separate inventories");
+    check(state.player(first).bag.quantity_of(lc1::game::wood.keyid) == 1 &&
+              state.player(second).bag.quantity_of(lc1::game::wood.keyid) == 2,
+          "each observer sees the inventory of their bound character");
     auto const first_choices = state.players.at(first).dialog->responses;
     auto const second_choices = state.players.at(second).dialog->responses;
     world.update(2, {});
@@ -340,6 +349,12 @@ void snapshot_lifetime()
         lc1::GameWorld world{lc1::Save{"saves/01"}, "dialogs/catalog.yaml"};
         return lc1::capture_world(world);
     }();
+    auto const &fighter = snapshot.character(lc1::CharacterId{100024});
+    check(fighter.main_hand &&
+              snapshot.weapons.at(*fighter.main_hand).action() == lc1::WeaponAction::MeleeAttack &&
+              snapshot.equipments.at(fighter.equipment.at(lc1::EquipmentType::Head)).type() ==
+                  lc1::EquipmentType::Head,
+          "equipped slots resolve to owned definitions after world destruction");
     for (auto const &party : snapshot.parties) {
         if (party.leader())
             check(!snapshot.character(*party.leader()).name.empty(),
@@ -357,38 +372,69 @@ void snapshot_lifetime()
 void dynamic_npc_roster()
 {
     using namespace lc1;
-    Checkpoint checkpoint;
-    GameWorld world{Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    TestSaveSlot save;
+    GameWorld world{Save{save.directory()}, "dialogs/catalog.yaml"};
     auto const &player = world.player(PlayerId{1});
     auto config = player.config();
     config.keyid = 123456;
     config.name = "New NPC";
+    config.equipment.erase(EquipmentType::Head);
     auto const party_id = config.party->keyid();
     auto const pose = player.transform();
-    auto const id = world.spawn_npc(party_id, std::move(config), pose).id();
+    auto const id = world.spawn_npc(party_id, config, pose).id();
+    auto const &helmet = game::iron_helmet;
+    EquipmentRequest const pending{id, helmet.keyid, true};
     world.update(0, {});
     auto const spawned = capture_world(world);
-    check(spawned.character(id).name == "New NPC" && world.parties().at(party_id)->has_member(id),
+    check(spawned.character(id).name == "New NPC" && world.parties().at(party_id).has_member(id),
           "spawn registers both the NPC and its party membership");
-    Save::write(checkpoint.directory(), world.snapshot());
-    GameWorld restored{Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
-    check(restored.character(id).config().name == "New NPC", "spawn persists through a checkpoint");
+    Save::write(save.directory(), world.snapshot());
+    GameWorld restored{Save{save.directory()}, "dialogs/catalog.yaml"};
+    check(restored.character(id).config().name == "New NPC", "spawn persists through a save");
     check(!world.remove_npc(player.id()) && world.remove_npc(id) && !world.remove_npc(id),
           "only the existing non-leader NPC can be removed");
-    world.update(0, {});
-    Save::write(checkpoint.directory(), world.snapshot());
-    check(!world.parties().at(party_id)->has_member(id) &&
+    check(!world.parties().at(party_id).has_member(id) &&
               spawned.characters.size() == world.characters().size() + 1,
           "removal clears membership and preserves the published snapshot");
+    bool rejected = false;
+    try {
+        world.spawn_npc(party_id, config, pose);
+    }
+    catch (Error const &) {
+        rejected = true;
+    }
+    check(rejected && !world.parties().at(party_id).has_member(id),
+          "a removed character ID stays retired for the current world");
+
+    --config.keyid;
+    auto next_pose = pose;
+    next_pose.position.x += 0.5F;
+    auto &next = world.spawn_npc(party_id, std::move(config), next_pose);
+    check(next.bag().add(helmet, 1), "give the replacement NPC a helmet");
+    world.update(0, {}, {{PlayerId{1}, pending}});
+    check(!next.config().equipment.contains(EquipmentType::Head) &&
+              next.bag().quantity_of(helmet.keyid) == 1,
+          "an equipment request for a departed NPC cannot change its replacement");
+    auto const frame = interpolate_world(spawned, capture_world(world), 0.5F);
+    check(frame.character(next.id()).pose.position() == next.position() &&
+              !frame.party(party_id).has_member(id),
+          "between ticks the new NPC appears at its own position");
+
+    Save::write(save.directory(), world.snapshot());
+    world.load(Save{save.directory()});
+    auto after_load = world.player(PlayerId{1}).config();
+    after_load.keyid = id.value;
+    check(world.spawn_npc(party_id, std::move(after_load), pose).id() == id,
+          "loading starts a new world lifetime for IDs absent from the save");
 }
 
 void player_party_membership()
 {
-    Checkpoint checkpoint;
-    auto data = lc1::Save{checkpoint.directory()}.data();
+    TestSaveSlot save;
+    auto data = lc1::Save{save.directory()}.data();
     data.session.players = {{17, 1}, {29, 100025}};
-    lc1::Save::write(checkpoint.directory(), data);
-    lc1::GameWorld world{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    lc1::Save::write(save.directory(), data);
+    lc1::GameWorld world{lc1::Save{save.directory()}, "dialogs/catalog.yaml"};
     auto &leader = world.player(lc1::PlayerId{17});
     auto &member = world.player(lc1::PlayerId{29});
     auto *controller = member.controller();
@@ -396,49 +442,76 @@ void player_party_membership()
     check(party->can_recruit(leader, member),
           "a human-controlled ordinary member can join another party");
     auto const snapshot_before = lc1::capture_world(world);
-    auto const find_party = [](lc1::WorldSnapshot const &snapshot,
-                               std::uint32_t id) -> lc1::Party const & {
-        auto const found = std::ranges::find(snapshot.parties, id, &lc1::Party::keyid);
-        if (found == snapshot.parties.end())
-            throw std::runtime_error("missing snapshot party");
-        return *found;
-    };
-    auto const &old_party = find_party(snapshot_before, party->keyid());
+    auto const &old_party = snapshot_before.party(party->keyid());
     check(old_party.leader() == leader.id() && !old_party.has_member(leader.id()) &&
               !old_party.has_member(member.id()),
           "shared Party queries distinguish the leader from ordinary members");
+    check(!snapshot_before.can_manage_equipment(
+              lc1::PlayerId{17}, snapshot_before.character(lc1::CharacterId{100026})),
+          "a player cannot manage equipment in another party");
     party->recruit(leader, member);
     check(member.config().party == party && member.controller() == controller &&
               member.companion_order() == lc1::CompanionOrder::None &&
               !party->can_command(leader, member),
           "recruitment preserves human control and does not offer AI orders");
     auto const snapshot_after = lc1::capture_world(world);
+    auto const &member_view = snapshot_after.player(lc1::PlayerId{29});
     check(party->has_member(member.id()) &&
-              find_party(snapshot_after, party->keyid()).has_member(member.id()) &&
+              snapshot_after.party(member_view.party_id).has_member(member.id()) &&
               !old_party.has_member(member.id()),
           "snapshot parties use the same ID queries but own independent rosters");
     check(&world.character(member.id()) == &member &&
               snapshot_after.character(member.id()).keyid == member.id().value,
           "the same CharacterId resolves in the simulation and in its snapshot");
+    using lc1::CharacterId;
+    using lc1::EquipmentType;
+    using lc1::PlayerId;
+    auto &npc = world.character(CharacterId{2});
+    auto const &helmet = lc1::game::iron_helmet;
+    check(
+        snapshot_after.can_manage_equipment(PlayerId{17}, snapshot_after.character(npc.id())) &&
+            !snapshot_after.can_manage_equipment(PlayerId{17}, member_view) &&
+            snapshot_after.can_manage_equipment(PlayerId{29}, member_view) &&
+            !snapshot_after.can_manage_equipment(PlayerId{29}, snapshot_after.character(npc.id())),
+        "ordinary NPCs answer to their leader and each player controls their own slots");
+    check(member.bag().add(helmet, 1) && npc.bag().add(helmet, 1),
+          "give each target its own helmet");
+    world.update(0, {},
+                 {{PlayerId{17}, {member.id(), helmet.keyid, true}},
+                  {PlayerId{17}, {npc.id(), helmet.keyid, true}}});
+    check(!member.config().equipment.contains(EquipmentType::Head) &&
+              npc.config().equipment.at(EquipmentType::Head)->keyid() == helmet.keyid,
+          "the same leader request equips an NPC and leaves the other player's bag alone");
+    world.update(0, {}, {{PlayerId{29}, {member.id(), helmet.keyid, true}}});
+    check(member.config().equipment.at(EquipmentType::Head)->keyid() == helmet.keyid &&
+              !member.bag().quantity_of(helmet.keyid),
+          "the player can equip their own helmet");
     auto const before = member.position();
     lc1::PlayerControls controls;
     controls.view.keyboard_enabled = true;
     controls.movement = {1, 0};
     world.update(0.1F, {{lc1::PlayerId{29}, controls}});
     check(member.position().x > before.x, "recruited players continue consuming their own input");
-    lc1::Save::write(checkpoint.directory(), world.snapshot());
-    lc1::GameWorld restored{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    lc1::Save::write(save.directory(), world.snapshot());
+    lc1::GameWorld restored{lc1::Save{save.directory()}, "dialogs/catalog.yaml"};
     check(restored.player(lc1::PlayerId{17}).config().party ==
                   restored.player(lc1::PlayerId{29}).config().party &&
               !restored.player(lc1::PlayerId{29}).ai_controller(),
-          "checkpoint restore preserves multiple human members in a party");
+          "save restore preserves multiple human members in a party");
+    leader.take_damage(leader.config().max_health());
+    auto const after_death = lc1::capture_world(world);
+    check(!after_death.can_manage_equipment(PlayerId{17}, after_death.character(npc.id())),
+          "a dead leader cannot manage a living NPC's equipment");
+    world.update(0, {}, {{PlayerId{17}, {npc.id(), helmet.keyid, false}}});
+    check(npc.config().equipment.contains(EquipmentType::Head),
+          "the simulation rechecks the leader's state when an older request arrives");
 }
 
-void world_and_checkpoint()
+void world_and_save()
 {
-    Checkpoint checkpoint;
+    TestSaveSlot save;
     // Save is destroyed immediately after construction. The world retains no borrow to it.
-    lc1::GameWorld world{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    lc1::GameWorld world{lc1::Save{save.directory()}, "dialogs/catalog.yaml"};
     check(world.characters().size() == 7, "headless world builds the entire fixture");
     check(std::ranges::is_sorted(world.characters(), {},
                                  [](auto const *character) { return character->config().keyid; }),
@@ -481,22 +554,22 @@ void world_and_checkpoint()
           "follower uses updated leader pose");
     world.player(lc1::PlayerId{1}).set_body_yaw(40);
     world.player(lc1::PlayerId{1}).set_look_angles(20, 10);
-    lc1::Save::write(checkpoint.directory(), world.snapshot());
-    lc1::GameWorld restored{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    lc1::Save::write(save.directory(), world.snapshot());
+    lc1::GameWorld restored{lc1::Save{save.directory()}, "dialogs/catalog.yaml"};
     check(restored.player(lc1::PlayerId{1}).bag().quantity_of(lc1::game::wood.keyid) == 3 &&
               restored.player(lc1::PlayerId{1}).bag().total_weight() == 3000 &&
               restored.player(lc1::PlayerId{1}).bag().max_weight() == 16000,
-          "checkpoint restores actual inventory without per-frame production");
+          "save restores actual inventory without per-frame production");
     check(restored.player(lc1::PlayerId{1}).position() == world.player(lc1::PlayerId{1}).position(),
-          "checkpoint restores position");
+          "save restores position");
     check(restored.player(lc1::PlayerId{1}).body_yaw() == 40 &&
               restored.player(lc1::PlayerId{1}).look_yaw() == 20 &&
               restored.player(lc1::PlayerId{1}).look_pitch() == 10,
-          "checkpoint restores body and look angles");
+          "save restores body and look angles");
     check(find(restored, 100025).config().party ==
                   restored.player(lc1::PlayerId{1}).config().party &&
               find(restored, 100025).companion_order() == lc1::CompanionOrder::Follow,
-          "checkpoint restores recruitment and companion commands");
+          "save restores recruitment and companion commands");
     check(!restored.dialogs().find(restored.player(lc1::PlayerId{1})),
           "active dialogue is intentionally transient");
 
@@ -514,8 +587,8 @@ void world_and_checkpoint()
 
 void reload_world()
 {
-    Checkpoint checkpoint;
-    lc1::GameWorld world{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    TestSaveSlot save;
+    lc1::GameWorld world{lc1::Save{save.directory()}, "dialogs/catalog.yaml"};
     auto const initial_position = world.player(lc1::PlayerId{1}).position();
     TestInteraction interact{.interact = true};
     update_world(world, 0, interact);
@@ -525,7 +598,7 @@ void reload_world()
     world.player(lc1::PlayerId{1}).set_look_angles(20, 10);
 
     for (int i = 0; i < 2; ++i) {
-        world.load(lc1::Save{checkpoint.directory()});
+        world.load(lc1::Save{save.directory()});
         check(world.characters().size() == 7, "reload replaces rather than appends the roster");
         check(world.player(lc1::PlayerId{1}).position() == initial_position &&
                   world.player(lc1::PlayerId{1}).look_yaw() == 0,
@@ -541,13 +614,13 @@ void reload_world()
               "reloaded interactions borrow the live dialog system");
     }
 
-    auto data = lc1::Save{checkpoint.directory()}.data();
+    auto data = lc1::Save{save.directory()}.data();
     auto alternate = data;
     alternate.continent = {"prototype", 1};
-    lc1::Save::write(checkpoint.directory(), alternate);
+    lc1::Save::write(save.directory(), alternate);
     bool rejected = false;
     try {
-        world.load(lc1::Save{checkpoint.directory()});
+        world.load(lc1::Save{save.directory()});
     }
     catch (lc1::Error const &) {
         rejected = true;
@@ -558,8 +631,8 @@ void reload_world()
           "world snapshots retain the actual continent identity");
     data.session.players.front().character = 100025;
     data.session.example = 0;
-    lc1::Save::write(checkpoint.directory(), data);
-    world.load(lc1::Save{checkpoint.directory()});
+    lc1::Save::write(save.directory(), data);
+    world.load(lc1::Save{save.directory()});
     check(world.player(lc1::PlayerId{1}).config().keyid == 100025,
           "reload changes player identity");
     check(world.snapshot().session.example == 0, "reload clears the previous example identity");
@@ -577,13 +650,13 @@ void scenario_inventory()
     update_world(world, 1.0F, {});
     check(bag.total_weight() == 9300, "simulation does not refill demonstration supplies");
     check(bag.remove(lc1::game::wood, 1), "consume initial supplies");
-    Checkpoint checkpoint;
-    lc1::Save::write(checkpoint.directory(), world.snapshot());
-    lc1::Save const saved{checkpoint.directory()};
+    TestSaveSlot save;
+    lc1::Save::write(save.directory(), world.snapshot());
+    lc1::Save const saved{save.directory()};
     lc1::GameWorld restored{saved, "dialogs/catalog.yaml"};
     check(restored.player(lc1::PlayerId{1}).bag().quantity_of(lc1::game::wood.keyid) == 1 &&
               restored.player(lc1::PlayerId{1}).bag().total_weight() == 8300,
-          "checkpoint restores consumed inventory without applying initial supplies again");
+          "save restores consumed inventory without applying initial supplies again");
     world.load(saved);
     check(world.player(lc1::PlayerId{1}).bag().total_weight() == 8300,
           "in-place reload also restores inventory exactly");
@@ -591,10 +664,10 @@ void scenario_inventory()
 
 void restored_house_patrol()
 {
-    Checkpoint checkpoint;
-    auto data = lc1::Save{checkpoint.directory()}.data();
+    TestSaveSlot save;
+    auto data = lc1::Save{save.directory()}.data();
     auto const example = data.session.example;
-    for (auto &state : data.states) {
+    for (auto &state : data.characters) {
         if (state.keyid != example)
             continue;
         state.x = 36;
@@ -602,8 +675,8 @@ void restored_house_patrol()
         state.z = 23;
         state.patrol = true;
     }
-    lc1::Save::write(checkpoint.directory(), data);
-    lc1::GameWorld world{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    lc1::Save::write(save.directory(), data);
+    lc1::GameWorld world{lc1::Save{save.directory()}, "dialogs/catalog.yaml"};
     check(find(world, example).position().y == 7.8F,
           "house patrol restores the saved floor without teleporting");
     bool descended = false;
@@ -617,15 +690,14 @@ void restored_house_patrol()
     check(descended && climbed_again,
           "world restores a multi-floor patrol and completes its return route");
     auto snapshot = world.snapshot();
-    check(
-        std::ranges::find(snapshot.states, example, &lc1::SerializedCharacterState::keyid)->patrol,
-        "house patrol retains the existing save patrol flag");
+    check(std::ranges::find(snapshot.characters, example, &lc1::SerializedCharacter::keyid)->patrol,
+          "house patrol retains the existing save patrol flag");
 }
 
 void world_applies_control()
 {
-    Checkpoint checkpoint;
-    lc1::GameWorld world{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    TestSaveSlot save;
+    lc1::GameWorld world{lc1::Save{save.directory()}, "dialogs/catalog.yaml"};
     auto const before = world.player(lc1::PlayerId{1}).position();
     update_world(
         world, 0.5F,
@@ -653,9 +725,9 @@ void world_applies_control()
 
 void attack_animation_timing()
 {
-    Checkpoint checkpoint;
-    auto data = lc1::Save{checkpoint.directory()}.data();
-    auto &record = *std::ranges::find(data.characters, 1U, &lc1::SerializedCharacterConfig::keyid);
+    TestSaveSlot save;
+    auto data = lc1::Save{save.directory()}.data();
+    auto &record = *std::ranges::find(data.characters, 1U, &lc1::SerializedCharacter::keyid);
     record.main_hand = 1001;
     lc1::ModelConfig model;
     model.nodes.value().push_back({.name = "Body"});
@@ -669,8 +741,8 @@ void attack_animation_timing()
     model.animations.value().push_back(clip);
     model.attack_animation.value() = "Attack";
     record.model.value() = model;
-    lc1::Save::write(checkpoint.directory(), data);
-    lc1::GameWorld world{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    lc1::Save::write(save.directory(), data);
+    lc1::GameWorld world{lc1::Save{save.directory()}, "dialogs/catalog.yaml"};
     check(world.player(lc1::PlayerId{1}).config().attack_animation_duration == 3,
           "world resolves the configured attack clip duration without graphics");
     lc1::PlayerControls controls;
@@ -687,41 +759,35 @@ void attack_animation_timing()
           "snapshot animation progress and movement lock share the resolved three-second timeline");
 }
 
-void transfer_control_and_checkpoint()
+void player_movement_and_save()
 {
-    Checkpoint checkpoint;
-    lc1::GameWorld world{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    TestSaveSlot save;
+    lc1::GameWorld world{lc1::Save{save.directory()}, "dialogs/catalog.yaml"};
     auto const original = world.player(lc1::PlayerId{1}).id();
-    auto const target = lc1::CharacterId{world.snapshot().session.example};
-    check(world.transfer_control(lc1::PlayerId{1}, target), "transfer to example succeeds");
-    check(world.player(lc1::PlayerId{1}).id() == target &&
-              world.character(original).ai_controller(),
-          "old character resumes AI control");
     auto const before = world.player(lc1::PlayerId{1}).position();
     world.update(0.1F,
                  {{lc1::PlayerId{1},
                    {.view = {.keyboard_enabled = true}, .movement = {0, 1}, .sprint = true}}});
     auto const distance = glm::length(world.player(lc1::PlayerId{1}).position() - before);
     check(distance > world.player(lc1::PlayerId{1}).config().walk_speed() * 0.1F,
-          "Shift sprint reaches the newly controlled character");
+          "Shift sprint reaches the bound player character");
     auto const running = lc1::capture_world(world);
     check(running.player(lc1::PlayerId{1}).running && running.player(lc1::PlayerId{1}).moving,
-          "newly controlled character publishes running movement from the simulation tick");
+          "player character publishes running movement from the simulation tick");
     check(lc1::interpolate_world(running, running, 1.0F).player(lc1::PlayerId{1}).moving,
           "repeated render samples of one tick keep the movement animation active");
     world.update(0.1F, {{lc1::PlayerId{1}, {}}});
     auto const stopped = lc1::capture_world(world).player(lc1::PlayerId{1});
     check(!stopped.running && !stopped.moving, "stopping returns to idle animation state");
-    lc1::Save::write(checkpoint.directory(), world.snapshot());
-    lc1::GameWorld restored{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
-    check(restored.player(lc1::PlayerId{1}).id() == target,
-          "checkpoint restores transferred control");
+    lc1::Save::write(save.directory(), world.snapshot());
+    lc1::GameWorld restored{lc1::Save{save.directory()}, "dialogs/catalog.yaml"};
+    check(restored.player(lc1::PlayerId{1}).id() == original, "save preserves the player binding");
 }
 
 void control_physics_camera_order()
 {
-    Checkpoint checkpoint;
-    lc1::GameWorld world{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    TestSaveSlot save;
+    lc1::GameWorld world{lc1::Save{save.directory()}, "dialogs/catalog.yaml"};
     lc1::PlayerView view{world.continent(), world.player(lc1::PlayerId{1}).position()};
     world.player(lc1::PlayerId{1}).set_body_yaw(25);
     world.player(lc1::PlayerId{1}).set_look_angles(10, 5);
@@ -765,11 +831,12 @@ void control_physics_camera_order()
           "disabled controls cannot move or turn the player");
 }
 
-void villager_activity(std::filesystem::path const &runtime)
+void villager_activity(std::filesystem::path const &runtime,
+                       std::filesystem::path const &save_template)
 {
     using lc1::CharacterAnimation;
     constexpr lc1::CharacterId villager_id{6};
-    lc1::GameWorld world{lc1::Save{runtime / "saves/01"}, runtime / "dialogs/catalog.yaml",
+    lc1::GameWorld world{lc1::Save{save_template}, runtime / "dialogs/catalog.yaml",
                          runtime / "assets"};
     auto &villager = world.character(villager_id);
     auto const spawn = villager.position();
@@ -808,12 +875,12 @@ void villager_activity(std::filesystem::path const &runtime)
     for (auto const clip : {CharacterAnimation::Idle, CharacterAnimation::Walk,
                             CharacterAnimation::Sprint, CharacterAnimation::WalkStart})
         check(seen.test(static_cast<std::size_t>(clip)), "ambient route exercises locomotion");
-    Checkpoint checkpoint;
-    lc1::Save::write(checkpoint.directory(), world.snapshot());
+    TestSaveSlot save;
+    lc1::Save::write(save.directory(), world.snapshot());
     auto const saved_position = villager.position();
-    world.load(lc1::Save{checkpoint.directory()});
+    world.load(lc1::Save{save.directory()});
     check(glm::distance(world.character(villager_id).position(), saved_position) < 0.001F,
-          "villager checkpoint restores position");
+          "villager save restores position");
 
     auto const exercise = [&](auto run) {
         lc1::Character character{
@@ -890,21 +957,21 @@ void villager_activity(std::filesystem::path const &runtime)
 int main(int argc, char **argv)
 {
     try {
-        if (argc == 2) {
-            villager_activity(argv[1]);
+        if (argc == 3) {
+            villager_activity(argv[1], argv[2]);
             return EXIT_SUCCESS;
         }
         inventory_equipment_and_flashlight();
-        melee_damage_and_checkpoint();
+        melee_damage_and_save();
         control_physics_camera_order();
         independent_interactions();
         player_party_membership();
         snapshot_lifetime();
         dynamic_npc_roster();
-        world_and_checkpoint();
+        world_and_save();
         reload_world();
         world_applies_control();
-        transfer_control_and_checkpoint();
+        player_movement_and_save();
         attack_animation_timing();
         restored_house_patrol();
         scenario_inventory();

@@ -14,6 +14,20 @@
 namespace lc1 {
 namespace {
 
+// Matches the push constant block in visibility.slang.
+struct VisibilityPushData {
+    HeapIndex camera;
+    HeapIndex lights;
+    HeapIndex object;
+    HeapIndex temporal;
+    vk::DeviceAddress scene;
+    std::uint32_t surface_id;
+    std::uint32_t moving;
+};
+
+static_assert(sizeof(VisibilityPushData) == 32 && offsetof(VisibilityPushData, scene) == 16 &&
+              offsetof(VisibilityPushData, surface_id) == 24);
+
 GraphicsShaders make_shadow_visibility_shaders(Device const &device)
 {
     auto const required =
@@ -48,44 +62,53 @@ RayQueryShadows::RayQueryShadows(Device const &device, vk::Format depth_format)
 {
 }
 
+void RayQueryShadows::reset_history() noexcept
+{
+    history_valid_ = false;
+    sequence_ = 0;
+    previous_draws_.clear();
+    previous_lights_.clear();
+}
+
 void RayQueryShadows::add_passes(RenderGraph &graph, FrameResources &resources, vk::Extent2D extent,
                                  std::shared_ptr<FrameScene const> scene)
 {
-    graph.add_pass("Shadow scene preparation", {"frame.inputs", "geometry.ready"},
-                   {"shadow.scene", "shadow.frame", "shadow.history"},
+    graph.add_pass("Shadow frame preparation", {"frame.inputs"}, {"shadow.frame", "shadow.history"},
                    [this, &resources, extent, scene](CommandBuffer &cmd) {
-                       prepare_frame(cmd, resources, extent, scene->camera, scene->lights,
-                                     scene->draws, scene->fog);
+                       prepare_frame(cmd, resources, extent, scene->lights, scene->draws);
                    });
-    graph.add_pass("Shadow visibility", {"shadow.scene", "shadow.frame"},
-                   {"shadow.raw_visibility", "shadow.surface"},
-                   [this, &resources, extent, scene](CommandBuffer &cmd) {
-                       cmd.bind_descriptor_heap(*resources.descriptor_heap);
-                       record_visibility(cmd, resources, extent, scene->draws);
-                   });
+    graph.add_attachment_pass(
+        "Shadow visibility", {"frame.inputs", "frame.uniforms", "ray.scene", "shadow.frame"},
+        {{"shadow.raw_visibility", resources.shadow.visibility},
+         {"scene.surface", resources.scene_surface}},
+        [this, &resources, extent, scene](CommandBuffer &cmd,
+                                          std::span<vk::AttachmentStoreOp const> stores) {
+            cmd.bind_descriptor_heap(*resources.descriptor_heap);
+            record_visibility(cmd, resources, extent, scene->draws, stores[0], stores[1]);
+        });
     graph.add_pass("Temporal shadow resolve",
-                   {"shadow.raw_visibility", "shadow.surface", "shadow.history", "shadow.frame"},
+                   {"frame.inputs", "shadow.raw_visibility", "scene.surface", "shadow.history",
+                    "shadow.frame"},
                    {"shadow.temporal_visibility", "shadow.temporal_surface"},
-                   [this, &resources, extent](CommandBuffer &cmd) {
+                   [this, &resources, extent, scene](CommandBuffer &cmd) {
                        cmd.bind_descriptor_heap(*resources.descriptor_heap);
                        resolve_history(cmd, resources, extent);
+                       finish_frame(scene->camera, scene->lights, scene->draws);
                    });
-    // Temporal resolve must consume raw visibility before spatial filtering
-    // overwrites its image. The two resource names describe successive contents.
-    graph.add_pass(
-        "Spatial shadow filter", {"shadow.temporal_visibility", "shadow.surface", "shadow.frame"},
-        {"shadow.filtered_visibility"}, [this, &resources, extent, scene](CommandBuffer &cmd) {
-            cmd.bind_descriptor_heap(*resources.descriptor_heap);
-            filter_history(cmd, resources, extent);
-            finish_frame(scene->camera, scene->lights, scene->draws);
-        });
+    graph.add_in_place_pass("Spatial shadow filter",
+                            {"shadow.temporal_visibility", "scene.surface", "frame.uniforms"},
+                            "shadow.raw_visibility", "shadow.filtered_visibility",
+                            [this, &resources, extent](CommandBuffer &cmd) {
+                                cmd.bind_descriptor_heap(*resources.descriptor_heap);
+                                filter_history(cmd, resources, extent);
+                            });
 }
 
 void RayQueryShadows::ensure_attachments(FrameResources &resources, vk::Extent2D extent) const
 {
     // The caller has waited for these resources. Other submissions use their
     // own resources, so replacing these images needs no device-wide wait here.
-    if (!resources.ray_query.visibility || resources.ray_query.visibility->extent() != extent) {
+    if (!resources.shadow.visibility || resources.shadow.visibility->extent() != extent) {
         vk::ImageAspectFlags depth_aspects = vk::ImageAspectFlagBits::eDepth;
         if (depth_format_ == vk::Format::eD32SfloatS8Uint ||
             depth_format_ == vk::Format::eD24UnormS8Uint) {
@@ -93,27 +116,29 @@ void RayQueryShadows::ensure_attachments(FrameResources &resources, vk::Extent2D
             // of a combined format even though only depth is attached.
             depth_aspects |= vk::ImageAspectFlagBits::eStencil;
         }
-        resources.ray_query.visibility.emplace(
+        resources.shadow.visibility.emplace(
             *device_, vk::Format::eR32G32B32A32Uint, extent, 1, vk::SampleCountFlagBits::e1,
             vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled,
             vk::ImageAspectFlagBits::eColor);
-        resources.ray_query.surface.emplace(
+        resources.scene_surface.emplace(
             *device_, vk::Format::eR32G32B32A32Sfloat, extent, 1, vk::SampleCountFlagBits::e1,
             vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled,
             vk::ImageAspectFlagBits::eColor);
-        resources.ray_query.depth.emplace(
+        resources.shadow.depth.emplace(
             *device_, depth_format_, extent, 1, vk::SampleCountFlagBits::e1,
             vk::ImageUsageFlagBits::eDepthStencilAttachment, depth_aspects);
     }
 }
 
 void RayQueryShadows::record_visibility(CommandBuffer &cmd, FrameResources &resources,
-                                        vk::Extent2D extent, std::span<DrawItem const> draws) const
+                                        vk::Extent2D extent, std::span<DrawItem const> draws,
+                                        vk::AttachmentStoreOp visibility_store,
+                                        vk::AttachmentStoreOp surface_store) const
 {
     auto const &commands = cmd.raii();
-    auto const &visibility = *resources.ray_query.visibility;
-    auto const &depth = *resources.ray_query.depth;
-    auto const &surface = *resources.ray_query.surface;
+    auto const &visibility = *resources.shadow.visibility;
+    auto const &depth = *resources.shadow.depth;
+    auto const &surface = *resources.scene_surface;
     constexpr auto depth_stages = vk::PipelineStageFlagBits2::eEarlyFragmentTests |
                                   vk::PipelineStageFlagBits2::eLateFragmentTests;
     visibility.transition_layout(
@@ -140,7 +165,7 @@ void RayQueryShadows::record_visibility(CommandBuffer &cmd, FrameResources &reso
         .imageView = *visibility.view(),
         .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
         .loadOp = vk::AttachmentLoadOp::eClear,
-        .storeOp = vk::AttachmentStoreOp::eStore,
+        .storeOp = visibility_store,
         .clearValue = vk::ClearValue{}.setColor(vk::ClearColorValue{
             std::array<std::uint32_t, 4>{0xffffffffU, 0xffffffffU, 0x0000ffffU, 0U}}),
     };
@@ -160,8 +185,8 @@ void RayQueryShadows::record_visibility(CommandBuffer &cmd, FrameResources &reso
         .imageView = *surface.view(),
         .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
         .loadOp = vk::AttachmentLoadOp::eClear,
-        .storeOp = vk::AttachmentStoreOp::eStore,
-        .clearValue = vk::ClearValue{}.setColor(vk::ClearColorValue{0.0F, 0.0F, 0.0F, 0.0F}),
+        .storeOp = surface_store,
+        .clearValue = vk::ClearValue{}.setColor(vk::ClearColorValue{0.0F, 0.0F, 0.0F, -1.0F}),
     };
     std::array const attachments{color_attachment, surface_attachment};
     rendering.setColorAttachments(attachments);
@@ -183,165 +208,49 @@ void RayQueryShadows::record_visibility(CommandBuffer &cmd, FrameResources &reso
         commands.setFrontFace(glm::determinant(glm::mat3{item.model_matrix}) < 0.0F
                                   ? vk::FrontFace::eClockwise
                                   : vk::FrontFace::eCounterClockwise);
-        auto pass = resources.pass_data;
-        pass.object = resources.object_indices[i];
+        bool const moving = item.skinned_vertices || i >= previous_draws_.size() ||
+                            previous_draws_[i].geometry != item.geometry_identity() ||
+                            previous_draws_[i].model_matrix != item.model_matrix;
+        VisibilityPushData const pass{
+            .camera = resources.camera_index,
+            .lights = resources.lights_index,
+            .object = resources.object_indices[i],
+            .temporal = resources.pass_data.temporal,
+            .scene = resources.ray_scene.address(),
+            .surface_id = static_cast<std::uint32_t>(i + 1),
+            .moving = moving ? 1U : 0U,
+        };
         cmd.push_data(std::span{&pass, 1});
         item.mesh->draw(commands, item.view_index_count);
     }
     commands.endRendering();
-    visibility.transition_layout(
-        commands, vk::ImageLayout::eColorAttachmentOptimal, vk::ImageLayout::eShaderReadOnlyOptimal,
-        vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-        vk::AccessFlagBits2::eColorAttachmentWrite, vk::PipelineStageFlagBits2::eFragmentShader,
-        vk::AccessFlagBits2::eShaderSampledRead);
-    surface.transition_layout(
-        commands, vk::ImageLayout::eColorAttachmentOptimal, vk::ImageLayout::eShaderReadOnlyOptimal,
-        vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-        vk::AccessFlagBits2::eColorAttachmentWrite, vk::PipelineStageFlagBits2::eFragmentShader,
-        vk::AccessFlagBits2::eShaderSampledRead);
-}
-
-void RayQueryShadows::update_acceleration_structure(vk::raii::CommandBuffer const &commands,
-                                                    FrameResources &resources,
-                                                    std::span<DrawItem const> draws) const
-{
-    // Build from every submitted object, including off-camera shadow casters.
-    // The current scene submits the entire loaded continent, without view culling.
-    std::vector<vk::AccelerationStructureInstanceKHR> instances;
-    instances.reserve(draws.size());
-    for (std::size_t i = 0; i < draws.size(); ++i) {
-        auto const &draw = draws[i];
-        if (!draw.casts_shadow)
-            continue;
-        vk::AccelerationStructureInstanceKHR instance{};
-        // GLM is column-major; Vulkan instances store a row-major affine 3x4.
-        for (int row = 0; row < 3; ++row)
-            for (int column = 0; column < 4; ++column)
-                instance.transform.matrix[row][column] = draw.model_matrix[column][row];
-        instance.instanceCustomIndex = static_cast<std::uint32_t>(i);
-        instance.mask = 0xff;
-        // Opaque two-sided occluders also handle mirrored instances and thin walls.
-        instance.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
-        instance.accelerationStructureReference = draw.mesh->acceleration_structure_address();
-        instances.push_back(instance);
-    }
-    bool const rebuild_scene = !resources.ray_query.scene ||
-                               instances != resources.ray_query.built_instances ||
-                               std::ranges::any_of(draws, [](auto const &draw) {
-                                   return draw.casts_shadow && draw.skinned_vertices;
-                               });
-    if (rebuild_scene) {
-        if (!resources.ray_query.instances)
-            resources.ray_query.instances.emplace(
-                *device_,
-                std::max(std::size_t{1}, resources.object_buffers.size()) *
-                    sizeof(instances.front()),
-                vk::BufferUsageFlagBits2::eShaderDeviceAddress |
-                    vk::BufferUsageFlagBits2::eAccelerationStructureBuildInputReadOnlyKHR,
-                vma::AllocationCreateFlagBits::eHostAccessSequentialWrite);
-        if (!instances.empty())
-            resources.ray_query.instances->upload(std::as_bytes(std::span{instances}));
-        vk::AccelerationStructureGeometryKHR geometry{
-            .geometryType = vk::GeometryTypeKHR::eInstances,
-        };
-        geometry.geometry.instances = vk::AccelerationStructureGeometryInstancesDataKHR{
-            .data = vk::DeviceOrHostAddressConstKHR{device_->raii().getBufferAddress(
-                {.buffer = *resources.ray_query.instances->raii()})},
-        };
-        if (!resources.ray_query.scene) {
-            resources.ray_query.scene.emplace(
-                *device_, vk::AccelerationStructureTypeKHR::eTopLevel, geometry,
-                static_cast<std::uint32_t>(resources.object_buffers.size()));
-            // Native AS heap loads return zero on the current Slang/NVIDIA path.
-            // A heap UBO preserves the address and the per-frame ownership contract.
-            auto const address = resources.ray_query.scene->address();
-            resources.ray_query.scene_address.emplace(
-                *device_, sizeof(address),
-                vk::BufferUsageFlagBits2::eUniformBuffer |
-                    vk::BufferUsageFlagBits2::eShaderDeviceAddress,
-                vma::AllocationCreateFlagBits::eHostAccessSequentialWrite);
-            resources.ray_query.scene_address->upload(std::as_bytes(std::span{&address, 1}));
-            resources.pass_data.scene =
-                resources.descriptor_cache->buffer(*resources.ray_query.scene_address);
-        }
-        // Order the prior use of this slot's TLAS and scratch before rebuilding.
-        vk::MemoryBarrier2 const before_build{
-            .srcStageMask = vk::PipelineStageFlagBits2::eFragmentShader |
-                            vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR,
-            .srcAccessMask = vk::AccessFlagBits2::eAccelerationStructureReadKHR |
-                             vk::AccessFlagBits2::eAccelerationStructureWriteKHR,
-            .dstStageMask = vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR,
-            .dstAccessMask = vk::AccessFlagBits2::eAccelerationStructureReadKHR |
-                             vk::AccessFlagBits2::eAccelerationStructureWriteKHR,
-        };
-        commands.pipelineBarrier2(vk::DependencyInfo{}.setMemoryBarriers(before_build));
-        resources.ray_query.scene->build(commands, geometry,
-                                         static_cast<std::uint32_t>(instances.size()));
-
-        resources.ray_query.built_instances = std::move(instances);
-    }
 }
 
 void RayQueryShadows::prepare_frame(CommandBuffer &cmd, FrameResources &resources,
-                                    vk::Extent2D extent, scene::FpsCamera const &camera,
-                                    std::span<scene::Light const> lights,
-                                    std::span<DrawItem const> draws,
-                                    std::optional<scene::DistanceFog> const &fog)
+                                    vk::Extent2D extent, std::span<scene::Light const> lights,
+                                    std::span<DrawItem const> draws)
 {
     auto const &command_buffer = cmd.raii();
-    for (std::size_t i = 0; i < draws.size(); ++i) {
-        ObjectData const object_data{
-            .model = draws[i].model_matrix,
-            .normal_transform = glm::transpose(glm::inverse(draws[i].model_matrix)),
-            .shadow_identity = {static_cast<std::uint32_t>(i + 1),
-                                draws[i].skinned_vertices || i >= previous_draws_.size() ||
-                                        previous_draws_[i].geometry_identity() !=
-                                            draws[i].geometry_identity() ||
-                                        previous_draws_[i].model_matrix != draws[i].model_matrix
-                                    ? 1U
-                                    : 0U,
-                                0U, 0U},
-        };
-        resources.object_buffers[i].upload(std::as_bytes(std::span{&object_data, 1}));
-    }
-
-    // Safe to overwrite: the caller has waited for these resources' GPU use.
-    CameraData const ubo{
-        .view = camera.view_matrix(),
-        .proj = camera.projection_matrix(),
-        .position = glm::vec4{camera.position(), 1.0F},
-        .fog_radiance = fog ? glm::vec4{fog->radiance, 1} : glm::vec4{0},
-        .fog_distances = fog ? glm::vec4{fog->start, fog->end, 0, 0} : glm::vec4{0},
-    };
-    resources.camera_buffer.upload(std::as_bytes(std::span{&ubo, 1}));
-
-    LightsData lights_data{.count = static_cast<std::uint32_t>(lights.size()), .lights = {}};
-    std::ranges::copy(lights, lights_data.lights.begin());
-    resources.lights_buffer.upload(std::as_bytes(std::span{&lights_data, 1}));
-
-    update_acceleration_structure(command_buffer, resources, draws);
 
     ensure_attachments(resources, extent);
     resources.pass_data.current_visibility =
-        resources.image_index(resources.shadow_visibility_index, *resources.ray_query.visibility);
+        resources.image_index(resources.shadow_visibility_index, *resources.shadow.visibility);
     resources.pass_data.current_surface =
-        resources.image_index(resources.surface_index, *resources.ray_query.surface);
+        resources.image_index(resources.surface_index, *resources.scene_surface);
     prepare_history(command_buffer, resources, extent);
-    bool const same_topology =
-        draws.size() == previous_draws_.size() &&
-        std::equal(
-            draws.begin(), draws.end(), previous_draws_.begin(), [](auto const &a, auto const &b) {
-                return a.geometry_identity() == b.geometry_identity() &&
-                       a.casts_shadow == b.casts_shadow && a.view_index_count == b.view_index_count;
-            });
+    bool const same_topology = std::ranges::equal(
+        draws, previous_draws_, [](DrawItem const &current, PreviousDraw const &previous) {
+            return current.geometry_identity() == previous.geometry &&
+                   current.casts_shadow == previous.casts_shadow &&
+                   current.view_index_count == previous.view_index_count;
+        });
     TemporalShadowData const temporal{
         .previous_view_projection = previous_view_projection_,
         .frame_info = {history_valid_ && same_topology &&
-                               previous_light_count_ == lights_data.count &&
-                               previous_lights_ == lights_data.lights
+                               std::ranges::equal(lights, previous_lights_)
                            ? 1U
                            : 0U,
-                       sequence_++, 32U, lights_data.count},
+                       sequence_++, 32U, static_cast<std::uint32_t>(lights.size())},
     };
     resources.temporal_buffer.upload(std::as_bytes(std::span{&temporal, 1}));
 }
@@ -353,10 +262,12 @@ void RayQueryShadows::finish_frame(scene::FpsCamera const &camera,
     history_write_index_ ^= 1U;
     history_valid_ = true;
     previous_view_projection_ = camera.view_projection_matrix();
-    previous_draws_.assign(draws.begin(), draws.end());
-    previous_lights_ = {};
-    previous_light_count_ = static_cast<std::uint32_t>(lights.size());
-    std::ranges::copy(lights, previous_lights_.begin());
+    previous_draws_.clear();
+    previous_draws_.reserve(draws.size());
+    for (auto const &draw : draws)
+        previous_draws_.push_back({draw.geometry_identity(), draw.model_matrix, draw.casts_shadow,
+                                   draw.view_index_count});
+    previous_lights_.assign(lights.begin(), lights.end());
 }
 
 } // namespace lc1

@@ -24,6 +24,25 @@ CharacterSnapshot const &WorldSnapshot::player(PlayerId id) const
     return character(players.at(id).character_id);
 }
 
+Party const &WorldSnapshot::party(std::uint32_t id) const
+{
+    auto const found = std::ranges::lower_bound(parties, id, {}, &Party::keyid);
+    if (found == parties.end() || found->keyid() != id)
+        fail("unknown snapshot party {}", id);
+    return *found;
+}
+
+bool WorldSnapshot::can_manage_equipment(PlayerId player_id, CharacterSnapshot const &target) const
+{
+    auto const &actor = player(player_id);
+    CharacterId const target_id{target.keyid};
+    bool const target_is_player = std::ranges::any_of(
+        players, [&](auto const &entry) { return entry.second.character_id == target_id; });
+    return !actor.dead && !target.dead &&
+           party(actor.party_id)
+               .can_manage_equipment(CharacterId{actor.keyid}, target_id, target_is_player);
+}
+
 WorldSnapshot interpolate_world(WorldSnapshot const &previous, WorldSnapshot const &current,
                                 float alpha)
 {
@@ -72,9 +91,6 @@ WorldSnapshot capture_world(GameWorld const &world)
                         rfl::enum_to_string(static_cast<CharacterAnimation>(slot)), clip.name);
             }
         }
-        std::optional<ModelConfig> weapon_model;
-        if (character->config().main_hand)
-            weapon_model = character->config().main_hand->model_config();
         std::string speech;
         auto const *dialog = world.dialogs().find(*character);
         if (dialog && dialog->speaker() == character)
@@ -85,7 +101,6 @@ WorldSnapshot capture_world(GameWorld const &world)
              .faction = world.faction(character->faction()).name(),
              .pose = *character,
              .model = std::move(model),
-             .weapon_model = std::move(weapon_model),
              .attack_sequence = character->attack_sequence(),
              .nod_sequence = character->nod_sequence(),
              .hit_sequence = character->hit_sequence(),
@@ -105,29 +120,26 @@ WorldSnapshot capture_world(GameWorld const &world)
                                             .keyid}
                         : std::nullopt,
              .age = character->config().age,
-             .level = character->config().level,
+             .level = character->config().level.value(),
              .party_id = character->config().party->keyid(),
              .companion_order = character->companion_order(),
              .equipment = {},
              .main_hand = character->config().main_hand
-                              ? std::optional<WeaponDefinition>{*character->config().main_hand}
+                              ? std::optional{character->config().main_hand->keyid()}
                               : std::nullopt,
              .bag = character->bag(),
              .flashlight_on = character->flashlight_on()});
         auto &view = snapshot.characters.back();
         for (auto const &[slot, equipment] : character->config().equipment)
-            view.equipment.emplace(slot, *equipment);
+            view.equipment.emplace(slot, equipment->keyid());
     }
     snapshot.parties.reserve(world.parties().size());
     for (auto const &[id, party] : world.parties())
-        snapshot.parties.push_back(*party);
-    std::ranges::sort(snapshot.parties, {}, &Party::keyid);
+        snapshot.parties.push_back(party);
     for (auto const &[id, player] : world.players()) {
         auto const &actor = *player.character;
         auto &view =
             snapshot.players.emplace(id, PlayerSnapshot{.character_id = actor.id()}).first->second;
-        view.bag = actor.bag();
-        view.companion_count = actor.config().party->members().size();
         if (player.interaction_target)
             view.interaction_target = player.interaction_target->config().name;
         if (auto const *dialog = world.dialogs().find(actor))

@@ -51,10 +51,9 @@ flowchart TD
 两者共享的 `RenderTarget` 只是非拥有的输出 image view 与 extent，放在 `resources`；
 曝光和输出编码策略单独放在 `render/output-settings.hpp`。
 
-应用的帧录制回调创建当帧 `RenderGraph`。`Renderer::add_passes()` 接收 `RayQueryShadows`
-注册的四个阴影节点，再注册 HDR 光照、色调映射和 UI text，应用最后追加 ImGui overlay。
-离屏调用可用 `Renderer::record()` 创建并执行七个场景节点（包括 UI text）。图验证逻辑资源依赖并同步执行
-录制回调；图不拥有图片，也不接管 pass 内的 Vulkan 屏障或呈现层的 acquire／submit／present。
+应用的帧录制回调创建当帧 `RenderGraph`。`Renderer::add_passes()` 注册场景 pass，应用最后追加 ImGui overlay。
+离屏调用可用 `Renderer::record()` 创建并执行场景图。RenderGraph 按依赖录制 pass，并为供 fragment shader
+采样的 attachment 生成读取前的 barrier。FrameResources 持有这些 image，FrameLoop 负责 acquire／submit／present。
 回调随本次录制结束销毁，不在 Renderer 成员中保存帧槽、相机或目标的借用。
 资源版本、历史和验证约定见 [RenderGraph](render-graph.md)。
 

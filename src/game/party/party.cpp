@@ -81,6 +81,11 @@ bool Party::has_captive(CharacterId character) const
     return std::ranges::contains(captives_, character);
 }
 
+bool Party::can_manage_equipment(CharacterId actor, CharacterId target, bool target_is_player) const
+{
+    return actor == target || (leader_ == actor && !target_is_player && has_member(target));
+}
+
 bool Party::can_command(Character const &commander, Character const &member) const
 {
     return leader_ == commander.id() && commander.config().party == this &&

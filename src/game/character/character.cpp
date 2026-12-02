@@ -69,8 +69,7 @@ Character::Character(Continent const &continent, scene::Transform transform, Cha
 {
     if (!std::isfinite(config_.attack_animation_duration) || config_.attack_animation_duration < 0)
         fail("character attack animation duration must be finite and nonnegative");
-    if (!std::isfinite(config_.health_lost) || config_.health_lost < 0 ||
-        config_.max_health() <= 0 || config_.health_lost > config_.max_health())
+    if (!config_.level.allows_health_loss(config_.health_lost))
         fail("invalid character health");
     set_body_yaw(transform_.rotation.y);
     if (config_.animation_motion) {
@@ -367,12 +366,11 @@ bool Character::equip(game::Resource const &resource, Equipment &equipment)
         fail("equipment definition does not match resource {}", resource.keyid);
     if (dead())
         return false;
-    auto candidate = bag_;
-    if (!candidate.remove(resource, 1))
-        return false;
     auto const previous = config_.equipment.find(equipment.type());
-    if (previous != config_.equipment.end() &&
-        !candidate.add(*game::find_resource(previous->second->keyid()), 1))
+    auto candidate = bag_;
+    if (!candidate.exchange(&resource, previous == config_.equipment.end()
+                                           ? nullptr
+                                           : game::find_resource(previous->second->keyid())))
         return false;
     // Allocate a new slot before committing the inventory.
     config_.equipment.insert_or_assign(equipment.type(), &equipment);
@@ -386,11 +384,10 @@ bool Character::equip(game::Resource const &resource, Weapon &weapon)
         fail("weapon definition does not match resource {}", resource.keyid);
     if (dead())
         return false;
-    auto candidate = bag_;
-    if (!candidate.remove(resource, 1) ||
-        (config_.main_hand && !candidate.add(*game::find_resource(config_.main_hand->keyid()), 1)))
+    if (!bag_.exchange(&resource, config_.main_hand
+                                      ? game::find_resource(config_.main_hand->keyid())
+                                      : nullptr))
         return false;
-    bag_ = std::move(candidate);
     config_.main_hand = &weapon;
     flashlight_on_ = false;
     attack_sweep_.reset();
@@ -405,10 +402,8 @@ bool Character::unequip(EquipmentType slot)
     auto const found = config_.equipment.find(slot);
     if (found == config_.equipment.end())
         return false;
-    auto candidate = bag_;
-    if (!candidate.add(*game::find_resource(found->second->keyid()), 1))
+    if (!bag_.exchange(nullptr, game::find_resource(found->second->keyid())))
         return false;
-    bag_ = std::move(candidate);
     config_.equipment.erase(found);
     return true;
 }
@@ -417,10 +412,8 @@ bool Character::unequip_weapon()
 {
     if (dead() || !config_.main_hand)
         return false;
-    auto candidate = bag_;
-    if (!candidate.add(*game::find_resource(config_.main_hand->keyid()), 1))
+    if (!bag_.exchange(nullptr, game::find_resource(config_.main_hand->keyid())))
         return false;
-    bag_ = std::move(candidate);
     config_.main_hand = nullptr;
     flashlight_on_ = false;
     attack_sweep_.reset();

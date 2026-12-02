@@ -1,4 +1,4 @@
-import shadow_values;
+import octahedral;
 
 // Four nested 16x8x16 volumes, at 4/16/64/256m spacing. Each octahedral tile has a 6x6 interior
 // and one mirrored border texel, allowing ordinary bilinear texture sampling.
@@ -27,28 +27,6 @@ struct DdgiData {
     uint4 emitter_images;
 };
 
-float2 ddgi_sign(float2 v)
-{
-    return float2(v.x >= 0.0 ? 1.0 : -1.0, v.y >= 0.0 ? 1.0 : -1.0);
-}
-
-float2 ddgi_oct_encode(float3 direction)
-{
-    direction /= max(abs(direction.x) + abs(direction.y) + abs(direction.z), 1e-8);
-    float2 p = direction.xy;
-    if (direction.z < 0.0)
-        p = (1.0 - abs(p.yx)) * ddgi_sign(p);
-    return p * 0.5 + 0.5;
-}
-
-float3 ddgi_oct_decode(float2 p)
-{
-    float3 n = float3(p, 1.0 - abs(p.x) - abs(p.y));
-    if (n.z < 0.0)
-        n.xy = (1.0 - abs(n.yx)) * ddgi_sign(n.xy);
-    return normalize(n);
-}
-
 uint3 ddgi_probe_coord(uint index)
 {
     index %= 2048u;
@@ -67,7 +45,7 @@ uint2 ddgi_tile(uint index)
 
 float2 ddgi_uv(uint index, float3 direction)
 {
-    return (float2(ddgi_tile(index)) + 1.0 + ddgi_oct_encode(direction) * 6.0) /
+    return (float2(ddgi_tile(index)) + 1.0 + (oct_encode(direction) * 0.5 + 0.5) * 6.0) /
            float2(512, 1024);
 }
 

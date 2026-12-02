@@ -54,19 +54,27 @@ Ddgi::Ddgi(Device const &device)
         fail("DDGI requires linearly filterable RGBA32F color attachments");
 }
 
+void Ddgi::reset_history() noexcept
+{
+    valid_ = false;
+    sequence_ = 0;
+}
+
 void Ddgi::add_passes(RenderGraph &graph, FrameResources &resources, vk::Extent2D extent,
                       std::shared_ptr<FrameScene const> scene)
 {
-    graph.add_pass("DDGI probes",
-                   {"shadow.scene", "shadow.frame", "shadow.surface", "shadow.filtered_visibility",
-                    "material.frame"},
-                   {"ddgi.irradiance"}, [this, &resources, extent, scene](CommandBuffer &cmd) {
-                       resources.ddgi_active = scene->diffuse_gi.has_value();
-                       if (resources.ddgi_active)
-                           record(cmd, resources, extent, *scene);
-                       else
-                           valid_ = false;
-                   });
+    if (!scene->diffuse_gi) {
+        // An abandoned graph must leave the previously rendered frame's history intact.
+        graph.add_pass("Invalidate DDGI history", {}, {},
+                       [this](CommandBuffer &) { valid_ = false; });
+        return;
+    }
+    graph.add_pass(
+        "DDGI probes",
+        {"frame.inputs", "ray.scene", "frame.uniforms", "scene.surface", "material.frame"},
+        {"ddgi.irradiance"}, [this, &resources, extent, scene](CommandBuffer &cmd) {
+            record(cmd, resources, extent, *scene);
+        });
 }
 
 void Ddgi::record(CommandBuffer &cmd, FrameResources &resources, vk::Extent2D extent,
@@ -122,21 +130,20 @@ void Ddgi::record(CommandBuffer &cmd, FrameResources &resources, vk::Extent2D ex
     vk::Extent2D const half_extent{(extent.width + 1) / 2, (extent.height + 1) / 2};
     if (!resources.ddgi_resolved || resources.ddgi_resolved->extent() != half_extent)
         resources.ddgi_resolved.emplace(make_image(half_extent));
-    std::vector<DdgiGeometry> geometry;
+    // TLAS custom indices refer to the original draw list, even when non-casters leave gaps.
+    std::vector<DdgiGeometry> geometry(scene.draws.size());
     std::vector<glm::uvec2> emitters;
     std::vector<std::pair<GpuMesh const *, glm::mat4>> emitter_states;
-    geometry.reserve(scene.draws.size());
-    for (std::size_t i = 0; i < scene.draws.size(); ++i) {
-        auto const &mesh = *scene.draws[i].mesh;
-        geometry.push_back({mesh.vertex_address(), mesh.index_address(),
-                            resources.object_indices[i], resources.material_indices[i],
-                            mesh.index_stride()});
-        if (scene.diffuse_gi->emissive_lighting && scene.draws[i].casts_shadow &&
-            glm::any(glm::greaterThan(scene.draws[i].material->parameters.emissive_factor,
-                                      glm::vec3{0}))) {
-            emitter_states.emplace_back(&mesh, scene.draws[i].model_matrix);
+    for (auto i : resources.ray_scene.draw_indices()) {
+        auto const &draw = scene.draws[i];
+        auto const &mesh = *draw.mesh;
+        geometry[i] = {mesh.vertex_address(), mesh.index_address(), resources.object_indices[i],
+                       resources.material_indices[i], mesh.index_stride()};
+        if (scene.diffuse_gi->emissive_lighting &&
+            glm::any(glm::greaterThan(draw.material->parameters.emissive_factor, glm::vec3{0}))) {
+            emitter_states.emplace_back(&mesh, draw.model_matrix);
             for (std::uint32_t triangle = 0; triangle < mesh.triangle_count(); ++triangle)
-                emitters.emplace_back(static_cast<std::uint32_t>(i), triangle);
+                emitters.emplace_back(i, triangle);
         }
     }
     auto const emission_samples = static_cast<std::uint32_t>(emitters.size()) * 4U;
@@ -201,9 +208,8 @@ void Ddgi::record(CommandBuffer &cmd, FrameResources &resources, vk::Extent2D ex
         .inputs = {indices[0], indices[1], indices[2], sampler_index},
         .outputs = {indices[3], indices[4], resources.lights_index, indices[5]},
         .geometry = resources.ddgi_geometry->device_address(),
-        .scene = resources.ray_query.scene->address(),
-        .resolve = {*resources.surface_index, extent.width, extent.height,
-                    *resources.shadow_visibility_index},
+        .scene = resources.ray_scene.address(),
+        .resolve = {*resources.surface_index, extent.width, extent.height, 0},
         .directions = {},
         .emitters = resources.ddgi_emitters->device_address(),
         .emission_info = {emission_samples, rays_per_cascade},

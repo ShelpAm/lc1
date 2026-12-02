@@ -148,13 +148,13 @@ void character_details(CharacterSnapshot const &person, ImVec2 size)
     ImGui::EndChild();
 }
 
-void character_stats(CharacterSnapshot const &person, ImVec2 size)
+void character_stats(WorldSnapshot const &world, CharacterSnapshot const &person, ImVec2 size)
 {
     if (ImGui::BeginChild("Attributes", size, ImGuiChildFlags_Borders)) {
         panel_heading("ATTRIBUTES");
         float armor = 0;
-        for (auto const &[type, equipment] : person.equipment)
-            armor += equipment.property().armor;
+        for (auto const &[type, id] : person.equipment)
+            armor += world.equipments.at(id).property().armor;
         ImGui::Text("Health: %.0f / %.0f%s", person.health, person.max_health,
                     person.dead ? " (Dead)" : "");
         ImGui::Text("Armor: %.1f", armor);
@@ -394,44 +394,38 @@ void equipment_details(CharacterSnapshot const &person, ImVec2 size, game::Resou
         }
         ImGui::EndChild();
         ImGui::SetCursorPos(start);
+        constexpr std::array types{EquipmentType::Head, EquipmentType::Body, EquipmentType::Foot};
+        auto const worn_armor = [&](EquipmentType type) -> game::Resource const * {
+            auto const found = person.equipment.find(type);
+            return found == person.equipment.end() ? nullptr : game::find_resource(found->second);
+        };
+        auto const *main_hand = person.main_hand ? game::find_resource(*person.main_hand) : nullptr;
+        game::Resource const *current = nullptr;
+        if (slot == 3)
+            current = main_hand;
+        else if (slot >= 0 && slot < 3)
+            current = worn_armor(types[slot]);
         if (ImGui::BeginChild("Item cards", {cards_width, content_height})) {
             float const card_height =
                 std::max(70.0F * scale, (ImGui::GetContentRegionAvail().y - gap) * 0.5F);
-            constexpr std::array equipment_types{EquipmentType::Head, EquipmentType::Body,
-                                                 EquipmentType::Foot};
-            bool const has_current =
-                slot >= 0 && (slot < 3 ? person.equipment.contains(equipment_types[slot])
-                                       : person.main_hand.has_value());
-            if (has_current) {
+            if (current) {
                 if (ImGui::BeginChild("Equipped item", {0, card_height}, ImGuiChildFlags_Borders)) {
                     ImGui::TextColored(accent, "CURRENT / %s", slot_names[slot]);
-                    auto const &config = person;
+                    ImGui::TextUnformatted(current->name.c_str());
                     if (slot < 3) {
-                        constexpr std::array types{EquipmentType::Head, EquipmentType::Body,
-                                                   EquipmentType::Foot};
-                        auto const found = config.equipment.find(types[slot]);
-                        if (found != config.equipment.end()) {
-                            ImGui::TextUnformatted(
-                                game::find_resource(found->second.keyid())->name.c_str());
-                            ImGui::Text("Armor: %.1f", found->second.property().armor);
-                        }
-                        else
-                            ImGui::TextDisabled("Empty slot");
+                        ImGui::Text("Armor: %.1f",
+                                    info.world.equipments.at(current->keyid).property().armor);
                     }
                     else {
-                        if (config.main_hand) {
-                            auto const &weapon = *config.main_hand;
-                            ImGui::TextUnformatted(
-                                game::find_resource(weapon.keyid())->name.c_str());
-                            if (weapon.action() == WeaponAction::Torch)
-                                ImGui::TextUnformatted(person.dead ? "Extinguished" : "Burning");
-                            else if (weapon.action() == WeaponAction::ToggleLight)
-                                ImGui::TextUnformatted(person.flashlight_on ? "Light: on"
-                                                                            : "Light: off");
-                            else {
-                                ImGui::Text("Attack: %.1f", weapon.property().attack);
-                                ImGui::Text("Range: %.1f m", weapon.property().range);
-                            }
+                        auto const &equipped = info.world.weapons.at(current->keyid);
+                        if (equipped.action() == WeaponAction::Torch)
+                            ImGui::TextUnformatted(person.dead ? "Extinguished" : "Burning");
+                        else if (equipped.action() == WeaponAction::ToggleLight)
+                            ImGui::TextUnformatted(person.flashlight_on ? "Light: on"
+                                                                        : "Light: off");
+                        else {
+                            ImGui::Text("Attack: %.1f", equipped.property().attack);
+                            ImGui::Text("Range: %.1f m", equipped.property().range);
                         }
                     }
                 }
@@ -462,36 +456,29 @@ void equipment_details(CharacterSnapshot const &person, ImVec2 size, game::Resou
             }
         }
         ImGui::EndChild();
-        auto const player_id = info.world.players.at(info.player_id).character_id;
-        bool controllable = person.keyid == player_id.value;
-        for (auto const &party : info.world.parties)
-            if (party.leader() == player_id && party.has_member(CharacterId{person.keyid}))
-                controllable = std::ranges::none_of(info.world.players, [&](auto const &entry) {
-                    return entry.second.character_id == CharacterId{person.keyid};
-                });
-        controllable = controllable && !person.dead && !info.world.character(player_id).dead;
-        ImGui::BeginDisabled(!controllable || (armor == info.world.equipments.end() &&
-                                               weapon == info.world.weapons.end()));
+        bool const controllable = info.world.can_manage_equipment(info.player_id, person);
+        bool const wearable =
+            armor != info.world.equipments.end() || weapon != info.world.weapons.end();
+        auto const *replaced =
+            armor != info.world.equipments.end() ? worn_armor(armor->second.type()) : main_hand;
+        bool const can_equip =
+            controllable && wearable && person.bag.can_exchange(resource, replaced);
+        ImGui::BeginDisabled(!can_equip);
         if (ImGui::Button("Equip"))
             actions.equipment = EquipmentRequest{CharacterId{person.keyid}, resource->keyid, true};
         ImGui::EndDisabled();
+        if (controllable && wearable && !can_equip &&
+            ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("Not enough backpack capacity to stow the equipped item.");
         ImGui::SameLine();
-        std::optional<std::uint32_t> current;
-        constexpr std::array types{EquipmentType::Head, EquipmentType::Body, EquipmentType::Foot};
-        if (slot >= 0 && slot < 3) {
-            if (auto const found = person.equipment.find(types[slot]);
-                found != person.equipment.end())
-                current = found->second.keyid();
-        }
-        else if (slot == 3 && person.main_hand)
-            current = person.main_hand->keyid();
-        bool const fits = current && game::find_resource(*current)->weight <=
-                                         person.bag.max_weight() - person.bag.total_weight();
-        ImGui::BeginDisabled(!controllable || !fits);
+        bool const can_unequip =
+            controllable && current && person.bag.can_exchange(nullptr, current);
+        ImGui::BeginDisabled(!can_unequip);
         if (ImGui::Button("Unequip"))
-            actions.equipment = EquipmentRequest{CharacterId{person.keyid}, *current, false};
+            actions.equipment = EquipmentRequest{CharacterId{person.keyid}, current->keyid, false};
         ImGui::EndDisabled();
-        if (current && !fits && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        if (controllable && current && !can_unequip &&
+            ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("Not enough backpack capacity.");
         ImGui::SameLine();
         unavailable_button("Save preset", "Equipment presets are not available yet.");
@@ -748,7 +735,7 @@ GameUiActions GameUi::update(GameUiContext const &info)
         auto const name = std::string_view{save_name_.data()};
         bool const overwrite = std::ranges::find(info.saves, name) != info.saves.end();
         if (overwrite)
-            ImGui::TextUnformatted("This name already exists. Saving replaces its checkpoint.");
+            ImGui::TextUnformatted("Saving will overwrite this slot.");
         ImGui::BeginDisabled(name.empty());
         if (ImGui::Button(overwrite ? "Overwrite save" : "Save"))
             actions.save = std::string{name};
@@ -792,18 +779,19 @@ std::vector<ScreenTextItem> GameUi::screen_labels(WorldSnapshot const &world, Pl
 {
     auto const [w, h] = extent;
     auto const &player = world.players.at(observer);
+    auto const &character = world.character(player.character_id);
 
     std::vector<ScreenTextItem> labels;
 
     labels.push_back(ScreenTextItem{
-        .text = std::format("{} | {} / {}", world.player(observer).name, location.region,
-                            location.place),
+        .text = std::format("{} | {} / {}", character.name, location.region, location.place),
         .position = {24.0F, 46.0F},
         .line_height = 22.0F,
     });
 
     labels.push_back(ScreenTextItem{
-        .text = std::format("Party: {} companions", player.companion_count),
+        .text =
+            std::format("Party: {} companions", world.party(character.party_id).members().size()),
         .position = {24.0F, 78.0F},
         .line_height = 22.0F,
     });
@@ -880,23 +868,6 @@ void GameUi::player_info(GameUiContext const &info, GameUiActions &actions)
     ImGui::PushStyleColor(ImGuiCol_Header, IM_COL32(104, 86, 55, 255));
     if (ImGui::Begin("Character & inventory", &player_info_opened_,
                      ImGuiWindowFlags_HorizontalScrollbar)) {
-        auto const &controlled = info.world.player(info.player_id);
-        ImGui::SetNextItemWidth(260.0F * ui_scale());
-        if (ImGui::BeginCombo("Control", controlled.name.c_str())) {
-            for (auto const &candidate : info.world.characters) {
-                bool const occupied =
-                    std::ranges::any_of(info.world.players, [&](auto const &entry) {
-                        return entry.second.character_id == CharacterId{candidate.keyid} &&
-                               candidate.keyid != controlled.keyid;
-                    });
-                ImGui::BeginDisabled(candidate.dead || occupied);
-                auto const label = std::format("{}##{}", candidate.name, candidate.keyid);
-                if (ImGui::Selectable(label.c_str(), candidate.keyid == controlled.keyid))
-                    actions.control_target = CharacterId{candidate.keyid};
-                ImGui::EndDisabled();
-            }
-            ImGui::EndCombo();
-        }
         auto available = ImGui::GetContentRegionAvail();
         available.x = std::max(720.0F * scale, available.x);
         float const gap = ImGui::GetStyle().ItemSpacing.x;
@@ -917,7 +888,7 @@ void GameUi::player_info(GameUiContext const &info, GameUiActions &actions)
         ImGui::SameLine();
         character_details(*person, {middle, top});
         ImGui::SameLine();
-        character_stats(*person, {right, top});
+        character_stats(info.world, *person, {right, top});
         auto const previous_resource = selected_resource_;
         auto const *resource = inventory_panel(*person, {left, bottom}, inventory_category_,
                                                selected_resource_, inventory_order_);

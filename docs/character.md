@@ -23,7 +23,7 @@
 | 玩家输入和控制决策 | `PlayerCharacterController` 解释输入并产生 `CharacterIntent`；角色不包含 `GameInputRouter`、`Window` 或相机 |
 | 动作请求、期望速度与朝向 | `Character::update(delta, continent)` 及其 gameplay 规则 |
 | 竖直速度、接地与碰撞求解 | 角色独占的 `CharacterMotion`，借用角色位置完成本次计算 |
-| AI 巡逻目标与等待 | `AiCharacterController` 的巡逻模式，只通过 `CharacterIntent` 影响角色 |
+| AI 巡逻目标与等待 | `PatrolAiCharacterController`，只通过 `CharacterIntent` 影响角色 |
 | 队员跟随/等待 | `AiCharacterController` 的 `CompanionOrder` 模式，由队伍校验权限并下达命令 |
 | 当前观察画面的相机 | 应用/场景，按需要读取角色眼睛位置和观察方向 |
 
@@ -41,7 +41,8 @@
 `CharacterId` 是角色 `keyid` 的强类型值，与 `PlayerId` 独立，不包含指针、槽位或代数。
 `Party` 是可复制的值类型：势力保存编号，队长保存可选 `CharacterId`，普通成员与俘虏分别保存 ID 列表；
 `has_member()` 只包含普通成员，不包含队长与俘虏，`has_captive()` 单独查询俘虏。
-模拟世界拥有可修改的队伍，快照复制同一个 `Party` 类型并通过只读访问提供给表现层；不共享可变对象。
+`GameWorld` 拥有 `Party`，角色在世界存续期间借用所属队伍。`GameWorld::parties()` 只提供按 ID 排序的只读访问。
+snapshot 按此顺序复制 `Party`，因此世界中的招募或换队长不会改写已发布的 snapshot。
 招募、换队长和命令仍属于 `Party`，角色参数只在操作期间借用。换队长通过显式传入的
 `CharacterLookup` 查询函数解析 ID；`GameWorld::character(CharacterId)` 使用世界角色表解析，
 `WorldSnapshot::character(CharacterId)` 只查询快照。`Party` 不保存查询函数或模拟上下文。
@@ -133,15 +134,24 @@ XZ 坐标上重叠。`ContinentBlock::walkable_top` 标记可站立的体块顶�
 
 ## 控制与视角
 
-巡逻控制器构造时接收一组可选的 `action_targets` 借用，用于现有近距离挥砍演示；所有目标必须比控制器长寿。世界装配时传入全部玩家角色，不再指定唯一玩家。
-巡逻 AI 在任一演示目标距离不超过 3 米时持续请求挥砍，由 Character 决定执行时机；等待或抵达路点也执行该判断。
-Follow/Wait 通过现有 AI 的 `set_order()` 切换，跟随时从队伍读取当前队长。
-控制器用 `State` 枚举区分待机、巡逻、跟随、等待和对话，通过 `switch` 执行对应行为；
-构造时绑定只读 `DialogSystem`，每个模拟 tick 自行查询该角色的活动对话，进入对话或恢复原状态；
-对话期间暂停原行为和攻击，巡逻等待计时也暂停。只在本次更新内借用对话和伙伴。
-对话系统必须比控制器长寿。世界先安装 NPC 的 AI，再恢复队员命令。
-`Party` 只校验权限并向现有 AI 下令，不创建或清空控制器，也不依赖对话系统。
-对话中下令更新恢复状态，结束后执行最新命令；清除命令进入待机，不恢复旧巡逻。
+`AiCharacterController` 是 abstract base，统一处理活动对话与 Follow/Wait 命令，具体 subclass 通过
+`decide_behavior()` 产生自主行为的 `CharacterIntent`：
+
+- `IdleAiCharacterController` 默认待机，可接受对话和队员命令。
+- `PatrolAiCharacterController` 保存 route、waypoint 和等待时间，负责普通巡逻。
+- `DemoAiCharacterController` 位于 `game/debug/`，在巡逻期间向显式 `action_targets` 请求近距离挥砍。
+  世界装配时为 example 传入玩家角色；目标距离不超过 3 米时持续请求，等待或抵达路点也执行该判断。
+  移除角色前须清除目标借用，清除最后一个目标后停止请求。普通 NPC 与巡逻 NPC 没有自动攻击队长的规则。
+- `ScriptedAiCharacterController` 当前为 Unimplemented，构造时通过 `fail()` 抛出 `lc1::Error`。
+  脚本语言、runtime 和脚本存档尚未接入。
+
+同类 NPC 的 route 与起始位置通过构造参数配置，每个 controller 独立保存执行状态。
+Follow/Wait 通过现有 AI 的 `set_order()` 切换，跟随时从队伍读取当前队长，并停止自主行为及 demo 攻击。
+base 在每个 tick 查询绑定的只读 `DialogSystem`；对话期间只朝向伙伴，暂停行为和巡逻等待计时。
+对话结束后按当前命令或自主行为继续，所以对话中下令会在结束后生效；清除命令进入待机，不恢复旧巡逻。
+`patrolling()` 在对话暂停期间保留巡逻状态，收到队员命令后变为 false，供存档读取。
+对话系统必须比 controller 长寿。世界先安装 NPC 的 AI，再恢复队员命令。
+`Party` 校验权限并向现有 AI 下令，不创建或清空 controller。
 
 控制流程是 `PlayerCharacterController / AiCharacterController -> CharacterIntent -> Character`。
 控制器只表达“想做什么”，不直接移动角色、扣状态或决定最终速度。
@@ -246,7 +256,7 @@ Scene 拥有每个角色的 `ModelInstance`，借用共享 `ModelDefinition` 中
 受击与死亡分别使用 `HitReact` 和 `Death` 绑定，缺少片段时沿用程序化刚性动画。
 死亡时停止原有待机和点头，受击与死亡均停止武器动作；武器和眼睛继续跟随最终挂点。
 动画不会改写玩法坐标，尸体仍沿用直立地形碰撞体；斜坡贴合和布娃娃尚未实现。
-血量随 checkpoint 保存，旧进度缺少血量字段时默认为满血；已死亡角色读档后直接显示最终倒地姿势。
+血量写入存档，旧进度缺少血量字段时默认为满血；已死亡角色读档后直接显示最终倒地姿势。
 
 ## 本地模型试用
 
@@ -256,8 +266,8 @@ Scene 拥有每个角色的 `ModelInstance`，借用共享 `ModelDefinition` 中
 角色快照也发布本次是否加速跑。缺少加速跑片段时回退到普通移动，再回退到待机。
 原始模型 `models/rumble/source.glb` 供 `scripts/prepare-rumble.py` 重新生成运行时变体。
 
-`01` 和 `blacksmith` 的村民在出生点附近沿四个路点活动，走路、短跑并在路点停留。
-对话暂停巡逻，读档后从保存位置前往最近路点。种子村民装备长剑，接管后可使用普通攻击输入。
+`01` 和 `blacksmith` 的 seed 把角色 6 绑定到 `village_square`。村民在出生点附近沿四个路点活动，走路、短跑并在路点停留。替换模型会改变可用动画，角色与路线的绑定来自[存档的 session 配置](save-data.md#会话-sessionyaml)。
+对话暂停巡逻，读档后从保存位置前往最近路点。template 中的村民装备长剑。
 村民通过模型旁的 `villager.motion.yaml` 绑定 22 段片段。模拟按共享动作选择片段，播放时长从 GLB 读取。
 起停与走跑过渡按着地步相衔接，转身按片段进度改变身体朝向。
 位移使用素材标定速度和游戏碰撞。表现层按快照采样骨骼，手部挂点带动长剑。
@@ -268,8 +278,10 @@ Scene 拥有每个角色的 `ModelInstance`，借用共享 `ModelDefinition` 中
 导出仅包含静态网格；`weapons.yaml` 中的模型节点定义局部旋转、缩放和握柄对齐，材质与挥动动画也由 YAML 指定。
 Scene 独立拥有武器实例，表现层按角色 ID 保存关联；`Weapon` 不保存实例借用。会话构造时为有模型的武器定义预留显示实例，只有当前主手对应的实例可见。
 玩家和 NPC 使用同一套装配与更新逻辑，主手显示不再按近战／远程分类分槽。
-`WorldPresentation` 拥有 GPU 资源，并在角色动画和世界矩阵更新后，将各自角色模型的持握挂点世界矩阵提交给武器；
-武器不改变 Character 的位置、碰撞或眼睛挂点。
+`WorldPresentation` 拥有 GPU 资源。普通手持武器跟随 `weapon_mount` 的世界位置和动画朝向。
+计算挂点位置时保留角色和骨骼的缩放，朝向按骨骼层级组合 rotation。武器尺寸由 `weapons.yaml` 的模型定义决定。
+手电筒沿观察方向照射，火把保持直立，两者都跟随手部位置。
+Character 继续独立维护位置与碰撞，第一人称相机使用自己的眼睛挂点。
 玩家鼠标左键按下生成 `CharacterIntent::swing_weapon`，AI 控制器也可填写同一请求。
 `Character::update()` 在冷却允许且装备近战武器时增加攻击序号，无需加载模型即可执行；
 玩家和 NPC 使用相同规则。表现层检测快照中的序号变化后播放配置的单次动作动画，

@@ -83,6 +83,12 @@ Renderer::Renderer(Device const &device, std::vector<vk::Format> const &color_at
 {
 }
 
+void Renderer::reset_history() noexcept
+{
+    ray_query_shadows_.reset_history();
+    ddgi_.reset_history();
+}
+
 FrameResources Renderer::make_frame_resources(std::uint32_t object_capacity) const
 {
     if (object_capacity > max_object_capacity) {
@@ -98,13 +104,14 @@ FrameResources Renderer::make_frame_resources(std::uint32_t object_capacity) con
     // the text pass's clamped font sampler, DDGI and Bloom filters, and the cloud
     // layer's wrap-addressed shape sampler. Images also include HDR/shadow histories,
     // font atlas, DDGI, two Bloom images and the cloud pass's five slots.
-    // Buffers: three per draw, the shared frame uniforms, TLAS address, the DDGI UBO
+    // Buffers: three per draw, the shared frame uniforms, the DDGI UBO
     // and the cloud parameters.
     auto heap = std::make_unique<DescriptorHeap>(
         *device_, 5ULL * object_capacity + 5,
         5ULL * object_capacity + 15 + std::tuple_size_v<decltype(FrameResources::ddgi_images)>,
-        3ULL * object_capacity + 8);
-    FrameResources result{std::move(heap),
+        3ULL * object_capacity + 7);
+    FrameResources result{RayQueryScene{*device_, object_capacity},
+                          std::move(heap),
                           make_buffer(sizeof(CameraData)),
                           make_buffer(sizeof(LightsData)),
                           make_buffer(sizeof(TemporalShadowData)),
@@ -113,7 +120,6 @@ FrameResources Renderer::make_frame_resources(std::uint32_t object_capacity) con
     result.camera_index = result.descriptor_cache->buffer(result.camera_buffer);
     result.lights_index = result.descriptor_cache->buffer(result.lights_buffer);
     result.cloud_index = result.descriptor_cache->buffer(result.cloud_buffer);
-    result.pass_data.camera = result.camera_index;
     result.pass_data.lights = result.lights_index;
     result.pass_data.temporal = result.descriptor_cache->buffer(result.temporal_buffer);
     result.pass_data.tone_map = result.descriptor_cache->buffer(result.tone_map_buffer);
@@ -148,8 +154,7 @@ void Renderer::ensure_attachments(FrameResources &resources, vk::Extent2D extent
             // of a combined format even though only depth is attached.
             depth_aspects |= vk::ImageAspectFlagBits::eStencil;
         }
-        // Sampled as well: the cloud pass reads scene depth to stop its march, which
-        // is the one consumer that needs the buffer after the attachment pass.
+        // Readers of scene.depth sample this frame slot's depth attachment.
         resources.depth_image.emplace(*device_, depth_format_, extent, 1, main_state_.samples,
                                       vk::ImageUsageFlagBits::eDepthStencilAttachment |
                                           vk::ImageUsageFlagBits::eSampled,
@@ -170,11 +175,7 @@ void Renderer::ensure_attachments(FrameResources &resources, vk::Extent2D extent
                                         vk::ImageUsageFlagBits::eTransferSrc,
                                     vk::ImageAspectFlagBits::eColor);
     }
-    // Published every frame, not only when the image is replaced: the cloud composite
-    // repoints it at the composited image for Bloom and tone mapping, so a reused slot
-    // would otherwise start the frame reading the previous frame's composite.
-    resources.pass_data.hdr_image =
-        resources.image_index(resources.hdr_index, *resources.hdr_image);
+    resources.image_index(resources.hdr_index, *resources.hdr_image);
 }
 
 void Renderer::record(CommandBuffer &cmd, FrameResources &resources, RenderTarget const &target,
@@ -233,6 +234,8 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
         .particles =
             std::vector<scene::Particle>{input.particles().begin(), input.particles().end()},
     });
+    graph.add_pass("Frame uniforms", {"frame.inputs"}, {"frame.uniforms"},
+                   [&resources, scene](CommandBuffer &) { resources.upload_uniforms(*scene); });
     graph.add_pass("Skinned geometry", {"frame.inputs"}, {"geometry.ready"},
                    [this, &resources, scene](CommandBuffer &cmd) {
                        for (std::size_t i = 0; i < scene->draws.size(); ++i)
@@ -240,48 +243,63 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
                                resources.skinned_geometry[i].mesh->update_vertices(
                                    *device_, cmd.raii(), *vertices);
                    });
+    graph.add_pass("Ray-query scene", {"frame.inputs", "geometry.ready"}, {"ray.scene"},
+                   [&resources, scene](CommandBuffer &cmd) {
+                       resources.ray_scene.update(cmd.raii(), scene->draws);
+                   });
     ray_query_shadows_.add_passes(graph, resources, target.extent, scene);
     graph.add_pass(
         "Material preparation", {"frame.inputs"}, {"material.frame"},
         [this, &resources, scene](CommandBuffer &) { prepare_materials(resources, scene->draws); });
     ddgi_.add_passes(graph, resources, target.extent, scene);
-    graph.add_pass(
-        "HDR lighting",
-        {"shadow.frame", "shadow.filtered_visibility", "material.frame", "ddgi.irradiance"},
-        {"hdr.color"},
-        [this, &resources, extent = target.extent, scene, text](CommandBuffer &commands) {
-            record_hdr(commands, resources, extent, scene->draws, scene->camera, scene->sky_color,
-                       text, scene->particles, scene->fog);
+    bool const clouds_enabled = cloud_settings_.enabled;
+    std::vector<std::string> hdr_inputs{"frame.inputs", "frame.uniforms",
+                                        "shadow.filtered_visibility", "material.frame"};
+    if (scene->diffuse_gi) {
+        hdr_inputs.emplace_back("scene.surface");
+        hdr_inputs.emplace_back("ddgi.irradiance");
+    }
+    graph.add_attachment_pass(
+        "HDR lighting", std::move(hdr_inputs),
+        {{"hdr.color", resources.hdr_image}, {"scene.depth", resources.depth_image}},
+        [this, &resources, extent = target.extent, scene,
+         text](CommandBuffer &commands, std::span<vk::AttachmentStoreOp const> stores) {
+            record_hdr(commands, resources, extent, *scene, text, stores[0], stores[1]);
         });
     // Clouds stand between the lit scene and the output chain: Bloom and tone mapping
     // both read the composited HDR image, so the layer's radiance is bloomed and tone
     // mapped with everything else instead of being pasted on afterwards.
-    if (cloud_settings_.enabled)
+    if (clouds_enabled)
         cloud_renderer_.add_passes(graph, resources, target.extent, cloud_settings_, scene);
-    auto const lit = cloud_settings_.enabled ? "hdr.cloud" : "hdr.color";
-    if (output.bloom_strength > 0)
-        graph.add_pass("Bloom", {lit}, {"bloom.color"},
-                       [this, &resources, extent = target.extent](CommandBuffer &commands) {
-                           record_bloom(commands, resources, extent);
-                       });
-    graph.add_pass("Tone mapping",
-                   {output.bloom_strength > 0 ? "bloom.color" : lit, "output.target"},
-                   {"output.color"}, [this, &resources, target, output](CommandBuffer &commands) {
-                       tone_map(commands, resources, target, output);
-                   });
+    auto const [hdr_name, hdr_slot] = clouds_enabled
+                                          ? std::pair{"hdr.cloud", &resources.hdr_cloud_index}
+                                          : std::pair{"hdr.color", &resources.hdr_index};
+    std::vector<std::string> tone_map_inputs{hdr_name};
+    if (output.bloom_strength > 0) {
+        graph.add_pass(
+            "Bloom", {hdr_name}, {"bloom.color"},
+            [this, &resources, extent = target.extent, hdr_slot](CommandBuffer &commands) {
+                record_bloom(commands, resources, extent, hdr_slot->value());
+            });
+        tone_map_inputs.emplace_back("bloom.color");
+    }
+    graph.add_in_place_pass("Tone mapping", std::move(tone_map_inputs), "output.target",
+                            "output.color",
+                            [this, &resources, target, output, hdr_slot](CommandBuffer &commands) {
+                                tone_map(commands, resources, target, output, hdr_slot->value());
+                            });
     // Always registered, even with nothing to draw: the overlay passes consume its
     // output name, and a conditionally absent producer would not compile.
-    graph.add_pass("UI text", {"output.color"}, {"output.ui_text"},
-                   [this, &resources, target, text](CommandBuffer &commands) {
-                       record_screen_text(commands, resources, target, text);
-                   });
+    graph.add_in_place_pass("UI text", {"output.color"}, "output.color", "output.ui_text",
+                            [this, &resources, target, text](CommandBuffer &commands) {
+                                record_screen_text(commands, resources, target, text);
+                            });
 }
 
 void Renderer::prepare_materials(FrameResources &resources, std::span<DrawItem const> draws)
 {
     auto &heap = *resources.descriptor_heap;
     for (std::size_t i = 0; i < draws.size(); ++i) {
-        // RayQueryShadows already uploaded these object transforms and receiver IDs.
         auto const &info = *draws[i].material;
         auto const &p = info.parameters;
         std::array const textures{info.base_color, info.metallic_roughness, info.normal,
@@ -331,20 +349,12 @@ void Renderer::prepare_materials(FrameResources &resources, std::span<DrawItem c
 }
 
 void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Extent2D extent,
-                          std::span<DrawItem const> draws, scene::FpsCamera const &camera,
-                          glm::vec3 sky_color, TextFrameInput const &text,
-                          std::span<scene::Particle const> particles,
-                          std::optional<scene::DistanceFog> const &fog)
+                          FrameScene const &scene, TextFrameInput const &text,
+                          vk::AttachmentStoreOp color_store, vk::AttachmentStoreOp depth_store)
 {
     auto &command_buffer = cmd.raii();
     ensure_attachments(resources, extent);
-    auto &heap = *resources.descriptor_heap;
-    auto const &visibility = *resources.ray_query.visibility;
-    if (resources.shadow_visibility_index)
-        heap.write_image(*resources.shadow_visibility_index, visibility);
-    else
-        resources.shadow_visibility_index = heap.allocate_image(visibility);
-    cmd.bind_descriptor_heap(heap);
+    cmd.bind_descriptor_heap(*resources.descriptor_heap);
 
     GpuImage const &depth_image = *resources.depth_image;
 
@@ -369,7 +379,7 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
     };
     // The scene's sky is the background every uncovered pixel keeps.
     vk::ClearColorValue const clear_color{
-        std::array<float, 4>{sky_color.x, sky_color.y, sky_color.z, 1.0F}};
+        std::array<float, 4>{scene.sky_color.x, scene.sky_color.y, scene.sky_color.z, 1.0F}};
 
     // Preserve the dependency on prior shader reads when this frame slot is reused.
     resources.hdr_image->transition_layout(
@@ -384,7 +394,7 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
         // The HDR barrier above establishes this layout before rendering.
         .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
         .loadOp = vk::AttachmentLoadOp::eClear,
-        .storeOp = vk::AttachmentStoreOp::eStore,
+        .storeOp = color_store,
         .clearValue = vk::ClearValue{}.setColor(clear_color),
     };
     if (resources.color_image) {
@@ -395,9 +405,11 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
             vk::PipelineStageFlagBits2::eColorAttachmentOutput,
             vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eColorAttachmentWrite);
         color_attachment.imageView = *resources.color_image->view();
-        color_attachment.resolveMode = vk::ResolveModeFlagBits::eAverage;
-        color_attachment.resolveImageView = *resources.hdr_image->view();
-        color_attachment.resolveImageLayout = vk::ImageLayout::eColorAttachmentOptimal;
+        if (color_store == vk::AttachmentStoreOp::eStore) {
+            color_attachment.resolveMode = vk::ResolveModeFlagBits::eAverage;
+            color_attachment.resolveImageView = *resources.hdr_image->view();
+            color_attachment.resolveImageLayout = vk::ImageLayout::eColorAttachmentOptimal;
+        }
         // Only the single-sampled output must survive the rendering pass.
         color_attachment.storeOp = vk::AttachmentStoreOp::eDontCare;
     }
@@ -407,10 +419,7 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
         .imageView = *depth_image.view(),
         .imageLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
         .loadOp = vk::AttachmentLoadOp::eClear,
-        // Only the cloud pass reads depth after this rendering; every other frame
-        // discards it, which is the cheaper store.
-        .storeOp = cloud_settings_.enabled ? vk::AttachmentStoreOp::eStore
-                                           : vk::AttachmentStoreOp::eDontCare,
+        .storeOp = depth_store,
         .clearValue = vk::ClearValue{}.setDepthStencil({.depth = 1.0F, .stencil = 0}),
     };
     rendering.setPDepthAttachment(&depth_attachment);
@@ -433,8 +442,8 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
     });
     command_buffer.setScissorWithCount(vk::Rect2D{.offset = {.x = 0, .y = 0}, .extent = extent});
 
-    for (std::size_t i = 0; i < draws.size(); ++i) {
-        if (draws[i].outside_view || draws[i].view_index_count == 0)
+    for (std::size_t i = 0; i < scene.draws.size(); ++i) {
+        if (scene.draws[i].outside_view || scene.draws[i].view_index_count == 0)
             continue;
         FrameResources::FrameBufferObject const frame_bo{
             .clear_color = {},
@@ -443,13 +452,13 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
             .object_data_index = resources.object_indices[i],
             .material_index = resources.material_indices[i],
             .shadow_visibility_index = *resources.shadow_visibility_index,
-            .diffuse_gi_index = resources.ddgi_active ? *resources.ddgi_index : 0xffffffffU,
+            .diffuse_gi_index = scene.diffuse_gi ? *resources.ddgi_index : 0xffffffffU,
         };
         resources.frame_buffers[i].upload(std::as_bytes(std::span{&frame_bo, 1}));
         FrameResources::PushData const push_data{.frame_buffer_index = resources.frame_indices[i]};
         cmd.push_data(std::span{&push_data, 1});
 
-        DrawItem const &item = draws[i];
+        DrawItem const &item = scene.draws[i];
         // Roads are separate decal draws. Negative constant/slope bias wins the depth
         // test against the terrain at distance, where a centimetre of geometric lift is
         // below the available depth resolution.
@@ -470,15 +479,10 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
     // second resolve, and the transient MSAA attachment keeps loadOp Clear.
     if (text.font != nullptr && !text.world.empty())
         text_pass_.draw_world(cmd, resources, *text.font, text.world,
-                              camera.view_projection_matrix());
+                              scene.camera.view_projection_matrix());
 
-    record_particles(cmd, camera, particles, fog);
+    record_particles(cmd, scene.camera, scene.particles, scene.fog);
     command_buffer.endRendering();
-    resources.hdr_image->transition_layout(
-        command_buffer, vk::ImageLayout::eColorAttachmentOptimal,
-        vk::ImageLayout::eShaderReadOnlyOptimal, vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-        vk::AccessFlagBits2::eColorAttachmentWrite, vk::PipelineStageFlagBits2::eFragmentShader,
-        vk::AccessFlagBits2::eShaderSampledRead);
 }
 
 void Renderer::record_screen_text(CommandBuffer &cmd, FrameResources &resources,

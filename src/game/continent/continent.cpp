@@ -99,8 +99,15 @@ Continent Continent::load(ContinentIdentity const &identity,
     return identity.id == "present" ? make_present(spawn_blocks) : make_prototype(spawn_blocks);
 }
 
-Continent::Continent(ContinentData data) : data_(std::move(data))
+Continent::Continent(ContinentData data, std::span<ContinentBlock const> spawn_blocks)
+    : data_(std::move(data))
 {
+    data_.blocks.reserve(data_.blocks.size() + spawn_blocks.size());
+    for (auto block : spawn_blocks) {
+        block.min += data_.spawn;
+        block.max += data_.spawn;
+        data_.blocks.push_back(block);
+    }
     if (!finite(data_.origin) || !std::isfinite(data_.tile_size) || data_.tile_size <= 0.0F ||
         data_.tiles.empty() || data_.tiles.front().empty())
         fail("invalid continent grid");

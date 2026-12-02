@@ -10,11 +10,8 @@ namespace lc1 {
 
 // Matches PassData in shaders/pass_data.slang. Unused fields stay zero.
 struct PassData {
-    std::uint32_t camera{};
     std::uint32_t lights{};
-    std::uint32_t object{};
     std::uint32_t temporal{};
-    std::uint32_t scene{};
     std::uint32_t current_visibility{};
     std::uint32_t current_surface{};
     std::uint32_t history_visibility{};
@@ -26,7 +23,7 @@ struct PassData {
     std::uint32_t bloom_sampler{};
 };
 
-static_assert(sizeof(PassData) == 56);
+static_assert(sizeof(PassData) == 44);
 
 struct ToneMapData {
     glm::vec4 output; // Exposure, manual sRGB encoding (0/1), Bloom strength, reserved.
@@ -34,7 +31,7 @@ struct ToneMapData {
 
 static_assert(sizeof(ToneMapData) == 16);
 
-// Matches Camera in shaders/shader.slang, field for field.
+// Scene uniforms shared by the material, visibility and DDGI shaders; see frame_uniforms.slang.
 struct CameraData {
     glm::mat4 view;
     glm::mat4 proj;
@@ -46,13 +43,12 @@ struct CameraData {
 struct ObjectData {
     glm::mat4 model;
     glm::mat4 normal_transform; // Inverse transpose; padded to match shader matrices.
-    glm::uvec4 shadow_identity; // x: surface ID; y: moving receiver rejects history.
 };
 
 static_assert(sizeof(CameraData) == 176 && offsetof(CameraData, position) == 128 &&
               offsetof(CameraData, fog_radiance) == 144 &&
               offsetof(CameraData, fog_distances) == 160);
-static_assert(sizeof(ObjectData) == 144 && offsetof(ObjectData, normal_transform) == 64);
+static_assert(sizeof(ObjectData) == 128 && offsetof(ObjectData, normal_transform) == 64);
 
 constexpr auto max_num_lights = 10U;
 

@@ -103,8 +103,8 @@ suit your machine.
    an existing `conan.lock` changes. CMake automatically reconfigures when its inputs
    change; unchanged builds do not explicitly rerun configuration. CMake compiles `lc1_engine`, `lc1_game`, and the `lc1`
    executable, and invokes Slang to generate SPIR-V.
-4. The build also copies assets and dialogue files and refreshes seed save
-   files, overwriting existing copies. Runtime checkpoints are preserved.
+4. The build also copies assets and dialogue files and installs save templates
+   only when the destination slot directory does not exist. Existing slots preserve all saved files.
 
 [conanfile.py](conanfile.py) manages the main dependencies, including Vulkan-Headers,
 GLFW, GLM, ImGui, model/texture loading, fonts, audio, and YAML support. CMake
@@ -120,7 +120,7 @@ build/linux-x86_64/Debug/
 ├── runtime/
 │   ├── assets/          # External assets copied from the source tree
 │   ├── dialogs/         # Dialogue data
-│   └── saves/           # Seed saves and saved progress
+│   └── saves/           # Saved games, initialized from templates
 ├── compile_commands.json
 └── lc1
 ```

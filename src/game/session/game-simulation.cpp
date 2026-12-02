@@ -34,14 +34,10 @@ GameSimulation::Connection::Connection(GameSimulation &simulation, PlayerId id)
 {
 }
 
-InputStamp GameSimulation::Connection::submit(PlayerControls input) const
+InputStamp GameSimulation::Connection::submit(PlayerControls input,
+                                              std::optional<EquipmentRequest> equipment) const
 {
-    return simulation_->submit(id_, std::move(input));
-}
-
-void GameSimulation::Connection::transfer_control(CharacterId target) const
-{
-    simulation_->transfer_control(id_, target);
+    return simulation_->submit(id_, std::move(input), equipment);
 }
 
 PlayerId GameSimulation::Connection::player_id() const
@@ -51,13 +47,14 @@ PlayerId GameSimulation::Connection::player_id() const
 
 GameSimulation::Connection GameSimulation::connect(PlayerId id)
 {
-    // Player roster and bindings are immutable for this simulation's lifetime.
+    // Player IDs and their character bindings are fixed for this simulation's lifetime.
     if (!inputs_.contains(id))
         fail("unknown player {}", id.value);
     return Connection{*this, id};
 }
 
-InputStamp GameSimulation::submit(PlayerId id, PlayerControls input)
+InputStamp GameSimulation::submit(PlayerId id, PlayerControls input,
+                                  std::optional<EquipmentRequest> equipment)
 {
     std::scoped_lock lock{mutex_};
     if (failure_)
@@ -71,8 +68,6 @@ InputStamp GameSimulation::submit(PlayerId id, PlayerControls input)
         input.swing_weapon |= previous.swing_weapon;
         input.nod |= previous.nod;
         input.interact |= previous.interact;
-        if (!input.equipment)
-            input.equipment = previous.equipment;
         if (input.response_index < 0)
             input.response_index = previous.response_index;
         if (!input.view.view_changed) {
@@ -81,18 +76,11 @@ InputStamp GameSimulation::submit(PlayerId id, PlayerControls input)
             input.view.restored_first_person_angles = previous.view.restored_first_person_angles;
         }
     }
+    if (equipment)
+        equipment_requests_.emplace(id, *equipment);
     slot.pending = std::move(input);
     slot.pending_stamp = {.sequence = ++slot.sequence, .tick = tick_ + 1};
     return slot.pending_stamp;
-}
-
-void GameSimulation::transfer_control(PlayerId id, CharacterId target)
-{
-    std::scoped_lock lock{mutex_};
-    if (failure_)
-        std::rethrow_exception(failure_);
-    transfer_requests_.insert_or_assign(id, target);
-    inputs_.at(id).pending = PlayerControls{};
 }
 
 std::shared_ptr<WorldSnapshot const> GameSimulation::snapshot() const
@@ -121,14 +109,14 @@ WorldSnapshot GameSimulation::presentation_snapshot() const
     return interpolate_world(*previous, *current, alpha);
 }
 
-std::future<SerializedWorld> GameSimulation::checkpoint()
+std::future<SerializedWorld> GameSimulation::save_data()
 {
     std::scoped_lock lock{mutex_};
     if (failure_)
         std::rethrow_exception(failure_);
     std::promise<SerializedWorld> request;
     auto result = request.get_future();
-    checkpoint_requests_.push_back(std::move(request));
+    save_requests_.push_back(std::move(request));
     return result;
 }
 
@@ -151,7 +139,7 @@ void GameSimulation::run(std::stop_token stop)
         auto deadline =
             std::chrono::time_point_cast<std::chrono::duration<double>>(Clock::now()) + period;
         std::map<PlayerId, PlayerControls> controls;
-        std::map<PlayerId, CharacterId> transfers;
+        std::multimap<PlayerId, EquipmentRequest> equipment;
         while (!stop.stop_requested()) {
             std::uint64_t tick;
             {
@@ -168,13 +156,11 @@ void GameSimulation::run(std::stop_token stop)
                         slot.pending.reset();
                     }
                 }
-                requests.swap(checkpoint_requests_);
-                transfers.clear();
-                transfers.swap(transfer_requests_);
+                requests.swap(save_requests_);
+                equipment.swap(equipment_requests_);
             }
-            for (auto const &[id, target] : transfers)
-                world_.transfer_control(id, target);
-            world_.update(step_seconds, controls);
+            world_.update(step_seconds, controls, equipment);
+            equipment.clear();
             auto state = capture_world(world_);
             state.tick = tick;
             for (auto const &[id, slot] : inputs_) {
@@ -206,9 +192,9 @@ void GameSimulation::run(std::stop_token stop)
         failure_ = failure;
         for (auto &request : requests)
             request.set_exception(failure);
-        for (auto &request : checkpoint_requests_)
+        for (auto &request : save_requests_)
             request.set_exception(failure);
-        checkpoint_requests_.clear();
+        save_requests_.clear();
     }
 }
 } // namespace lc1

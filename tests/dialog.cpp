@@ -1,9 +1,10 @@
 #include "lc1/game/dialog/dialog.hpp"
 #include "character-lookup.hpp"
 #include "lc1/error.hpp"
-#include "lc1/game/character/ai-character-controller.hpp"
 #include "lc1/game/character/character.hpp"
+#include "lc1/game/character/idle-ai-character-controller.hpp"
 #include "lc1/game/continent/continent.hpp"
+#include "lc1/game/debug/demo-ai-character-controller.hpp"
 #include "lc1/game/party/faction.hpp"
 #include "lc1/game/party/party.hpp"
 #include "lc1/game/world/interactable.hpp"
@@ -88,7 +89,7 @@ struct World {
     {
         for (auto *character : {&captive, &leader, &worker, &passerby}) {
             auto &controller =
-                controllers.emplace_back(std::make_unique<lc1::AiCharacterController>(
+                controllers.emplace_back(std::make_unique<lc1::IdleAiCharacterController>(
                     dialogs, character_lookup({&player, &captive, &leader, &worker, &passerby})));
             character->set_controller(controller.get());
         }
@@ -299,7 +300,7 @@ void ambient_scheduling_and_patrol(std::filesystem::path const &path)
     check(first->talker() == &world.captive && first->target() == &world.leader,
           "equal-distance scheduling uses character ids as a stable tie break");
 
-    lc1::AiCharacterController patrol_controller{
+    lc1::DemoAiCharacterController patrol_controller{
         system,
         character_lookup(
             {&world.player, &world.captive, &world.leader, &world.worker, &world.passerby}),

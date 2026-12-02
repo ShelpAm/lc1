@@ -2,15 +2,19 @@
 #include "character-input.hpp"
 #include "character-lookup.hpp"
 #include "lc1/game/actions.hpp"
-#include "lc1/game/character/ai-character-controller.hpp"
+#include "lc1/game/character/idle-ai-character-controller.hpp"
+#include "lc1/game/character/patrol-ai-character-controller.hpp"
+#include "lc1/game/character/scripted-ai-character-controller.hpp"
 #include "lc1/game/continent/continent.hpp"
+#include "lc1/game/debug/demo-ai-character-controller.hpp"
 #include "lc1/game/dialog/dialog.hpp"
 #include "lc1/game/party/faction.hpp"
 #include "lc1/game/party/party.hpp"
 #include "lc1/game/physics/world-collision.hpp"
 #include "lc1/game/player/player-character-controller.hpp"
+#include "lc1/game/resources/catalog.hpp"
 #include "lc1/game/resources/crafting.hpp"
-#include "lc1/game/session/save.hpp"
+#include "lc1/game/world/world-save.hpp"
 #include "lc1/scene/model-instance.hpp"
 #include "lc1/scene/model.hpp"
 #include "lc1/tangent-space.hpp"
@@ -152,6 +156,20 @@ void blacksmith_forging()
     check(custom.add(crystal, 4) && custom.quantity_of(crystal.keyid) == 4 &&
               custom.total_weight() == 500 && !custom.add(crystal, 1),
           "new resource records work without an enum or subclass");
+    Bag exchange{1500};
+    check(!exchange.can_exchange(&flashlight, &sword) && !exchange.exchange(&flashlight, &sword),
+          "a missing item cannot be traded out of the bag");
+    check(exchange.add(flashlight, 1) && exchange.can_exchange(&flashlight, &sword) &&
+              exchange.quantity_of(flashlight.keyid) == 1 && exchange.total_weight() == 500 &&
+              exchange.exchange(&flashlight, &sword) && exchange.total_weight() == 1500 &&
+              exchange.quantity_of(sword.keyid) == 1 && exchange.quantity_of(flashlight.keyid) == 0,
+          "preview preserves the bag and its freed space counts toward an exact-fit exchange");
+    Resource const token{9002, "Token", ResourceCategory::Material, 0};
+    auto const max_count = std::numeric_limits<std::uint32_t>::max();
+    check(exchange.add(token, max_count) && !exchange.can_exchange(&sword, &token) &&
+              !exchange.exchange(&sword, &token) && exchange.quantity_of(sword.keyid) == 1 &&
+              exchange.exchange(&token, &token) && exchange.quantity_of(token.keyid) == max_count,
+          "a full stack rejects another item but can exchange one of its own");
     std::vector<std::uint32_t> catalog_keyids;
     for (auto const *resource : resources)
         catalog_keyids.push_back(resource->keyid);
@@ -161,7 +179,8 @@ void blacksmith_forging()
           "catalog keyids stay unique so a lookup cannot hide a definition");
     Recipe crystal_recipe{{{&crystal, 4}}, {{&moneta, 10}}};
     check(craft(custom, crystal_recipe) && custom.quantity_of(crystal.keyid) == 0 &&
-              custom.quantity_of(moneta.keyid) == 10 && custom.total_weight() == 100,
+              custom.quantity_of(moneta.keyid) == 10 && custom.total_weight() == 100 &&
+              custom.max_weight() == 500,
           "recipes consume and produce resources by their record identities");
     Bag weighted{3000};
     check(weighted.add(wood, 1) && weighted.add(iron, 1) && weighted.total_weight() == 3000 &&
@@ -278,9 +297,11 @@ void companion_orders()
     lc1::Character stranger{world, {.position = {-4, 0, 0}}, config(4, other)};
     lc1::Character far_leader{world, {.position = {10, 0, 0}}, config(5, party)};
     auto const characters = character_lookup({&leader, &member, &captive, &stranger, &far_leader});
-    lc1::AiCharacterController far_ai{dialogs, characters};
+    lc1::IdleAiCharacterController far_ai{dialogs, characters};
     far_leader.set_controller(&far_ai);
     party.restore_roster(&leader, {&member, &far_leader}, {&captive});
+    check(!party.can_manage_equipment(leader.id(), captive.id(), false),
+          "captives are outside the leader's equipment authority");
     other.restore_roster(&stranger, {}, {});
     check(!party.can_command(member, leader) && !party.can_command(leader, captive) &&
               !party.can_command(leader, stranger) && !party.can_command(leader, leader),
@@ -291,7 +312,7 @@ void companion_orders()
             "captives cannot receive orders");
     rejects([&] { party.command(leader, member, lc1::CompanionOrder::None); },
             "orders cannot re-enable a discarded patrol");
-    lc1::AiCharacterController member_ai{
+    lc1::DemoAiCharacterController member_ai{
         dialogs, characters, std::array{&leader},
         std::vector<lc1::Waypoint>{{.position = {-8, 0, 0}}, {.position = {-12, 0, 0}}}};
     member.set_controller(&member_ai);
@@ -327,12 +348,12 @@ void companion_orders()
         step(member, 0.1F);
     check(member.position().x <= 4.701F && member.position().x > 4.6F,
           "following obeys collision and cannot cross a wall without a path");
-    auto const saved = lc1::serialize_character_state(member);
+    auto const saved = lc1::serialize_character(member);
     check(saved.companion_order == lc1::CompanionOrder::Follow && !saved.patrol,
           "a follow order is serialized independently of the patrol controller");
     party.change_leader(characters, leader.id());
     party.command(leader, member, lc1::CompanionOrder::Wait);
-    check(lc1::serialize_character_state(member).companion_order == lc1::CompanionOrder::Wait,
+    check(lc1::serialize_character(member).companion_order == lc1::CompanionOrder::Wait,
           "wait is distinguishable from a stopped patrol");
 
     auto const script = lc1::DialogScript::load("runtime/dialogs/companion.yaml");
@@ -421,12 +442,12 @@ void recruitment_dialog()
     std::vector<std::unique_ptr<lc1::CharacterController>> controllers;
     for (auto *character : {&outsider, &reordered_recruit}) {
         auto &controller = controllers.emplace_back(
-            std::make_unique<lc1::AiCharacterController>(dialogs, characters));
+            std::make_unique<lc1::IdleAiCharacterController>(dialogs, characters));
         character->set_controller(controller.get());
     }
     other.restore_roster(&stranger, {&outsider, &reordered_recruit}, {&captive});
-    lc1::AiCharacterController npc_ai{dialogs, character_lookup({&player}), std::array{&player},
-                                      std::vector<lc1::Waypoint>{{.position = world.spawn()}}};
+    lc1::DemoAiCharacterController npc_ai{dialogs, character_lookup({&player}), std::array{&player},
+                                          std::vector<lc1::Waypoint>{{.position = world.spawn()}}};
     npc.set_controller(&npc_ai);
 
     // Exercise authored transitions and reordered choices before changing party state.
@@ -531,7 +552,7 @@ void recruitment_dialog()
 
     auto const roster = lc1::serialize_party(party);
     auto const saved_npc = lc1::serialize_character(npc);
-    auto const saved_state = lc1::serialize_character_state(npc);
+    auto const saved_state = lc1::serialize_character(npc);
     check(roster.leader == 1 && roster.members.size() == 2 &&
               !std::ranges::contains(roster.members, 1U) && roster.captives.empty() &&
               saved_npc.party == 1 && !saved_state.patrol && near(saved_state.x, npc.position().x),
@@ -677,7 +698,8 @@ void pose_and_movement()
     walker.set_look_angles(0, 89);
     walker.walk(0.1F, world, walker.look_direction(), false);
     check(near(walker.position(),
-               world.spawn() + glm::vec3{0, 0, -0.45F} * std::cos(glm::radians(89.0F))),
+               world.spawn() + glm::vec3{0, 0, -walker.config().walk_speed() * 0.1F} *
+                                   std::cos(glm::radians(89.0F))),
           "walk discards vertical direction and preserves analog magnitude");
     walker.walk(0.1F, world, {0, 0, -1}, true);
     check(near(walker.position().y, 0), "running cannot make the ground character fly");
@@ -798,7 +820,8 @@ void long_frame_platform_motion()
     apply_character_intent(long_frame, 1.0F, world, intent);
     for (int i = 0; i < 60; ++i)
         apply_character_intent(short_frames, 1.0F / 60.0F, world, intent);
-    check(near(long_frame.position(), {0, 0.3F, -2.5F}) && long_frame.on_ground(),
+    check(near(long_frame.position(), {0, 0.3F, 2 - long_frame.config().walk_speed()}) &&
+              long_frame.on_ground(),
           "a long frame walks the full distance and climbs a low platform");
     check(near(long_frame.position(), short_frames.position()),
           "long and short frames agree when crossing a platform edge");
@@ -896,11 +919,12 @@ void player_controllers()
 {
     auto const world = make_world();
     lc1::Character character{world, {.position = world.spawn()}, {}};
+    float const distance = character.config().walk_speed() * 0.1F;
     auto apply = [&](lc1::CharacterIntent const &intent) {
         apply_character_intent(character, 0.1F, world, intent);
     };
     apply(lc1::PlayerCharacterController::first_person(character, {0, 1}, {1800, -1200}));
-    check(near(character.position(), world.spawn() + glm::vec3{0.45F, 0, 0}),
+    check(near(character.position(), world.spawn() + glm::vec3{distance, 0, 0}),
           "first-person movement follows mouse yaw but stays horizontal at high pitch");
     check(near(character.body_heading(), {1, 0, 0}) && near(character.look_pitch(), 60),
           "mouse right turns right and mouse up looks up");
@@ -909,11 +933,11 @@ void player_controllers()
     check(near(character.position(), world.spawn()) && near(character.body_heading(), facing),
           "walking backward does not turn the character around");
     apply(lc1::PlayerCharacterController::first_person(character, {1, 0}, {}));
-    check(near(character.position(), world.spawn() + glm::vec3{0, 0, 0.45F}),
+    check(near(character.position(), world.spawn() + glm::vec3{0, 0, distance}),
           "first-person strafe uses the horizontal right vector");
     auto const before = character.position();
     apply(lc1::PlayerCharacterController::third_person({0, 1}, {0, -2, -4}));
-    check(near(character.position(), before + glm::vec3{0, 0, -0.45F}) &&
+    check(near(character.position(), before + glm::vec3{0, 0, -distance}) &&
               near(character.body_heading(), {0, 0, -1}),
           "switching controllers moves the same character using the new camera basis");
     check(near(character.look_pitch(), 0), "third-person movement restores a level look target");
@@ -940,7 +964,8 @@ void bound_player_controller()
     input.update(devices);
     controls = lc1::PlayerCharacterController::read_input(input, frame);
     player.update(0.1F, world);
-    check(near(player.position(), world.spawn() + glm::vec3{0, 0, -0.45F}),
+    check(near(player.position(),
+               world.spawn() + glm::vec3{0, 0, -player.config().walk_speed() * 0.1F}),
           "the installed player controller reads bound actions through Character update");
 
     auto const stopped = player.position();
@@ -953,9 +978,10 @@ void bound_player_controller()
     frame.view_heading = {1, 0, 0};
     controls = lc1::PlayerCharacterController::read_input(input, frame);
     player.update(0.1F, world);
-    check(player.controller() == controller &&
-              near(player.position(), stopped + glm::vec3{0.45F, 0, 0}),
-          "one binding follows later input frames and camera bases without replacing controllers");
+    check(
+        player.controller() == controller &&
+            near(player.position(), stopped + glm::vec3{player.config().walk_speed() * 0.1F, 0, 0}),
+        "one binding follows later input frames and camera bases without replacing controllers");
 
     devices.begin_frame();
     devices.on_key(lc1::Key::W, false);
@@ -984,7 +1010,8 @@ void intent_rules()
     // Character, not the controller, chooses the speed that belongs to a sprint request.
     auto sprinter = make_character();
     apply_character_intent(sprinter, 0.1F, world, {.move = {0, -1}, .sprint = true});
-    check(near(sprinter.position(), world.spawn() + glm::vec3{0, 0, -0.9F}),
+    check(near(sprinter.position(),
+               world.spawn() + glm::vec3{0, 0, -sprinter.config().run_speed() * 0.1F}),
           "sprint intent uses the character's run speed");
 
     // The same jump request is accepted only by the grounded state rule in Character.
@@ -1028,7 +1055,7 @@ void controller_intent_boundary()
     auto const world = make_world();
     lc1::Character npc{world, {.position = world.spawn()}, {}};
     lc1::Character player{world, {.position = world.spawn()}, {}};
-    lc1::AiCharacterController controller{
+    lc1::DemoAiCharacterController controller{
         dialogs, character_lookup({&player}), std::array{&player},
         std::vector<lc1::Waypoint>{{.position = world.spawn()},
                                    {.position = world.spawn() + glm::vec3{4, 0, 0}}}};
@@ -1051,7 +1078,7 @@ void patrol_swing_requests()
     auto const world = make_world();
     lc1::Character npc{world, {.position = world.spawn()}, {}};
     lc1::Character player{world, {.position = world.spawn()}, {}};
-    lc1::AiCharacterController moving{
+    lc1::DemoAiCharacterController moving{
         dialogs, character_lookup({&player}), std::array{&player},
         std::vector<lc1::Waypoint>{{.position = world.spawn()},
                                    {.position = world.spawn() + glm::vec3{4, 0, 0}}}};
@@ -1063,12 +1090,12 @@ void patrol_swing_requests()
     check(!moving.decide(0.1F).swing_weapon, "leaving range does not request a swing");
     player.move(world, {-4, 0, 0});
     check(moving.decide(0.1F).swing_weapon, "reentering range requests a new swing");
-    lc1::AiCharacterController stationary{
+    lc1::DemoAiCharacterController stationary{
         dialogs, character_lookup({&player}), std::array{&player},
         std::vector<lc1::Waypoint>{{.position = world.spawn(), .wait_seconds = 2}}};
     stationary.possess(npc);
     check(stationary.decide(0.1F).swing_weapon, "single waypoint patrols can request a swing");
-    lc1::AiCharacterController waiting{
+    lc1::DemoAiCharacterController waiting{
         dialogs, character_lookup({&player}), std::array{&player},
         std::vector<lc1::Waypoint>{{.position = world.spawn()},
                                    {.position = world.spawn(), .wait_seconds = 2}}};
@@ -1078,6 +1105,67 @@ void patrol_swing_requests()
     waiting.decide(0.1F);
     player.move(world, {-4, 0, 0});
     check(waiting.decide(0.1F).swing_weapon, "waiting at a waypoint does not suppress a swing");
+}
+
+void concrete_ai_behaviors()
+{
+    static_assert(std::is_abstract_v<lc1::AiCharacterController>);
+    lc1::DialogSystem dialogs{"runtime/dialogs/catalog.yaml"};
+    auto const world = make_world();
+    lc1::Party party{1, 1};
+    lc1::CharacterConfig config{};
+    config.keyid = 1;
+    config.party = &party;
+    lc1::Character leader{world, {.position = world.spawn()}, config};
+    config.keyid = 2;
+    lc1::Character npc{world, {.position = world.spawn() + glm::vec3{1, 0, 0}}, config};
+    party.restore_roster(&leader, {&npc}, {});
+    auto const lookup = character_lookup({&leader, &npc});
+    lc1::IdleAiCharacterController idle{dialogs, lookup};
+    npc.set_controller(&idle);
+    auto intent = idle.decide(0.1F);
+    check(intent.move == glm::vec2{} && !intent.swing_weapon && !idle.patrolling(),
+          "ordinary NPCs do not attack a nearby leader");
+    party.command(leader, npc, lc1::CompanionOrder::Follow);
+    check(!idle.decide(0.1F).swing_weapon, "following does not implicitly attack the leader");
+
+    auto const path = std::vector<lc1::Waypoint>{{.position = npc.position()},
+                                                 {.position = npc.position() + glm::vec3{4, 0, 0}}};
+    lc1::PatrolAiCharacterController patrol{dialogs, lookup, path};
+    npc.set_controller(&patrol);
+    intent = patrol.decide(0.1F);
+    check(intent.move != glm::vec2{} && !intent.swing_weapon && patrol.patrolling(),
+          "ordinary patrols move without demo attacks");
+    party.command(leader, npc, lc1::CompanionOrder::Wait);
+    check(!patrol.patrolling() && patrol.decide(0.1F).move == glm::vec2{},
+          "party orders stop the autonomous patrol");
+    patrol.set_order(lc1::CompanionOrder::None);
+    check(!patrol.companion_order() && !patrol.patrolling() &&
+              patrol.decide(0.1F).move == glm::vec2{},
+          "clearing an order stays idle rather than restoring a discarded patrol");
+
+    lc1::DemoAiCharacterController demo{dialogs, lookup, std::array{&leader}, path};
+    npc.set_controller(&demo);
+    check(demo.decide(0.1F).swing_weapon, "demo attacks use explicit targets");
+    demo.forget_action_target(leader);
+    check(!demo.decide(0.1F).swing_weapon,
+          "removing the last demo target does not fall back to attacking the leader");
+    lc1::DemoAiCharacterController recruited{dialogs, lookup, std::array{&leader}, path};
+    npc.set_controller(&recruited);
+    party.command(leader, npc, lc1::CompanionOrder::Follow);
+    check(!recruited.decide(0.1F).swing_weapon && !recruited.patrolling(),
+          "a recruited demo NPC follows without attacking its leader");
+
+    bool unimplemented = false;
+    try {
+        lc1::ScriptedAiCharacterController scripted{dialogs, lookup};
+    }
+    catch (lc1::Error const &error) {
+        unimplemented =
+            std::string_view{error.what()} == "ScriptedAiCharacterController: Unimplemented";
+    }
+    check(unimplemented, "scripted AI fails explicitly at construction before it can be installed");
+    npc.set_controller(nullptr);
 }
 
 std::vector<lc1::Vertex> triangle()
@@ -1143,6 +1231,7 @@ int main()
         intent_rules();
         controller_intent_boundary();
         patrol_swing_requests();
+        concrete_ai_behaviors();
         model_node_transforms();
         std::cout << "character tests passed\n";
         return EXIT_SUCCESS;

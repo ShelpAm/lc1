@@ -18,27 +18,38 @@
 
 | pass | 输入 | 输出 |
 |---|---|---|
-| Shadow scene preparation | `frame.inputs` | `shadow.scene`、`shadow.frame`、`shadow.history` |
-| Shadow visibility | `shadow.scene`、`shadow.frame` | `shadow.raw_visibility`、`shadow.surface` |
-| Temporal shadow resolve | `shadow.raw_visibility`、`shadow.surface`、`shadow.history`、`shadow.frame` | `shadow.temporal_visibility`、`shadow.temporal_surface` |
-| Spatial shadow filter | `shadow.temporal_visibility`、`shadow.surface`、`shadow.frame` | `shadow.filtered_visibility` |
+| Frame uniforms | `frame.inputs` | `frame.uniforms` |
+| Skinned geometry | `frame.inputs` | `geometry.ready` |
+| Ray-query scene | `frame.inputs`、`geometry.ready` | `ray.scene` |
+| Shadow frame preparation | `frame.inputs` | `shadow.frame`、`shadow.history` |
+| Shadow visibility | `frame.inputs`、`frame.uniforms`、`ray.scene`、`shadow.frame` | `shadow.raw_visibility`、`scene.surface` |
+| Temporal shadow resolve | `frame.inputs`、`shadow.raw_visibility`、`scene.surface`、`shadow.history`、`shadow.frame` | `shadow.temporal_visibility`、`shadow.temporal_surface` |
+| Spatial shadow filter | `shadow.temporal_visibility`、`scene.surface`、`frame.uniforms` | `shadow.filtered_visibility` 覆盖 `shadow.raw_visibility` |
 | Material preparation | `frame.inputs` | `material.frame` |
-| DDGI probes | `shadow.scene`、`shadow.frame`、`shadow.surface`、`shadow.filtered_visibility`、`material.frame` | `ddgi.irradiance` |
-| HDR lighting（含世界文字与粒子） | `shadow.frame`、`shadow.filtered_visibility`、`material.frame`、`ddgi.irradiance` | `hdr.color` |
-| Cloud ray marching（可选） | `hdr.color`、场景深度、形态体纹理 | `cloud.result` |
-| Cloud composite（可选） | `hdr.color`、`cloud.result` | `hdr.cloud` |
+| DDGI probes（启用 DDGI 时） | `frame.inputs`、`ray.scene`、`frame.uniforms`、`scene.surface`、`material.frame` | `ddgi.irradiance` |
+| HDR lighting（含世界文字与粒子） | `frame.inputs`、`frame.uniforms`、`shadow.filtered_visibility`、`material.frame`，启用 DDGI 时另读 `scene.surface` 和 `ddgi.irradiance` | `hdr.color`、`scene.depth` |
+| Cloud ray marching（可选） | `frame.inputs`、`scene.depth` | `cloud.result` |
+| Cloud composite（可选） | `hdr.color`、`scene.depth`、`cloud.result` | `hdr.cloud` |
 | Bloom（可选） | `hdr.color` 或 `hdr.cloud` | `bloom.color` |
-| Tone mapping | `hdr.color`、`hdr.cloud` 或 `bloom.color`、`output.target` | `output.color` |
-| UI text | `output.color` | `output.ui_text` |
-| ImGui overlay（应用添加） | `output.ui_text` | `output.ui` |
+| Tone mapping | `hdr.color` 或 `hdr.cloud`，启用 Bloom 时另读 `bloom.color` | `output.color` 覆盖 `output.target` |
+| UI text | `output.color` | `output.ui_text` 覆盖 `output.color` |
+| ImGui overlay（应用添加） | `output.ui_text` | `output.ui` 覆盖 `output.ui_text` |
 
-`RayQueryShadows::add_passes()` 注册前四个 pass，Renderer 注册光照与色调映射以及界面文字的
-pass，以及材质上传和 DDGI 探针更新；应用将 ImGui 绘制注册为消费 `output.ui_text` 的最后一个节点，渲染层不依赖 ImGui。
-体积云两节点只在 `Renderer::cloud_settings().enabled` 时注册，顺序与依赖由
-`hdr.color → hdr.cloud` 决定；合成把 `pass_data.hdr_image` 指向合成图，Bloom 与色调映射
-因此读同一张结果。深度附件仅在启用云层时以 `eStore` 保留内容，并带 `SAMPLED_BIT` 供
-步进读取；其余帧仍使用 `eDontCare`。云层细节与参数见[体积云](volumetric-clouds.md)。
-场景准备包括 camera/light/object UBO 上传、TLAS 更新、附件创建与历史准备；
+Renderer 注册 Frame uniforms、Skinned geometry 和 Ray-query scene，`RayQueryShadows::add_passes()` 注册随后的四个 shadow pass。
+Renderer 还注册 Material preparation、HDR lighting、Bloom、Tone mapping 和 UI text，并调用 DDGI 和 Cloud 模块注册各自的 pass。
+应用将 ImGui overlay 注册为 `output.ui_text` 的最后一个 consumer，渲染层无需依赖 ImGui。
+Cloud ray marching 读取 `scene.depth` 来确定射线终点，
+Cloud composite 也读取它来识别天空像素。Renderer 在注册 Bloom 和 Tone mapping 时为它们选定同一张 HDR 输入图。
+关闭 Cloud 时，这张图就是 `hdr.color`。其他 pass 仍可声明读取 `scene.depth`。
+体积纹理与合成算法见[体积云](volumetric-clouds.md)。
+`frame.uniforms` 表示已经上传到当前 frame slot 的 camera（含 fog）、lights 和 object transforms。
+Ray-query scene 在 skinned BLAS 更新后准备当前 frame slot 的 TLAS（`ray.scene`）。Shadow visibility 和 DDGI 都声明读取它。
+Shadow frame preparation 准备 shadow attachments、history image 和本帧的 temporal UBO（`shadow.frame`）。
+Shadow visibility 在同一次 rasterization 中写出 raw visibility 和 `scene.surface`。
+`scene.surface.xyz` 保存像素中心的 world position，`.w` 保存 24-bit packed normal，背景的 clear value 为 −1。
+零是有效的 normal 编码。DDGI resolve 用这张 image 判断 coverage，因此可以在 Spatial shadow filter 之前执行。
+HDR 对半分辨率 irradiance 做 upsampling 时也读取 `scene.surface`。关闭 DDGI 的帧在执行时使 probe history 失效。该帧没有 `ddgi.irradiance` producer，即使 frame slot 保留着早先分配的 image。
+
 光照 pass 保留线性 RGBA16F HDR、最多 4× MSAA 和 pass 内 resolve，之后才执行色调映射。
 世界文字和透明粒子在光照 pass 的同一个渲染实例末尾依次混合绘制：瞬态 MSAA 附件不保证跨实例内容，
 留在同一实例里既能复用场景深度做遮挡，也不需要第二次 resolve。详见[文字渲染](text-rendering.md)。
@@ -52,17 +63,34 @@ Bloom 在 resolve 后执行半分辨率高亮提取和两次分离模糊；帧�
 修改已有内容时需要使用新的输出名；导入和 pass 输出不能共用同一个名字。
 多个输入来自同一个生产者时只生成一条依赖；同时就绪的 pass 按注册顺序选择。
 
-`shadow.raw_visibility` 与 `shadow.filtered_visibility` 实际复用同一张帧槽图片。
-空间滤波依赖时间累积结果，因此在覆盖原始可见度前，时间累积已经读取原图。
-图不分析物理图片别名；增加原图消费者时，必须确保所有读者在覆盖节点前执行。
+用 `add_in_place_pass()` 在同一份 storage 上写入新版本时，要声明它覆盖的旧版本。
+`compile()` 会把旧版本的 writer 和所有 reader 排在覆盖之前。例如，Spatial shadow filter 把
+`shadow.filtered_visibility` 写回 `shadow.raw_visibility` 所在的 image。即使在整张图的末尾
+注册一个读取 raw visibility 的 pass，它也会先于 Spatial shadow filter 录制。
 
-图只负责依赖校验和命令录制调度，不分配图片或自动生成屏障。
-现有附件 layout transition、TLAS barrier、描述符 heap 绑定仍由各 pass 负责。
+只有需要读取旧内容的 pass 才把旧版本列入 inputs。例如 UI text 要在已有颜色上绘制文字，
+Tone mapping 则会覆盖整个输出目标。单纯覆盖不会让 graph 保留旧 attachment。
+同一版本只能有一个直接覆盖它的 pass。如果某个 pass 同时需要一张 image 覆盖前后的内容，
+这些依赖会形成环，`compile()` 会报告相关 pass 和资源。要同时保留两个版本，需要独立的 storage。
+
+上述声明用于安排录制顺序。各 pass 继续遵守该资源的 layout 和 barrier 约定，
+使用 transfer 做 readback 的 pass 要在返回前恢复后续使用的 layout。
+
+Shadow visibility、HDR lighting 和两个 Cloud pass 通过 `add_attachment_pass()` 注册供 fragment shader 采样的整张 attachment。
+`compile()` 逐个检查 output。只要有一个 reader，recorder 就用 `eStore` 保留该 output。
+`execute()` 在 producer 之后为它录制一次从 attachment write 到 fragment sampled read 的 barrier，
+所有 reader 共享 `SHADER_READ_ONLY_OPTIMAL`。没有 reader 的 output 使用 `eDontCare`，跳过这次 barrier。
+例如，只读 HDR color 的帧会丢弃 depth，即使同一个 pass 同时写入两张 image。
+当 readback 是唯一 reader 时，需要把它注册为 pass 来保留 output。它可以在回调中将 image 转到
+`TRANSFER_SRC_OPTIMAL`，完成复制后恢复供其他 reader 使用的 layout。
+
+每个 recorder 负责准备 attachment 的起始 layout，并在返回时结束 dynamic rendering。
+compute、transfer、TLAS 和跨帧 history 的同步仍由相应的 pass 或调用者负责。
 原始附件和 HDR 附件属于 `FrameResources`，只能在其帧槽 fence 完成后复用。
 阴影跨帧历史仍由 `RayQueryShadows` 双缓冲持有，resize 时等待整个设备空闲；
 DDGI 的固定尺寸双缓冲由 `Ddgi` 持有，发光三角形预处理、射线采集、探针融合、空间分块发光候选筛选（仅在缓存失效时）与半分辨率间接光在一个节点内顺序录制，
 与 HDR 采样之间有显式附件写入到片元读取屏障；
-空间滤波结果不写回时间历史。历史索引和上一帧信息在空间滤波录制后更新。
+空间滤波结果不写回时间历史。Temporal shadow resolve 写完 history 后轮换索引并保存本帧信息。
 
 `FrameLoop` 继续负责 acquire、submit、present 及输出图片转换。
 Renderer 接收和返回的目标布局均为 `COLOR_ATTACHMENT_OPTIMAL`；UI pass 保留色调映射
@@ -74,6 +102,10 @@ Renderer 接收和返回的目标布局均为 `COLOR_ATTACHMENT_OPTIMAL`；UI pa
 资源自身依赖、环、重复 pass 名、空名字及空回调。错误包含相关 pass／资源名。
 图变更或编译失败后，旧执行顺序立即失效；必须重新成功编译才能 `execute()`。
 失败不会留下可执行的部分顺序，应用和 Renderer 的录制入口通过 `lc1::fail()` 报告编译错误。
+
+成功加载另一个世界后，Application 会在新世界首帧前调用 `Renderer::reset_history()`。
+首帧会重新更新全部 DDGI probes，并从长度 1 开始积累 shadow history，即使相机和 receiver 都在原处。
+帧槽轮换和同一世界的容量扩充继续沿用已有 history。
 
 一般图可以重复执行，但当前阴影回调会上传当帧数据并轮换历史，因此每次注册的
 渲染帧只执行一次。回调借用的对象必须存活且输入保持不变，直到同步执行返回；
@@ -89,12 +121,15 @@ Application 直接传入 `WorldPresentation::scene()` 与玩家相机；注册�
 ## 验证
 
 `lc1_render_graph_tests` 加入 CPU CTest，验证乱序注册、分支汇合、导入和版本、
-缺失依赖、重复生产者、自环／环、编译失效及恢复。测试回调只记录 CPU 结果，
+覆盖前的多个 reader、覆盖分叉与读写环、缺失依赖、重复生产者、未读 attachment 的 store op、编译失效及恢复。测试回调只记录 CPU 结果，
 不创建 Vulkan 设备或调用 Vulkan 命令。
 
 真实渲染通过显式 GPU 目标验证：`lc1_shadow_path_tests` 覆盖 1×／支持的 MSAA、
-双帧槽、空场景、无灯光与恢复、resize、caster 变化及遮挡像素；`lc1_pbr_tests`
-检查材质、HDR 和输出设置；`lc1_temporal_shadow_tests` 检查历史累积和空间滤波。
+双帧槽、空场景、无灯光与恢复、resize、caster 变化及遮挡像素。它在整张场景图注册完后追加两个 reader，
+从同一张 image 读回 raw visibility 的移动标记和 filtered visibility 的 history 长度。
+`lc1_pbr_tests` 检查材质、HDR 和输出设置；`lc1_temporal_shadow_tests` 检查历史累积和空间滤波。
+`lc1_cloud_tests` 还在关闭 Cloud 时单独注册 depth reader，回读前景和天空像素。
+`lc1_pbr_tests --ddgi` 会在覆盖 raw visibility 前读取 DDGI 结果，逐像素比较半分辨率 coverage 与原始 receiver ID。
 运行命令与 Conan 环境见 [ray-query 阴影](ray-query-shadows.md)。
 
 历史实机结果见 [2026-10-09 验证记录](history/render-graph-validation-2026-10-09.md)。

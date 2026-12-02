@@ -295,7 +295,7 @@ Application::Application(int argc, char const *const *argv)
 {
     spdlog::info("[world] WASD: walk, wheel: zoom, Shift: run, Y: camera lock, Space: "
                  "recenter, M: first-person/oblique view, left click: swing weapon, Esc: quit");
-    spdlog::info("[showcase] material exhibits beside the spawn road; F4: lighting, "
+    spdlog::info("[showcase] F4: lighting, "
                  "F5: pause motion, PageUp/PageDown: exposure");
 
     IMGUI_CHECKVERSION();
@@ -420,7 +420,7 @@ bool Application::prepare_swapchain()
 void Application::save_game(std::filesystem::path const &directory)
 {
     try {
-        Save::write(directory, simulation_->checkpoint().get());
+        Save::write(directory, simulation_->save_data().get());
         game_->save_completed(directory);
     }
     catch (Error const &error) {
@@ -453,6 +453,7 @@ void Application::load_game(std::filesystem::path const &directory)
             next->set_aspect_ratio(static_cast<float>(extent.width) /
                                    static_cast<float>(extent.height));
         next->resume_loaded();
+        renderer_.reset_history();
         // Old per-frame snapshots must die before the session resources they borrow.
         frame_loop_.reset();
         game_ = std::move(next);
@@ -493,8 +494,9 @@ void Application::run_loop(std::function<bool()> const &stop_requested)
         RenderGraph graph;
         renderer_.add_passes(graph, resources, target, presentation.scene(), camera,
                              presentation.output(), text);
-        graph.add_pass(
-            "ImGui overlay", {"output.ui_text"}, {"output.ui"}, [target](CommandBuffer &commands) {
+        graph.add_in_place_pass(
+            "ImGui overlay", {"output.ui_text"}, "output.ui_text", "output.ui",
+            [target](CommandBuffer &commands) {
                 // Make the UI text's writes visible to this attachment load and blending.
                 vk::MemoryBarrier2 const barrier{
                     .srcStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,

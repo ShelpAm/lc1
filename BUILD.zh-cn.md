@@ -83,7 +83,7 @@ Make 默认的 8 个并行任务用于控制本地内存占用，可按机器资
    后续仅在 `conanfile.py`、所选 host profile、默认 build profile 或已有的 `conan.lock`
    变化时重新执行 Conan。CMake 输入变化时由构建系统自动重新配置，无变化时不重复显式配置。
    CMake 编译 `lc1_engine`、`lc1_game` 和可执行程序 `lc1`，并调用 Slang 生成 SPIR-V。
-4. 构建同时复制资源和对话文件，覆盖更新种子存档文件；运行时的 `checkpoint.yaml` 进度文件保留。
+4. 构建同时复制资源和对话文件，只在目标槽位目录不存在时安装存档 template；已有槽位保留全部文件。
 
 主要依赖由 [conanfile.py](conanfile.py) 管理，包括 Vulkan-Headers、GLFW、GLM、ImGui、
 模型/纹理加载、字体、音频和 YAML 支持。VMA-Hpp 由 CMake FetchContent 按固定 URL 和

@@ -1,8 +1,8 @@
 #pragma once
 
 #include "lc1/scene/lights/light.hpp"
+#include "lc1/vk/render/ray-query-scene.hpp"
 #include "lc1/vk/render/render-data.hpp"
-#include "lc1/vk/resources/acceleration-structure.hpp"
 #include "lc1/vk/resources/descriptor-heap-cache.hpp"
 #include "lc1/vk/resources/descriptor-heap.hpp"
 #include "lc1/vk/resources/gpu-image.hpp"
@@ -16,16 +16,10 @@
 namespace lc1 {
 
 class GpuMesh;
+struct FrameScene;
 
-// Per-slot ray-query resources, reused only after the slot fence.
-struct RayQueryShadowFrameResources {
-    std::optional<GpuBuffer> instances;
-    std::optional<AccelerationStructure> scene;
-    // Holds the TLAS address for a heap uniform-buffer lookup; see docs/ray-query-shadows.md.
-    std::optional<GpuBuffer> scene_address;
-    std::vector<vk::AccelerationStructureInstanceKHR> built_instances;
+struct ShadowAttachments {
     std::optional<GpuImage> visibility;
-    std::optional<GpuImage> surface;
     std::optional<GpuImage> depth;
 };
 
@@ -33,8 +27,8 @@ struct RayQueryShadowFrameResources {
 // for its previous GPU use before recording, replacing or destroying it.
 // Device and Renderer must outlive these resources.
 struct FrameResources {
-    FrameResources(std::unique_ptr<DescriptorHeap> heap, GpuBuffer camera, GpuBuffer lights,
-                   GpuBuffer temporal, GpuBuffer tone_map, GpuBuffer cloud);
+    FrameResources(RayQueryScene ray_scene, std::unique_ptr<DescriptorHeap> heap, GpuBuffer camera,
+                   GpuBuffer lights, GpuBuffer temporal, GpuBuffer tone_map, GpuBuffer cloud);
 
     ~FrameResources() = default;
     FrameResources(FrameResources const &) = delete;
@@ -50,8 +44,10 @@ struct FrameResources {
     };
 
     std::vector<SkinnedGeometry> skinned_geometry;
-    RayQueryShadowFrameResources ray_query;
-    bool ddgi_active = false;
+    RayQueryScene ray_scene;
+    ShadowAttachments shadow;
+    // Written alongside raw visibility. xyz is world position; w is packed normal or -1 for sky.
+    std::optional<GpuImage> scene_surface;
     std::optional<GpuBuffer> ddgi_uniform;
     std::optional<GpuBuffer> ddgi_geometry;
     std::optional<GpuBuffer> ddgi_emitters;
@@ -143,6 +139,8 @@ struct FrameResources {
     std::optional<HeapIndex> history_surface_index;
     std::optional<HeapIndex> resolved_visibility_index;
     std::optional<HeapIndex> hdr_index;
+
+    void upload_uniforms(FrameScene const &scene);
 
     HeapIndex image_index(std::optional<HeapIndex> &slot, GpuImage const &image);
 

@@ -149,6 +149,18 @@ glm::mat4 ModelInstance::node_world_matrix(std::size_t node, glm::mat4 const &wo
     return compose_world_matrix(world_transform, model_matrices()[node]);
 }
 
+glm::quat ModelInstance::node_rotation(std::size_t node) const
+{
+    if (node >= local_transforms_.size())
+        fail("model instance node index is out of range");
+    auto rotation = glm::normalize(local_transforms_[node].rotation);
+    while (auto parent = model_->nodes()[node].parent_index) {
+        node = *parent;
+        rotation = glm::normalize(local_transforms_[node].rotation) * rotation;
+    }
+    return glm::normalize(rotation);
+}
+
 std::vector<MeshInstance> ModelInstance::mesh_instances(glm::mat4 const &world_transform) const
 {
     auto const matrices = model_matrices();

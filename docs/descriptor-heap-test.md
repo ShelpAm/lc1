@@ -152,8 +152,8 @@ synchronization validation 无警告或错误。材质迁移完成后，完整 C
 不影响不启用 AS 扩展的基础 heap 测试。TLAS 描述符使用 AS device address 和允许的零 size，
 底层 AS 必须在所有 GPU 使用结束前存活。深度图片可显式指定 `eDepthStencilReadOnlyOptimal`。
 
-2026-10-06 的 GPU 排查发现本机直接 AS heap 地址读取异常；生产 Renderer 改为通过
-heap UBO 读取 TLAS 地址，仍使用原生 heap 和 push-data 索引。上面的 AS 分区接口保留，
+2026-10-06 的 GPU 排查发现本机直接读取 AS heap descriptor 时得到错误地址。
+Shadow visibility 通过 push data 传入 TLAS address，DDGI 通过自己的 UBO 传入。上面的 AS 分区接口保留，
 但不属于当前生产路径的通过范围。复现证据、设备版本与替代路径见
 [TLAS 地址读取](ray-query-shadows.md#tlas-地址的-heap-读取2026-10-06)。
 

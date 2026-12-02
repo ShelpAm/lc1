@@ -42,9 +42,8 @@ resize 不持续消耗新槽位，也不修改其他在途帧的描述符。buff
 超限在上传前明确失败，不自动扩容。
 
 阴影、时间累积、空间滤波和 tone mapping 也都使用 native descriptor heap。
-`PassData` 将各通道所需的资源索引作为 push data 记录，每个 draw 的 object 索引独立。
-相机、灯光与物体 buffer 在 ray-query 准备阶段上传一次，随后主材质通道复用；不能在提交前
-清除阴影接收面 ID 或覆盖其他通道要读取的数据。各通道使用 shader object，不创建 graphics
+Frame uniforms 在当前 frame slot 上传一次 camera、lights 和 object transforms，供 HDR、DDGI 和 shadow pass 读取。
+Shadow visibility 每个 draw 的 push data 携带该 draw 的 object 索引、receiver ID 和移动标记。各通道使用 shader object，不创建 graphics
 pipeline、pipeline layout 或 descriptor set layout/pool。ImGui 按显式约定继续使用官方 Vulkan
 后端，其内部 pipeline 和 descriptor set 是例外。主片元 shader 通过实际读取 `SV_SampleIndex`
 并在该采样点插值 UV 保持完整 sample shading；实现及验证见 [shader object](shader-objects.md)。
@@ -80,7 +79,7 @@ occlusion 仍待 IBL 接入，非空贴图目前明确报未支持。
 绘制，不复用地面材质的距离雾，也不叠加统一的全屏雾层。
 粒子按中心距离使用同一过渡，保持透明排序、透明度与深度测试；界面和文字不受距离雾影响。
 
-雾参数追加到共享 `CameraData`，C++ 与材质、可见度 Slang 布局一起维护；
+`CameraData` 包含 fog 参数。材质和可见度 shader 使用 `frame_uniforms.slang` 中的同一个定义，布局与 C++ `render-data.hpp` 对应。
 相机 buffer 仍只在帧准备阶段上传，不增加纹理、深度读取、渲染附件或后处理通道。
 南田村地图使用 60～320 米的冷灰氛围雾，190 米处混合一半雾色，让道路尽头与远处建筑逐渐隐去。
 雾色随日照高度变暗，60 米内作坊与住宅保持清晰；距离范围由村庄表现单独指定。
@@ -121,11 +120,11 @@ occlusion 仍待 IBL 接入，非空贴图目前明确报未支持。
 
 ## 主场景展示区与验证
 
-`make run` 进入游戏后，出生点道路两侧就是 PBR 展示区，直接由 `src/game/session/game-session.cpp` 装配。
+`WorldPresentation` 在 scenario 指定的位置装配 PBR 展示区。现世大陆的展区位于出生点正西 120 米。[大陆布局](continent.md#地表装饰)
 旧的 `make run-pbr` 是同一入口的兼容别名；不再单独构建展示程序。
 展台与背板使用相同的 `ContinentBlock` 数据绘制并参与碰撞，中间保留 11 米通道。
 
-| 位置（相对出生点） | 展示内容 |
+| 位置（相对展区中心） | 展示内容 |
 |---|---|
 | 左前方 | 3×5 金属度／粗糙度矩阵；其前方增加 NORMAL OFF／x1／x2 三块相同表面的对照 |
 | 右前方 | 程序生成的底色纹理、同图乘 tint、线性 MR 图；金／铜／银／铁色导体与蓝色涂漆 |
@@ -214,12 +213,18 @@ PBR GPU 测试覆盖投影、物体平移、逆转置法线、镜像/非均匀�
 默认不照亮周围。`DiffuseGi::emissive_lighting` 仅供显式启用自发光积分，已有 LED 专项测试保留。
 天空背景暂时仍独立使用固定颜色。
 
-`Ddgi` 复用阴影 TLAS，以实例 custom index 查询当帧 geometry 表，通过 GPU 地址读取网格
+`Ddgi` 和 Shadow visibility 共用当前 frame slot 的 `RayQueryScene`。它只收录 `casts_shadow` 为真的 draw，
+即使 mesh 在相机外也参与 ray query。DDGI 用这份 instance 列表建立 geometry 表，并从中选出 emitter。
+instance custom index 始终是原始 draw index，跳过一个 draw 会在表中留下空位。shader 用该索引和 GPU 地址读取网格
 索引、顶点色、法线与 UV，再使用同一份材质 heap 数据读取底色、金属度和自发光纹理。
 命中点计算有遮挡的 Lambert 漫反射直接光；未命中采样天空。
 自发光三角形使用下述显式积分，不再依靠球面射线偶然命中，也不在命中点重复计入自发光。
 这是一次漫反射反弹，不递归采样探针；间接采样不包含法线贴图或镜面反射。
 球形光在该采样阶段使用光心硬阴影，主直接光仍使用原有软阴影。
+
+可以用 `./lc1_pbr_tests --ddgi` 在 GPU 上验证。用例分别关闭和恢复离屏 emitter 的投影资格，
+检查 receiver 的间接光随它退出和重新加入 TLAS 而变化。另一个用例在 spatial shadow filter 之前读取
+DDGI resolve，检查三角形边缘、背景和 packed normal 恰好为零的 receiver。
 
 采用四级嵌套探针体积，每级 16×8×16 个探针；中心按该级间距对齐并分别滚动。
 

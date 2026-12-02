@@ -135,10 +135,7 @@ void GameSession::update(float delta_seconds, InputState const &input_state)
         .current_save = slot_name(save_directory_),
         .clouds = clouds_,
     });
-    controls.equipment = ui_actions.equipment;
-    connection_.submit(std::move(controls));
-    if (ui_actions.control_target)
-        connection_.transfer_control(*ui_actions.control_target);
+    connection_.submit(std::move(controls), ui_actions.equipment);
     if (ui_actions.start)
         ui_.start_game();
     quit_requested_ |= ui_actions.quit;

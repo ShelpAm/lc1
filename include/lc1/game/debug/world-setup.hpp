@@ -1,9 +1,9 @@
 #pragma once
 
-#include "lc1/game/world/game-world.hpp"
+#include "lc1/game/world/world-setup.hpp"
 
 namespace lc1::demo {
-inline constexpr glm::vec3 present_showcase_offset{-120.0F, 0.0F, 0.0F};
+glm::vec3 showcase_offset(ContinentIdentity const &identity);
 std::vector<ContinentBlock> showcase_blocks();
 WorldSetup world_setup(ContinentIdentity const &identity);
 } // namespace lc1::demo

@@ -37,6 +37,10 @@ class Party {
     bool has_member(CharacterId character) const;
     bool has_captive(CharacterId character) const;
 
+    // The actor belongs to this party. Only a player's own slots or an ordinary NPC member's
+    // slots under that player's leadership can be managed.
+    bool can_manage_equipment(CharacterId actor, CharacterId target, bool target_is_player) const;
+
     // Only the leader commands AI-controlled ordinary members. Captives and other parties are
     // excluded.
     bool can_command(Character const &commander, Character const &member) const;

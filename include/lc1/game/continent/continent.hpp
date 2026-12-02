@@ -116,9 +116,9 @@ struct ContinentData {
 
 class Continent {
   public:
-    explicit Continent(ContinentData data);
     // Optional application scenery, relative to spawn. Blocks participate in
     // both the continent's visible geometry and its static collision.
+    explicit Continent(ContinentData data, std::span<ContinentBlock const> spawn_blocks = {});
     static Continent make_prototype(std::span<ContinentBlock const> spawn_blocks = {});
     // The playable continent follows continent-present.svg, the source of the PNG.
     static Continent make_present(std::span<ContinentBlock const> spawn_blocks = {});

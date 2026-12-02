@@ -1,4 +1,5 @@
 import pass_data;
+import octahedral;
 import shadow_values;
 
 
@@ -43,13 +44,14 @@ ShadowOutput temporalFrag(float4 position : SV_Position)
         return output;
     int2 previous_pixel = int2(uv * float2(dimensions));
     uint4 history = history_visibility.Load(int3(previous_pixel, 0));
+    if ((history.z >> 16) != surface_id || history.w == 0)
+        return output;
     float4 previous_surface = history_surface.Load(int3(previous_pixel, 0));
     float3 normal = unpack_normal(surface.w);
     float3 difference = previous_surface.xyz - surface.xyz;
     // Reject disocclusion, a different draw/face, and mismatched depth/position.
     float tolerance = clamp(footprint * 1.5, 0.01, 0.5);
-    if ((history.z >> 16) != surface_id || history.w == 0 ||
-        dot(normal, unpack_normal(previous_surface.w)) < 0.95 ||
+    if (dot(normal, unpack_normal(previous_surface.w)) < 0.95 ||
         length(difference) > tolerance || abs(dot(difference, normal)) > max(0.005, footprint * 0.1))
         return output;
 

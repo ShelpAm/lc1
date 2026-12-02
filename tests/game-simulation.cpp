@@ -20,25 +20,26 @@ void check(bool condition, std::string_view message)
         throw std::runtime_error(std::string{message});
 }
 
-class Checkpoint {
+class TestSaveSlot {
   public:
-    Checkpoint()
+    TestSaveSlot()
         : directory(std::filesystem::temp_directory_path() /
                     std::format("lc1-simulation-test-{:p}", static_cast<void const *>(this)))
     {
         auto data = lc1::Save{"saves/01"}.data();
-        std::ranges::sort(data.characters, {}, &lc1::SerializedCharacterConfig::keyid);
-        data.states.clear();
-        for (auto const &character : data.characters)
-            data.states.push_back({.keyid = character.keyid,
-                                   .x = static_cast<float>(data.states.size()) * 10,
-                                   .y = 0,
-                                   .z = 64,
-                                   .body_yaw = 0,
-                                   .look_yaw = 0,
-                                   .look_pitch = 0,
-                                   .patrol = false});
-        for (auto &state : data.states)
+        std::ranges::sort(data.characters, {}, &lc1::SerializedCharacter::keyid);
+        for (std::size_t index = 0; index < data.characters.size(); ++index) {
+            auto &character = data.characters[index];
+            character.x = static_cast<float>(index) * 10.0F;
+            character.y = 0;
+            character.z = 64;
+            character.body_yaw = 0;
+            character.look_yaw = 0;
+            character.look_pitch = 0;
+            character.patrol = false;
+            character.bag.clear();
+        }
+        for (auto &state : data.characters)
             if (state.keyid == 100025) {
                 state.x = 0;
                 state.z = 62;
@@ -49,7 +50,7 @@ class Checkpoint {
         lc1::Save::write(directory, data);
     }
 
-    ~Checkpoint() { std::filesystem::remove_all(directory); }
+    ~TestSaveSlot() { std::filesystem::remove_all(directory); }
 
     std::filesystem::path directory;
 };
@@ -130,8 +131,8 @@ void presentation_interpolation()
 
 void fixed_rate_and_messages()
 {
-    Checkpoint checkpoint;
-    lc1::Save save{checkpoint.directory};
+    TestSaveSlot slot;
+    lc1::Save save{slot.directory};
     lc1::GameSimulation simulation{save, "dialogs/catalog.yaml"};
     auto connection = simulation.connect(lc1::PlayerId{1});
     auto const initial = simulation.snapshot();
@@ -170,21 +171,21 @@ void fixed_rate_and_messages()
     check(later->player(lc1::PlayerId{1}).pose.position() ==
               released->player(lc1::PlayerId{1}).pose.position(),
           "released held movement stays stopped across later ticks");
-    auto saved = simulation.checkpoint();
+    auto saved = simulation.save_data();
     check(saved.wait_for(std::chrono::seconds{5}) == std::future_status::ready,
-          "checkpoint request completes on the worker");
+          "save request completes on the worker");
     auto const data = saved.get();
-    auto const player = std::ranges::find(data.states, data.session.players.front().character,
-                                          &lc1::SerializedCharacterState::keyid);
-    check(player != data.states.end() && glm::vec3{player->x, player->y, player->z} ==
-                                             later->player(lc1::PlayerId{1}).pose.position(),
-          "checkpoint contains a coherent worker-owned world state");
+    auto const player = std::ranges::find(data.characters, data.session.players.front().character,
+                                          &lc1::SerializedCharacter::keyid);
+    check(player != data.characters.end() && glm::vec3{player->x, player->y, player->z} ==
+                                                 later->player(lc1::PlayerId{1}).pose.position(),
+          "save contains a coherent worker-owned world state");
 }
 
 void one_shot_inputs()
 {
-    Checkpoint checkpoint;
-    lc1::GameSimulation simulation{lc1::Save{checkpoint.directory}, "dialogs/catalog.yaml"};
+    TestSaveSlot slot;
+    lc1::GameSimulation simulation{lc1::Save{slot.directory}, "dialogs/catalog.yaml"};
     auto connection = simulation.connect(lc1::PlayerId{1});
     lc1::PlayerControls input;
     input.view.keyboard_enabled = true;
@@ -235,11 +236,11 @@ void one_shot_inputs()
 
 void independent_players()
 {
-    Checkpoint checkpoint;
-    auto data = lc1::Save{checkpoint.directory}.data();
+    TestSaveSlot slot;
+    auto data = lc1::Save{slot.directory}.data();
     data.session.players = {{17, 1}, {29, 100024}};
-    lc1::Save::write(checkpoint.directory, data);
-    lc1::GameSimulation simulation{lc1::Save{checkpoint.directory}, "dialogs/catalog.yaml"};
+    lc1::Save::write(slot.directory, data);
+    lc1::GameSimulation simulation{lc1::Save{slot.directory}, "dialogs/catalog.yaml"};
     auto first = simulation.connect(lc1::PlayerId{17});
     auto second = simulation.connect(lc1::PlayerId{29});
     bool rejected = false;
@@ -285,62 +286,45 @@ void independent_players()
               later->players.at(second.player_id()).input_sequence == b.sequence,
           "releasing one connection preserves the other player's held input and acknowledgement");
     second.submit({});
-    auto const saved = simulation.checkpoint().get();
-    check(saved.session.players.size() == 2, "host checkpoint includes both players");
-}
-
-void control_transfer_requests_are_consumed_once()
-{
-    Checkpoint checkpoint;
-    lc1::GameSimulation simulation{lc1::Save{checkpoint.directory}, "dialogs/catalog.yaml"};
-    auto connection = simulation.connect(lc1::PlayerId{1});
-    auto const original = simulation.snapshot()->players.at(lc1::PlayerId{1}).character_id;
-    auto const second = lc1::CharacterId{2};
-    auto const third = lc1::CharacterId{100024};
-    connection.transfer_control(second);
-    auto const first_change = wait_for(simulation, [&](auto const &state) {
-        return state.players.at(lc1::PlayerId{1}).character_id == second;
-    });
-    connection.transfer_control(third);
-    auto const next_change = wait_for(simulation, [&](auto const &state) {
-        return state.tick > first_change->tick &&
-               state.players.at(lc1::PlayerId{1}).character_id == third;
-    });
-    auto const following_tick = wait_for(
-        simulation, [&](auto const &state) { return state.tick >= next_change->tick + 1; });
-    check(following_tick->players.at(lc1::PlayerId{1}).character_id == third,
-          "a consumed transfer request does not return on the next tick");
-    auto const settled = wait_for(
-        simulation, [&](auto const &state) { return state.tick >= next_change->tick + 6; });
-    check(settled->players.at(lc1::PlayerId{1}).character_id == third &&
-              settled->players.at(lc1::PlayerId{1}).character_id != original,
-          "successive control transfers do not replay an earlier request");
+    auto const saved = simulation.save_data().get();
+    check(saved.session.players.size() == 2, "host save includes both players");
 }
 
 void equipment_and_tool_messages()
 {
     using namespace lc1;
-    Checkpoint checkpoint;
-    auto data = Save{checkpoint.directory}.data();
+    TestSaveSlot slot;
+    auto data = Save{slot.directory}.data();
     auto const id = data.session.players.front().character;
     for (auto &character : data.characters)
-        if (character.keyid == id)
+        if (character.keyid == id) {
             character.main_hand = 0;
-    for (auto &state : data.states)
+            character.equipment.erase(EquipmentType::Head);
+        }
+    for (auto &state : data.characters)
         if (state.keyid == id)
-            state.bag = {{game::flashlight.keyid, 1}};
-    Save::write(checkpoint.directory, data);
-    GameSimulation simulation{Save{checkpoint.directory}, "dialogs/catalog.yaml"};
+            state.bag = {{game::flashlight.keyid, 1}, {game::iron_helmet.keyid, 1}};
+    Save::write(slot.directory, data);
+    GameSimulation simulation{Save{slot.directory}, "dialogs/catalog.yaml"};
     auto connection = simulation.connect(PlayerId{1});
-    connection.submit(
-        {.equipment = EquipmentRequest{CharacterId{id}, game::flashlight.keyid, true}});
+    auto const before = simulation.snapshot();
+    connection.submit({}, EquipmentRequest{CharacterId{id}, game::iron_helmet.keyid, true});
+    connection.submit({}, EquipmentRequest{CharacterId{id}, game::flashlight.keyid, true});
     auto const released = connection.submit({});
     auto const equipped = wait_for(simulation, [&](auto const &state) {
         return state.players.at(PlayerId{1}).input_sequence >= released.sequence;
     });
-    check(equipped->player(PlayerId{1}).main_hand &&
-              equipped->player(PlayerId{1}).main_hand->keyid() == game::flashlight.keyid,
+    check(equipped->player(PlayerId{1}).equipment.contains(EquipmentType::Head),
+          "equipping the flashlight must preserve the preceding helmet request");
+    check(equipped->player(PlayerId{1}).main_hand == game::flashlight.keyid,
           "equipment request survives a release frame before its simulation tick");
+    auto const frame = interpolate_world(*before, *equipped, 0);
+    auto const &shown = frame.player(PlayerId{1});
+    check(shown.main_hand == game::flashlight.keyid &&
+              shown.equipment.at(EquipmentType::Head) == game::iron_helmet.keyid &&
+              shown.bag.quantity_of(game::flashlight.keyid) == 0 &&
+              before->player(PlayerId{1}).bag.quantity_of(game::flashlight.keyid) == 1,
+          "the first interpolated frame uses the new slots and inventory from the same tick");
     connection.submit({.swing_weapon = true});
     auto const clicked = connection.submit({});
     auto const lit = wait_for(simulation, [&](auto const &state) {
@@ -350,34 +334,34 @@ void equipment_and_tool_messages()
         wait_for(simulation, [&](auto const &state) { return state.tick >= lit->tick + 2; });
     check(lit->player(PlayerId{1}).flashlight_on && later->player(PlayerId{1}).flashlight_on,
           "left-click tool use survives release and is consumed once");
-    auto const checkpoint_data = simulation.checkpoint().get();
+    auto const save_data = simulation.save_data().get();
     auto const saved_player =
-        std::ranges::find(checkpoint_data.states, id, &SerializedCharacterState::keyid);
-    check(saved_player != checkpoint_data.states.end() && saved_player->flashlight_on.value(),
-          "worker checkpoint includes flashlight switch state");
+        std::ranges::find(save_data.characters, id, &SerializedCharacter::keyid);
+    check(saved_player != save_data.characters.end() && saved_player->flashlight_on.value(),
+          "worker save includes flashlight switch state");
 }
 
 void failure_and_shutdown()
 {
-    Checkpoint checkpoint;
+    TestSaveSlot slot;
     {
-        lc1::GameSimulation simulation{lc1::Save{checkpoint.directory}, "dialogs/catalog.yaml"};
+        lc1::GameSimulation simulation{lc1::Save{slot.directory}, "dialogs/catalog.yaml"};
         auto connection = simulation.connect(lc1::PlayerId{1});
         lc1::PlayerControls invalid;
         invalid.view.keyboard_enabled = true;
         invalid.movement.x = std::numeric_limits<float>::quiet_NaN();
         connection.submit(invalid);
-        auto checkpoint_request = simulation.checkpoint();
-        check(checkpoint_request.wait_for(std::chrono::seconds{5}) == std::future_status::ready,
-              "worker failure releases a waiting checkpoint caller");
+        auto save_request = simulation.save_data();
+        check(save_request.wait_for(std::chrono::seconds{5}) == std::future_status::ready,
+              "worker failure releases a waiting save caller");
         bool rejected = false;
         try {
-            checkpoint_request.get();
+            save_request.get();
         }
         catch (lc1::Error const &) {
             rejected = true;
         }
-        check(rejected, "simulation exceptions propagate through checkpoint requests");
+        check(rejected, "simulation exceptions propagate through save requests");
         rejected = false;
         try {
             simulation.snapshot();
@@ -389,7 +373,7 @@ void failure_and_shutdown()
     }
     // Exercise cancellation both while sleeping and immediately after construction.
     for (int i = 0; i < 5; ++i) {
-        lc1::GameSimulation simulation{lc1::Save{checkpoint.directory}, "dialogs/catalog.yaml"};
+        lc1::GameSimulation simulation{lc1::Save{slot.directory}, "dialogs/catalog.yaml"};
     }
 }
 } // namespace
@@ -401,7 +385,6 @@ int main()
         fixed_rate_and_messages();
         one_shot_inputs();
         independent_players();
-        control_transfer_requests_are_consumed_once();
         equipment_and_tool_messages();
         failure_and_shutdown();
         std::cout << "game simulation tests passed\n";

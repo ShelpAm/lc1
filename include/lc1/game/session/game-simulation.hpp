@@ -36,8 +36,8 @@ class GameSimulation {
 
     class Connection {
       public:
-        InputStamp submit(PlayerControls input) const;
-        void transfer_control(CharacterId target) const;
+        InputStamp submit(PlayerControls input,
+                          std::optional<EquipmentRequest> equipment = {}) const;
         PlayerId player_id() const;
 
       private:
@@ -52,13 +52,12 @@ class GameSimulation {
     std::shared_ptr<WorldSnapshot const> snapshot() const;
     // One tick behind simulation; all presentation consumers share this sampled pose.
     WorldSnapshot presentation_snapshot() const;
-    std::future<SerializedWorld> checkpoint();
+    std::future<SerializedWorld> save_data();
     Continent const &continent() const;
     DialogCatalog const &dialog_catalog() const;
 
   private:
-    InputStamp submit(PlayerId id, PlayerControls input);
-    void transfer_control(PlayerId id, CharacterId target);
+    InputStamp submit(PlayerId id, PlayerControls input, std::optional<EquipmentRequest> equipment);
     void run(std::stop_token stop);
 
     struct PlayerInput {
@@ -72,9 +71,9 @@ class GameSimulation {
     mutable std::mutex mutex_;
     std::condition_variable_any wake_;
     std::map<PlayerId, PlayerInput> inputs_;
-    std::map<PlayerId, CharacterId> transfer_requests_;
+    std::multimap<PlayerId, EquipmentRequest> equipment_requests_;
     std::uint64_t tick_ = 0;
-    std::vector<std::promise<SerializedWorld>> checkpoint_requests_;
+    std::vector<std::promise<SerializedWorld>> save_requests_;
     std::shared_ptr<WorldSnapshot const> snapshot_;
     std::shared_ptr<WorldSnapshot const> previous_snapshot_;
     std::chrono::steady_clock::time_point snapshot_time_;

@@ -1,4 +1,5 @@
 import ddgi_common;
+import frame_uniforms;
 import ddgi_emission;
 [[vk::push_constant]] uint ddgi_index;
 
@@ -22,7 +23,7 @@ float4 emitterPrepare(float4 position : SV_Position) : SV_Target
     uint a = ddgi_index_at(geometry, triangle);
     uint b = ddgi_index_at(geometry, triangle + 1u);
     uint c = ddgi_index_at(geometry, triangle + 2u);
-    ConstantBuffer<DdgiObject> object = ResourceDescriptorHeap[NonUniformResourceIndex(geometry.object_index)];
+    ConstantBuffer<ObjectData> object = ResourceDescriptorHeap[NonUniformResourceIndex(geometry.object_index)];
     float3 pa = ddgi_vertex3(geometry, a, 0);
     float3 pb = ddgi_vertex3(geometry, b, 0);
     float3 pc = ddgi_vertex3(geometry, c, 0);

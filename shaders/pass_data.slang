@@ -1,9 +1,6 @@
 struct PassData {
-    uint camera;
     uint lights;
-    uint object;
     uint temporal;
-    uint scene;
     uint current_visibility;
     uint current_surface;
     uint history_visibility;

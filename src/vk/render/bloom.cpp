@@ -4,7 +4,8 @@
 #include <algorithm>
 
 namespace lc1 {
-void Renderer::record_bloom(CommandBuffer &commands, FrameResources &resources, vk::Extent2D extent)
+void Renderer::record_bloom(CommandBuffer &commands, FrameResources &resources, vk::Extent2D extent,
+                            HeapIndex hdr_index)
 {
     vk::Extent2D const reduced{std::max(1U, (extent.width + 1) / 2),
                                std::max(1U, (extent.height + 1) / 2)};
@@ -65,8 +66,8 @@ void Renderer::record_bloom(CommandBuffer &commands, FrameResources &resources, 
                          .maxDepth = 1});
         commands.raii().setScissorWithCount(vk::Rect2D{.offset = {0, 0}, .extent = reduced});
         auto const source_extent = pass == 0 ? extent : reduced;
-        PushData const data{.image = pass == 0 ? resources.pass_data.hdr_image
-                                               : *resources.bloom_indices[(pass - 1) % 2],
+        PushData const data{.image =
+                                pass == 0 ? hdr_index : *resources.bloom_indices[(pass - 1) % 2],
                             .sampler = filter,
                             .mode = pass,
                             .dimensions = {source_extent.width, source_extent.height, reduced.width,

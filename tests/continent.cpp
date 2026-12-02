@@ -2,10 +2,9 @@
 #include "character-input.hpp"
 #include "character-lookup.hpp"
 #include "lc1/game/camera/oblique-camera-controller.hpp"
-#include "lc1/game/character/ai-character-controller.hpp"
 #include "lc1/game/character/character.hpp"
 #include "lc1/game/continent/patrol-house.hpp"
-#include "lc1/game/debug/pbr-showcase.hpp"
+#include "lc1/game/debug/demo-ai-character-controller.hpp"
 #include "lc1/game/debug/world-setup.hpp"
 #include "lc1/game/dialog/dialog.hpp"
 #include "lc1/game/physics/world-collision.hpp"
@@ -171,7 +170,8 @@ void player_and_city()
           "feet and camera remain at ground level");
     lc1::Character resumed{flat, {.position = flat.spawn()}, {}};
     resumed.walk(1.0F, flat, {1, 0, 0}, false);
-    check(near(resumed.position().x, 4.5F), "walking consumes the full elapsed time");
+    check(near(resumed.position().x, resumed.config().walk_speed()),
+          "walking consumes the full elapsed time");
 
     lc1::Continent const city = lc1::Continent::make_prototype();
     lc1::Character player{city, {.position = city.spawn()}, {}};
@@ -252,12 +252,11 @@ void showcase_platform_jump()
     auto const setup = lc1::demo::world_setup({"present", 1});
     check(lc1::WorldCollision{setup.continent}.can_stand(setup.continent.spawn(), 0.3F, 1.8F),
           "relocated showcase leaves the spawn clear");
-    check(!lc1::WorldCollision{setup.continent}.can_stand(setup.continent.spawn() +
-                                                              lc1::demo::present_showcase_offset +
-                                                              glm::vec3{13.5F, 0, 16},
+    auto const exhibit_origin = setup.continent.spawn() + glm::vec3{-120, 0, 0};
+    check(!lc1::WorldCollision{setup.continent}.can_stand(exhibit_origin + glm::vec3{13.5F, 0, 16},
                                                           0.3F, 1.8F),
           "showcase collision moves with the exhibit");
-    auto const blocks = lc1::demo::PbrShowcase::spawn_blocks();
+    auto const blocks = lc1::demo::showcase_blocks();
     lc1::Continent const world = lc1::Continent::make_present(blocks);
 
     // The east front plinth is x in [6, 21], z in [14, 18], top at y=0.8.
@@ -324,6 +323,30 @@ void showcase_platform_jump()
         }
     }
     check(reached_ground, "jumping down from a showcase plinth lands on the ground");
+}
+
+void scenario_blocks()
+{
+    using namespace lc1;
+    ContinentBlock const platform{.min = {12, 0, 10}, .max = {16, 4, 14}, .walkable_top = true};
+    ContinentBlock const ornament{.min = {18, 1, 10},
+                                  .max = {19, 3, 11},
+                                  .surface = ContinentSurface::Wood,
+                                  .solid = false,
+                                  .shape = BlockShape::CylinderY};
+    std::array const blocks{platform, ornament};
+    for (auto const *map : {"prototype", "present"}) {
+        auto const continent = Continent::load({map, 1}, blocks);
+        auto const &placed = continent.blocks().back();
+        check(placed.min == continent.spawn() + ornament.min &&
+                  placed.max == continent.spawn() + ornament.max && !placed.solid &&
+                  placed.surface == ornament.surface && placed.shape == ornament.shape,
+              "scenario blocks keep their shape and material when placed relative to spawn");
+        auto const feet = continent.spawn() + glm::vec3{14, 4.25F, 12};
+        auto const support = WorldCollision{continent}.support_below(feet, 0.3F);
+        check(support && near(support->height, continent.spawn().y + platform.max.y),
+              "a character can land on the authored platform on either continent");
+    }
 }
 
 void switchback_stairs()
@@ -424,8 +447,8 @@ void patrol_house_floors()
         points.push_back({.position = route[(index + i) % route.size()]});
     lc1::Character player{world, {.position = world.spawn()}, {}};
     lc1::DialogSystem dialogs{"runtime/dialogs/catalog.yaml"};
-    lc1::AiCharacterController patrol_controller{dialogs, character_lookup({&player, &npc}),
-                                                 std::array{&player}, points, 0.4F};
+    lc1::DemoAiCharacterController patrol_controller{dialogs, character_lookup({&player, &npc}),
+                                                     std::array{&player}, points, 0.4F};
     npc.set_controller(&patrol_controller);
     bool upper = false;
     bool middle = false;
@@ -585,6 +608,7 @@ int main()
         terrain_collision_candidates();
         player_and_city();
         present_relief();
+        scenario_blocks();
         showcase_platform_jump();
         switchback_stairs();
         camera_projection();

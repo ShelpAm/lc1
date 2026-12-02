@@ -1,4 +1,4 @@
-"""Check that seed installation refreshes authored files and preserves checkpoints."""
+"""Install initial records once; rebuilds must preserve every editable save file."""
 
 import argparse
 from pathlib import Path
@@ -11,14 +11,13 @@ def main():
     parser.add_argument("--cmake", required=True)
     parser.add_argument("--script", required=True)
     args = parser.parse_args()
+    names = ("factions", "equipments", "weapons", "parties", "characters", "session", "continent")
     with tempfile.TemporaryDirectory(prefix="lc1-seed-test-") as scratch:
         source = Path(scratch) / "source"
         destination = Path(scratch) / "destination"
         (source / "01").mkdir(parents=True)
-        (source / "01" / "characters.yaml").write_text("seed", encoding="utf-8")
-        (source / "01" / "continent.yaml").write_text("id: present\nversion: 1\n", encoding="utf-8")
-        # A checkpoint accidentally present in a source tree is never installed as seed.
-        (source / "01" / "checkpoint.yaml").write_text("unwanted", encoding="utf-8")
+        for name in names:
+            (source / "01" / f"{name}.yaml").write_text(f"initial {name}", encoding="utf-8")
 
         def install():
             subprocess.run(
@@ -27,22 +26,26 @@ def main():
             )
 
         install()
-        installed = destination / "01" / "characters.yaml"
-        assert installed.read_text(encoding="utf-8") == "seed"
-        checkpoint = destination / "01" / "checkpoint.yaml"
-        assert not checkpoint.exists()
-        continent = destination / "01" / "continent.yaml"
-        assert continent.read_text(encoding="utf-8") == "id: present\nversion: 1\n"
-        continent.write_text("id: prototype\nversion: 1\n", encoding="utf-8")
-        installed.write_text("player edits", encoding="utf-8")
-        checkpoint.write_text("player progress", encoding="utf-8")
-        (source / "01" / "characters.yaml").write_text("new seed", encoding="utf-8")
-        (source / "01" / "session.yaml").write_text("missing file", encoding="utf-8")
+        for name in names:
+            saved = destination / "01" / f"{name}.yaml"
+            assert saved.read_text(encoding="utf-8") == f"initial {name}"
+            saved.write_text(f"saved {name}", encoding="utf-8")
+            (source / "01" / f"{name}.yaml").write_text(f"changed {name}", encoding="utf-8")
         install()
-        assert installed.read_text(encoding="utf-8") == "new seed"
-        assert checkpoint.read_text(encoding="utf-8") == "player progress"
-        assert continent.read_text(encoding="utf-8") == "id: present\nversion: 1\n"
-        assert (destination / "01" / "session.yaml").read_text(encoding="utf-8") == "missing file"
+        for name in names:
+            assert (destination / "01" / f"{name}.yaml").read_text(encoding="utf-8") == f"saved {name}"
+        (source / "02").mkdir()
+        for name in names:
+            (source / "02" / f"{name}.yaml").write_text(f"new {name}", encoding="utf-8")
+        install()
+        for name in names:
+            assert (destination / "02" / f"{name}.yaml").read_text(encoding="utf-8") == f"new {name}"
+        # A damaged player slot still belongs to the player.
+        (destination / "01" / "characters.yaml").unlink()
+        install()
+        assert not (destination / "01" / "characters.yaml").exists()
+        assert (destination / "01" / "session.yaml").read_text(encoding="utf-8") == "saved session"
+        assert sorted(p.stem for p in (destination / "02").iterdir()) == sorted(names)
 
 
 if __name__ == "__main__":

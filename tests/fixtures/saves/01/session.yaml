@@ -2,3 +2,4 @@ players:
   - keyid: 1
     character: 1
 example: 2
+ambient_patrols: []

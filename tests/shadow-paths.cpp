@@ -8,12 +8,14 @@
 #include "lc1/vk/core/instance.hpp"
 #include "lc1/vk/core/loader.hpp"
 #include "lc1/vk/presentation/surface.hpp"
+#include "lc1/vk/render/render-graph.hpp"
 #include "lc1/vk/render/renderer.hpp"
 #include "lc1/vk/resources/gpu-texture.hpp"
 #include "lc1/vk/resources/one-time-submit.hpp"
 
 #include <algorithm>
 #include <array>
+#include <format>
 #include <iostream>
 #include <stdexcept>
 
@@ -111,7 +113,7 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
     auto second_frame = renderer.make_frame_resources(1);
 
     auto const first_lit = render(device, renderer, normal_frame, camera, lights, draws);
-    check(normal_frame.ray_query.scene && normal_frame.ray_query.visibility,
+    check(normal_frame.ray_scene.address() != 0 && normal_frame.shadow.visibility,
           "normal rendering did not prepare ray-query resources");
     check(render(device, renderer, second_frame, camera, lights, draws) == first_lit,
           "fresh frame slot changed a static hard-lit scene");
@@ -119,12 +121,17 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
     // Rebuild the frame with empty input spans, then restore them on both slots.
     // Stale callbacks must not retain the previous draws or skip clearing/tone mapping.
     auto const empty = render(device, renderer, normal_frame, camera, {}, {});
-    check(normal_frame.ray_query.built_instances.empty(), "empty frame retained shadow casters");
+    check(normal_frame.ray_scene.draw_indices().empty(), "empty frame retained shadow casters");
     check(empty != first_lit, "empty draw list retained the lit scene");
     // The first pixel lies outside this fixture's ground plane and supplies its
     // tone-mapped background color without depending on UNORM rounding.
     for (std::size_t i = 0; i < empty.size(); ++i)
         check(empty[i] == first_lit[i % 4], "empty frame did not clear the entire output");
+
+    auto empty_slot = renderer.make_frame_resources(0);
+    check(render(device, renderer, empty_slot, camera, {}, {}) == empty &&
+              empty_slot.ray_scene.address() != 0 && empty_slot.ray_scene.draw_indices().empty(),
+          "a zero-capacity slot's first frame must build a valid empty TLAS");
 
     constexpr vk::Extent2D unlit_extent{64, 64};
     auto const unlit = render(device, renderer, second_frame, camera, {}, draws, unlit_extent);
@@ -135,7 +142,7 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
           "frame without lights retained stale lighting or skipped geometry");
     check(render(device, renderer, normal_frame, camera, lights, draws) == first_lit,
           "restoring geometry after an empty frame changed the lit scene");
-    check(normal_frame.ray_query.built_instances.size() == 1,
+    check(normal_frame.ray_scene.draw_indices().size() == 1,
           "restoring geometry after an empty frame did not rebuild the TLAS");
     check(render(device, renderer, second_frame, camera, lights, draws) == first_lit,
           "restoring lights changed the lit scene");
@@ -144,11 +151,11 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
     // Exercise an empty TLAS and invalidate history when caster membership changes.
     draws[0].casts_shadow = false;
     auto const no_caster = render(device, renderer, normal_frame, camera, lights, draws);
-    check(no_caster == first_lit && normal_frame.ray_query.built_instances.empty(),
+    check(no_caster == first_lit && normal_frame.ray_scene.draw_indices().empty(),
           "non-caster must remain visible without entering the TLAS");
     draws[0].casts_shadow = true;
     render(device, renderer, normal_frame, camera, lights, draws);
-    check(normal_frame.ray_query.built_instances.size() == 1, "caster must rejoin the TLAS");
+    check(normal_frame.ray_scene.draw_indices().size() == 1, "caster must rejoin the TLAS");
 
     // Resize both slots, then restore the original extent. Each render waits for
     // completion, so shared temporal resources are idle before resizing.
@@ -208,6 +215,146 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
             ++hidden_shadow_pixels;
     }
     check(hidden_shadow_pixels > 10, "camera-hidden geometry must keep its full ray-query shadow");
+    // Move a raster-hidden caster using only its joint. The draw transforms and both
+    // BLAS addresses stay fixed while the skinned mesh crosses the receiver's shadow ray.
+    std::vector<lc1::Vertex> floor(vertices.begin(), vertices.end());
+    auto patch = floor;
+    for (auto &vertex : patch)
+        vertex.position = vertex.position * 0.3F + glm::vec3{0, 1, 0};
+    std::vector<std::uint32_t> face(indices.begin(), indices.end());
+    lc1::scene::SkinnedMesh skin{
+        .node = 1,
+        .skin = {.joints = {2}, .inverse_bind_matrices = {glm::mat4{1}}},
+        .vertices = patch,
+        .indices = face,
+        .influences = std::vector<lc1::scene::VertexInfluences>(
+            patch.size(), {.joints = {0, 0, 0, 0}, .weights = {1, 0, 0, 0}})};
+    lc1::scene::GpuModel moving_patch{device,
+                                      lc1::scene::Model{{{floor, face}, {patch, face}},
+                                                        {{.name = "floor", .mesh_index = 0},
+                                                         {.name = "caster", .mesh_index = 1},
+                                                         {.name = "joint"}},
+                                                        {},
+                                                        {std::move(skin)}}};
+    std::array skinned{lc1::scene::SceneModel{.model = &moving_patch,
+                                              .material = &material,
+                                              .use_view_indices = true,
+                                              .view_hidden_nodes = {false, true, false}}};
+    auto skin_frame = renderer.make_frame_resources(2);
+    skinned.front().pose.set_local_transform(2, {.translation = {6, 0, 0}});
+    auto const clear = render(device, renderer, skin_frame, camera, lights, skinned);
+    auto const tlas = skin_frame.ray_scene.address();
+    auto const blas = skin_frame.skinned_geometry[1].mesh->acceleration_structure_address();
+    skinned.front().pose.set_local_transform(2, {});
+    auto const occluded = render(device, renderer, skin_frame, camera, lights, skinned);
+    check(skin_frame.ray_scene.address() == tlas &&
+              skin_frame.skinned_geometry[1].mesh->acceleration_structure_address() == blas,
+          "a joint-only pose change must reuse the slot's TLAS and BLAS allocations");
+    check(clear[center] > occluded[center] + 30,
+          "the updated TLAS must trace the hidden caster at its new skinned bounds");
+
+    // An excluded draw before a caster must leave the original draw index intact for DDGI.
+    lc1::RayQueryScene isolated{device, 2};
+    std::array sparse_draws{lc1::DrawItem{.mesh = &mesh.meshes().front(), .casts_shadow = false},
+                            lc1::DrawItem{.mesh = &mesh.meshes().front(), .outside_view = true}};
+    lc1::one_time_submit(
+        device, [&](lc1::CommandBuffer &cmd) { isolated.update(cmd.raii(), sparse_draws); });
+    check(std::ranges::equal(isolated.draw_indices(), std::array{1U}),
+          "ray scene retains an off-camera caster's original draw index without a shadow pass");
+
+    // Read the actual ID and accumulated length written by visibility and temporal resolve.
+    // A translation along the ground plane keeps the sampled world position fixed: only
+    // the receiver's motion flag should reject this otherwise reusable history.
+    constexpr vk::Extent2D extent{64, 64};
+    // Seed one known receiver so the motion check is independent of earlier scene draw order.
+    draws[0].world_transform = glm::translate(glm::mat4{1}, glm::vec3{-0.25F, 0, 0});
+    render(device, renderer, normal_frame, camera, lights, draws, extent);
+    normal_frame.shadow.visibility.emplace(
+        device, vk::Format::eR32G32B32A32Uint, extent, 1, vk::SampleCountFlagBits::e1,
+        vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled |
+            vk::ImageUsageFlagBits::eTransferSrc,
+        vk::ImageAspectFlagBits::eColor);
+    lc1::GpuImage target{device,
+                         vk::Format::eR8G8B8A8Unorm,
+                         extent,
+                         1,
+                         vk::SampleCountFlagBits::e1,
+                         vk::ImageUsageFlagBits::eColorAttachment,
+                         vk::ImageAspectFlagBits::eColor};
+    lc1::scene::Scene receiver_scene;
+    receiver_scene.add_light(lights.front());
+    auto *receiver = receiver_scene.add_model(draws.front());
+    std::array<glm::uvec4, 2> pixels{};
+    auto readback = device.allocator().createBuffer(
+        {.size = sizeof(pixels), .usage = vk::BufferUsageFlagBits::eTransferDst},
+        {.flags = vma::AllocationCreateFlagBits::eHostAccessRandom,
+         .usage = vma::MemoryUsage::eAuto});
+    auto check_receiver = [&](float x, std::uint32_t moving, std::uint32_t expected_length) {
+        receiver->world_transform = glm::translate(glm::mat4{1}, glm::vec3{x, 0, 0});
+        lc1::RenderGraph graph;
+        renderer.add_passes(graph, normal_frame, {&target.view(), extent}, receiver_scene, camera);
+        auto read_pixel = [&](std::size_t index) {
+            return [&, index](lc1::CommandBuffer &wrapped) {
+                auto const &commands = wrapped.raii();
+                auto const &visibility = *normal_frame.shadow.visibility;
+                visibility.transition_layout(commands, vk::ImageLayout::eShaderReadOnlyOptimal,
+                                             vk::ImageLayout::eTransferSrcOptimal,
+                                             vk::PipelineStageFlagBits2::eFragmentShader |
+                                                 vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+                                             vk::AccessFlagBits2::eShaderSampledRead |
+                                                 vk::AccessFlagBits2::eColorAttachmentWrite,
+                                             vk::PipelineStageFlagBits2::eCopy,
+                                             vk::AccessFlagBits2::eTransferRead);
+                commands.copyImageToBuffer(
+                    *visibility.raii(), vk::ImageLayout::eTransferSrcOptimal, *readback,
+                    vk::BufferImageCopy{
+                        .bufferOffset = index * sizeof(glm::uvec4),
+                        .imageSubresource = {.aspectMask = vk::ImageAspectFlagBits::eColor,
+                                             .layerCount = 1},
+                        .imageOffset = {32, 32, 0},
+                        .imageExtent = {1, 1, 1}});
+                visibility.transition_layout(
+                    commands, vk::ImageLayout::eTransferSrcOptimal,
+                    vk::ImageLayout::eShaderReadOnlyOptimal, vk::PipelineStageFlagBits2::eCopy,
+                    vk::AccessFlagBits2::eTransferRead, vk::PipelineStageFlagBits2::eFragmentShader,
+                    vk::AccessFlagBits2::eShaderSampledRead);
+            };
+        };
+        // Both readers are registered after the spatial filter that overwrites the raw pixels.
+        graph.add_pass("Read filtered pixel", {"shadow.filtered_visibility"}, {}, read_pixel(1));
+        graph.add_pass("Read raw pixel", {"shadow.raw_visibility"}, {}, read_pixel(0));
+        if (auto compiled = graph.compile(); !compiled)
+            throw std::runtime_error(compiled.error());
+        lc1::one_time_submit(device, [&](lc1::CommandBuffer &wrapped) {
+            auto const &commands = wrapped.raii();
+            target.transition_layout(commands, vk::ImageLayout::eUndefined,
+                                     vk::ImageLayout::eColorAttachmentOptimal,
+                                     vk::PipelineStageFlagBits2::eNone, {},
+                                     vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+                                     vk::AccessFlagBits2::eColorAttachmentWrite);
+            graph.execute(wrapped);
+            vk::MemoryBarrier2 const barrier{.srcStageMask = vk::PipelineStageFlagBits2::eCopy,
+                                             .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
+                                             .dstStageMask = vk::PipelineStageFlagBits2::eHost,
+                                             .dstAccessMask = vk::AccessFlagBits2::eHostRead};
+            commands.pipelineBarrier2(vk::DependencyInfo{}.setMemoryBarriers(barrier));
+        });
+        readback.getAllocation().copyToMemory(0, pixels.data(), sizeof(pixels));
+        check((pixels[0].z >> 16) == 1 && (pixels[1].z >> 16) == 1,
+              "first visible receiver must carry draw ID 1 in both versions");
+        if (pixels[0].w != moving || pixels[1].w != expected_length)
+            throw std::runtime_error(std::format(
+                "receiver at x={} expected raw motion {} and filtered length {}, read {} and {}", x,
+                moving, expected_length, pixels[0].w, pixels[1].w));
+    };
+    check_receiver(0.0F, 1, 1);
+    check_receiver(0.0F, 0, 2);
+    check_receiver(0.25F, 1, 1);
+    check_receiver(0.25F, 0, 2);
+    // A new world may share the same mesh, transform and lights as the previous world.
+    renderer.reset_history();
+    check_receiver(0.25F, 1, 1);
+    check_receiver(0.25F, 0, 2);
     device.wait_idle();
 }
 

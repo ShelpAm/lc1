@@ -255,6 +255,17 @@ void mesh_expansion_and_character_content()
               near(glm::vec3{meshes[1].model_matrix[3]}, {12, 0, 3}),
           "animated hierarchy and external world transform are applied exactly once");
     rejects([&] { instance.mesh_instances(glm::mat4{0}); });
+    instance.set_local_transform(
+        0, {.rotation = glm::angleAxis(glm::radians(90.0F), glm::vec3{0, 0, 1}),
+            .scale = {0.0316F, 2, 1}});
+    instance.set_local_transform(
+        1, {.translation = {1, 0, 0},
+            .rotation = glm::angleAxis(glm::radians(90.0F), glm::vec3{1, 0, 0})});
+    auto const grip = instance.node_rotation(1);
+    check(near(glm::vec3{instance.node_world_matrix(1, glm::mat4{1})[3]}, {0, 0.0316F, 0}) &&
+              near(grip * glm::vec3{0, 1, 0}, {0, 0, 1}) &&
+              near(grip * glm::vec3{0, 0, 1}, {1, 0, 0}),
+          "scaled ancestors move the hand while its orientation follows the authored rotations");
 
     lc1::CharacterBody const body{.half_width = 0.4F, .height = 2.1F};
     auto const character = lc1::make_character_model(body);

@@ -1,3 +1,4 @@
+import frame_uniforms;
 import lights;
 import shadow_values;
 import modules.pbr;
@@ -32,25 +33,6 @@ struct VSInput {
     float4 tangent;
 };
 
-struct Camera {
-    float4x4 view;
-    float4x4 proj;
-    float4 position;
-    float4 fog_radiance;
-    float4 fog_distances;
-};
-
-struct LightsData {
-    uint32_t count;
-    Light lights[10];
-};
-
-struct ObjectData {
-    float4x4 model;
-    float4x4 normal_transform;
-    uint4 shadow_identity;
-};
-
 struct VSOutput {
     float4 pos : SV_Position;
     float3 world_position;
@@ -65,7 +47,7 @@ VSOutput vertMain(VSInput input)
 {
     ConstantBuffer<FrameBufferObject> frame_buffer =
         ResourceDescriptorHeap[push_data.frame_buffer_index];
-    ConstantBuffer<Camera> camera = ResourceDescriptorHeap[frame_buffer.camera_index];
+    ConstantBuffer<CameraData> camera = ResourceDescriptorHeap[frame_buffer.camera_index];
     ConstantBuffer<ObjectData> object_data = ResourceDescriptorHeap[frame_buffer.object_data_index];
     VSOutput output;
     // Read GLM's stored columns explicitly: whole-matrix loads through heap
@@ -100,7 +82,7 @@ float4 fragMain(VSOutput input, uint sample_index: SV_SampleIndex) : SV_TARGET
 {
     ConstantBuffer<FrameBufferObject> frame_buffer =
         ResourceDescriptorHeap[push_data.frame_buffer_index];
-    ConstantBuffer<Camera> camera = ResourceDescriptorHeap[frame_buffer.camera_index];
+    ConstantBuffer<CameraData> camera = ResourceDescriptorHeap[frame_buffer.camera_index];
     ConstantBuffer<LightsData> lights = ResourceDescriptorHeap[frame_buffer.lights_index];
     // Shader objects have no sampleShadingEnable state. A static SampleId read
     // enables full sample shading; evaluate UVs at that sample for texture detail.

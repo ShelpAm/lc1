@@ -12,6 +12,28 @@
   level: 1
   equipment: []
   main_hand: 0
+  x: 0.717997
+  y: 0.000000
+  z: 29.686089
+  body_yaw: 0.000000
+  look_yaw: 0.000000
+  look_pitch: 0.000000
+  patrol: false
+  companion_order: None
+  bag_capacity: 20000
+  bag:
+    - keyid: 1
+      quantity: 10
+    - keyid: 2
+      quantity: 2
+    - keyid: 3
+      quantity: 3
+    - keyid: 1005
+      quantity: 1
+    - keyid: 1006
+      quantity: 1
+  health_lost: 0.000000
+  flashlight_on: false
 - keyid: 2
   name: example
   sex: true
@@ -20,6 +42,19 @@
   level: 1
   equipment: []
   main_hand: 0
+  x: 30.000000
+  y: 0.600000
+  z: 34.000000
+  body_yaw: 0.000000
+  look_yaw: 0.000000
+  look_pitch: 0.000000
+  patrol: true
+  companion_order: None
+  bag_capacity: 20000
+  bag:
+    []
+  health_lost: 0.000000
+  flashlight_on: false
 - keyid: 100024
   name: Ed
   sex: true
@@ -31,6 +66,19 @@
     - [Body, 5]
     - [Foot, 6]
   main_hand: 1001
+  x: 1.886429
+  y: 0.000000
+  z: 29.633863
+  body_yaw: 0.000000
+  look_yaw: 0.000000
+  look_pitch: 0.000000
+  patrol: false
+  companion_order: None
+  bag_capacity: 20000
+  bag:
+    []
+  health_lost: 0.000000
+  flashlight_on: false
 - keyid: 100025
   name: Ron
   sex: true
@@ -40,6 +88,19 @@
   equipment:
     - [Body, 5]
   main_hand: 1001
+  x: 1.463211
+  y: 0.000000
+  z: 29.858612
+  body_yaw: 0.000000
+  look_yaw: 0.000000
+  look_pitch: 0.000000
+  patrol: false
+  companion_order: None
+  bag_capacity: 20000
+  bag:
+    []
+  health_lost: 0.000000
+  flashlight_on: false
 - keyid: 100026
   name: Martin
   sex: true
@@ -50,6 +111,19 @@
     - [Head, 4]
     - [Body, 5]
   main_hand: 1004
+  x: -2.606886
+  y: 0.000000
+  z: 35.530476
+  body_yaw: 0.000000
+  look_yaw: 0.000000
+  look_pitch: 0.000000
+  patrol: false
+  companion_order: None
+  bag_capacity: 20000
+  bag:
+    []
+  health_lost: 0.000000
+  flashlight_on: false
 - keyid: 100027
   name: Thomas
   sex: true
@@ -59,6 +133,19 @@
   equipment:
     - [Foot, 6]
   main_hand: 1001
+  x: -2.074861
+  y: 0.000000
+  z: 33.722786
+  body_yaw: 0.000000
+  look_yaw: 0.000000
+  look_pitch: 0.000000
+  patrol: false
+  companion_order: None
+  bag_capacity: 20000
+  bag:
+    []
+  health_lost: 0.000000
+  flashlight_on: false
 - keyid: 100028
   name: Anna
   sex: false
@@ -69,3 +156,16 @@
     - [Head, 4]
     - [Foot, 6]
   main_hand: 1004
+  x: 3.834332
+  y: 0.000000
+  z: 33.605843
+  body_yaw: 0.000000
+  look_yaw: 0.000000
+  look_pitch: 0.000000
+  patrol: false
+  companion_order: None
+  bag_capacity: 20000
+  bag:
+    []
+  health_lost: 0.000000
+  flashlight_on: false

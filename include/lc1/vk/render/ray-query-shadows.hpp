@@ -1,11 +1,10 @@
 #pragma once
 
-#include "lc1/scene/scene.hpp"
+#include "lc1/scene/lights/light.hpp"
 #include "lc1/vk/render/draw-item.hpp"
 
 #include "lc1/vk/render/graphics-shaders.hpp"
 #include "lc1/vk/render/graphics-state.hpp"
-#include "lc1/vk/render/render-data.hpp"
 #include "lc1/vk/resources/gpu-image.hpp"
 #include "lc1/vk/resources/gpu-mesh.hpp"
 
@@ -40,8 +39,10 @@ class RayQueryShadows {
   public:
     RayQueryShadows(Device const &device, vk::Format depth_format);
 
-    // Adds scene preparation, visibility, temporal resolve and spatial filtering.
-    // Requires imported "frame.inputs" and produces "shadow.filtered_visibility".
+    void reset_history() noexcept;
+
+    // Adds shadow frame preparation, visibility, temporal resolve and spatial filtering.
+    // Reads "frame.inputs", "frame.uniforms" and "ray.scene" and produces filtered visibility.
     // Call after the slot fence. Scene inputs are owned by the callbacks. This object
     // and frame resources must outlive execution. Execute the
     // graph once for this frame, before recording another frame on this object.
@@ -50,17 +51,13 @@ class RayQueryShadows {
 
   private:
     void prepare_frame(CommandBuffer &cmd, FrameResources &resources, vk::Extent2D extent,
-                       scene::FpsCamera const &camera, std::span<scene::Light const> lights,
-                       std::span<DrawItem const> draws,
-                       std::optional<scene::DistanceFog> const &fog);
+                       std::span<scene::Light const> lights, std::span<DrawItem const> draws);
     void finish_frame(scene::FpsCamera const &camera, std::span<scene::Light const> lights,
                       std::span<DrawItem const> draws);
     void ensure_attachments(FrameResources &resources, vk::Extent2D extent) const;
-    void update_acceleration_structure(vk::raii::CommandBuffer const &commands,
-                                       FrameResources &resources,
-                                       std::span<DrawItem const> draws) const;
     void record_visibility(CommandBuffer &cmd, FrameResources &resources, vk::Extent2D extent,
-                           std::span<DrawItem const> draws) const;
+                           std::span<DrawItem const> draws, vk::AttachmentStoreOp visibility_store,
+                           vk::AttachmentStoreOp surface_store) const;
     void prepare_history(vk::raii::CommandBuffer const &commands, FrameResources &resources,
                          vk::Extent2D extent);
     void resolve_history(CommandBuffer &commands, FrameResources &resources,
@@ -90,9 +87,16 @@ class RayQueryShadows {
     std::uint32_t sequence_ = 0;
     bool history_valid_ = false;
     glm::mat4 previous_view_projection_{1.0F};
-    std::vector<DrawItem> previous_draws_; // Borrowed mesh identities, never dereferenced.
-    std::array<scene::Light, max_num_lights> previous_lights_{};
-    std::uint32_t previous_light_count_ = 0;
+
+    struct PreviousDraw {
+        GpuMesh const *geometry; // Identity only; never dereferenced.
+        glm::mat4 model_matrix;
+        bool casts_shadow;
+        std::optional<std::uint32_t> view_index_count;
+    };
+
+    std::vector<PreviousDraw> previous_draws_;
+    std::vector<scene::Light> previous_lights_;
 };
 
 } // namespace lc1

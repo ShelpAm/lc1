@@ -195,6 +195,7 @@ add_library(lc1_engine STATIC
     src/vk/render/graphics-shaders.cpp
     src/vk/render/graphics-state.cpp
     src/vk/render/material.cpp
+    src/vk/render/ray-query-scene.cpp
     src/vk/render/ray-query-shadows.cpp
     src/vk/render/particles.cpp
     src/vk/render/bloom.cpp
@@ -273,6 +274,7 @@ add_library(lc1_game STATIC
     src/game/character/character-pose.cpp
     src/game/character/character.cpp
     src/game/character/animation-motion.cpp
+    src/game/character/character-level.cpp
     src/game/physics/character-motion.cpp
     src/game/physics/world-collision.cpp
     src/game/character/bag.cpp
@@ -280,6 +282,10 @@ add_library(lc1_game STATIC
     src/game/character/weapon.cpp
     src/game/character/character-controller.cpp
     src/game/character/ai-character-controller.cpp
+    src/game/character/idle-ai-character-controller.cpp
+    src/game/character/patrol-ai-character-controller.cpp
+    src/game/character/scripted-ai-character-controller.cpp
+    src/game/debug/demo-ai-character-controller.cpp
     src/game/player/player-character-controller.cpp
     src/game/player/player-view.cpp
     src/game/camera/first-person-camera-controller.cpp
@@ -301,6 +307,7 @@ add_library(lc1_game STATIC
     src/game/resources/resource.cpp
     src/game/dialog/dialog.cpp
 
+    src/game/world/world-save.cpp
     src/game/world/world-snapshot.cpp
     src/game/world/game-world.cpp
     src/game/world/world-presentation.cpp
@@ -365,7 +372,7 @@ add_custom_target(copy_dialogs
         "${CMAKE_CURRENT_SOURCE_DIR}/runtime/dialogs" "${CMAKE_CURRENT_BINARY_DIR}/runtime/dialogs"
     VERBATIM
 )
-# Refresh authored seed files on each build; checkpoints remain runtime-owned.
+# Install missing save slots from the shipped templates.
 add_custom_target(copy_saves
     COMMAND ${CMAKE_COMMAND}
         "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/runtime/saves"
@@ -395,7 +402,7 @@ if(BUILD_TESTING)
         COMMAND "${Python3_EXECUTABLE}"
                 "${PROJECT_SOURCE_DIR}/tests/test_heap_struct_generator.py"
                 --slangc "${SLANGC_EXECUTABLE}")
-    add_test(NAME seed_save_refresh
+    add_test(NAME save_template_install
         COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/test_seed_saves.py"
                 --cmake "${CMAKE_COMMAND}"
                 --script "${PROJECT_SOURCE_DIR}/scripts/seed-saves.cmake")
@@ -487,6 +494,7 @@ if(BUILD_TESTING)
     add_test(NAME game_world COMMAND lc1_game_world_tests
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/tests/fixtures")
     add_test(NAME villager_activity COMMAND lc1_game_world_tests "${CMAKE_CURRENT_BINARY_DIR}/runtime"
+        "${PROJECT_SOURCE_DIR}/runtime/saves/01"
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/tests/fixtures")
     add_dependencies(lc1_game_world_tests copy_assets copy_saves copy_dialogs)
     add_executable(lc1_player_view_tests tests/player-view.cpp)
