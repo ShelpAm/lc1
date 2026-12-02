@@ -71,9 +71,6 @@ SerializedWorld GameWorld::snapshot() const
         .weapons = {},
         .parties = {},
         .characters = {}};
-    auto &patrols = world.session.ambient_patrols.value();
-    for (auto const &[id, route] : ambient_patrols_)
-        patrols.push_back({id, route});
     for (auto const &[id, player] : players_)
         world.session.players.push_back({id.value, player.character->id().value});
     for (auto const &[id, faction] : factions_)
@@ -89,8 +86,12 @@ SerializedWorld GameWorld::snapshot() const
                                  .action = weapon->action()});
     for (auto const &[_, party] : parties_)
         world.parties.push_back(serialize_party(party));
-    for (auto const *character : character_roster_)
-        world.characters.push_back(serialize_character(*character));
+    for (auto const *character : character_roster_) {
+        auto &record = world.characters.emplace_back(serialize_character(*character));
+        if (auto found = ambient_patrols_.find(character->id().value);
+            found != ambient_patrols_.end())
+            record.patrol_route = found->second;
+    }
     return world;
 }
 

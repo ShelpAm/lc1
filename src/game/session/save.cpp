@@ -282,7 +282,29 @@ void Save::read_characters()
 
 void Save::read_session()
 {
-    session_ = read_save_file_single<SerializedSession>(directory_, "session.yaml");
+    // Read legacy explicit bindings once; subsequent writes use character records only.
+    struct SessionFile {
+        std::vector<SerializedPlayer> players;
+        std::uint32_t example;
+        rfl::DefaultVal<std::vector<AmbientPatrolBinding>> ambient_patrols{};
+    };
+
+    auto file = read_save_file_single<SessionFile>(directory_, "session.yaml");
+    session_ = {.players = std::move(file.players), .example = file.example};
+    std::unordered_set<std::uint32_t> migrated;
+    for (auto const &binding : file.ambient_patrols.value()) {
+        auto found = characters_.find(binding.character);
+        if (found == characters_.end())
+            fail("ambient patrol refers to unknown character {}", binding.character);
+        if (!migrated.insert(binding.character).second)
+            fail("duplicate ambient patrol for character {}", binding.character);
+        if (binding.route.empty())
+            fail("character {} has an empty ambient patrol route", binding.character);
+        auto &route = found->second.patrol_route.value();
+        if (!route.empty() && route != binding.route)
+            fail("character {} has conflicting patrol routes", binding.character);
+        route = binding.route;
+    }
     spdlog::info("[save] {}: {} player bindings, example {} loaded", directory_.string(),
                  session_.players.size(), session_.example);
 }
@@ -309,16 +331,6 @@ void Save::validate_references()
         validate_model_config(character.model.value());
 
     Continent::validate_identity(continent_);
-    auto &patrols = session_.ambient_patrols.value();
-    std::ranges::sort(patrols, {}, &AmbientPatrolBinding::character);
-    for (std::size_t i = 0; i < patrols.size(); ++i) {
-        auto const &binding = patrols[i];
-        character(binding.character, "ambient patrol");
-        if (binding.route.empty())
-            fail("character {} has an empty ambient patrol route", binding.character);
-        if (i > 0 && patrols[i - 1].character == binding.character)
-            fail("duplicate ambient patrol for character {}", binding.character);
-    }
     std::ranges::sort(session_.players, {}, &SerializedPlayer::keyid);
     std::unordered_set<std::uint32_t> player_ids;
     std::unordered_set<std::uint32_t> controlled_characters;
@@ -411,8 +423,7 @@ void Save::validate_references()
             !std::isfinite(state.look_pitch) || std::abs(state.look_yaw) > 85.0F ||
             std::abs(state.look_pitch) > 89.0F)
             fail("character {} has invalid saved pose", id);
-        if (state.patrol && id != session_.example &&
-            !std::ranges::binary_search(patrols, id, {}, &AmbientPatrolBinding::character))
+        if (state.patrol && id != session_.example && state.patrol_route.value().empty())
             fail("character {} has no assigned patrol route", id);
         if (state.patrol && controlled_characters.contains(id))
             fail("player character {} cannot patrol", id);
@@ -469,9 +480,14 @@ std::uint32_t Save::example() const
     return session_.example;
 }
 
-std::vector<AmbientPatrolBinding> const &Save::ambient_patrols() const
+std::vector<AmbientPatrolBinding> Save::ambient_patrols() const
 {
-    return session_.ambient_patrols.value();
+    std::vector<AmbientPatrolBinding> bindings;
+    for (auto const &[id, character] : characters_)
+        if (!character.patrol_route.value().empty())
+            bindings.push_back({id, character.patrol_route.value()});
+    std::ranges::sort(bindings, {}, &AmbientPatrolBinding::character);
+    return bindings;
 }
 
 bool Save::has_example() const

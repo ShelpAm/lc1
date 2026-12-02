@@ -2,8 +2,3 @@ players:
 - keyid: 1
   character: 1
 example: 2
-ambient_patrols:
-- character: 11
-  route: resident_11
-- character: 12
-  route: village_square

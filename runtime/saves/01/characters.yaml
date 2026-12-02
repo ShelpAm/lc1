@@ -129,6 +129,7 @@
   flashlight_on: false
 
 - keyid: 12
+  patrol_route: village_square
   name: 村民
   sex: true
   age: 30
@@ -229,6 +230,7 @@
   flashlight_on: false
 
 - keyid: 6
+  patrol_route: resident_6
   name: 集市摊贩
   sex: true
   age: 38
@@ -270,6 +272,7 @@
   flashlight_on: false
 
 - keyid: 7
+  patrol_route: resident_7
   name: 作坊学徒
   sex: false
   age: 21
@@ -308,6 +311,7 @@
   bag: []
 
 - keyid: 8
+  patrol_route: resident_8
   name: 村中行人
   sex: true
   age: 32
@@ -346,6 +350,7 @@
   bag: []
 
 - keyid: 10
+  patrol_route: resident_10
   name: 巨人旅者·蕾米
   sex: true
   age: 28
@@ -394,6 +399,7 @@
   bag: []
 
 - keyid: 9
+  patrol_route: resident_9
   name: 敲钟人
   sex: true
   age: 54
@@ -432,6 +438,7 @@
   bag: []
 
 - keyid: 11
+  patrol_route: resident_11
   name: 心月狐
   sex: true
   age: 18

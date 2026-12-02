@@ -110,6 +110,9 @@ Save 只负责 YAML 记录、文件读写及引用校验；GameWorld 负责运�
 玩家可绑定任意已有角色；种子绑定玩家 1 → 角色 1，并指定角色 2 为 AI 示例。
 角色 1、2 都不是引擎特殊编号。
 
+自主巡逻的 assignment 保存在对应角色的 `characters.yaml` 记录中：`patrol_route` 引用当前 scenario 的命名路线，空字符串或省略表示未绑定。路线的 waypoint 定义继续归 map/scenario 所有。
+`patrol` 表示角色是否仍执行巡逻。对话暂停巡逻时保持 true；队员命令取代巡逻后为 false。路线引用保留，清除命令再读档仍保持待机。
+
 ### 角色与武器的 `model`
 
 模型配置属于武器定义；多个角色可装备同一资源定义，外观资源共享，每个角色保持独立 scene::Model 和动画。
@@ -207,18 +210,12 @@ players:
   - keyid: 2
     character: 100024
 example: 2
-ambient_patrols:
-  - character: 6
-    route: village_square
 ```
 
 `players[].keyid` 是非零且唯一的玩家编号，`character` 必须指向已有角色，
 同一角色不能重复绑定。`players: []` 是合法的纯 NPC 世界。
 `example` 是 AI 演示角色编号，`0` 表示没有。
-`ambient_patrols` 按 character keyid 把 NPC 绑定到当前 scenario 的命名路线。每个角色最多绑定一条，空列表表示该世界没有 ambient patrol。
-路线名称保存在 `session.yaml`，角色是否仍执行它由 `characters.yaml` 的 `patrol` 保存。对话暂停巡逻时该值保持为 true；队员命令取代巡逻后为 false。清除命令再读档，角色保持待机。
-角色出生位置和当前的位置都来自 `characters.yaml`。当前 `present` 提供 `village_square`。
-省略 `ambient_patrols` 等同于空列表，不根据角色模型推断路线。开启 ambient patrol 的角色必须显式绑定路线；旧文件需要补齐配置。
+旧 `session.yaml` 中显式的 `ambient_patrols` 在读取时迁入角色记录；若两处指定不同路线则拒绝读取。下一次保存只写角色中的 `patrol_route`。缺失的 assignment 不从模型文件名推断。
 
 ## 读取、校验与装配
 

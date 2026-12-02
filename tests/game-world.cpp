@@ -766,8 +766,6 @@ void village_residents()
     data.parties.push_back(
         {.keyid = 4, .faction = 1, .leader = 6, .members = {7, 8, 9, 11}, .captives = {}});
     data.parties.push_back({.keyid = 5, .faction = 1, .leader = 10, .members = {}, .captives = {}});
-    auto &bindings = data.session.ambient_patrols.value();
-    bindings.clear();
     auto const seed = data.characters.front();
     for (std::uint32_t id = 6; id <= 11; ++id) {
         auto record = seed;
@@ -787,7 +785,7 @@ void village_residents()
                                              .step_height = 0.35F,
                                              .ground_snap_distance = 0.35F};
         data.characters.push_back(record);
-        bindings.push_back({id, route});
+        data.characters.back().patrol_route = route;
     }
     lc1::Save::write(slot.directory(), data);
     lc1::GameWorld world{lc1::Save{slot.directory()}, "dialogs/catalog.yaml"};

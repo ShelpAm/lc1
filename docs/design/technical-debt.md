@@ -18,7 +18,3 @@
 - [ ] **让 Dialog 的 crafting action 引用 recipe。** 当前 ForgeIronHelmet 直接出现在 DialogAction、选项可用性判断和执行分支中；recruiter 字段也被复用为顾客。新增另一种打造内容会牵动 Dialog 实现。
   当前只有一个 recipe，可以暂留。扩展 crafting 时考虑 Craft action 加 recipe ID，并使用明确的参与者字段；材料、容量和执行规则继续归 crafting 处理。
   [现行 Dialog 约定](../dialog.md) · [action 定义](../../include/lc1/game/dialog/dialog.hpp) · [可用性与执行](../../src/game/dialog/dialog.cpp)
-
-- [ ] **明确旧存档的巡逻 migration。** Save::validate_references 在缺少 ambient_patrols 时，根据 present 地图和 villager.glb 文件名补出 village_square 路线，因此兼容路径把模型资源与角色行为绑定起来。显式提供路线列表的正式存档不经过这项推断。
-  待确认：是否继续支持省略 ambient_patrols 的旧存档。若保留兼容，应把这一步明确放入 migration，再校验规范化后的记录；若停止兼容，再明确缺失字段的读取规则。确认前保留现有行为，后续修改验证七文件正式存档的读取、保存和重新加载。
-  [现行存档约定](../save-data.md) · [兼容分支](../../src/game/session/save.cpp)

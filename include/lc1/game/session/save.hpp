@@ -79,8 +79,6 @@ struct AmbientPatrolBinding {
 struct SerializedSession {
     std::vector<SerializedPlayer> players;
     std::uint32_t example; // 0 means this save has no AI demonstration.
-    // Omitted bindings mean no ambient patrols; models do not select gameplay routes.
-    rfl::DefaultVal<std::vector<AmbientPatrolBinding>> ambient_patrols{};
 };
 
 using SerializedResourceStack = game::ResourceStack;
@@ -109,6 +107,7 @@ struct SerializedCharacter {
     float look_yaw;
     float look_pitch;
     bool patrol;
+    rfl::DefaultVal<std::string> patrol_route{""};
     CompanionOrder companion_order = CompanionOrder::None;
     std::uint32_t bag_capacity = game::default_bag_capacity; // Grams.
     std::vector<SerializedResourceStack> bag = {};
@@ -158,7 +157,7 @@ class Save {
     std::uint32_t example() const;
 
     bool has_example() const;
-    std::vector<AmbientPatrolBinding> const &ambient_patrols() const;
+    std::vector<AmbientPatrolBinding> ambient_patrols() const;
 
     std::unordered_map<std::uint32_t, SerializedFaction> const &factions() const;
 

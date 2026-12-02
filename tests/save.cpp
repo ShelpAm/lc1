@@ -227,6 +227,14 @@ void ambient_patrol_bindings()
               saved.ambient_patrols().front().route == "village_square" &&
               saved.characters().at(walker.value).patrol,
           "save preserves the active patrol assignment");
+    check(saved.characters().at(walker.value).patrol_route.value() == "village_square" &&
+              rfl::yaml::write(saved.data().session).find("ambient_patrols") == std::string::npos,
+          "legacy assignments migrate to characters and are absent from new session records");
+    slot.write(
+        "session.yaml",
+        "players: []\nexample: 0\nambient_patrols: [{character: 100025, route: different}]\n");
+    check_rejected_in(slot, "conflicting patrol routes");
+    slot.write("session.yaml", rfl::yaml::write(saved.data().session));
     world.load(saved);
     check(glm::distance(world.character(walker).position(), moved) < 0.001F,
           "save pose takes precedence over patrol spawn");

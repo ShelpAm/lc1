@@ -129,6 +129,7 @@
   flashlight_on: false
 
 - keyid: 12
+  patrol_route: village_square
   name: 村民
   sex: true
   age: 30
@@ -229,6 +230,7 @@
   flashlight_on: false
 
 - keyid: 11
+  patrol_route: resident_11
   name: 心月狐
   sex: true
   age: 18
