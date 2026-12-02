@@ -1916,10 +1916,8 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
     auto const texture = std::bit_cast<std::uint64_t>(
         ImGui_ImplVulkan_AddTexture(*portrait.view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
     lc1::GameUi ui{{}};
-    lc1::audio::AudioContext audio_context;
-    lc1::audio::Listener listener{audio_context};
-    listener.set_gain(0);
-    lc1::MusicBrowser music{audio_context};
+    presentation.set_volume(0);
+    lc1::MusicBrowser music{presentation.audio_context()};
     ui.start_game();
     ui.toggle_player_info();
     auto &io = ImGui::GetIO();
@@ -2352,6 +2350,7 @@ void village_test(lc1::Device const &device)
                       camera_draws,
                       [](auto const &draw) { return draw.outside_view && draw.casts_shadow; }),
               "off-camera terrain skips rasterization and retains shadow geometry");
+        presentation.update_listener(camera);
         Capture image;
         double gpu_ms = 0;
         for (int warmup = 0; warmup < 20; ++warmup)

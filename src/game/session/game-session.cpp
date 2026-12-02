@@ -30,7 +30,7 @@ GameSession::GameSession(Device const &device, std::filesystem::path const &asse
                           simulation_->dialog_catalog()),
       player_view_(simulation_->continent(),
                    snapshot_.player(connection_.player_id()).pose.position()),
-      audio_(simulation_->continent(), asset_root), music_(audio_.context()), ui_(ui_settings_file),
+      music_(world_presentation_.audio_context()), ui_(ui_settings_file),
       save_directory_(std::filesystem::weakly_canonical(save_directory)),
       saves_root_(save_directory_.parent_path())
 {
@@ -123,8 +123,7 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
     player_view_.update_camera(delta_seconds, snapshot_.player(connection_.player_id()).pose,
                                eye_transform);
     controls.point_direction = player_view_.camera().forward();
-    auto const &camera = player_view_.camera();
-    audio_.update(camera.position(), camera.forward(), camera.up());
+    world_presentation_.update_listener(player_view_.camera());
 
     if (keyboard_save_requested) {
         refresh_saves();
@@ -164,7 +163,7 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
     if (ui_actions.grass_density)
         world_presentation_.set_grass_density(*ui_actions.grass_density);
     if (ui_actions.volume)
-        audio_.set_volume(*ui_actions.volume);
+        world_presentation_.set_volume(*ui_actions.volume);
 
     window_->set_cursor_captured(should_captures_cursor());
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "lc1/game/world/audio-presentation.hpp"
+
 #include "lc1/game/character/character-model.hpp"
 #include "lc1/game/continent/view.hpp"
 #include "lc1/game/debug/pbr-showcase.hpp"
@@ -64,6 +66,10 @@ class WorldPresentation {
     // Advance animation before the camera reads its mount.
     // Time is the finite, nonnegative render delta accepted by GameSession.
     void update(float delta_seconds, WorldPresentationInput const &input);
+    // Called after the camera has read the final animated pose.
+    void update_listener(scene::FpsCamera const &camera);
+    void set_volume(float volume_percent);
+    audio::AudioContext const &audio_context() const;
     glm::mat4 observer_eye_transform() const;
     scene::Scene const &scene() const;
     // Shares GPU assets; returned poses include the selected character and current equipment.
@@ -209,6 +215,7 @@ class WorldPresentation {
     FogSettings fog_settings_;
     std::vector<std::pair<scene::Model *, int>> grass_models_;
     scene::SceneLight *sun_ = nullptr; // Scene-owned, valid until scene_ is destroyed.
+    AudioPresentation audio_;
 };
 
 } // namespace lc1

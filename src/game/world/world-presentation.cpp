@@ -164,7 +164,7 @@ WorldPresentation::WorldPresentation(Device const &device, std::filesystem::path
       white_{device, Image::load_from_file(asset_root / "textures/prototype-white.png")},
       continent_view_{device, white_, continent},
       showcase_{device, continent.spawn() + demo::showcase_offset(continent.identity())},
-      helmet_model_(device, make_helmet_model()), output_(output)
+      helmet_model_(device, make_helmet_model()), output_(output), audio_(continent, asset_root)
 {
     fog_settings_.enabled = continent.location(village::smithy) != nullptr;
     for (auto const id : {1U, 2U, 3U, 5U, 6U, 1004U}) {
@@ -967,6 +967,21 @@ void WorldPresentation::update_particles(float delta_seconds)
         }
     }
     scene_.set_particles(std::move(visible));
+}
+
+void WorldPresentation::update_listener(scene::FpsCamera const &camera)
+{
+    audio_.update(camera.position(), camera.forward(), camera.up());
+}
+
+void WorldPresentation::set_volume(float volume_percent)
+{
+    audio_.set_volume(volume_percent);
+}
+
+audio::AudioContext const &WorldPresentation::audio_context() const
+{
+    return audio_.context();
 }
 
 glm::mat4 WorldPresentation::observer_eye_transform() const

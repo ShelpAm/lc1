@@ -54,17 +54,18 @@
 |---|---|
 | `GameWorld` | 按存档标识和内容版本加载并拥有大陆、势力、装备、武器、队伍、角色、角色控制器和 `DialogSystem`；装配世界、推进规则、生成存档快照；不依赖 Window、ImGui、音频或 Vulkan |
 | `GameSimulation` | 独占 `GameWorld`，以 60 Hz 固定步长推进规则；接收输入消息、发布不可变快照并处理存档快照请求 |
-| `WorldPresentation` | 读取主线程的 `WorldSnapshot` 和只读大陆和对话目录，拥有地形/角色/武器 GPU 资源、字体、持久 Scene；更新场景实例、灯光并生成世界文字 |
+| `WorldPresentation` | 读取主线程的 `WorldSnapshot` 和只读大陆和对话目录，拥有地形/角色/武器 GPU 资源、字体、持久 Scene，并拥有 AudioPresentation；更新场景实例、灯光并生成世界文字 |
 | `PlayerView` | 管理视角切换和输入交接，持有相机并分派给当前视角的控制器 |
 | `GameUi` | 菜单、调试面板、保存反馈及屏幕文字；返回命名保存、读档请求和音量变化，由会话执行 |
 | `Soundscape` | 纯 CPU 的环境声音描述与混音规则，给出 clip、位置、gain 和 reference distance；不持有 OpenAL 对象 |
-| `AudioPresentation` | 拥有 Soundscape、audio context/listener 和循环音源，将逻辑声音状态提交给 OpenAL |
+| `AudioPresentation` | 由 WorldPresentation 持有，拥有 Soundscape、audio context/listener 和循环音源，将逻辑声音状态提交给 OpenAL |
 | `MusicBrowser` | 音乐目录、文件浏览 UI、播放状态与音源；借用 `AudioPresentation` 的音频 context |
 | `GameSession` | 读取输入、按焦点/context/ImGui capture 门控、协调各阶段、向 Application 提交命名保存及读档请求、直接设置窗口标题和光标捕获，并向 Application 提供退出状态和表现数据 |
 
 `Character` 位于 `game/character/character.*`，内部唯一的 `scene::Transform` 保存脚底位置和身体朝向。
 它不保存 Scene 或模型实例借用；接受攻击后推进近战轨迹与伤害规则，并发布表现所需状态。`Party` 同样只处理成员、招募和命令，不负责绘制。
 
+WorldPresentation 作为世界表现的协调者持有 AudioPresentation，只转交最终相机和音量请求，不实现 OpenAL 操作或混音规则。
 声音的逻辑描述与播放资源分开：Soundscape 只根据大陆内容和 listener 位置生成 ambience，
 AudioPresentation 负责文件解码、OpenAL source/listener、总音量和资源生命周期。当前声音为会话期固定的循环 emitter，
 数量和顺序在 Soundscape 构造后不变；AudioPresentation 按对应顺序持有 source，每帧只更新位置与 gain，不重新加载或开始播放。
@@ -194,7 +195,8 @@ Application 用临时 `Save` 构造模拟，再将模拟与存档目录传入会
 世界可以只用 Save、大陆和对话目录构造、更新、生成快照，无需创建窗口或设备。
 
 Application 按 `GameSimulation → GameSession → FrameLoop` 构造并逆序销毁；会话不拥有模拟。
-会话成员按 `WorldSnapshot → WorldPresentation → PlayerView → AudioPresentation → MusicBrowser → GameUi` 构造并逆序销毁。
+会话成员按 `WorldSnapshot → WorldPresentation → PlayerView → MusicBrowser → GameUi` 构造并逆序销毁。
+AudioPresentation 是 WorldPresentation 的成员；MusicBrowser 先销毁，随后 WorldPresentation 销毁其 audio 资源。
 模拟对象拥有世界和线程；表现与 UI 只读主线程快照，音频 context 先于音源存在。
 模型实例关联只保存在表现层，约束见[持久渲染场景](resources.md#持久渲染场景)。模拟侧规则可用
 `GameWorld::spawn_npc()` 把新角色作为普通成员加入已有队伍。同一会话内，`GameWorld` 拒绝复用已移除的

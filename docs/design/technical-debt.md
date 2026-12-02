@@ -5,7 +5,7 @@
 
 ## 优先处理
 
-- [ ] **拆清 WorldPresentation 的独立职责。** audio 已拆为 Soundscape 与 AudioPresentation，MusicBrowser 改借用后者的 context。WorldPresentation 仍同时实现 model cache、角色 animation、装备实例、环境 lighting 和 particles。
+- [ ] **拆清 WorldPresentation 的独立职责。** audio 已拆为 Soundscape 与 AudioPresentation，后者由 WorldPresentation 持有并协调，MusicBrowser 借用其 context。WorldPresentation 仍同时实现 model cache、角色 animation、装备实例、环境 lighting 和 particles。
   后续继续明确 resource cache 与角色表现的 ownership，让 WorldPresentation 保留协调职责。拆分时保留 Scene 对资源的借用关系及 GPU 使用结束后才能销毁资源的约定。
   [现行边界](../code-layout.md) · [资源生命周期](../resources.md) · [WorldPresentation](../../include/lc1/game/world/world-presentation.hpp) · [音乐装配](../../src/game/session/game-session.cpp)
 

@@ -1,6 +1,6 @@
 # 资源加载与借用生命周期
 
-当前游戏表现对象直接构造并持有资源，`WorldPresentation` 按模型配置和纹理路径缓存资源；见[模块依赖图](module-dependencies.md)。音频资源由独立的 AudioPresentation 持有，Soundscape 只描述逻辑声音；生命周期见[代码边界](code-layout.md#本地会话的职责)。
+当前游戏表现对象直接构造并持有资源，`WorldPresentation` 按模型配置和纹理路径缓存资源；见[模块依赖图](module-dependencies.md)。音频资源由 WorldPresentation 内的 AudioPresentation 持有，Soundscape 只描述逻辑声音；生命周期见[代码边界](code-layout.md#本地会话的职责)。
 本页规定资源接口的所有权与卸载约束，应用成员顺序见[代码边界](code-layout.md#生命周期与资源)。
 
 - CPU 资源按类型加载，GPU 资源接收对应的 CPU 数据并完成上传，例如 `GpuTexture` 接收 `Image`、

@@ -5,7 +5,6 @@
 #include "lc1/game/session/game-simulation.hpp"
 #include "lc1/game/ui/game-ui.hpp"
 #include "lc1/game/ui/music-browser.hpp"
-#include "lc1/game/world/audio-presentation.hpp"
 #include "lc1/game/world/world-presentation.hpp"
 #include "lc1/vk/render/volumetric-clouds.hpp"
 #include <utility>
@@ -79,7 +78,6 @@ class GameSession {
     WorldSnapshot snapshot_;
     WorldPresentation world_presentation_;
     PlayerView player_view_;
-    AudioPresentation audio_;
     MusicBrowser music_;
     GameUi ui_;
 

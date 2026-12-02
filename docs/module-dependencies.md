@@ -46,7 +46,7 @@ flowchart TD
     world --> continent[Continent]
     world --> dialog[DialogSystem]
     world --> save["Save / SerializedWorld"]
-    session --> audio_presentation[AudioPresentation]
+    view --> audio_presentation[AudioPresentation]
     audio_presentation --> soundscape[Soundscape]
     audio_presentation --> audio["AudioContext · 由 AudioPresentation 拥有"]
     music --> audio
