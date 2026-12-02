@@ -5,6 +5,7 @@
 #include "lc1/game/session/game-simulation.hpp"
 #include "lc1/game/ui/game-ui.hpp"
 #include "lc1/game/ui/music-browser.hpp"
+#include "lc1/game/world/audio-presentation.hpp"
 #include "lc1/game/world/world-presentation.hpp"
 #include "lc1/vk/render/volumetric-clouds.hpp"
 #include <utility>
@@ -71,13 +72,14 @@ class GameSession {
     Window *window_;        // Required non-null borrow; Application's Window outlives this.
     CloudSettings *clouds_; // Required non-null borrow of the renderer's settings.
     GameInputRouter input_router_;
-    // Owners precede borrowers: presentation reads the local snapshot, music borrows its audio
+    // Owners precede borrowers: presentation reads the local snapshot, music borrows the audio
     // context.
     GameSimulation *simulation_; // Non-null borrow; Application keeps it alive past this session.
     GameSimulation::Connection connection_;
     WorldSnapshot snapshot_;
     WorldPresentation world_presentation_;
     PlayerView player_view_;
+    AudioPresentation audio_;
     MusicBrowser music_;
     GameUi ui_;
 

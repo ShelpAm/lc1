@@ -1,6 +1,5 @@
 #pragma once
 
-#include "lc1/audio/audio.hpp"
 #include "lc1/game/character/character-model.hpp"
 #include "lc1/game/continent/view.hpp"
 #include "lc1/game/debug/pbr-showcase.hpp"
@@ -62,10 +61,9 @@ class WorldPresentation {
     scene::Model const &character_model(std::uint32_t keyid) const;
     scene::Model const *weapon_model(std::uint32_t keyid) const;
 
-    // Advance animation before the camera reads its mount, then update the listener afterwards.
+    // Advance animation before the camera reads its mount.
     // Time is the finite, nonnegative render delta accepted by GameSession.
     void update(float delta_seconds, WorldPresentationInput const &input);
-    void update_listener(scene::FpsCamera const &camera);
     glm::mat4 observer_eye_transform() const;
     scene::Scene const &scene() const;
     // Shares GPU assets; returned poses include the selected character and current equipment.
@@ -91,10 +89,6 @@ class WorldPresentation {
     FogSettings &fog_settings();
 
     std::uint32_t object_capacity() const;
-
-    audio::AudioContext const &audio_context() const;
-
-    void set_volume(float volume_percent);
 
   private:
     void update_lighting();
@@ -215,10 +209,6 @@ class WorldPresentation {
     FogSettings fog_settings_;
     std::vector<std::pair<scene::Model *, int>> grass_models_;
     scene::SceneLight *sun_ = nullptr; // Scene-owned, valid until scene_ is destroyed.
-    audio::AudioContext audio_context_;
-    audio::Listener audio_listener_{audio_context_};
-    // Sources retain decoded buffers; they are destroyed before their context.
-    std::vector<audio::Source> village_sounds_;
 };
 
 } // namespace lc1

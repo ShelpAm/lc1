@@ -54,14 +54,25 @@
 |---|---|
 | `GameWorld` | 按存档标识和内容版本加载并拥有大陆、势力、装备、武器、队伍、角色、角色控制器和 `DialogSystem`；装配世界、推进规则、生成存档快照；不依赖 Window、ImGui、音频或 Vulkan |
 | `GameSimulation` | 独占 `GameWorld`，以 60 Hz 固定步长推进规则；接收输入消息、发布不可变快照并处理存档快照请求 |
-| `WorldPresentation` | 读取主线程的 `WorldSnapshot` 和只读大陆和对话目录，拥有地形/角色/武器 GPU 资源、字体、持久 Scene 与音频 context/listener；更新场景实例、灯光并生成世界文字 |
+| `WorldPresentation` | 读取主线程的 `WorldSnapshot` 和只读大陆和对话目录，拥有地形/角色/武器 GPU 资源、字体、持久 Scene；更新场景实例、灯光并生成世界文字 |
 | `PlayerView` | 管理视角切换和输入交接，持有相机并分派给当前视角的控制器 |
 | `GameUi` | 菜单、调试面板、保存反馈及屏幕文字；返回命名保存、读档请求和音量变化，由会话执行 |
-| `MusicBrowser` | 音乐目录、文件浏览 UI、播放状态与音源；借用 `WorldPresentation` 的音频 context |
+| `Soundscape` | 纯 CPU 的环境声音描述与混音规则，给出 clip、位置、gain 和 reference distance；不持有 OpenAL 对象 |
+| `AudioPresentation` | 拥有 Soundscape、audio context/listener 和循环音源，将逻辑声音状态提交给 OpenAL |
+| `MusicBrowser` | 音乐目录、文件浏览 UI、播放状态与音源；借用 `AudioPresentation` 的音频 context |
 | `GameSession` | 读取输入、按焦点/context/ImGui capture 门控、协调各阶段、向 Application 提交命名保存及读档请求、直接设置窗口标题和光标捕获，并向 Application 提供退出状态和表现数据 |
 
 `Character` 位于 `game/character/character.*`，内部唯一的 `scene::Transform` 保存脚底位置和身体朝向。
 它不保存 Scene 或模型实例借用；接受攻击后推进近战轨迹与伤害规则，并发布表现所需状态。`Party` 同样只处理成员、招募和命令，不负责绘制。
+
+声音的逻辑描述与播放资源分开：Soundscape 只根据大陆内容和 listener 位置生成 ambience，
+AudioPresentation 负责文件解码、OpenAL source/listener、总音量和资源生命周期。当前声音为会话期固定的循环 emitter，
+数量和顺序在 Soundscape 构造后不变；AudioPresentation 按对应顺序持有 source，每帧只更新位置与 gain，不重新加载或开始播放。
+wind 跟随 listener，hammer 与 bell 固定在地图地标；离开村庄时整体淡出。原有音量曲线和混音参数保持不变。
+source 保持 buffer 存活，并先于 context 销毁；MusicBrowser 也必须先于 AudioPresentation 销毁。
+逻辑描述不进入存档，也不包含尚未实现的脚步或战斗 sound event。
+`tests/soundscape.cpp` 分别验证纯 CPU 混音行为和 OpenAL null backend 的加载、共享 context、播放、停止与重新构造；后者不代表实际听感验证。
+
 `WorldPresentation::update()` 将快照中的角色变换提交给持久 Scene 的渲染实例，玩家是角色集合的一员，不重复追加。
 Application 通过 `GameSession::world()`、`world_presentation()`、`player_view()` 和 `ui()` 的只读引用
 查询各自的数据；`world()` 返回本帧的 `WorldSnapshot`，不暴露模拟线程的世界。快照内容在下一次会话更新时替换。会话负责更新协调、保存及反馈，并提供宽高比设置入口，
@@ -108,7 +119,7 @@ Application 轮询事件、开始 ImGui 帧，然后调用一次 `GameSession::u
    都读取这一份状态，不访问模拟线程的角色、控制器、队伍或对话对象。
 6. `PlayerView::update_pointer()` 在鼠标门控允许时处理滚轮与边缘平移；`WorldPresentation::update()`
    按渲染帧时间推进 Scene 动画，用快照更新角色和武器实例，再由 `PlayerView::update_camera()`
-   读取角色快照与最终 `Eyes` 挂点更新相机。音频监听器随后读取最终相机。
+   读取角色快照与最终 `Eyes` 挂点更新相机。`AudioPresentation` 随后读取最终相机的位置与朝向，更新 listener 和 Soundscape。
 7. `GameUi::update()` 构建 UI 并返回开始、退出、保存及音量请求；会话接通开始操作，
    会话把 F6/F9 转为打开保存/读档窗口，将确认的槽位请求交给 Application；Application 在下一帧开始执行宿主保存/读档并反馈结果，同时处理退出。主菜单/设置屏蔽玩法输入，世界继续模拟；返回主菜单会释放光标。
    菜单切换后的玩法门控在下一帧生效。
@@ -183,7 +194,7 @@ Application 用临时 `Save` 构造模拟，再将模拟与存档目录传入会
 世界可以只用 Save、大陆和对话目录构造、更新、生成快照，无需创建窗口或设备。
 
 Application 按 `GameSimulation → GameSession → FrameLoop` 构造并逆序销毁；会话不拥有模拟。
-会话成员按 `WorldSnapshot → WorldPresentation → PlayerView → MusicBrowser → GameUi` 构造并逆序销毁。
+会话成员按 `WorldSnapshot → WorldPresentation → PlayerView → AudioPresentation → MusicBrowser → GameUi` 构造并逆序销毁。
 模拟对象拥有世界和线程；表现与 UI 只读主线程快照，音频 context 先于音源存在。
 模型实例关联只保存在表现层，约束见[持久渲染场景](resources.md#持久渲染场景)。模拟侧规则可用
 `GameWorld::spawn_npc()` 把新角色作为普通成员加入已有队伍。同一会话内，`GameWorld` 拒绝复用已移除的
@@ -195,7 +206,7 @@ Application 按 `GameSimulation → GameSession → FrameLoop` 构造并逆序�
 Application 调用 `Renderer::reset_history()`，再替换帧资源、会话和模拟，
 确保旧会话在旧模拟之前销毁；构造失败保留原有对象。
 世界层重新加载的失败语义及表现层协调要求见[存档与装配](save-data.md)。
-`GameSession`、`GameSimulation`、`GameWorld`、`WorldPresentation` 和 `MusicBrowser` 禁止复制/移动。
+`GameSession`、`GameSimulation`、`GameWorld`、`WorldPresentation`、`AudioPresentation` 和 `MusicBrowser` 禁止复制/移动。
 
 Application 在正常/异常退出时先等 GPU 完成。`DrawItem` 借用 WorldPresentation 的资源；渲染 pass 持有注册时复制的
 本帧相机、灯光与 draw 记录快照，直到图销毁；GPU 资源仍由 WorldPresentation 持有。设备和 Renderer 比会话长寿，

@@ -29,14 +29,6 @@ constexpr float overcast_daylight_intensity = 0.6F;
 constexpr std::array lighting_names{"All",  "Directional", "Point",
                                     "Spot", "Sphere",      "Emission Only"};
 
-// UI volume is linear in slider position, but AL_GAIN is a linear amplitude.
-// Squaring gives the low end finer control, which feels closer to a normal volume knob.
-float volume_to_gain(float volume_percent)
-{
-    float const normalized = std::clamp(volume_percent / 100.0F, 0.0F, 1.0F);
-    return normalized * normalized;
-}
-
 // One font per frame, and its atlas is fixed once constructed: the face has to cover every
 // script save data can hold, because the atlas requests only the codepoints that will be
 // drawn. `runtime/assets/` is versioned via Git LFS; see
@@ -201,21 +193,6 @@ WorldPresentation::WorldPresentation(Device const &device, std::filesystem::path
                                         .radius = 0.4F,
                                         .shadow_sample_count = 2})));
     }
-    if (continent_->location(village::smithy) && continent_->location(village::tower)) {
-        for (auto const *name : {"wind.wav", "hammer.wav", "bell.wav"}) {
-            auto &source = village_sounds_.emplace_back(audio_context_);
-            source.set_looping(true);
-            source.set_gain(0);
-            source.play(
-                audio::Sound::load_from_file(audio_context_, asset_root / "audio/village" / name));
-        }
-        village_sounds_[1].set_reference_distance(8);
-        village_sounds_[2].set_reference_distance(18);
-        village_sounds_[1].set_position(village::hearth.x, village::hearth.y, village::hearth.z);
-        auto const *tower = continent_->location(village::tower);
-        auto const center = (tower->bounds.min + tower->bounds.max) * 0.5F;
-        village_sounds_[2].set_position(center.x, 17, center.y);
-    }
     for (auto const &light : showcase_.lights())
         lights_.push_back(scene_.add_light(light));
 
@@ -231,7 +208,6 @@ WorldPresentation::WorldPresentation(Device const &device, std::filesystem::path
     update_lighting();
     update_particles(0);
 
-    set_volume(50.0F);
     spdlog::info("[presentation] ready characters={} model_resources={} draws={}",
                  character_models_.size(), model_resources_.size(), scene_.draw_count());
 }
@@ -993,24 +969,6 @@ void WorldPresentation::update_particles(float delta_seconds)
     scene_.set_particles(std::move(visible));
 }
 
-void WorldPresentation::update_listener(scene::FpsCamera const &camera)
-{
-    auto const position = camera.position();
-    auto const forward = camera.forward();
-    auto const up = camera.up();
-    audio_listener_.set_position(position.x, position.y, position.z);
-    audio_listener_.set_orientation(forward.x, forward.y, forward.z, up.x, up.y, up.z);
-    if (!village_sounds_.empty()) {
-        float const presence = 1 - glm::smoothstep(65.0F, 130.0F,
-                                                   glm::distance(glm::vec2{position.x, position.z},
-                                                                 glm::vec2{0, 130}));
-        village_sounds_[0].set_position(position.x, position.y, position.z);
-        village_sounds_[0].set_gain(0.35F * presence);
-        village_sounds_[1].set_gain(0.7F * presence);
-        village_sounds_[2].set_gain(0.8F * presence);
-    }
-}
-
 glm::mat4 WorldPresentation::observer_eye_transform() const
 {
     auto const &observer = world_->player(observer_);
@@ -1021,11 +979,6 @@ glm::mat4 WorldPresentation::observer_eye_transform() const
     auto transform = world_->player(observer_).pose.transform().model_matrix();
     transform[3] = glm::vec4{world_->player(observer_).pose.eye_position(), 1.0F};
     return transform;
-}
-
-void WorldPresentation::set_volume(float volume_percent)
-{
-    audio_listener_.set_gain(volume_to_gain(volume_percent));
 }
 
 } // namespace lc1
@@ -1045,11 +998,6 @@ GpuFont const &WorldPresentation::font() const
 bool WorldPresentation::showcase_animated() const
 {
     return showcase_animated_;
-}
-
-audio::AudioContext const &WorldPresentation::audio_context() const
-{
-    return audio_context_;
 }
 
 } // namespace lc1

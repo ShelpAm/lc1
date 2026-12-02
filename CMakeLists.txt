@@ -311,6 +311,8 @@ add_library(lc1_game STATIC
     src/game/world/world-snapshot.cpp
     src/game/world/game-world.cpp
     src/game/world/world-presentation.cpp
+    src/game/world/soundscape.cpp
+    src/game/world/audio-presentation.cpp
     src/game/world/interactable.cpp
 
     src/game/session/game-simulation.cpp
@@ -488,6 +490,17 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME game_simulation COMMAND lc1_game_simulation_tests
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/tests/fixtures")
+    add_executable(lc1_soundscape_tests tests/soundscape.cpp)
+    target_link_libraries(lc1_soundscape_tests PRIVATE lc1_game)
+    lc1_enable_warnings(lc1_soundscape_tests)
+    if(MINGW)
+        target_link_options(lc1_soundscape_tests PRIVATE -static)
+    endif()
+    add_dependencies(lc1_soundscape_tests copy_assets)
+    add_test(NAME soundscape COMMAND lc1_soundscape_tests)
+    add_test(NAME audio_playback COMMAND lc1_soundscape_tests --backend
+        "${CMAKE_CURRENT_BINARY_DIR}/runtime/assets")
+    set_tests_properties(audio_playback PROPERTIES ENVIRONMENT "ALSOFT_DRIVERS=null")
     add_executable(lc1_game_world_tests tests/game-world.cpp)
     target_link_libraries(lc1_game_world_tests PRIVATE lc1_game)
     lc1_enable_warnings(lc1_game_world_tests)

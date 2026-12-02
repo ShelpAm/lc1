@@ -46,7 +46,10 @@ flowchart TD
     world --> continent[Continent]
     world --> dialog[DialogSystem]
     world --> save["Save / SerializedWorld"]
-    music --> audio["AudioContext · 由 WorldPresentation 拥有"]
+    session --> audio_presentation[AudioPresentation]
+    audio_presentation --> soundscape[Soundscape]
+    audio_presentation --> audio["AudioContext · 由 AudioPresentation 拥有"]
+    music --> audio
 ```
 
 玩家和 AI 都只产生 `CharacterIntent`；`Character::update(delta, continent)` 统一调用控制器，决定动作能否执行、速度和

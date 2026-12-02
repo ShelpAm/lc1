@@ -5,8 +5,8 @@
 
 ## 优先处理
 
-- [ ] **拆清 WorldPresentation 的独立职责。** 当前 WorldPresentation 同时实现 model cache、角色 animation、装备实例、环境 lighting、particles 和 audio；MusicBrowser 也从它取得 AudioContext。因此调整音乐生命周期或 cache 策略都会涉及世界表现对象。
-  建议先明确 resource cache 与 audio 的 ownership，让 WorldPresentation 保留协调职责。拆分时保留 Scene 对资源的借用关系及 GPU 使用结束后才能销毁资源的约定。
+- [ ] **拆清 WorldPresentation 的独立职责。** audio 已拆为 Soundscape 与 AudioPresentation，MusicBrowser 改借用后者的 context。WorldPresentation 仍同时实现 model cache、角色 animation、装备实例、环境 lighting 和 particles。
+  后续继续明确 resource cache 与角色表现的 ownership，让 WorldPresentation 保留协调职责。拆分时保留 Scene 对资源的借用关系及 GPU 使用结束后才能销毁资源的约定。
   [现行边界](../code-layout.md) · [资源生命周期](../resources.md) · [WorldPresentation](../../include/lc1/game/world/world-presentation.hpp) · [音乐装配](../../src/game/session/game-session.cpp)
 
 - [ ] **按 definition 准备 animation metadata。** GameWorld 在装配角色时调用 resolve_character_motion；读取 motion profile 或外部 model 的 animation duration 会进入完整 model import，WorldPresentation 随后又为显示加载 model。同模型角色也未共享这一步解析结果。
