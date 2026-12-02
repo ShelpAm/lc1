@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <random>
 #include <utility>
 
 namespace lc1 {
@@ -34,8 +33,7 @@ void GameWorld::load(Save const &save)
 {
     if (save.continent() != setup_.continent.identity())
         fail("cannot load a different continent into an existing world");
-    if (save.has_example() && !save.states().empty() && save.states().at(save.example()).patrol &&
-        !setup_.example_patrol)
+    if (save.has_example() && save.characters().at(save.example()).patrol && !setup_.example_patrol)
         fail("saved patrol requires a scenario route");
     // Release participant and roster borrows before destroying their owners.
     dialogs_.reset();
@@ -60,17 +58,10 @@ void GameWorld::load(Save const &save)
         auto &controller =
             controllers_.emplace_back(std::make_unique<PlayerCharacterController>(player.controls));
         character->set_controller(controller.get());
-        if (save.states().empty())
-            for (auto const &stack : setup_.initial_player_resources) {
-                auto const *resource = game::find_resource(stack.keyid);
-                if (!resource || !character->bag().add(*resource, stack.quantity))
-                    fail("invalid initial player resource {}", stack.keyid);
-            }
     }
     if (save.has_example()) {
         example_ = character_by_id(save.example(), "AI example");
-        if (setup_.example_patrol &&
-            (save.states().empty() || save.states().at(save.example()).patrol)) {
+        if (setup_.example_patrol && save.characters().at(save.example()).patrol) {
             auto waypoints = setup_.example_patrol->route;
             if (waypoints.empty())
                 fail("example patrol needs a nonempty route");
@@ -101,7 +92,7 @@ void GameWorld::load(Save const &save)
         character->set_interactable(
             std::make_unique<InteractableCharacter>(character.get(), &dialogs_));
     }
-    for (auto const &[id, state] : save.states()) {
+    for (auto const &[id, state] : save.characters()) {
         if (state.companion_order != CompanionOrder::None) {
             auto *character = character_by_id(id, "companion order");
             auto *party = character->config().party;
@@ -152,8 +143,6 @@ void GameWorld::build_world(Save const &save)
                       "party");
     }
 
-    // Seed records use the prototype pose; checkpoints restore explicit character poses.
-    scene::Transform const prototype{.position = setup_.continent.spawn()};
     for (auto const &entry : save.characters()) {
         auto const &record = entry.second;
         CharacterConfig config{
@@ -171,38 +160,16 @@ void GameWorld::build_world(Save const &save)
             config.equipment[slot.first] = equipments_.at(slot.second).get();
         if (record.main_hand)
             config.main_hand = weapons_.at(record.main_hand).get();
-        auto actual = prototype;
-        // Randomize in x,z [-5,5]
-        std::uint32_t const seed = record.keyid * 0x9E3779B9U;
-        std::mt19937_64 rng{seed};
-        std::uniform_real_distribution<float> dist{-5.0F, 5.0F};
-        auto const offset = glm::vec3{dist(rng), 0.0F, dist(rng)};
-        actual.position = setup_.continent.spawn() + offset;
-        // Place the randomized seed body on the terrain at
-        // its XZ position so a nearby slope cannot leave it buried below the surface;
-        // the Character constructor itself still permits an airborne spawn.
-        if (auto const ground =
-                setup_.continent.ground_height({actual.position.x, actual.position.z}))
-            actual.position.y = *ground;
-        if (save.states().empty() && record.keyid == save.example() && setup_.example_patrol &&
-            setup_.example_patrol->spawn)
-            actual.position = *setup_.example_patrol->spawn;
-        auto const state = save.states().find(record.keyid);
-        if (state != save.states().end()) {
-            auto const &pose = state->second;
-            actual.position = {pose.x, pose.y, pose.z};
-            actual.rotation.y = pose.body_yaw;
-            config.health_lost = pose.health_lost.value();
-        }
+        scene::Transform const actual{.position = {record.x, record.y, record.z},
+                                      .rotation = {0, record.body_yaw, 0}};
+        config.health_lost = record.health_lost.value();
         auto character = std::make_unique<Character>(setup_.continent, actual, std::move(config));
-        if (state != save.states().end()) {
-            character->set_look_angles(state->second.look_yaw, state->second.look_pitch);
-            character->set_flashlight_on(state->second.flashlight_on.value());
-            character->bag() = game::Bag{state->second.bag_capacity};
-            for (auto const &stack : state->second.bag)
-                if (!character->bag().add(*game::find_resource(stack.keyid), stack.quantity))
-                    fail("cannot restore character {} bag", record.keyid);
-        }
+        character->set_look_angles(record.look_yaw, record.look_pitch);
+        character->set_flashlight_on(record.flashlight_on.value());
+        character->bag() = game::Bag{record.bag_capacity};
+        for (auto const &stack : record.bag)
+            if (!character->bag().add(*game::find_resource(stack.keyid), stack.quantity))
+                fail("cannot restore character {} bag", record.keyid);
         insert_unique(characters_, record.keyid, std::move(character), "character");
     }
 
@@ -218,15 +185,13 @@ void GameWorld::build_world(Save const &save)
 SerializedWorld GameWorld::snapshot() const
 {
     SerializedWorld world{
-        .version = 6,
         .continent = setup_.continent.identity(),
         .session = {.players = {}, .example = example_ ? example_->config().keyid : 0},
         .factions = {},
         .equipments = {},
         .weapons = {},
         .parties = {},
-        .characters = {},
-        .states = {}};
+        .characters = {}};
     for (auto const &[id, player] : players_)
         world.session.players.push_back({id.value, player.character->config().keyid});
     for (auto const &[id, faction] : factions_)
@@ -244,7 +209,6 @@ SerializedWorld GameWorld::snapshot() const
         world.parties.push_back(serialize_party(*party));
     for (auto const &[_, character] : characters_) {
         world.characters.push_back(serialize_character(*character));
-        world.states.push_back(serialize_character_state(*character));
     }
     return world;
 }

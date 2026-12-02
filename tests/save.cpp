@@ -135,6 +135,7 @@ void an_existing_character_can_be_the_player()
 {
     ScratchSave scratch{"any-character"};
     scratch.write("session.yaml", "players: [{keyid: 1, character: 100024}]\nexample: 0\n");
+    scratch.patch("characters.yaml", "patrol: true", "patrol: false");
     lc1::Save const save{scratch.directory()};
     check(save.player(lc1::PlayerId{1}) == 100024, "the player keyid comes from the session file");
     check(!save.has_example(), "example 0 means the save has no AI demonstration");
@@ -145,6 +146,7 @@ void a_save_without_an_example_loads()
 {
     ScratchSave scratch{"no-example"};
     scratch.write("session.yaml", "players: [{keyid: 1, character: 100024}]\nexample: 0\n");
+    scratch.patch("characters.yaml", "patrol: true", "patrol: false");
     lc1::Save const save{scratch.directory()};
     check(save.player(lc1::PlayerId{1}) == 100024 && !save.has_example(),
           "an omitted example is not required");
@@ -165,7 +167,6 @@ void multiple_player_bindings()
     lc1::Save restored{scratch.directory()};
     check(restored.players().size() == 2 && restored.player(lc1::PlayerId{29}) == 100024,
           "checkpoint round trip preserves every player binding");
-    std::filesystem::remove(scratch.directory() / "checkpoint.yaml");
     scratch.write(
         "session.yaml",
         "players: [{keyid: 17, character: 1}, {keyid: 17, character: 100024}]\nexample: 2\n");
@@ -223,25 +224,23 @@ void dangling_world_references_are_rejected()
     check_rejected_in(unknown_party, "character 1 refers to unknown party 4711");
 
     ScratchSave duplicate{"duplicate-character"};
-    duplicate.patch("characters.yaml", "- keyid: 100028\n  name: Anna\n",
-                    "- keyid: 1\n  name: impostor\n  sex: true\n  age: 30\n  party: 1\n"
-                    "  level: 1\n  equipment: []\n  main_hand: 0\n"
-                    "- keyid: 100028\n  name: Anna\n");
+    duplicate.patch("characters.yaml", "- keyid: 100028", "- keyid: 1");
     check_rejected_in(duplicate, "duplicate character keyid 1");
 }
 
 lc1::SerializedWorld checkpoint_data()
 {
     auto data = lc1::Save{seed_directory()}.data();
-    for (auto const &character : data.characters)
-        data.states.push_back({.keyid = character.keyid,
-                               .x = 1.0F,
-                               .y = 0.0F,
-                               .z = 2.0F,
-                               .body_yaw = 35.0F,
-                               .look_yaw = 10.0F,
-                               .look_pitch = -20.0F,
-                               .patrol = character.keyid == data.session.example});
+    for (auto &character : data.characters) {
+        character.x = 1.0F;
+        character.y = 0.0F;
+        character.z = 2.0F;
+        character.body_yaw = 35.0F;
+        character.look_yaw = 10.0F;
+        character.look_pitch = -20.0F;
+        character.patrol = character.keyid == data.session.example;
+        character.bag.clear();
+    }
     return data;
 }
 
@@ -255,6 +254,29 @@ template <typename Function> void rejects_write(Function &&function, std::string
         message = error.what();
     }
     check(message.contains(expected), std::format("expected '{}', got '{}'", expected, message));
+}
+
+void saved_files_remain_editable()
+{
+    ScratchSave scratch{"editable-records"};
+    lc1::Save const authored{seed_directory()};
+    lc1::GameWorld world{authored, "dialogs/catalog.yaml"};
+    lc1::Save::write(scratch.directory(), world.snapshot());
+    check(rfl::yaml::write(authored.data()) ==
+              rfl::yaml::write(lc1::Save{scratch.directory()}.data()),
+          "initial character records restore every field without implicit state changes");
+    auto const data = checkpoint_data();
+    lc1::Save::write(scratch.directory(), data);
+    check(!std::filesystem::exists(scratch.directory() / "checkpoint.yaml") &&
+              !std::filesystem::exists(scratch.directory() / "world.yaml") &&
+              !std::filesystem::exists(scratch.directory() / "states.yaml"),
+          "saving only writes the responsibility-specific files");
+    scratch.patch("characters.yaml", "name: player", "name: edited");
+    lc1::Save const edited{scratch.directory()};
+    check(edited.characters().at(1).name == "edited" && edited.characters().at(1).x == 1.0F,
+          "character identity and state are editable in the same record");
+    scratch.patch("characters.yaml", "  x:", "  missing_x:");
+    check_rejected_in(scratch, "Field named 'x' not found");
 }
 
 void named_save_slots()
@@ -272,18 +294,18 @@ void named_save_slots()
     std::filesystem::create_directories(root / "incomplete");
     auto const invalid_slot = root / " bad";
     std::filesystem::create_directories(invalid_slot);
-    std::ofstream{invalid_slot / "checkpoint.yaml"} << "invalid";
+    std::ofstream{invalid_slot / "characters.yaml"} << "invalid";
     std::filesystem::copy(seed_directory(), root / "Seed");
     check(lc1::Save::slots(root) == std::vector<std::string>{"Alpha", "Beta", "Seed", "旅途"},
-          "slots include named checkpoints and complete seeds in stable name order");
+          "slots include complete saved and initial data in stable name order");
     check(lc1::Save{unicode}.player(lc1::PlayerId{1}) == data.session.players.front().character,
           "Unicode named saves reload");
     auto changed = data;
-    changed.states.front().x = 8.0F;
+    changed.characters.front().x = 8.0F;
     lc1::Save::write(alpha, changed);
-    check(lc1::Save{alpha}.states().at(changed.states.front().keyid).x == 8.0F,
+    check(lc1::Save{alpha}.characters().at(changed.characters.front().keyid).x == 8.0F,
           "reusing a name replaces its checkpoint");
-    check(lc1::Save{beta}.states().at(data.states.front().keyid).x == 1.0F,
+    check(lc1::Save{beta}.characters().at(data.characters.front().keyid).x == 1.0F,
           "saving one slot leaves another unchanged");
     for (auto const name : {"", ".", "..", "../escape", "nested/name", "nested\\name", "bad:name",
                             " bad", "bad ", "bad.", "bad\nname"})
@@ -291,11 +313,11 @@ void named_save_slots()
     rejects_write([&] { lc1::Save::slot_directory(root, std::string(129, 'x')); },
                   "invalid save name");
     auto const broken = lc1::Save::slot_directory(root, "Broken");
-    std::filesystem::create_directories(broken);
-    std::ofstream{broken / "checkpoint.yaml"} << "invalid";
+    std::filesystem::copy(seed_directory(), broken);
+    std::ofstream{broken / "characters.yaml"} << "invalid";
     auto const slots = lc1::Save::slots(root);
     check(std::ranges::find(slots, "Broken") != slots.end(),
-          "broken checkpoints remain visible so loading can report their error");
+          "broken state files remain visible so loading can report their error");
     rejects_write([&] { lc1::Save invalid{broken}; }, "cannot read save file");
 }
 
@@ -305,20 +327,19 @@ void checkpoint_round_trip()
     auto data = checkpoint_data();
     lc1::Save::write(scratch.directory(), data);
     auto const initial = lc1::Save{scratch.directory()};
-    check(initial.states().at(1).x == 1.0F && initial.states().at(1).body_yaw == 35.0F &&
-              initial.states().at(1).look_pitch == -20.0F && initial.states().at(2).patrol,
+    check(initial.characters().at(1).x == 1.0F && initial.characters().at(1).body_yaw == 35.0F &&
+              initial.characters().at(1).look_pitch == -20.0F && initial.characters().at(2).patrol,
           "checkpoint restores poses and patrol state");
     check(initial.characters().at(100024).equipment ==
               lc1::Save{seed_directory()}.characters().at(100024).equipment,
           "equipment enum maps survive serialization");
 
     // Move the player and transfer an ordinary member between two parties.
-    auto &player_state = *std::ranges::find(data.states, 1, &lc1::SerializedCharacterState::keyid);
+    auto &player_state = *std::ranges::find(data.characters, 1, &lc1::SerializedCharacter::keyid);
     player_state.x = 12.5F;
-    auto &example = *std::ranges::find(data.states, 2, &lc1::SerializedCharacterState::keyid);
+    auto &example = *std::ranges::find(data.characters, 2, &lc1::SerializedCharacter::keyid);
     example.patrol = false;
-    auto &recruit =
-        *std::ranges::find(data.characters, 100025, &lc1::SerializedCharacterConfig::keyid);
+    auto &recruit = *std::ranges::find(data.characters, 100025, &lc1::SerializedCharacter::keyid);
     recruit.party = 1;
     recruit.name = "Recruit \u4f19\u4f34";
     auto &destination = *std::ranges::find(data.parties, 1, &lc1::SerializedParty::keyid);
@@ -332,27 +353,26 @@ void checkpoint_round_trip()
               std::ranges::contains(saved.parties().at(1).members, 100025U) &&
               !std::ranges::contains(saved.parties().at(3).members, 100025U),
           "replacement checkpoint restores both sides of recruitment and UTF-8 names");
-    check(saved.states().at(1).x == 12.5F && !saved.states().at(2).patrol,
+    check(saved.characters().at(1).x == 12.5F && !saved.characters().at(2).patrol,
           "replacement checkpoint keeps movement and the stopped patrol");
 
     auto &recruit_state =
-        *std::ranges::find(data.states, 100025, &lc1::SerializedCharacterState::keyid);
+        *std::ranges::find(data.characters, 100025, &lc1::SerializedCharacter::keyid);
     recruit_state.companion_order = lc1::CompanionOrder::Follow;
     lc1::Save::write(scratch.directory(), data);
-    check(lc1::Save{scratch.directory()}.states().at(100025).companion_order ==
+    check(lc1::Save{scratch.directory()}.characters().at(100025).companion_order ==
               lc1::CompanionOrder::Follow,
           "follow orders survive a checkpoint round trip");
     recruit_state.companion_order = lc1::CompanionOrder::Wait;
     lc1::Save::write(scratch.directory(), data);
-    check(lc1::Save{scratch.directory()}.states().at(100025).companion_order ==
+    check(lc1::Save{scratch.directory()}.characters().at(100025).companion_order ==
               lc1::CompanionOrder::Wait,
           "wait orders survive a replacement checkpoint");
 
-    // Seed data cannot override committed progress, and abandoned staging is ignored.
-    scratch.write("characters.yaml", "invalid seed");
-    scratch.write("checkpoint.yaml.tmp", "interrupted write");
-    check(lc1::Save{scratch.directory()}.states().at(1).x == 12.5F,
-          "committed checkpoint wins over seed and unfinished staging");
+    // Abandoned staging is ignored; each committed record file remains directly editable.
+    scratch.write("characters.yaml.tmp", "interrupted write");
+    check(lc1::Save{scratch.directory()}.characters().at(1).x == 12.5F,
+          "committed records win over unfinished staging");
 
     auto alternate = data;
     alternate.continent = {"prototype", 1};
@@ -362,49 +382,38 @@ void checkpoint_round_trip()
     lc1::Save::write(scratch.directory(), data);
 
     auto invalid = data;
-    invalid.version = 7;
-    rejects_write([&] { lc1::Save::write(scratch.directory(), invalid); },
-                  "unsupported checkpoint version");
-    invalid = data;
     invalid.parties.front().members.clear();
     rejects_write([&] { lc1::Save::write(scratch.directory(), invalid); },
                   "is not listed in its party");
     invalid = data;
-    invalid.states.front().companion_order = lc1::CompanionOrder::Follow;
+    invalid.characters.front().companion_order = lc1::CompanionOrder::Follow;
     rejects_write([&] { lc1::Save::write(scratch.directory(), invalid); },
                   "ineligible companion order");
     invalid = data;
-    invalid.states.back().companion_order = static_cast<lc1::CompanionOrder>(999);
+    invalid.characters.back().companion_order = static_cast<lc1::CompanionOrder>(999);
     rejects_write([&] { lc1::Save::write(scratch.directory(), invalid); },
                   "invalid companion order");
     invalid = data;
-    auto &patrol = *std::ranges::find(invalid.states, invalid.session.example,
-                                      &lc1::SerializedCharacterState::keyid);
+    auto &patrol = *std::ranges::find(invalid.characters, invalid.session.example,
+                                      &lc1::SerializedCharacter::keyid);
     patrol.patrol = true;
     patrol.companion_order = lc1::CompanionOrder::Follow;
     rejects_write([&] { lc1::Save::write(scratch.directory(), invalid); },
                   "ineligible companion order");
     invalid = data;
-    invalid.states.pop_back();
-    rejects_write([&] { lc1::Save::write(scratch.directory(), invalid); },
-                  "one state per character");
-    invalid = data;
-    invalid.states.front().x = std::numeric_limits<float>::quiet_NaN();
+    invalid.characters.front().x = std::numeric_limits<float>::quiet_NaN();
     rejects_write([&] { lc1::Save::write(scratch.directory(), invalid); }, "invalid saved pose");
-    invalid = data;
-    invalid.states.front().keyid = 999;
-    rejects_write([&] { lc1::Save::write(scratch.directory(), invalid); }, "unknown character 999");
-    check(lc1::Save{scratch.directory()}.states().at(1).x == 12.5F,
+    check(lc1::Save{scratch.directory()}.characters().at(1).x == 12.5F,
           "validation failure leaves the previous checkpoint readable");
 
-    std::filesystem::remove(scratch.directory() / "checkpoint.yaml.tmp");
-    std::filesystem::create_directory(scratch.directory() / "checkpoint.yaml.tmp");
-    rejects_write([&] { lc1::Save::write(scratch.directory(), data); }, "cannot open checkpoint");
-    check(lc1::Save{scratch.directory()}.states().at(1).x == 12.5F,
+    std::filesystem::remove(scratch.directory() / "characters.yaml.tmp");
+    std::filesystem::create_directory(scratch.directory() / "characters.yaml.tmp");
+    rejects_write([&] { lc1::Save::write(scratch.directory(), data); }, "cannot open save");
+    check(lc1::Save{scratch.directory()}.characters().at(1).x == 12.5F,
           "staging open failure preserves the committed checkpoint");
 
     // A corrupt committed file is diagnosed, never silently replaced with a fresh world.
-    scratch.write("checkpoint.yaml", "broken: [");
+    scratch.write("characters.yaml", "broken: [");
     check_rejected_in(scratch, "cannot read save file");
 }
 
@@ -412,11 +421,11 @@ void inventory_checkpoints()
 {
     ScratchSave scratch{"inventory"};
     auto data = checkpoint_data();
-    auto &state = data.states.front();
+    auto &state = data.characters.front();
     state.bag_capacity = 16000;
     state.bag = {{3, 5}, {1, 20}, {2, 2}, {4, 1}};
     lc1::Save::write(scratch.directory(), data);
-    auto const saved = lc1::Save{scratch.directory()}.states().at(state.keyid);
+    auto const saved = lc1::Save{scratch.directory()}.characters().at(state.keyid);
     check(saved.bag_capacity == 16000 && saved.bag.size() == 4 && saved.bag.front().keyid == 1 &&
               saved.bag.front().quantity == 20,
           "inventory preserves capacity, quantities and canonical order");
@@ -427,19 +436,19 @@ void inventory_checkpoints()
              {{3, 9}},
              {{3, std::numeric_limits<std::uint32_t>::max()}}}) {
         auto invalid = data;
-        invalid.states.front().bag = bag;
+        invalid.characters.front().bag = bag;
         rejects_write([&] { lc1::Save::write(scratch.directory(), invalid); }, "bag");
-        check(lc1::Save{scratch.directory()}.states().at(state.keyid).bag.size() == 4,
+        check(lc1::Save{scratch.directory()}.characters().at(state.keyid).bag.size() == 4,
               "invalid inventory leaves the committed checkpoint unchanged");
     }
     // Reader validation is independent of writer validation.
-    scratch.patch("checkpoint.yaml", "quantity: 20", "quantity: 0");
+    scratch.patch("characters.yaml", "quantity: 20", "quantity: 0");
     check_rejected_in(scratch, "zero quantity");
     lc1::Save::write(scratch.directory(), data);
-    scratch.patch("checkpoint.yaml", "bag_capacity:", "missing_capacity:");
+    scratch.patch("characters.yaml", "bag_capacity:", "missing_capacity:");
     check_rejected_in(scratch, "bag_capacity");
     lc1::Save::write(scratch.directory(), data);
-    scratch.patch("checkpoint.yaml", "bag:", "missing_bag:");
+    scratch.patch("characters.yaml", "bag:", "missing_bag:");
     check_rejected_in(scratch, "bag");
 }
 
@@ -447,7 +456,7 @@ void model_configuration_round_trip()
 {
     ScratchSave scratch{"models"};
     auto data = checkpoint_data();
-    for (auto &state : data.states)
+    for (auto &state : data.characters)
         state.patrol = false;
     auto const root = std::filesystem::path{__FILE__}.parent_path() / "fixtures";
     std::ifstream character_stream{root / "character-model.yaml"};
@@ -487,148 +496,6 @@ void model_configuration_round_trip()
                   .at(data.characters.front().keyid)
                   .model.value() == *character,
           "invalid model configuration preserves the previous checkpoint");
-}
-
-void legacy_checkpoints_are_upgraded()
-{
-    ScratchSave scratch{"legacy"};
-    auto data = checkpoint_data();
-    data.states.front().bag_capacity = 16000;
-    data.states.front().bag = {{1, 20}};
-    std::erase_if(data.weapons, [](auto const &weapon) { return weapon.keyid == 1005; });
-    lc1::Save::write(scratch.directory(), data);
-    auto stream = std::ifstream{scratch.directory() / "checkpoint.yaml"};
-    std::string modern{std::istreambuf_iterator<char>{stream}, {}};
-    stream.close();
-    // Encode the old two-slot schema and its independent id namespaces.
-    std::istringstream current{modern};
-    modern.clear();
-    std::string section;
-    for (std::string line; std::getline(current, line);) {
-        if (!line.empty() && line.front() != ' ')
-            section = line;
-        if (auto const pos = line.find("main_hand:"); pos != std::string::npos) {
-            auto const id = std::stoul(line.substr(pos + 10));
-            auto const indent = line.substr(0, pos);
-            modern += indent + "weapon:";
-            if (!id)
-                modern += " []\n";
-            else
-                modern += "\n" + indent + "  - [" +
-                          (id == 1004 ? "RangedWeapon, 2" : "MeleeWeapon, 1") + "]\n";
-            continue;
-        }
-        if (section == "weapons:" && line.contains("keyid:")) {
-            bool const ranged = line.contains("1004");
-            line.replace(line.find("keyid:") + 6, std::string::npos, ranged ? " 2" : " 1");
-            modern += line + "\n    type: " + (ranged ? "RangedWeapon" : "MeleeWeapon") + "\n";
-            continue;
-        }
-        if (section == "equipments:" && line.contains("keyid:")) {
-            auto const pos = line.find("keyid:") + 6;
-            auto const id = std::stoul(line.substr(pos));
-            line.replace(pos, std::string::npos, " " + std::to_string(id - 3));
-        }
-        for (auto const &[from, to] :
-             std::array{std::pair{"[Head, 4]", "[Head, 1]"}, std::pair{"[Body, 5]", "[Body, 2]"},
-                        std::pair{"[Foot, 6]", "[Foot, 3]"}})
-            if (auto const pos = line.find(from); pos != std::string::npos)
-                line.replace(pos, std::string_view{from}.size(), to);
-        modern += line + "\n";
-    }
-    auto v5 = modern;
-    v5.replace(v5.find("version: 6"), std::string_view{"version: 6"}.size(), "version: 5");
-    scratch.write("checkpoint.yaml", v5);
-    auto const migrated_v5 = lc1::Save{scratch.directory()}.data();
-    check(migrated_v5.version == 6 && migrated_v5.equipments.front().keyid == 4 &&
-              migrated_v5.weapons.front().keyid == 1001 &&
-              migrated_v5.states.front().bag.front().keyid == 1,
-          "version 5 migrates wearables without converting Moneta backpack stacks");
-    auto const session_start = modern.find("session:\n");
-    auto session_end = modern.find('\n', session_start) + 1;
-    while (session_end < modern.size() && modern[session_end] == ' ')
-        session_end = modern.find('\n', session_end) + 1;
-    modern.replace(session_start, session_end - session_start,
-                   std::format("session:\n  player: {}\n  example: {}\n",
-                               data.session.players.front().character, data.session.example));
-    auto v4 = modern;
-    v4.replace(v4.find("version: 6"), std::string_view{"version: 6"}.size(), "version: 4");
-    scratch.write("checkpoint.yaml", v4);
-    auto const migrated_v4 = lc1::Save{scratch.directory()}.data();
-    check(migrated_v4.version == 6 && migrated_v4.session.players.front().keyid == 1 &&
-              migrated_v4.session.players.front().character ==
-                  data.session.players.front().character &&
-              migrated_v4.states.front().bag_capacity == data.states.front().bag_capacity &&
-              migrated_v4.states.front().bag.front().quantity == 20,
-          "version 4 gains independent player identity and preserves character state");
-    std::istringstream legacy_stream{modern};
-    std::string legacy;
-    bool continent_fields = false;
-    bool bag_fields = false;
-    for (std::string line; std::getline(legacy_stream, line);) {
-        if (line == "continent:") {
-            continent_fields = true;
-            continue;
-        }
-        if (continent_fields && line.starts_with(" "))
-            continue;
-        continent_fields = false;
-        if (line.starts_with("    bag:")) {
-            bag_fields = true;
-            continue;
-        }
-        if (bag_fields && line.starts_with("      "))
-            continue;
-        bag_fields = false;
-        if (!line.contains("companion_order:") && !line.contains("bag_capacity:") &&
-            !line.contains("bag:"))
-            legacy += line + "\n";
-    }
-    stream.close();
-    auto const version = legacy.find("version: 6");
-    check(version != std::string::npos, "checkpoint writer emits version 6");
-    legacy.replace(version, std::string_view{"version: 6"}.size(), "version: 1");
-    scratch.write("checkpoint.yaml", legacy);
-    auto const upgraded = lc1::Save{scratch.directory()}.data();
-    check(upgraded.version == 6 &&
-              upgraded.states.front().companion_order == lc1::CompanionOrder::None &&
-              upgraded.states.at(1).patrol,
-          "version 1 checkpoints preserve patrol and gain no implicit follow orders");
-    lc1::Save::write(scratch.directory(), upgraded);
-    check(lc1::Save{scratch.directory()}.data().version == 6,
-          "upgraded saves can be written and reloaded");
-    check(upgraded.continent == lc1::ContinentIdentity{"present", 1},
-          "legacy checkpoints select present continent revision 1");
-    auto v2 = legacy;
-    v2.replace(version, std::string_view{"version: 1"}.size(), "version: 2");
-    // Restore the companion field required by version 2.
-    for (std::size_t pos = 0; (pos = v2.find("patrol:", pos)) != std::string::npos;) {
-        auto const end = v2.find('\n', pos);
-        v2.insert(end + 1, "    companion_order: None\n");
-        pos = end + 1 + std::string_view{"    companion_order: None\n"}.size();
-    }
-    scratch.write("checkpoint.yaml", v2);
-    check(lc1::Save{scratch.directory()}.data().continent == lc1::ContinentIdentity{"present", 1},
-          "version 2 checkpoints gain continent identity");
-    auto v3 = v2;
-    v3.replace(version, std::string_view{"version: 2"}.size(), "version: 3");
-    v3 += "continent:\n  id: prototype\n  version: 1\n";
-    scratch.write("checkpoint.yaml", v3);
-    auto const upgraded_v3 = lc1::Save{scratch.directory()}.data();
-    check(upgraded_v3.version == 6 && upgraded_v3.continent.id == "prototype" &&
-              std::ranges::all_of(upgraded_v3.states,
-                                  [](auto const &state) {
-                                      return state.bag.empty() && state.bag_capacity == 10000;
-                                  }),
-          "version 3 preserves continent identity and migrates to empty default bags");
-    auto missing_continent = v2;
-    missing_continent.replace(version, std::string_view{"version: 2"}.size(), "version: 3");
-    scratch.write("checkpoint.yaml", missing_continent);
-    check_rejected_in(scratch, "continent");
-    // Version 2 must supply the new field; migration never relaxes its required schema.
-    legacy.replace(version, std::string_view{"version: 1"}.size(), "version: 2");
-    scratch.write("checkpoint.yaml", legacy);
-    check_rejected_in(scratch, "companion_order");
 }
 
 void inconsistent_world_records_are_rejected()
@@ -698,9 +565,9 @@ int main(int argc, char **argv)
         multiple_player_bindings();
         dangling_world_references_are_rejected();
         inconsistent_world_records_are_rejected();
+        saved_files_remain_editable();
         named_save_slots();
         checkpoint_round_trip();
-        legacy_checkpoints_are_upgraded();
         inventory_checkpoints();
         model_configuration_round_trip();
         std::cout << "save data checks passed\n";

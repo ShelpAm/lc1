@@ -63,19 +63,19 @@ class Checkpoint {
                      std::format("lc1-world-test-{:p}", static_cast<void const *>(this)))
     {
         auto data = lc1::Save{"saves/01"}.data();
-        std::ranges::sort(data.characters, {}, &lc1::SerializedCharacterConfig::keyid);
-        for (auto const &character : data.characters) {
-            auto const index = data.states.size();
-            data.states.push_back({.keyid = character.keyid,
-                                   .x = static_cast<float>(index) * 10.0F,
-                                   .y = 0,
-                                   .z = 64,
-                                   .body_yaw = 0,
-                                   .look_yaw = 0,
-                                   .look_pitch = 0,
-                                   .patrol = false});
+        std::ranges::sort(data.characters, {}, &lc1::SerializedCharacter::keyid);
+        for (std::size_t index = 0; index < data.characters.size(); ++index) {
+            auto &character = data.characters[index];
+            character.x = static_cast<float>(index) * 10.0F;
+            character.y = 0;
+            character.z = 64;
+            character.body_yaw = 0;
+            character.look_yaw = 0;
+            character.look_pitch = 0;
+            character.patrol = false;
+            character.bag.clear();
         }
-        for (auto &state : data.states) {
+        for (auto &state : data.characters) {
             if (state.keyid == data.session.players.front().character) {
                 state.x = 0;
                 state.z = 64;
@@ -199,11 +199,10 @@ void melee_damage_and_checkpoint()
     weapon.attack = 10;
     weapon.range = 1.5F;
     weapon.model = lc1::ModelConfig{};
-    auto &player_config =
-        *std::ranges::find(data.characters, 1U, &lc1::SerializedCharacterConfig::keyid);
+    auto &player_config = *std::ranges::find(data.characters, 1U, &lc1::SerializedCharacter::keyid);
     player_config.main_hand = 1001;
     auto &target_state =
-        *std::ranges::find(data.states, 100025U, &lc1::SerializedCharacterState::keyid);
+        *std::ranges::find(data.characters, 100025U, &lc1::SerializedCharacter::keyid);
     target_state.z = 63;
     lc1::Save::write(checkpoint.directory(), data);
     lc1::GameWorld world{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
@@ -236,8 +235,8 @@ void melee_damage_and_checkpoint()
     check(!restored.dialogs().can_start(restored.player(lc1::PlayerId{1}),
                                         restored.character(target.id())),
           "a corpse cannot enter a conversation after loading");
-    // Legacy version-5 checkpoints omitted health_lost: only that new field is optional.
-    auto const path = checkpoint.directory() / "checkpoint.yaml";
+    // State records may omit health_lost: only that field defaults to full health.
+    auto const path = checkpoint.directory() / "characters.yaml";
     std::ifstream input{path};
     std::string legacy;
     for (std::string line; std::getline(input, line);)
@@ -253,7 +252,7 @@ void melee_damage_and_checkpoint()
           "old checkpoints default to full health");
     data = world.snapshot();
     auto &state =
-        *std::ranges::find(data.states, target.id().value, &lc1::SerializedCharacterState::keyid);
+        *std::ranges::find(data.characters, target.id().value, &lc1::SerializedCharacter::keyid);
     state.health_lost = std::numeric_limits<float>::quiet_NaN();
     bool rejected = false;
     try {
@@ -270,7 +269,7 @@ void independent_interactions()
     Checkpoint checkpoint;
     auto data = lc1::Save{checkpoint.directory()}.data();
     data.session.players = {{17, 1}, {29, 100024}};
-    for (auto &state : data.states) {
+    for (auto &state : data.characters) {
         if (state.keyid == 100024) {
             state.x = 20;
             state.z = 64;
@@ -550,7 +549,7 @@ void restored_house_patrol()
     Checkpoint checkpoint;
     auto data = lc1::Save{checkpoint.directory()}.data();
     auto const example = data.session.example;
-    for (auto &state : data.states) {
+    for (auto &state : data.characters) {
         if (state.keyid != example)
             continue;
         state.x = 36;
@@ -573,9 +572,8 @@ void restored_house_patrol()
     check(descended && climbed_again,
           "world restores a multi-floor patrol and completes its return route");
     auto snapshot = world.snapshot();
-    check(
-        std::ranges::find(snapshot.states, example, &lc1::SerializedCharacterState::keyid)->patrol,
-        "house patrol retains the existing save patrol flag");
+    check(std::ranges::find(snapshot.characters, example, &lc1::SerializedCharacter::keyid)->patrol,
+          "house patrol retains the existing save patrol flag");
 }
 
 void world_applies_control()

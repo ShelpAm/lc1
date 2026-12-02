@@ -19,7 +19,6 @@ namespace lc1 {
 // Explicit scenario inputs, independent of presentation and device resources.
 struct PatrolSetup {
     std::vector<Waypoint> route;
-    std::optional<glm::vec3> spawn;
     float arrival_radius = 0.5F;
     bool resume_nearest = false;
 };
@@ -27,7 +26,6 @@ struct PatrolSetup {
 struct WorldSetup {
     Continent continent;
     std::optional<PatrolSetup> example_patrol;
-    std::vector<SerializedResourceStack> initial_player_resources;
 };
 
 struct WorldPlayer {

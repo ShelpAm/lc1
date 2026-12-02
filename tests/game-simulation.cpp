@@ -26,18 +26,19 @@ class Checkpoint {
                     std::format("lc1-simulation-test-{:p}", static_cast<void const *>(this)))
     {
         auto data = lc1::Save{"saves/01"}.data();
-        std::ranges::sort(data.characters, {}, &lc1::SerializedCharacterConfig::keyid);
-        data.states.clear();
-        for (auto const &character : data.characters)
-            data.states.push_back({.keyid = character.keyid,
-                                   .x = static_cast<float>(data.states.size()) * 10,
-                                   .y = 0,
-                                   .z = 64,
-                                   .body_yaw = 0,
-                                   .look_yaw = 0,
-                                   .look_pitch = 0,
-                                   .patrol = false});
-        for (auto &state : data.states)
+        std::ranges::sort(data.characters, {}, &lc1::SerializedCharacter::keyid);
+        for (std::size_t index = 0; index < data.characters.size(); ++index) {
+            auto &character = data.characters[index];
+            character.x = static_cast<float>(index) * 10.0F;
+            character.y = 0;
+            character.z = 64;
+            character.body_yaw = 0;
+            character.look_yaw = 0;
+            character.look_pitch = 0;
+            character.patrol = false;
+            character.bag.clear();
+        }
+        for (auto &state : data.characters)
             if (state.keyid == 100025) {
                 state.x = 0;
                 state.z = 62;
@@ -156,10 +157,10 @@ void fixed_rate_and_messages()
     check(saved.wait_for(std::chrono::seconds{5}) == std::future_status::ready,
           "checkpoint request completes on the worker");
     auto const data = saved.get();
-    auto const player = std::ranges::find(data.states, data.session.players.front().character,
-                                          &lc1::SerializedCharacterState::keyid);
-    check(player != data.states.end() && glm::vec3{player->x, player->y, player->z} ==
-                                             later->player(lc1::PlayerId{1}).pose.position(),
+    auto const player = std::ranges::find(data.characters, data.session.players.front().character,
+                                          &lc1::SerializedCharacter::keyid);
+    check(player != data.characters.end() && glm::vec3{player->x, player->y, player->z} ==
+                                                 later->player(lc1::PlayerId{1}).pose.position(),
           "checkpoint contains a coherent worker-owned world state");
 }
 
@@ -270,7 +271,7 @@ void equipment_and_tool_messages()
     for (auto &character : data.characters)
         if (character.keyid == id)
             character.main_hand = 0;
-    for (auto &state : data.states)
+    for (auto &state : data.characters)
         if (state.keyid == id)
             state.bag = {{game::flashlight.keyid, 1}};
     Save::write(checkpoint.directory, data);
@@ -296,8 +297,8 @@ void equipment_and_tool_messages()
           "left-click tool use survives release and is consumed once");
     auto const checkpoint_data = simulation.checkpoint().get();
     auto const saved_player =
-        std::ranges::find(checkpoint_data.states, id, &SerializedCharacterState::keyid);
-    check(saved_player != checkpoint_data.states.end() && saved_player->flashlight_on.value(),
+        std::ranges::find(checkpoint_data.characters, id, &SerializedCharacter::keyid);
+    check(saved_player != checkpoint_data.characters.end() && saved_player->flashlight_on.value(),
           "worker checkpoint includes flashlight switch state");
 }
 

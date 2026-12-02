@@ -75,14 +75,13 @@ Application 通过 `GameSession::world()`、`world_presentation()`、`player_vie
 模型与实例的索引及借用约定见[资源文档](resources.md#模型资源与实例)。`scene::Object` 仍可用于其他渲染场景，不再是角色世界姿态的所有者。
 
 示例内容由 CPU 侧 `game/debug/world-setup.*` 集中装配，`GameWorld` 内部加载存档对应的
-临时 `WorldSetup`：大陆含展示碰撞体，另带示例巡逻路线、出生点和初始物资。
+临时 `WorldSetup`：大陆含展示碰撞体，另带示例巡逻路线；角色位置和初始物资来自 `characters.yaml`。
 这些演示内容不作为世界构造参数；以后移除时不影响调用方。
 `GameWorld` 的对话目录路径由外部调用方显式传入，构造函数不提供默认参数。
 展示绘制和碰撞共用 `showcase_blocks()`；原 `PbrShowcase::spawn_blocks()` 转发该 CPU 数据入口。
 
-演示物资仅在从种子数据创建世界时发放一次：10 Moneta、2 木材和 3 生铁，共 8.1 kg，
-适配默认 10 kg 背包。`update()` 不产生测试物资，checkpoint 精确恢复已消耗的数量。
-背包格式和旧存档迁移见[存档](save-data.md)。
+演示物资直接写在初始角色的背包字段中。`update()` 不产生测试物资，加载精确恢复已消耗的数量。
+角色记录和背包格式见[存档](save-data.md)。
 
 `DialogCatalog` 拥有 YAML 内容和状态入口规则，`Dialog` 表示一场交流，`DialogSystem` 管理
 并发会话、NPC 发起和冷却。`GameWorld` 负责对话参与者注册、按玩家处理交互、向 AI 提供对话伙伴；AI 控制器决定对话期间的行为；

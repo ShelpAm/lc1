@@ -64,6 +64,26 @@
       base_color: [0.45, 0.22, 0.07, 1]
       metallic: 0
       roughness: 0.8
+  x: 0.717997
+  y: 0.0
+  z: 29.686089
+  body_yaw: 0.0
+  look_yaw: 0.0
+  look_pitch: 0.0
+  patrol: false
+  companion_order: None
+  bag_capacity: 10000
+  bag:
+  - keyid: 1
+    quantity: 10
+  - keyid: 2
+    quantity: 2
+  - keyid: 3
+    quantity: 3
+  - keyid: 1005
+    quantity: 1
+  health_lost: 0.0
+  flashlight_on: false
 - keyid: 2
   name: yyx
   sex: true
@@ -97,6 +117,18 @@
     material:
       metallic: 0
       roughness: 0.8
+  x: 30.0
+  y: 0.6
+  z: 34.0
+  body_yaw: 0.0
+  look_yaw: 0.0
+  look_pitch: 0.0
+  patrol: true
+  companion_order: None
+  bag_capacity: 10000
+  bag: []
+  health_lost: 0.0
+  flashlight_on: false
 - keyid: 3
   name: 啥句冲个
   sex: true
@@ -107,6 +139,18 @@
   - [Head, 4]
   main_hand: 1003
   model: *npc_model
+  x: -1.074908
+  y: 0.0
+  z: 28.474581
+  body_yaw: 0.0
+  look_yaw: 0.0
+  look_pitch: 0.0
+  patrol: false
+  companion_order: None
+  bag_capacity: 10000
+  bag: []
+  health_lost: 0.0
+  flashlight_on: false
 - keyid: 4
   name: Blacksmith
   sex: false
@@ -116,3 +160,15 @@
   equipment: []
   main_hand: 0
   model: *npc_model
+  x: 2.340244
+  y: 0.0
+  z: 35.765923
+  body_yaw: 0.0
+  look_yaw: 0.0
+  look_pitch: 0.0
+  patrol: false
+  companion_order: None
+  bag_capacity: 10000
+  bag: []
+  health_lost: 0.0
+  flashlight_on: false

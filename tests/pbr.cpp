@@ -793,7 +793,9 @@ void player_models_test(lc1::Device const &device)
                 {.width = 800, .height = 600});
         device.wait_idle();
     }
-    std::filesystem::remove(slot / "checkpoint.yaml");
+    for (auto const name :
+         {"factions", "equipments", "weapons", "parties", "characters", "session", "continent"})
+        std::filesystem::remove(slot / (std::string{name} + ".yaml"));
     std::filesystem::remove(slot);
 }
 

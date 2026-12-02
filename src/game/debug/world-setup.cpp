@@ -1,6 +1,5 @@
 #include "lc1/game/debug/world-setup.hpp"
 #include "lc1/game/continent/patrol-house.hpp"
-#include "lc1/game/resources/catalog.hpp"
 
 namespace lc1::demo {
 std::vector<ContinentBlock> showcase_blocks()
@@ -27,14 +26,9 @@ std::vector<ContinentBlock> showcase_blocks()
 WorldSetup world_setup(ContinentIdentity const &identity)
 {
     WorldSetup setup{.continent = Continent::load(identity, showcase_blocks()),
-                     .example_patrol = PatrolSetup{},
-                     .initial_player_resources = {{game::moneta.keyid, 10},
-                                                  {game::wood.keyid, 2},
-                                                  {game::pig_iron.keyid, 3},
-                                                  {game::flashlight.keyid, 1}}};
+                     .example_patrol = PatrolSetup{}};
     auto &patrol = *setup.example_patrol;
     if (identity.id == "present") {
-        patrol.spawn = patrol_house_spawn;
         patrol.arrival_radius = 0.4F;
         patrol.resume_nearest = true;
         for (auto const position : patrol_house_route())

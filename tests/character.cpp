@@ -327,12 +327,12 @@ void companion_orders()
         step(member, 0.1F);
     check(member.position().x <= 4.701F && member.position().x > 4.6F,
           "following obeys collision and cannot cross a wall without a path");
-    auto const saved = lc1::serialize_character_state(member);
+    auto const saved = lc1::serialize_character(member);
     check(saved.companion_order == lc1::CompanionOrder::Follow && !saved.patrol,
           "a follow order is serialized independently of the patrol controller");
     party.change_leader(characters, leader.id());
     party.command(leader, member, lc1::CompanionOrder::Wait);
-    check(lc1::serialize_character_state(member).companion_order == lc1::CompanionOrder::Wait,
+    check(lc1::serialize_character(member).companion_order == lc1::CompanionOrder::Wait,
           "wait is distinguishable from a stopped patrol");
 
     auto const script = lc1::DialogScript::load("runtime/dialogs/companion.yaml");
@@ -531,7 +531,7 @@ void recruitment_dialog()
 
     auto const roster = lc1::serialize_party(party);
     auto const saved_npc = lc1::serialize_character(npc);
-    auto const saved_state = lc1::serialize_character_state(npc);
+    auto const saved_state = lc1::serialize_character(npc);
     check(roster.leader == 1 && roster.members.size() == 2 &&
               !std::ranges::contains(roster.members, 1U) && roster.captives.empty() &&
               saved_npc.party == 1 && !saved_state.patrol && near(saved_state.x, npc.position().x),

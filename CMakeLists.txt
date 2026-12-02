@@ -341,7 +341,7 @@ add_custom_target(copy_dialogs
         "${CMAKE_CURRENT_SOURCE_DIR}/runtime/dialogs" "${CMAKE_CURRENT_BINARY_DIR}/runtime/dialogs"
     VERBATIM
 )
-# Refresh authored seed files on each build; checkpoints remain runtime-owned.
+# Initialize missing save slots; existing records remain runtime-owned.
 add_custom_target(copy_saves
     COMMAND ${CMAKE_COMMAND}
         "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/runtime/saves"
