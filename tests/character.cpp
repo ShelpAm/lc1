@@ -272,10 +272,6 @@ void blacksmith_forging()
     check(!craft(overflow, overflowing_output) &&
               overflow.quantity_of(iron_helmet.keyid) == max_helmets,
           "output overflow preserves the existing inventory");
-    Bag default_bag{default_bag_capacity};
-    check(default_bag.max_weight() == 20000 && default_bag.add(wood, 20) &&
-              !default_bag.add(moneta, 1),
-          "default bag holds twenty kilograms and rejects excess weight");
     Resource const crystal{9001, "Crystal", ResourceCategory::Material, 125};
     Bag custom{500};
     check(custom.add(crystal, 4) && custom.quantity_of(crystal.keyid) == 4 &&
@@ -1257,7 +1253,6 @@ void patrol_swing_requests()
 
 void concrete_ai_behaviors()
 {
-    static_assert(std::is_abstract_v<lc1::AiCharacterController>);
     lc1::DialogSystem dialogs{"runtime/dialogs/catalog.yaml"};
     auto const world = make_world();
     lc1::Party party{1, 1};

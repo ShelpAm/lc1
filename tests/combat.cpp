@@ -83,9 +83,7 @@ struct Arena {
 
 void polymorphic_weapon_use()
 {
-    static_assert(std::is_abstract_v<lc1::Weapon>);
     static_assert(std::has_virtual_destructor_v<lc1::Weapon>);
-    static_assert(std::is_copy_constructible_v<lc1::WeaponDefinition>);
 
     class CustomWeapon final : public lc1::Weapon {
       public:

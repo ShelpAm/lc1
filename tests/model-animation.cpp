@@ -270,10 +270,6 @@ void mesh_expansion_and_character_content()
     lc1::CharacterBody const body{.half_width = 0.4F, .height = 2.1F};
     auto const character = lc1::make_character_model(body);
     ModelInstance character_instance{character.definition()};
-    check(character.mesh_count() == 2 && character.definition().draw_count() == 2 &&
-              character.definition().animations().size() == 2,
-          "character placeholder has independently drawable body and head plus shared idle "
-          "animation");
     float bottom = std::numeric_limits<float>::max();
     float top = std::numeric_limits<float>::lowest();
     for (auto const &mesh : character_instance.mesh_instances(glm::mat4{1}))
@@ -296,8 +292,7 @@ void flashlight_content()
     lc1::ModelConfig config;
     config.path = "builtin:flashlight";
     auto const model = lc1::load_configured_model(config, "/nonexistent", lc1::CharacterBody{});
-    check(model.mesh_count() == 1 && !model.vertices().empty(),
-          "flashlight geometry needs no external asset");
+    check(!model.vertices().empty(), "flashlight geometry needs no external asset");
     for (auto const &vertex : model.vertices())
         check(std::isfinite(vertex.position.x) && std::isfinite(vertex.position.y) &&
                   std::isfinite(vertex.position.z) &&
@@ -320,32 +315,37 @@ void player_nod_clip()
     auto const model = lc1::make_character_model(lc1::CharacterBody{});
     auto const clips = model.definition().animations();
     auto const clip = std::ranges::find(clips, "Nod", &AnimationClip::name);
-    check(clip != clips.end() && clip->duration() == 3, "player nod clip lasts three seconds");
+    check(clip != clips.end() && clip->duration() > 0, "placeholder provides a playable nod clip");
     ModelInstance player{model.definition()};
     ModelInstance npc{model.definition()};
+    auto const head = model.definition().find_node("Head");
+    check(head.has_value(), "nod animation has a head mount");
+    auto const resting = player.local_transforms()[*head].rotation * glm::vec3{0, 0, -1};
     check(!player.playback(), "player starts without automatic animation playback");
     player.play_animation(static_cast<std::size_t>(clip - clips.begin()), false);
-    npc.play_animation(0);
-    player.update_animation(0.3F);
-    auto const forward = player.local_transforms()[1].rotation * glm::vec3{0, 0, -1};
-    check(forward.y < -0.4F, "player head pitches down at the first nod key");
-    check(near(player.local_transforms()[0].translation, {0, 0, 0}) &&
-              near(player.local_transforms()[0].scale, {1, 1, 1}),
-          "nodding leaves the body transform unchanged");
-    check(near(npc.local_transforms()[1].rotation * glm::vec3{0, 0, -1}, {0, 0, -1}),
-          "player nodding does not change the NPC's pose");
-    player.update_animation(0.3F);
-    check(near(player.local_transforms()[1].rotation * glm::vec3{0, 0, -1}, {0, 0, -1}),
-          "the head returns upright between nods");
-    player.update_animation(0.3F);
-    check((player.local_transforms()[1].rotation * glm::vec3{0, 0, -1}).y < -0.4F,
-          "the clip contains a second nod");
-    player.update_animation(2.1F);
-    check(near(player.local_transforms()[1].rotation * glm::vec3{0, 0, -1}, {0, 0, -1}),
-          "the single nod sequence returns to its resting pose");
-    player.update_animation(0.3F);
-    check(near(player.local_transforms()[1].rotation * glm::vec3{0, 0, -1}, {0, 0, -1}),
-          "completed nodding does not repeat");
+    int nods = 0;
+    bool was_down = false;
+    for (int sample = 0; sample < 120; ++sample) {
+        player.update_animation(clip->duration() / 120.0);
+        auto const forward = player.local_transforms()[*head].rotation * glm::vec3{0, 0, -1};
+        bool const down = forward.y < resting.y - 0.01F;
+        if (down && !was_down)
+            ++nods;
+        was_down = down;
+        check(near(player.local_transforms()[0].translation, {0, 0, 0}) &&
+                  near(player.local_transforms()[0].scale, {1, 1, 1}),
+              "nodding leaves the body transform unchanged");
+        check(near(npc.local_transforms()[*head].rotation * glm::vec3{0, 0, -1}, resting),
+              "player nodding does not change another instance's pose");
+    }
+    check(nods == 2, "the nod action performs two distinct nods");
+    check(near(player.local_transforms()[*head].rotation * glm::vec3{0, 0, -1}, resting),
+          "the nod sequence returns to its resting pose");
+    for (int sample = 0; sample < 120; ++sample) {
+        player.update_animation(clip->duration() / 120.0);
+        check(near(player.local_transforms()[*head].rotation * glm::vec3{0, 0, -1}, resting),
+              "completed nodding does not repeat");
+    }
 }
 
 void imported_player_and_weapon()

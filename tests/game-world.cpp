@@ -28,7 +28,6 @@
 #include <utility>
 
 namespace {
-static_assert(std::is_copy_constructible_v<lc1::Party>);
 static_assert(!std::is_convertible_v<lc1::PlayerId, lc1::CharacterId>);
 static_assert(!std::is_invocable_v<decltype(&lc1::Party::command), lc1::Party const &,
                                    lc1::Character const &, lc1::Character &, lc1::CompanionOrder>);

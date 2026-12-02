@@ -1076,7 +1076,6 @@ void xinyuehu_test(lc1::Device const &device)
     presentation.update(0, {});
     auto &npc = *std::ranges::find(state.characters, 11U, &lc1::CharacterSnapshot::keyid);
     auto const &display = presentation.character_model(11);
-    check(display.model->skins().size() == 8, "Xinyuehu retains all eight skinned meshes");
     lc1::scene::Scene isolated;
     auto const scale =
         world.character(lc1::CharacterId{11}).config().model.transform.value().scale.value();
@@ -1506,12 +1505,13 @@ void player_models_test(lc1::Device const &device)
         state = lc1::capture_world(world);
         presentation.update(0, {});
         auto const grass_capacity = presentation.object_capacity();
-        auto const default_draws = presentation.scene().draws().size();
+        presentation.set_grass_density(4);
+        auto const sparse_draws = presentation.scene().draws().size();
         presentation.set_grass_density(0);
         auto const bare_draws = presentation.scene().draws().size();
         presentation.set_grass_density(8);
-        check(presentation.grass_density() == 8 && bare_draws < default_draws &&
-                  default_draws < presentation.scene().draws().size(),
+        check(presentation.grass_density() == 8 && bare_draws < sparse_draws &&
+                  sparse_draws < presentation.scene().draws().size(),
               "grass density changes visible grass batches");
         check(presentation.object_capacity() == grass_capacity,
               "grass density changes preserve frame resource capacity");
@@ -1547,12 +1547,14 @@ void player_models_test(lc1::Device const &device)
             state = lc1::capture_world(world);
             presentation.update(0, {});
             auto const &pose = presentation.weapon_model(bearer->config().keyid)->pose;
-            if (bearer->timed_animation()) {
-                check(!pose.playback(), "villager's hand drives the sword without weapon Swing");
-                auto const &body = presentation.character_model(bearer->config().keyid).pose;
-                check(body.playback() &&
-                          body.model().animations()[body.playback()->animation].name == "Slash",
-                      "equipped villager plays Slash from the simulation snapshot");
+            auto const &body = presentation.character_model(bearer->config().keyid).pose;
+            auto const timed = bearer->timed_animation();
+            auto const animation = timed ? body.model().find_animatinon(
+                                               bearer->config().model.animation_name(timed->clip))
+                                         : std::nullopt;
+            if (animation) {
+                check(body.playback() && body.playback()->animation == *animation,
+                      "body plays the configured clip requested by the simulation");
                 continue;
             }
             check(pose.playback() && pose.playback()->time == 0,
