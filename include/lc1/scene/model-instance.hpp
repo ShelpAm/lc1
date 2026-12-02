@@ -1,6 +1,7 @@
 #pragma once
 
 #include "lc1/scene/model-definition.hpp"
+#include "lc1/scene/skin.hpp"
 
 #include <optional>
 
@@ -37,6 +38,12 @@ class ModelInstance {
     void play_animation(std::size_t animation, bool looping = true);
     void update_animation(float delta_seconds);
     std::optional<AnimationPlayback> playback() const;
+    // Binding must belong to this instance's shared model, which has validated its indices.
+    std::vector<Vertex> skin_vertices(SkinnedMesh const &mesh) const;
+
+    // Reuse matrices computed from this pose for all meshes in one draw snapshot.
+    std::vector<Vertex> skin_vertices(SkinnedMesh const &mesh,
+                                      std::span<glm::mat4 const> matrices) const;
 
     // Computed on demand: no stale matrix cache and no copy of the gameplay world transform.
     std::vector<glm::mat4> model_matrices() const;
@@ -45,6 +52,8 @@ class ModelInstance {
     // One entry per mesh-bearing node, including repeated uses of a shared mesh.
     // The external world transform is composed here, never retained by the instance.
     std::vector<MeshInstance> mesh_instances(glm::mat4 const &world_transform) const;
+    std::vector<MeshInstance> mesh_instances(glm::mat4 const &world_transform,
+                                             std::span<glm::mat4 const> matrices) const;
 
   private:
     ModelDefinition const *model_;

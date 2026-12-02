@@ -21,20 +21,28 @@ std::string slot_name(std::filesystem::path const &directory)
 
 GameSession::GameSession(Device const &device, std::filesystem::path const &asset_root,
                          GameSimulation &simulation, std::filesystem::path const &save_directory,
-                         OutputSettings output, Window *window, PlayerId player)
-    : window_(window), input_router_(default_game_bindings(), GameInputContext::Gameplay),
-      simulation_(&simulation), connection_(simulation.connect(player)),
-      snapshot_(*simulation_->snapshot()),
-      world_presentation_(device, asset_root, simulation_->continent(), snapshot_, output, player),
+                         OutputSettings output, Window *window, PlayerId player,
+                         CloudSettings &clouds, std::filesystem::path const &ui_settings_file)
+    : window_(window), clouds_(&clouds),
+      input_router_(default_game_bindings(), GameInputContext::Gameplay), simulation_(&simulation),
+      connection_(simulation.connect(player)), snapshot_(*simulation_->snapshot()),
+      world_presentation_(device, asset_root, simulation_->continent(), snapshot_, output, player,
+                          simulation_->dialog_catalog()),
       player_view_(simulation_->continent(),
                    snapshot_.player(connection_.player_id()).pose.position()),
-      music_(world_presentation_.audio_context()),
+      music_(world_presentation_.audio_context()), ui_(ui_settings_file),
       save_directory_(std::filesystem::weakly_canonical(save_directory)),
       saves_root_(save_directory_.parent_path())
 {
     if (!window_)
         fail("game session requires a window");
 
+    // The engine leaves the layer off so tools and GPU tests keep their single HDR
+    // image; the game is the scene that asks for it. Debug-panel edits persist across
+    // reloads because the settings belong to the renderer, not to the session.
+    clouds_->enabled = true;
+
+    crouch_toggled_ = snapshot_.player(connection_.player_id()).crouch_amount > 0;
     refresh_saves();
     window_->set_cursor_captured(should_captures_cursor());
     update_title();
@@ -45,11 +53,15 @@ GameSession::GameSession(Device const &device, std::filesystem::path const &asse
                  simulation_->continent().roads().size());
 }
 
-void GameSession::update(float delta_seconds, InputState const &input_state)
+void GameSession::update(float delta_seconds, InputState const &input_state,
+                         std::uint64_t character_preview_texture)
 {
     if (!std::isfinite(delta_seconds) || delta_seconds < 0)
         fail("invalid session frame time");
+    auto const previous_character = snapshot_.players.at(connection_.player_id()).character_id;
     snapshot_ = simulation_->presentation_snapshot();
+    if (snapshot_.players.at(connection_.player_id()).character_id != previous_character)
+        crouch_toggled_ = snapshot_.player(connection_.player_id()).crouch_amount > 0;
     input_router_.update(input_state);
 
     auto &imgui_io = ImGui::GetIO();
@@ -58,8 +70,14 @@ void GameSession::update(float delta_seconds, InputState const &input_state)
         input_router_.active_context() == GameInputContext::Gameplay &&
         input_router_.pressed(GameAction::TogglePlayerInfo))
         ui_.toggle_player_info();
-    if (window_->focused() && !imgui_io.WantCaptureKeyboard)
-        quit_requested_ = input_router_.pressed(GameAction::QuitGame);
+    // Esc opens the debug panel and menu over the game and closes them again. It works
+    // while ImGui owns the keyboard, except inside a text field, so the key that opened
+    // the overlay always closes it. Quitting is the menu's own button; nothing here
+    // ends the session.
+    if (window_->focused() && !imgui_io.WantTextInput &&
+        input_router_.active_context() == GameInputContext::Gameplay &&
+        input_router_.pressed(GameAction::ToggleMenu))
+        ui_.toggle_menu();
 
     bool const controls_enabled = ui_.gameplay_enabled() && window_->focused() &&
                                   input_router_.active_context() == GameInputContext::Gameplay;
@@ -71,9 +89,13 @@ void GameSession::update(float delta_seconds, InputState const &input_state)
     bool const keyboard_save_requested =
         keyboard_enabled && input_router_.pressed(GameAction::SaveGame);
 
+    if (keyboard_enabled && input_router_.pressed(GameAction::ToggleCrouch))
+        crouch_toggled_ = !crouch_toggled_;
+
     player_view_.prepare_input(input_state.cursor_delta(), keyboard_enabled, mouse_enabled);
     auto controls =
         PlayerCharacterController::read_input(input_router_, player_view_.character_input());
+    controls.crouch |= crouch_toggled_;
     if (mouse_enabled)
         player_view_.update_pointer(delta_seconds, input_state, window_->window_size(),
                                     window_->hovered() && !window_->cursor_captured());
@@ -88,12 +110,14 @@ void GameSession::update(float delta_seconds, InputState const &input_state)
                     ? static_cast<int>(input_router_.pressed(GameAction::IncreaseExposure)) -
                           static_cast<int>(input_router_.pressed(GameAction::DecreaseExposure))
                     : 0,
+            .first_person = player_view_.first_person(),
         });
     std::optional<glm::mat4> eye_transform;
-    if (!player_view_.oblique())
+    if (player_view_.first_person())
         eye_transform = world_presentation_.observer_eye_transform();
     player_view_.update_camera(delta_seconds, snapshot_.player(connection_.player_id()).pose,
                                eye_transform);
+    controls.point_direction = player_view_.camera().forward();
     world_presentation_.update_listener(player_view_.camera());
 
     if (keyboard_save_requested) {
@@ -105,34 +129,35 @@ void GameSession::update(float delta_seconds, InputState const &input_state)
         ui_.open_load();
     }
 
-    auto const player_id = snapshot_.players.at(connection_.player_id()).character_id;
-    std::vector<Party const *> player_parties;
-    for (auto const &party : snapshot_.parties)
-        if (party.leader() == player_id || party.has_member(player_id))
-            player_parties.push_back(&party);
-    auto const ui_actions = ui_.update(
-        {
-            .world = snapshot_,
-            .player = player_id,
-            .player_parties = std::move(player_parties),
-            .saves = saves_,
-            .current_save = slot_name(save_directory_),
-            .extent = window_->framebuffer_extent(),
-            .lighting_name = world_presentation_.lighting_name(),
-            .exposure = world_presentation_.output().exposure,
-            .time_of_day = world_presentation_.time_of_day(),
-            .time_rate = world_presentation_.time_rate(),
-            .showcase_animated = world_presentation_.showcase_animated(),
-            .interaction_target = snapshot_.players.at(connection_.player_id()).interaction_target,
-        },
-        music_);
+    auto const ui_actions = ui_.update({
+        .world = snapshot_,
+        .player_id = connection_.player_id(),
+        .presentation = world_presentation_,
+        .player_view = player_view_,
+        .window = *window_,
+        .music = music_,
+        .saves = saves_,
+        .current_save = slot_name(save_directory_),
+        .debug_flight_speed = debug_flight_speed_,
+        .clouds = clouds_,
+        .fog = &world_presentation_.fog_settings(),
+        .character_preview_texture = character_preview_texture,
+    });
+    if (ui_actions.debug_flight_speed)
+        debug_flight_speed_ = *ui_actions.debug_flight_speed;
+    controls.debug_flight_speed = debug_flight_speed_;
     controls.equipment = ui_actions.equipment;
+    controls.proportions = ui_actions.proportions;
     connection_.submit(std::move(controls));
+    if (ui_actions.control_target)
+        connection_.transfer_control(*ui_actions.control_target);
     if (ui_actions.start)
         ui_.start_game();
     quit_requested_ |= ui_actions.quit;
     if (ui_actions.time_rate)
         world_presentation_.set_time_rate(*ui_actions.time_rate);
+    if (ui_actions.grass_density)
+        world_presentation_.set_grass_density(*ui_actions.grass_density);
     if (ui_actions.volume)
         world_presentation_.set_volume(*ui_actions.volume);
 

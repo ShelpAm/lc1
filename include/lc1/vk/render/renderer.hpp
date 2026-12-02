@@ -1,5 +1,6 @@
 #pragma once
 
+#include "lc1/vk/render/ddgi.hpp"
 #include "lc1/vk/render/draw-item.hpp"
 
 #include "lc1/scene/scene.hpp"
@@ -12,6 +13,7 @@
 #include "lc1/vk/render/ray-query-shadows.hpp"
 #include "lc1/vk/render/render-data.hpp"
 #include "lc1/vk/render/text-pass.hpp"
+#include "lc1/vk/render/volumetric-clouds.hpp"
 #include "lc1/vk/resources/descriptor-heap.hpp"
 #include "lc1/vk/resources/gpu-mesh.hpp"
 #include "lc1/vk/resources/gpu-texture.hpp"
@@ -58,6 +60,12 @@ class Renderer {
 
     vk::SampleCountFlagBits sample_count() const;
 
+    // Layer-based volumetric clouds are configured and enabled here. Disabled by
+    // default: the pass, the 3D shape volume and both intermediate images exist only
+    // while a scene asks for them, and the HDR chain keeps its single image.
+    CloudSettings &cloud_settings();
+    CloudSettings const &cloud_settings() const;
+
     // Creates one frame slot with its own descriptor heap and buffer cache. The
     // caller decides how many sets to keep and when each is safe to reuse.
     // Capacity counts draws; it is fixed for the lifetime of this resource set.
@@ -92,9 +100,17 @@ class Renderer {
   private:
     // The caller has waited for the resources' previous GPU use.
     void ensure_attachments(FrameResources &resources, vk::Extent2D extent) const;
+    void prepare_materials(FrameResources &resources, std::span<DrawItem const> draws);
     void record_hdr(CommandBuffer &commands, FrameResources &resources, vk::Extent2D extent,
                     std::span<DrawItem const> draws, scene::FpsCamera const &camera,
-                    TextFrameInput const &text);
+                    glm::vec3 sky_color, TextFrameInput const &text,
+                    std::span<scene::Particle const> particles,
+                    std::optional<scene::DistanceFog> const &fog, bool transparent_background);
+    void record_particles(CommandBuffer &commands, FrameResources &resources,
+                          scene::FpsCamera const &camera,
+                          std::span<scene::Particle const> particles,
+                          std::optional<scene::DistanceFog> const &fog);
+    void record_bloom(CommandBuffer &commands, FrameResources &resources, vk::Extent2D extent);
     void record_screen_text(CommandBuffer &commands, FrameResources &resources,
                             RenderTarget const &target, TextFrameInput const &text);
     void tone_map(CommandBuffer &commands, FrameResources &resources, RenderTarget const &target,
@@ -107,8 +123,14 @@ class Renderer {
     GraphicsShaders shaders_;
     GraphicsState tone_map_state_{};
     GraphicsShaders tone_map_shaders_;
+    GraphicsShaders particle_shaders_;
+    GraphicsState particle_state_;
+    GraphicsShaders bloom_shaders_;
     TextPass text_pass_;
     RayQueryShadows ray_query_shadows_;
+    Ddgi ddgi_;
+    VolumetricCloudRenderer cloud_renderer_;
+    CloudSettings cloud_settings_;
     vk::SamplerCreateInfo default_sampler_info_;
     // Fallback textures for omitted material slots.
     GpuTexture white_srgb_;

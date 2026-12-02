@@ -1,5 +1,8 @@
 #pragma once
 
+#include "lc1/game/character/bag.hpp"
+#include "lc1/game/character/character-body.hpp"
+#include "lc1/game/character/character-proportions.hpp"
 #include "lc1/game/character/equipment.hpp"
 #include "lc1/game/character/weapon.hpp"
 #include "lc1/game/continent/identity.hpp"
@@ -79,6 +82,11 @@ struct SerializedCharacter {
     std::map<EquipmentType, std::uint32_t> equipment;
     std::uint32_t main_hand = 0; // 0 means empty.
     rfl::DefaultVal<ModelConfig> model;
+    rfl::DefaultVal<CharacterBody> body;
+    rfl::DefaultVal<CharacterProportions> proportions;
+    rfl::DefaultVal<float> base_walk_speed{4.5F};
+    rfl::DefaultVal<float> run_speed_bonus{4.5F};
+    rfl::DefaultVal<float> jump_height{0.5F};
     float x;
     float y;
     float z;
@@ -87,10 +95,11 @@ struct SerializedCharacter {
     float look_pitch;
     bool patrol;
     CompanionOrder companion_order = CompanionOrder::None;
-    std::uint32_t bag_capacity = 10000; // Grams.
+    std::uint32_t bag_capacity = game::default_bag_capacity; // Grams.
     std::vector<SerializedResourceStack> bag = {};
     rfl::DefaultVal<float> health_lost{0.0F};
     rfl::DefaultVal<bool> flashlight_on{false};
+    rfl::DefaultVal<float> crouch_amount{0};
 };
 
 // Complete in-memory world data, validated before writing its separate record files.
@@ -109,8 +118,8 @@ SerializedCharacter serialize_character(Character const &character);
 SerializedParty serialize_party(Party const &party);
 
 // The saved world as data: one directory of YAML files, decoded once and checked for
-// duplicate ids and dangling references. The session file names player bindings, so no character
-// keyid is special to the game code. Save owns no runtime object, so it can be loaded
+// duplicate ids and dangling references. The session file names player bindings, so no
+// character keyid is special to the game code. Save owns no runtime object, so it can be loaded
 // without a device, a continent or a window, and the world that GameWorld builds from it
 // borrows nothing back.
 class Save {

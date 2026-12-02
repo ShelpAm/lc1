@@ -17,6 +17,11 @@ include(CheckCXXCompilerFlag)
 include(CheckLinkerFlag)
 include(CheckCXXSourceCompiles)
 
+# Sources and UI string literals use UTF-8 regardless of the Windows code page.
+if(MSVC OR CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
+endif()
+
 # clang-cl reports compiler ID Clang but accepts the MSVC command-line dialect.
 # Probe the chosen flags rather than assuming every compiler in a family supports them.
 if(MSVC OR CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
@@ -66,17 +71,26 @@ if(lc1_enable_asan)
     add_link_options(-fsanitize=address)
 endif()
 
+# Template-heavy Debug objects (including save.cpp) exceed ordinary COFF's
+# section limit on both native MSVC and MinGW. Apply the dialect's big-object
+# flag to every project C++ target, including tests, before targets are declared.
+if(MSVC OR CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    set(lc1_big_object_option /bigobj)
+elseif(MINGW)
+    set(lc1_big_object_option -Wa,-mbig-obj)
+endif()
+if(DEFINED lc1_big_object_option)
+    check_cxx_compiler_flag("${lc1_big_object_option}" lc1_supports_big_obj)
+    if(NOT lc1_supports_big_obj)
+        message(FATAL_ERROR
+            "The Windows target requires a compiler supporting ${lc1_big_object_option}")
+    endif()
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:${lc1_big_object_option}>)
+endif()
+
 # Static MinGW runtimes are required for standalone Windows executables.
 # Fail during configuration if the selected linker cannot provide them.
 if(MINGW)
-    # Template-heavy Debug objects (including save.cpp) exceed ordinary COFF's
-    # section limit. This must cover project targets, not only Conan dependencies.
-    check_cxx_compiler_flag("-Wa,-mbig-obj" lc1_supports_big_obj)
-    if(NOT lc1_supports_big_obj)
-        message(FATAL_ERROR "The MinGW target requires an assembler supporting -mbig-obj")
-    endif()
-    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wa,-mbig-obj>)
-
     check_linker_flag(CXX "-static" lc1_supports_static_link)
     if(NOT lc1_supports_static_link)
         message(FATAL_ERROR "The MinGW target requires a linker supporting -static")
@@ -118,6 +132,7 @@ add_library(lc1_engine STATIC
     src/vertex.cpp
     src/tangent-space.cpp
     src/resource-manager.cpp
+    src/cloud-noise.cpp
 
     # Scene data, model loading and per-instance poses.
     src/scene/animation.cpp
@@ -173,6 +188,7 @@ add_library(lc1_engine STATIC
     src/vk/presentation/swapchain.cpp
 
     # Concrete lighting, shadow and output passes.
+    src/vk/render/ddgi.cpp
     src/vk/render/draw-validation.cpp
     src/vk/render/frame-resources.cpp
     src/vk/render/render-graph.cpp
@@ -180,10 +196,13 @@ add_library(lc1_engine STATIC
     src/vk/render/graphics-state.cpp
     src/vk/render/material.cpp
     src/vk/render/ray-query-shadows.cpp
+    src/vk/render/particles.cpp
+    src/vk/render/bloom.cpp
     src/vk/render/renderer.cpp
     src/vk/render/temporal-shadows.cpp
     src/vk/render/text-pass.cpp
     src/vk/render/tone-mapping.cpp
+    src/vk/render/volumetric-clouds.cpp
 
     src/stb-image.cpp
     src/tiny-gltf.cpp
@@ -253,6 +272,7 @@ add_library(lc1_game STATIC
     src/game/character/character-model.cpp
     src/game/character/character-pose.cpp
     src/game/character/character.cpp
+    src/game/character/animation-motion.cpp
     src/game/physics/character-motion.cpp
     src/game/physics/world-collision.cpp
     src/game/character/bag.cpp
@@ -331,8 +351,10 @@ endif()
 # The .spv files are loaded at runtime, so `--target lc1` must build them too.
 # Keep the runtime tree relocatable. Copy on each build so edited assets are refreshed.
 add_custom_target(copy_assets
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${CMAKE_CURRENT_SOURCE_DIR}/runtime/assets" "${CMAKE_CURRENT_BINARY_DIR}/runtime/assets"
+    COMMAND ${CMAKE_COMMAND}
+        "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/runtime/assets"
+        "-DDESTINATION_DIR=${CMAKE_CURRENT_BINARY_DIR}/runtime/assets"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/scripts/copy-assets.cmake"
     VERBATIM
 )
 # Dialogue scripts are authored content and refresh on each build.
@@ -359,6 +381,9 @@ if(BUILD_TESTING)
             --sample-shading "${PROJECT_BINARY_DIR}/shaders/shader.spv"
             "${PROJECT_BINARY_DIR}/shaders/shader.spv"
             "${PROJECT_BINARY_DIR}/shaders/visibility.spv"
+            "${PROJECT_BINARY_DIR}/shaders/ddgi-trace.spv"
+            "${PROJECT_BINARY_DIR}/shaders/ddgi-blend.spv"
+            "${PROJECT_BINARY_DIR}/shaders/ddgi-resolve.spv"
             "${PROJECT_BINARY_DIR}/shaders/temporal-shadows.spv"
             "${PROJECT_BINARY_DIR}/shaders/spatial-shadows.spv"
             "${PROJECT_BINARY_DIR}/shaders/tone-map.spv"
@@ -458,6 +483,7 @@ if(BUILD_TESTING)
     lc1_enable_warnings(lc1_game_world_tests)
     add_test(NAME game_world COMMAND lc1_game_world_tests
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/tests/fixtures")
+    add_test(NAME villager_activity COMMAND lc1_character_tests --villager-activity)
     add_executable(lc1_player_view_tests tests/player-view.cpp)
     target_link_libraries(lc1_player_view_tests PRIVATE lc1_game)
     lc1_enable_warnings(lc1_player_view_tests)
@@ -468,8 +494,11 @@ if(BUILD_TESTING)
     add_executable(lc1_render_graph_tests tests/render-graph.cpp)
     target_link_libraries(lc1_render_graph_tests PRIVATE lc1_engine)
     lc1_enable_warnings(lc1_render_graph_tests)
+    add_executable(lc1_cloud_noise_tests tests/cloud-noise.cpp)
+    target_link_libraries(lc1_cloud_noise_tests PRIVATE lc1_engine)
+    lc1_enable_warnings(lc1_cloud_noise_tests)
     # The font test reads runtime/assets/fonts like the game does, and skips a face that is
-    # absent (runtime/assets/ is not tracked in this repository).
+    # absent from a custom runtime asset tree.
     add_executable(lc1_font_tests tests/font.cpp)
     target_link_libraries(lc1_font_tests PRIVATE lc1_engine)
     lc1_enable_warnings(lc1_font_tests)
@@ -489,6 +518,7 @@ if(BUILD_TESTING)
         target_link_options(lc1_player_view_tests PRIVATE -static)
         target_link_options(lc1_game_ui_tests PRIVATE -static)
         target_link_options(lc1_render_graph_tests PRIVATE -static)
+        target_link_options(lc1_cloud_noise_tests PRIVATE -static)
         target_link_options(lc1_font_tests PRIVATE -static)
     endif()
     if(NOT CMAKE_CROSSCOMPILING)
@@ -511,9 +541,15 @@ if(BUILD_TESTING)
         lc1_enable_warnings(lc1_shadow_path_tests)
         add_dependencies(lc1_shadow_path_tests shaders copy_assets)
         add_executable(lc1_pbr_tests EXCLUDE_FROM_ALL tests/pbr.cpp)
-        target_link_libraries(lc1_pbr_tests PRIVATE lc1_game)
+        target_link_libraries(lc1_pbr_tests PRIVATE lc1_game imgui_backend Freetype::Freetype)
+        target_sources(lc1_pbr_tests PRIVATE "${IMGUI_FREETYPE_DIR}/imgui_freetype.cpp")
+        target_include_directories(lc1_pbr_tests PRIVATE "${IMGUI_FREETYPE_DIR}")
         lc1_enable_warnings(lc1_pbr_tests)
         add_dependencies(lc1_pbr_tests shaders copy_assets)
+        add_executable(lc1_cloud_tests EXCLUDE_FROM_ALL tests/clouds.cpp)
+        target_link_libraries(lc1_cloud_tests PRIVATE lc1_engine)
+        lc1_enable_warnings(lc1_cloud_tests)
+        add_dependencies(lc1_cloud_tests shaders copy_assets)
         add_test(NAME world_map COMMAND lc1_world_map_tests)
         add_test(NAME continent COMMAND lc1_continent_tests)
         add_test(NAME character COMMAND lc1_character_tests)
@@ -524,6 +560,7 @@ if(BUILD_TESTING)
         add_test(NAME tangent_space COMMAND lc1_tangent_tests)
         add_test(NAME player_view COMMAND lc1_player_view_tests)
         add_test(NAME render_graph COMMAND lc1_render_graph_tests)
+        add_test(NAME cloud_noise COMMAND lc1_cloud_noise_tests)
     endif()
 endif()
 

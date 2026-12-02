@@ -5,65 +5,42 @@
   party: 1
   level: 1
   equipment:
-  - [Head, 4]
+  - - Head
+    - 4
   main_hand: 1001
   model:
-    path: lc-res/Modular Village/Prop_Barrel_1.obj
-    nodes:
-    - name: Body
-    - name: Head
-      parent_index: 0
-      transform:
-        translation: [0, 1.2, 0]
-    - name: Eyes
-      parent_index: 1
-      transform:
-        translation: [0, 0.45, 0]
-    - &right_hand_grip
-      name: RightHandGrip
-      parent_index: 0
-      transform:
-        translation: [0.5, 1.05, -0.4]
-        rotation_degrees: [-45, 0, 0]
-    - name: Barrel
-      parent_index: 1
-      mesh_index: 0
-      transform:
-        translation: [0, -1.2, 0]
-        scale: [1.242236, 3.6, 1.242236]
-    animations:
-    - &idle
-      name: Idle
-      channels:
-      - node: 1
-        path: Rotation
-        times: [0, 1, 2, 3, 4]
-        values:
-        - [0, 0, 0]
-        - [0, 10, 0]
-        - [0, 0, 0]
-        - [0, -10, 0]
-        - [0, 0, 0]
-    - &nod
-      name: Nod
-      channels:
-      - node: 1
-        path: Rotation
-        times: [0, 0.3, 0.6, 0.9, 1.2, 3]
-        values:
-        - [0, 0, 0]
-        - [-25, 0, 0]
-        - [0, 0, 0]
-        - [-25, 0, 0]
-        - [0, 0, 0]
-        - [0, 0, 0]
-    eyes: Eyes
-    weapon_mount: RightHandGrip
-    action_animation: Nod
+    path: models/rumble/rumble.glb
+    transform:
+      scale:
+      - 1.55
+      - 1.55
+      - 1.55
+      rotation_degrees:
+      - 0
+      - 180
+      - 0
+    first_person_hidden_nodes:
+    - Pilot_Head
+    eyes: Pilot_Head
+    eyes_offset:
+      translation:
+      - 0
+      - 0.05068041955
+      - 0.0109300701
+      rotation_degrees:
+      - 0
+      - 180
+      - 0
+    weapon_mount: R_Hand
+    idle_animation: Idle1_Base
+    move_animation: Run_Base
+    run_animation: Run2
+    attack_animation: Rumble_Skin03_Attack1.anm
+    death_animation: Death
+    action_animation: Rumble_Skin03_Joke.anm
     material:
-      base_color: [0.45, 0.22, 0.07, 1]
-      metallic: 0
-      roughness: 0.8
+      metallic: 0.25
+      roughness: 0.65
   x: 0.717997
   y: 0.0
   z: 29.686089
@@ -82,6 +59,8 @@
     quantity: 3
   - keyid: 1005
     quantity: 1
+  - keyid: 1006
+    quantity: 1
   health_lost: 0.0
   flashlight_on: false
 - keyid: 2
@@ -91,29 +70,29 @@
   party: 1
   level: 1
   equipment:
-  - [Head, 4]
+  - - Head
+    - 4
   main_hand: 1002
-  model: &npc_model
-    nodes:
-    - name: Body
-      mesh_index: 0
-    - name: Head
-      parent_index: 0
-      mesh_index: 1
-      transform:
-        translation: [0, 1.2, 0]
-    - name: Eyes
-      parent_index: 1
-      transform:
-        translation: [0, 0.45, 0]
-    - *right_hand_grip
-    animations:
-    - *idle
-    - *nod
-    idle_animation: Idle
-    action_animation: Nod
-    eyes: Eyes
-    weapon_mount: RightHandGrip
+  model:
+    path: models/yone/source.glb
+    transform:
+      rotation_degrees:
+      - 0
+      - 180
+      - 0
+    eyes: Head
+    eyes_offset:
+      translation:
+      - 3.824915e-05
+      - 0.0661896513
+      - -0.09662374575
+    weapon_mount: R_Hand
+    idle_animation: Idle1_Base
+    move_animation: Run_Base
+    run_animation: Run_Fast
+    attack_animation: Attack1
+    death_animation: Death
+    action_animation: Joke_Loop
     material:
       metallic: 0
       roughness: 0.8
@@ -130,15 +109,38 @@
   health_lost: 0.0
   flashlight_on: false
 - keyid: 3
-  name: 啥句冲个
+  name: 北极星使者_彗
   sex: true
   age: 18
   party: 1
   level: 1
   equipment:
-  - [Head, 4]
+  - - Head
+    - 4
   main_hand: 1003
-  model: *npc_model
+  model:
+    path: models/winterblessed-hwei/source.glb
+    transform:
+      rotation_degrees:
+      - 0
+      - 180
+      - 0
+    eyes: Head
+    eyes_offset:
+      translation:
+      - 0
+      - 0.0742561955
+      - -0.04809295155
+    weapon_mount: R_Hand
+    idle_animation: Idle1_Base
+    move_animation: RunSlow
+    run_animation: RunFast
+    attack_animation: Attack1_A
+    death_animation: Death
+    action_animation: Joke
+    material:
+      metallic: 0
+      roughness: 0.8
   x: -1.074908
   y: 0.0
   z: 28.474581
@@ -151,6 +153,30 @@
   bag: []
   health_lost: 0.0
   flashlight_on: false
+- keyid: 12
+  name: 村民
+  sex: true
+  age: 30
+  party: 6
+  level: 1
+  equipment: []
+  main_hand: 1001
+  model:
+    path: models/characters/runtime/villager.glb
+    first_person_hidden_nodes:
+    - head
+  x: -3
+  y: 0
+  z: 34
+  body_yaw: 0.0
+  look_yaw: 0.0
+  look_pitch: 0.0
+  patrol: true
+  companion_order: None
+  bag_capacity: 10000
+  bag: &id001 []
+  health_lost: 0.0
+  flashlight_on: false
 - keyid: 4
   name: Blacksmith
   sex: false
@@ -159,7 +185,29 @@
   level: 1
   equipment: []
   main_hand: 0
-  model: *npc_model
+  model:
+    path: models/western-yone/western-yone.glb
+    transform:
+      rotation_degrees:
+      - 0
+      - 180
+      - 0
+    eyes: Head
+    eyes_offset:
+      translation:
+      - 3.824915e-05
+      - 0.0661896513
+      - -0.09662374575
+    weapon_mount: R_Hand
+    idle_animation: Skin55_idle1.SKINS_Yone_Skin55.anm
+    move_animation: Yone_Walk01.SKINS_Yone_Skin55.anm
+    run_animation: Run_Fast
+    attack_animation: Attack01.SKINS_Yone_Skin55.anm
+    death_animation: Death
+    action_animation: Joke_Loop.SKINS_Yone_Skin58.anm
+    material:
+      metallic: 0
+      roughness: 0.8
   x: 2.340244
   y: 0.0
   z: 35.765923
@@ -169,6 +217,368 @@
   patrol: false
   companion_order: None
   bag_capacity: 10000
-  bag: []
+  bag: *id001
+  health_lost: 0.0
+  flashlight_on: false
+- keyid: 5
+  name: 乞丐
+  sex: true
+  age: 40
+  party: 3
+  level: 1
+  equipment: []
+  main_hand: 0
+  model:
+    path: models/winterblessed-hwei/source.glb
+    transform:
+      rotation_degrees:
+      - 0
+      - 180
+      - 0
+    eyes: Head
+    eyes_offset:
+      translation:
+      - 0
+      - 0.0742561955
+      - -0.04809295155
+    weapon_mount: R_Hand
+    idle_animation: Idle1_Base
+    move_animation: RunSlow
+    run_animation: RunFast
+    attack_animation: Attack1_A
+    death_animation: Death
+    action_animation: Joke
+    material:
+      metallic: 0
+      roughness: 0.8
+  x: 2.340244
+  y: 0.0
+  z: 35.765923
+  body_yaw: 0.0
+  look_yaw: 0.0
+  look_pitch: 0.0
+  patrol: false
+  companion_order: None
+  bag_capacity: 10000
+  bag: *id001
+  health_lost: 0.0
+  flashlight_on: false
+- keyid: 6
+  name: 集市摊贩
+  sex: true
+  age: 38
+  party: 4
+  level: 1
+  equipment: []
+  main_hand: 0
+  model:
+    path: models/remiel-swimsuit/remiel.glb
+    transform:
+      scale:
+      - 0.0863
+      - 0.0863
+      - 0.0863
+      rotation_degrees:
+      - 0
+      - 180
+      - 0
+    eyes: 頭
+    eyes_offset:
+      translation:
+      - 0
+      - 0.765727
+      - 0.257496
+      rotation_degrees:
+      - 0
+      - 180
+      - 0
+    first_person_hidden_nodes:
+    - 頭
+    weapon_mount: 右手首
+    idle_animation: Idle
+    move_animation: Walk
+    run_animation: Run
+    action_animation: Wave
+    crouch_animation: Crouch
+    material:
+      base_color_texture: textures/remiel-swimsuit/base-color.png
+      metallic: 0
+      roughness: 0.8
+  x: 0
+  y: 0
+  z: 112
+  body_yaw: 0.0
+  look_yaw: 0.0
+  look_pitch: 0.0
+  patrol: true
+  companion_order: None
+  bag_capacity: 10000
+  bag: *id001
+  health_lost: 0.0
+  flashlight_on: false
+- keyid: 7
+  name: 作坊学徒
+  sex: false
+  age: 21
+  party: 4
+  level: 1
+  equipment: []
+  main_hand: 0
+  model:
+    path: models/western-yone/西部魔影_炽天使_永恩.glb
+    transform:
+      rotation_degrees:
+      - 0
+      - 180
+      - 0
+    eyes: Head
+    eyes_offset:
+      translation:
+      - 3.824915e-05
+      - 0.0661896513
+      - -0.09662374575
+    weapon_mount: R_Hand
+    idle_animation: Skin55_idle1.SKINS_Yone_Skin55.anm
+    move_animation: Yone_Walk01.SKINS_Yone_Skin55.anm
+    run_animation: Run_Fast
+    attack_animation: Attack01.SKINS_Yone_Skin55.anm
+    death_animation: Death
+    action_animation: Joke_Loop.SKINS_Yone_Skin58.anm
+    material:
+      base_color:
+      - 0.7
+      - 0.6
+      - 0.5
+      - 1
+      base_color_texture: textures/western-yone/base-color.png
+      metallic: 0
+      roughness: 0.8
+  x: -13
+  y: 0
+  z: 110
+  body_yaw: 0.0
+  look_yaw: 0.0
+  look_pitch: 0.0
+  patrol: true
+  companion_order: None
+  bag_capacity: 10000
+  bag: *id001
+  health_lost: 0.0
+  flashlight_on: false
+- keyid: 8
+  name: 村中行人
+  sex: true
+  age: 32
+  party: 4
+  level: 1
+  equipment: []
+  main_hand: 0
+  model:
+    path: models/yone/封魔剑魂.glb
+    transform:
+      rotation_degrees:
+      - 0
+      - 180
+      - 0
+    eyes: Head
+    eyes_offset:
+      translation:
+      - 3.824915e-05
+      - 0.0661896513
+      - -0.09662374575
+    weapon_mount: R_Hand
+    idle_animation: Idle1_Base
+    move_animation: Run_Base
+    run_animation: Run_Fast
+    attack_animation: Attack1
+    death_animation: Death
+    action_animation: Joke_Loop
+    material:
+      base_color:
+      - 0.6
+      - 0.75
+      - 0.6
+      - 1
+      base_color_texture: textures/yone/base-color.png
+      metallic: 0
+      roughness: 0.8
+  x: 10
+  y: 0
+  z: 125
+  body_yaw: 0.0
+  look_yaw: 0.0
+  look_pitch: 0.0
+  patrol: true
+  companion_order: None
+  bag_capacity: 10000
+  bag: *id001
+  health_lost: 0.0
+  flashlight_on: false
+- keyid: 10
+  name: 巨人旅者·蕾米
+  sex: true
+  age: 28
+  party: 5
+  level: 1
+  base_walk_speed: 54.5
+  run_speed_bonus: 54.5
+  jump_height: 50.5
+  equipment: []
+  main_hand: 0
+  body:
+    half_width: 2
+    height: 120
+    eye_height: 110
+    step_height: 0.35
+    ground_snap_distance: 0.35
+  model:
+    path: models/remiel-swimsuit/remiel.glb
+    transform:
+      scale:
+      - 20.7533
+      - 20.7533
+      - 20.7533
+      rotation_degrees:
+      - 0
+      - 180
+      - 0
+    eyes: 頭
+    eyes_offset:
+      translation:
+      - 0
+      - 0.765727
+      - 0.257496
+      rotation_degrees:
+      - 0
+      - 180
+      - 0
+    first_person_hidden_nodes:
+    - 頭
+    weapon_mount: 右手首
+    idle_animation: Idle
+    move_animation: Walk
+    run_animation: Run
+    action_animation: Wave
+    crouch_animation: Crouch
+    material:
+      base_color_texture: textures/remiel-swimsuit/base-color.png
+      metallic: 0.0
+      roughness: 1.0
+  x: -18
+  y: 0
+  z: 72
+  body_yaw: 0.0
+  look_yaw: 0.0
+  look_pitch: 0.0
+  patrol: true
+  companion_order: None
+  bag_capacity: 10000
+  bag: *id001
+  health_lost: 0.0
+  flashlight_on: false
+- keyid: 9
+  name: 敲钟人
+  sex: true
+  age: 54
+  party: 4
+  level: 1
+  equipment: []
+  main_hand: 0
+  model:
+    path: models/winterblessed-hwei/北极星使者_彗.glb
+    transform:
+      rotation_degrees:
+      - 0
+      - 180
+      - 0
+    eyes: Head
+    eyes_offset:
+      translation:
+      - 0
+      - 0.0742561955
+      - -0.04809295155
+    weapon_mount: R_Hand
+    idle_animation: Idle1_Base
+    move_animation: RunSlow
+    run_animation: RunFast
+    attack_animation: Attack1_A
+    death_animation: Death
+    action_animation: Joke
+    material:
+      base_color:
+      - 0.65
+      - 0.65
+      - 0.8
+      - 1
+      base_color_texture: textures/winterblessed-hwei/base-color.png
+      metallic: 0
+      roughness: 0.8
+  x: -8
+  y: 0
+  z: 183
+  body_yaw: 0.0
+  look_yaw: 0.0
+  look_pitch: 0.0
+  patrol: true
+  companion_order: None
+  bag_capacity: 10000
+  bag: *id001
+  health_lost: 0.0
+  flashlight_on: false
+- keyid: 11
+  name: 心月狐
+  sex: true
+  age: 18
+  party: 4
+  level: 1
+  equipment: []
+  main_hand: 0
+  body:
+    half_width: 0.3
+    height: 1.75
+    eye_height: 1.45
+    step_height: 0.35
+    ground_snap_distance: 0.35
+  model:
+    path: models/xinyuehu/xinyuehu.glb
+    eyes: RootNode
+    transform:
+      rotation_degrees:
+      - 0
+      - 180
+      - 0
+      scale:
+      - 20
+      - 20
+      - 20
+    eyes_offset:
+      translation:
+      - 0
+      - 1.45
+      - 0.03
+      rotation_degrees:
+      - 0
+      - 180
+      - 0
+    first_person_hidden_nodes:
+    - Bip001Head
+    weapon_mount: Bip001RHand
+    idle_animation: Idle
+    move_animation: Walk
+    run_animation: Run
+    material:
+      base_color_texture: textures/xinyuehu/base-color.png
+      metallic: 0
+      roughness: 0.8
+  x: 2
+  y: 0
+  z: 100
+  body_yaw: 0.0
+  look_yaw: 0.0
+  look_pitch: 0.0
+  patrol: true
+  companion_order: None
+  bag_capacity: 10000
+  bag: *id001
   health_lost: 0.0
   flashlight_on: false

@@ -8,8 +8,9 @@
 #include <utility>
 
 namespace lc1 {
-GameSimulation::GameSimulation(Save const &save, std::filesystem::path const &dialog_catalog)
-    : world_(save, dialog_catalog),
+GameSimulation::GameSimulation(Save const &save, std::filesystem::path const &dialog_catalog,
+                               std::filesystem::path const &asset_root)
+    : world_(save, dialog_catalog, asset_root),
       snapshot_(std::make_shared<WorldSnapshot const>(capture_world(world_))),
       previous_snapshot_(snapshot_)
 {
@@ -38,6 +39,11 @@ InputStamp GameSimulation::Connection::submit(PlayerControls input) const
     return simulation_->submit(id_, std::move(input));
 }
 
+void GameSimulation::Connection::transfer_control(CharacterId target) const
+{
+    simulation_->transfer_control(id_, target);
+}
+
 PlayerId GameSimulation::Connection::player_id() const
 {
     return id_;
@@ -61,10 +67,14 @@ InputStamp GameSimulation::submit(PlayerId id, PlayerControls input)
     // accumulate mouse motion, and retain edges across a subsequent release/UI-gated frame.
     if (slot.pending) {
         auto const &previous = *slot.pending;
+        input.toggle_debug_flight ^= previous.toggle_debug_flight;
+        input.toggle_prone ^= previous.toggle_prone;
         input.jump |= previous.jump;
         input.swing_weapon |= previous.swing_weapon;
         input.nod |= previous.nod;
         input.interact |= previous.interact;
+        if (!input.proportions)
+            input.proportions = previous.proportions;
         if (!input.equipment)
             input.equipment = previous.equipment;
         if (input.response_index < 0)
@@ -78,6 +88,15 @@ InputStamp GameSimulation::submit(PlayerId id, PlayerControls input)
     slot.pending = std::move(input);
     slot.pending_stamp = {.sequence = ++slot.sequence, .tick = tick_ + 1};
     return slot.pending_stamp;
+}
+
+void GameSimulation::transfer_control(PlayerId id, CharacterId target)
+{
+    std::scoped_lock lock{mutex_};
+    if (failure_)
+        std::rethrow_exception(failure_);
+    transfer_requests_.insert_or_assign(id, target);
+    inputs_.at(id).pending = PlayerControls{};
 }
 
 std::shared_ptr<WorldSnapshot const> GameSimulation::snapshot() const
@@ -122,6 +141,11 @@ Continent const &GameSimulation::continent() const
     return world_.continent();
 }
 
+DialogCatalog const &GameSimulation::dialog_catalog() const
+{
+    return world_.dialogs().catalog();
+}
+
 void GameSimulation::run(std::stop_token stop)
 {
     std::vector<std::promise<SerializedWorld>> requests;
@@ -131,6 +155,7 @@ void GameSimulation::run(std::stop_token stop)
         auto deadline =
             std::chrono::time_point_cast<std::chrono::duration<double>>(Clock::now()) + period;
         std::map<PlayerId, PlayerControls> controls;
+        std::map<PlayerId, CharacterId> transfers;
         while (!stop.stop_requested()) {
             std::uint64_t tick;
             {
@@ -148,7 +173,11 @@ void GameSimulation::run(std::stop_token stop)
                     }
                 }
                 requests.swap(checkpoint_requests_);
+                transfers.clear();
+                transfers.swap(transfer_requests_);
             }
+            for (auto const &[id, target] : transfers)
+                world_.transfer_control(id, target);
             world_.update(step_seconds, controls);
             auto state = capture_world(world_);
             state.tick = tick;

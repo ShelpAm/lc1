@@ -48,17 +48,28 @@ have a `default` profile:
 conan profile detect
 ```
 
-External resources under `runtime/assets/` are not included in the repository.
-Place the required assets there. For compilation or CPU tests, an empty directory
-satisfies the asset copy step; it does not supply the assets needed to run the game.
+Active files under `runtime/assets/` and documentation images are versioned with Git LFS. Install
+Git LFS before cloning, then initialize it and download resources in an existing checkout:
 
 ```sh
-mkdir -p runtime/assets
+git lfs install
+git lfs pull
 make
 ```
 
+A checkout made with LFS smudging disabled contains text pointers instead of usable
+resources; run `git lfs pull` before building or running the game. See
+[resource versioning](docs/resources.md#资源版本管理git-lfs) for the tracking policy.
+Runtime resources are grouped under `models/`, `textures/`, and `fonts/`.
+Unreferenced local resources live under `runtime/assets/unused/`, which is ignored
+by Git and excluded from build output. Builds recreate only the generated assets
+directory so removed resources cannot remain as stale copies.
+The prepared Rumble variant and atlas are included. After changing `models/rumble/source.glb`,
+run `python scripts/prepare-rumble.py` and commit the updated generated assets together.
+
 `make` defaults to `PLATFORM=linux-x86_64`, `BUILD_TYPE=Debug`, and `JOBS=8`.
-It installs dependencies, configures CMake, and builds the project. The first run
+It installs dependencies and configures CMake when preparing a build tree, then
+builds the project incrementally. The first run
 requires network access and can take a while because it downloads dependencies and
 builds packages missing from the cache.
 
@@ -70,6 +81,12 @@ make run BUILD_TYPE=Release      # Run Release
 make JOBS=4                     # Limit dependency and project build parallelism
 ```
 
+`make deps` explicitly refreshes dependencies (also use it after changing Conan
+configuration outside the tracked profile files). `make configure` explicitly
+refreshes CMake configuration. Supplying `SLANGC=...` also explicitly configures
+CMake so the override reaches an existing cache. Changing `JOBS` alone does not
+rerun Conan; the project build still uses the requested parallelism.
+
 Make defaults to eight parallel jobs to control local memory use. Adjust this to
 suit your machine.
 
@@ -78,10 +95,13 @@ suit your machine.
 1. `make deps` runs `conan install` with the target platform's host profile and the
    local `default` build profile. Conan installs dependencies and generates the
    CMake toolchain, presets, and runtime environment scripts.
-2. `make configure` installs dependencies, then runs
+2. `make configure` prepares dependencies if needed, then explicitly runs
    `cmake --preset <platform>-<build_type>`.
-3. `make build`, also the default `make` target, completes those steps and invokes
-   the CMake build preset. CMake compiles `lc1_engine`, `lc1_game`, and the `lc1`
+3. `make build`, also the default `make` target, prepares missing dependencies and
+   configuration, then invokes the CMake build preset. Subsequent builds skip Conan
+   unless `conanfile.py`, the selected host profile, the default build profile, or
+   an existing `conan.lock` changes. CMake automatically reconfigures when its inputs
+   change; unchanged builds do not explicitly rerun configuration. CMake compiles `lc1_engine`, `lc1_game`, and the `lc1`
    executable, and invokes Slang to generate SPIR-V.
 4. The build also copies assets and dialogue files and installs seed save
    files only for slots without characters.yaml. Existing slots preserve all saved files.
@@ -144,18 +164,21 @@ cd build/linux-x86_64/Debug
 ```
 
 Shader, dialogue, and default data paths are relative to the working directory.
-Release builds must also run from the build directory. `LC1_ASSET_ROOT` overrides
-the asset root; `LC1_SAVE_ROOT` overrides the default save directory,
-`runtime/saves/01`. See the [save documentation](docs/save-data.md) (Chinese) for details.
+Release builds must also run from the build directory. `--asset-root PATH` overrides
+the asset root. `--save-root PATH` overrides the default save directory, `runtime/saves/01`.
+See the [save documentation](docs/save-data.md) (Chinese) for details.
 
 Debug enables Vulkan validation and synchronization validation by default, and
 Conan installs the corresponding layers by default. `with_validation_layers=False`
 only controls dependency installation; it does not disable the application's Debug
-validation behavior. For diagnostics explicitly performed without validation, set
-`LC1_NO_VALIDATION=1`. Such a run is not evidence of passing validation checks.
+validation behavior. For diagnostics explicitly performed without validation, pass
+`--no-validation`. Such a run is not evidence of passing validation checks.
 
-`LC1_PLAYER_ID` selects the local player binding (default `1`), independently of character
+`--player-id ID` selects the local player binding (default `1`), independently of character
 keyids. See [player identities and local multiplayer](docs/players.md) for the binding contract.
+
+`--device SUBSTRING` filters GPUs by device name. Pass options through `make run`
+or `make run-gdb` with `ARGS`, for example `make run ARGS='--device Radeon --player-id 1'`.
 
 ## Windows builds
 
@@ -180,7 +203,7 @@ The MinGW profile does not install validation layers by default. To run Debug in
 a Wine environment without those layers, explicitly opt out:
 
 ```sh
-LC1_NO_VALIDATION=1 make run PLATFORM=windows-x86_64
+make run PLATFORM=windows-x86_64 ARGS=--no-validation
 ```
 
 ### Native Windows with MSVC
@@ -194,10 +217,11 @@ The detected compiler must be MSVC and provide the C++23 features used by the pr
 other versions have not been validated by the Windows CI configuration. If you change
 toolchains, update your profile to match the active toolchain and move the old
 build tree aside before reinstalling dependencies.
-Supply assets separately; the empty directory below only satisfies the build step.
+Install Git LFS and retrieve the versioned assets before configuring.
 
 ```bat
-if not exist runtime\assets mkdir runtime\assets
+git lfs install
+git lfs pull
 conan install . -pr:a default -pr:a ./profiles/windows --build=missing -s:h build_type=Debug -s:b build_type=Release
 cmake --preset windows-x86_64-debug
 cmake --build --preset windows-x86_64-debug
@@ -226,6 +250,10 @@ cd build/linux-x86_64/Debug
 . ./generators/conanrun.sh
 ./lc1_pbr_tests
 ```
+
+`./lc1_pbr_tests --inventory` checks every catalog item for visible 3D geometry and transparent background, then renders
+the character/item preview through the real ImGui Vulkan backend
+and writes `artifacts/inventory.ppm` for layout review. It requires the normal validation-enabled GPU environment.
 
 Other explicit GPU targets are `lc1_temporal_shadow_tests`, `lc1_shadow_path_tests`,
 `lc1_descriptor_heap_tests`, and `lc1_descriptor_heap_bulk_tests`. See the
@@ -256,7 +284,7 @@ explicitly to restore the previous behavior.
   environment was loaded from the build directory, then check that the layer
   dependency was installed.
 - **Missing assets or a failed directory copy:** check that `runtime/assets/`
-  exists and contains the required files. `LC1_ASSET_ROOT` affects runtime loading;
+  exists and contains the required files. `--asset-root` affects runtime loading;
   the build still copies that directory from the source tree.
 - **Duplicate presets or missing preset includes:** inspect the generated
   `CMakeUserPresets.json`. After changing preset generation, rerun Conan installation
@@ -285,6 +313,11 @@ do not include launching the game or validating GPU rendering.
   `<print>`, executable `-static`, and KTX 4.4.2's missing `astcenc-avx2-static`
   companion archive from the same package. Link flags belong in CMake; profile
   `*_FLAGS_INIT` changes do not update an existing cache. TinyGLTF filenames use UTF-8.
-- MinGW project C++ targets use `-Wa,-mbig-obj` in CMake so template-heavy Debug
-  objects can exceed the ordinary COFF section limit. The separate reflect-cpp
-  dependency receives the same option through `profiles/mingw64`.
+- MSVC and clang-cl C++ targets use `/utf-8` for both source and execution
+  character sets. UTF-8 UI literals must not depend on the Windows code page.
+- Windows project C++ targets use large COFF objects: `/bigobj` for MSVC and
+  clang-cl, `-Wa,-mbig-obj` for MinGW. CMake probes and applies the appropriate
+  option before declaring targets, including libraries, the application, and tests.
+  This avoids C1128 / section-limit failures in template-heavy Debug objects such
+  as `save.cpp`. The separate MinGW reflect-cpp dependency receives its option
+  through `profiles/mingw64`.

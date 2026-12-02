@@ -3,7 +3,7 @@
 #include "player-input.hpp"
 
 #include "lc1/error.hpp"
-#include "lc1/game/continent/patrol-house.hpp"
+#include "lc1/game/debug/world-setup.hpp"
 #include "lc1/game/party/party.hpp"
 #include "lc1/game/player/player-view.hpp"
 #include "lc1/game/resources/catalog.hpp"
@@ -109,6 +109,69 @@ lc1::Character const &find(lc1::GameWorld const &world, std::uint32_t id)
     return **result;
 }
 
+void crouch_checkpoint()
+{
+    Checkpoint checkpoint;
+    lc1::GameWorld world{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    update_world(world, 0.2F, {.player_intent = {.crouch = true}});
+    auto const &player = world.player(lc1::PlayerId{1});
+    check(player.crouch_amount() > 0, "player intent reaches crouch state");
+    auto const state = lc1::capture_world(world);
+    check(state.player(lc1::PlayerId{1}).crouch_amount == player.crouch_amount(),
+          "snapshot publishes the animation's simulation-owned crouch progress");
+    lc1::Save::write(checkpoint.directory(), world.snapshot());
+    lc1::GameWorld restored{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    auto const &loaded = restored.player(lc1::PlayerId{1});
+    check(loaded.crouch_amount() == player.crouch_amount() && loaded.height() == player.height() &&
+              loaded.body().height == player.body().height,
+          "checkpoint restores crouch progress without shrinking the standing body");
+}
+
+void debug_flight_input()
+{
+    Checkpoint checkpoint;
+    lc1::GameWorld world{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    auto const id = lc1::PlayerId{1};
+    world.update(0, {{id, {.toggle_debug_flight = true, .flight_vertical = 1}}});
+    world.update(0.1F, {});
+    check(world.player(id).debug_flying(), "flight toggle is consumed once across world ticks");
+    auto const state = lc1::capture_world(world);
+    check(state.player(id).pose.debug_flying, "snapshot publishes debug flight for camera and HUD");
+    world.update(0, {{id, {.toggle_debug_flight = true}}});
+    check(!world.player(id).debug_flying(), "a second toggle restores ordinary physics");
+}
+
+void proportions_checkpoint()
+{
+    Checkpoint checkpoint;
+    lc1::GameWorld world{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    auto &character = world.player(lc1::PlayerId{1});
+    auto const body = character.body();
+    auto const position = character.position();
+    lc1::CharacterProportions const proportions{.scale = 2, .leg_height_scale = 1.5F};
+    lc1::PlayerControls controls;
+    controls.proportions = lc1::ProportionsRequest{character.id(), proportions};
+    world.update(0, {{lc1::PlayerId{1}, controls}});
+    auto const standing = character.standing_body();
+    check(character.proportions() == proportions && character.position() == position &&
+              std::abs(standing.height - body.height * 2.55F) < 0.0001F &&
+              standing.half_width == body.half_width * 2,
+          "proportion request resizes collision from the base body while preserving foot position");
+    auto const snapshot = lc1::capture_world(world);
+    check(snapshot.player(lc1::PlayerId{1}).proportions == proportions &&
+              snapshot.player(lc1::PlayerId{1}).pose.body.eye_height == standing.eye_height,
+          "snapshot publishes proportions and resized fallback eye height");
+    world.update(0, {});
+    check(character.standing_body().height == standing.height,
+          "proportion changes are absolute and do not compound on subsequent ticks");
+    lc1::Save::write(checkpoint.directory(), world.snapshot());
+    lc1::GameWorld restored{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    check(restored.player(lc1::PlayerId{1}).proportions() == proportions &&
+              restored.player(lc1::PlayerId{1}).body().height == body.height &&
+              restored.player(lc1::PlayerId{1}).standing_body().height == standing.height,
+          "checkpoint preserves base body and multipliers without applying scale twice");
+}
+
 void inventory_equipment_and_flashlight()
 {
     using namespace lc1;
@@ -117,6 +180,7 @@ void inventory_equipment_and_flashlight()
     GameWorld world{Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
     auto &player = world.player(PlayerId{1});
     auto &bag = player.bag();
+    bag = Bag{20000};
     check(dynamic_cast<MeleeWeapon const *>(world.weapons().at(sword.keyid).get()) &&
               dynamic_cast<RangedWeapon const *>(world.weapons().at(bow.keyid).get()) &&
               dynamic_cast<Flashlight const *>(world.weapons().at(flashlight.keyid).get()),
@@ -138,12 +202,12 @@ void inventory_equipment_and_flashlight()
     check(restored.player(PlayerId{1}).config().equipment.at(EquipmentType::Head)->keyid() ==
               iron_helmet.keyid,
           "equipped crafted helmet survives checkpoint assembly");
-    check(bag.add(wood, 10), "fill backpack while helmet is equipped");
+    check(bag.add(wood, 20), "fill backpack while helmet is equipped");
     request(iron_helmet.keyid, false, player.id());
     check(player.config().equipment.contains(EquipmentType::Head) &&
               bag.quantity_of(iron_helmet.keyid) == 0,
           "failed unequip preserves worn item and inventory");
-    check(bag.remove(wood, 10), "make room for unequipping");
+    check(bag.remove(wood, 20), "make room for unequipping");
     request(iron_helmet.keyid, false, player.id());
     request(iron_helmet.keyid, false, player.id());
     check(!player.config().equipment.contains(EquipmentType::Head) &&
@@ -159,12 +223,12 @@ void inventory_equipment_and_flashlight()
     check(bag.remove(iron_helmet, 1) && bag.add(sword, 1) && bag.add(flashlight, 1),
           "prepare hand items");
     request(sword.keyid, true, player.id());
-    check(bag.add(wood, 9), "fill pack before replacing heavy weapon with lighter tool");
+    check(bag.add(wood, 19), "fill pack before replacing heavy weapon with lighter tool");
     request(flashlight.keyid, true, player.id());
     check(player.config().main_hand->keyid() == sword.keyid &&
               bag.quantity_of(flashlight.keyid) == 1 && bag.quantity_of(sword.keyid) == 0,
           "failed swap cannot lose or duplicate either hand item");
-    check(bag.remove(wood, 9), "make room for old weapon");
+    check(bag.remove(wood, 19), "make room for old weapon");
     request(flashlight.keyid, true, player.id());
     check(player.config().main_hand->kind() == WeaponKind::Tool &&
               bag.quantity_of(sword.keyid) == 1 && bag.quantity_of(flashlight.keyid) == 0 &&
@@ -188,6 +252,21 @@ void inventory_equipment_and_flashlight()
     check(!player.config().main_hand && !player.flashlight_on() &&
               bag.quantity_of(flashlight.keyid) == 1,
           "unequipping the flashlight returns it and removes its light");
+    check(bag.add(torch, 1), "prepare torch");
+    request(torch.keyid, true, player.id());
+    check(player.config().main_hand && player.config().main_hand->action() == WeaponAction::Torch &&
+              player.config().main_hand->kind() == WeaponKind::Tool && !player.flashlight_on(),
+          "torch equips as a tool without using the flashlight switch");
+    auto const torch_attacks = player.attack_sequence();
+    world.update(0, {{PlayerId{1}, {.swing_weapon = true}}});
+    check(player.attack_sequence() == torch_attacks, "using a torch never starts melee combat");
+    Save::write(checkpoint.directory(), world.snapshot());
+    GameWorld restored_torch{Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    check(restored_torch.player(PlayerId{1}).config().main_hand->action() == WeaponAction::Torch,
+          "equipped torch survives checkpoint loading");
+    request(torch.keyid, false, player.id());
+    check(!player.config().main_hand && bag.quantity_of(torch.keyid) == 1,
+          "torch returns to backpack on unequip");
 }
 
 void melee_damage_and_checkpoint()
@@ -526,54 +605,93 @@ void scenario_inventory()
     lc1::Save const seed{"saves/01"};
     lc1::GameWorld world{seed, "dialogs/catalog.yaml"};
     auto &bag = world.player(lc1::PlayerId{1}).bag();
-    check(bag.quantity_of(lc1::game::wood.keyid) == 2 && bag.total_weight() == 8600,
-          "temporary demonstration setup supplies a bounded initial inventory");
+    auto const initial_weight = bag.total_weight();
+    check(!bag.quantities().empty(), "scenario provides supplies for the checkpoint test");
+    auto const [supply_id, initial_quantity] = *bag.quantities().begin();
+    auto const *supply = lc1::game::find_resource(supply_id);
     update_world(world, 0, {});
     update_world(world, 1.0F, {});
-    check(bag.total_weight() == 8600, "simulation does not refill demonstration supplies");
-    check(bag.remove(lc1::game::wood, 1), "consume initial supplies");
+    check(bag.total_weight() == initial_weight,
+          "simulation does not refill demonstration supplies");
+    check(bag.remove(*supply, 1), "consume initial supplies");
     Checkpoint checkpoint;
     lc1::Save::write(checkpoint.directory(), world.snapshot());
     lc1::Save const saved{checkpoint.directory()};
     lc1::GameWorld restored{saved, "dialogs/catalog.yaml"};
-    check(restored.player(lc1::PlayerId{1}).bag().quantity_of(lc1::game::wood.keyid) == 1 &&
-              restored.player(lc1::PlayerId{1}).bag().total_weight() == 7600,
+    check(restored.player(lc1::PlayerId{1}).bag().quantity_of(supply->keyid) ==
+                  initial_quantity - 1 &&
+              restored.player(lc1::PlayerId{1}).bag().total_weight() ==
+                  initial_weight - supply->weight,
           "checkpoint restores consumed inventory without applying initial supplies again");
     world.load(saved);
-    check(world.player(lc1::PlayerId{1}).bag().total_weight() == 7600,
+    check(world.player(lc1::PlayerId{1}).bag().total_weight() == initial_weight - supply->weight,
           "in-place reload also restores inventory exactly");
 }
 
-void restored_house_patrol()
+void village_residents()
 {
     Checkpoint checkpoint;
-    auto data = lc1::Save{checkpoint.directory()}.data();
-    auto const example = data.session.example;
-    for (auto &state : data.characters) {
-        if (state.keyid != example)
-            continue;
-        state.x = 36;
-        state.y = 7.8F;
-        state.z = 23;
-        state.patrol = true;
+    std::filesystem::remove(checkpoint.directory() / "checkpoint.yaml");
+    std::filesystem::copy("saves/01", checkpoint.directory(),
+                          std::filesystem::copy_options::recursive |
+                              std::filesystem::copy_options::overwrite_existing);
+    {
+        std::ofstream characters{checkpoint.directory() / "characters.yaml", std::ios::app};
+        for (std::uint32_t const id : {6U, 7U, 8U, 9U, 11U})
+            characters << std::format("\n- keyid: {}\n  name: villager {}\n  sex: true\n  age: 30\n"
+                                      "  party: 4\n  level: 1\n  equipment: []\n  main_hand: 0\n",
+                                      id, id);
+        std::ofstream parties{checkpoint.directory() / "parties.yaml", std::ios::app};
+        parties << "\n- {keyid: 4, faction: 1, leader: 6, members: [7, 8, 9, 11], captives: []}\n";
+        characters << "\n- keyid: 10\n  name: Giant traveler\n  sex: true\n  age: 28\n"
+                      "  party: 5\n  level: 1\n  equipment: []\n  main_hand: 0\n"
+                      "  body: {half_width: 2, height: 12, eye_height: 11, step_height: 0.35, "
+                      "ground_snap_distance: 0.35}\n";
+        parties << "\n- {keyid: 5, faction: 1, leader: 10, members: [], captives: []}\n";
     }
-    lc1::Save::write(checkpoint.directory(), data);
+    {
+        auto const routes = lc1::demo::world_setup({"present", 1});
+        auto path = checkpoint.directory() / "characters.yaml";
+        std::ifstream input{path};
+        std::string text{std::istreambuf_iterator<char>{input}, {}};
+        input.close();
+        for (auto const id : {6U, 7U, 8U, 9U, 10U, 11U}) {
+            auto const start = text.find(std::format("- keyid: {}\n", id));
+            auto const end = text.find("\n- keyid:", start + 1);
+            auto const pose = routes.npc_patrols.at(id).route.front().position;
+            text.insert(
+                end == std::string::npos ? text.size() : end,
+                std::format(
+                    "\n  x: {}\n  y: {}\n  z: {}\n  body_yaw: 0\n  look_yaw: 0\n  look_pitch: 0\n  "
+                    "patrol: true\n  companion_order: None\n  bag_capacity: 10000\n  bag: []\n",
+                    pose.x, pose.y, pose.z));
+        }
+        std::ofstream{path} << text;
+    }
     lc1::GameWorld world{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
-    check(find(world, example).position().y == 7.8F,
-          "house patrol restores the saved floor without teleporting");
-    bool descended = false;
-    bool climbed_again = false;
-    for (int frame = 0; frame < 60 * 160; ++frame) {
-        update_world(world, 1.0F / 60.0F, {});
-        auto const height = find(world, example).position().y;
-        descended |= height < 0.7F;
-        climbed_again |= descended && height > 7.7F;
+    auto const setup = lc1::demo::world_setup(world.continent().identity());
+    check(world.character(lc1::CharacterId{10}).body().height == 12 &&
+              world.character(lc1::CharacterId{10}).half_width() == 2,
+          "authored giant body reaches gameplay collision dimensions");
+    check(world.player(lc1::PlayerId{1}).body().height == 1.8F,
+          "old saves without body settings retain standard proportions");
+    world.character(lc1::CharacterId{8}).ai_controller()->set_order(lc1::CompanionOrder::None);
+    auto const snapshot = world.snapshot();
+    lc1::Save::write(checkpoint.directory(), snapshot);
+    lc1::Save saved{checkpoint.directory()};
+    world.load(saved);
+    auto const &giant_body = world.character(lc1::CharacterId{10}).body();
+    check(giant_body.height == 12 && giant_body.half_width == 2 && giant_body.eye_height == 11 &&
+              giant_body.step_height == 0.35F && giant_body.ground_snap_distance == 0.35F,
+          "giant proportions survive snapshot and checkpoint reload");
+    for (auto const &[id, patrol] : setup.npc_patrols) {
+        auto const &resident = world.character(lc1::CharacterId{id});
+        auto const &state = saved.characters().at(id);
+        check(glm::distance(resident.position(), glm::vec3{state.x, state.y, state.z}) < 0.01F,
+              "village residents retain saved positions");
+        check(resident.ai_controller()->patrolling() == (id != 8),
+              "reload resumes individual patrols and preserves a stopped villager");
     }
-    check(descended && climbed_again,
-          "world restores a multi-floor patrol and completes its return route");
-    auto snapshot = world.snapshot();
-    check(std::ranges::find(snapshot.characters, example, &lc1::SerializedCharacter::keyid)->patrol,
-          "house patrol retains the existing save patrol flag");
 }
 
 void world_applies_control()
@@ -603,6 +721,85 @@ void world_applies_control()
     }
     check(rejected && world.player(lc1::PlayerId{1}).position() == pose,
           "invalid control is rejected before mutating the player");
+}
+
+void attack_animation_timing()
+{
+    Checkpoint checkpoint;
+    auto data = lc1::Save{checkpoint.directory()}.data();
+    auto &record = *std::ranges::find(data.characters, 1U, &lc1::SerializedCharacter::keyid);
+    record.main_hand = 1001;
+    lc1::ModelConfig model;
+    model.nodes.value().push_back({.name = "Body"});
+    lc1::ModelAnimationConfig clip{.name = "Attack", .channels = {}};
+    lc1::ModelAnimationChannelConfig channel;
+    channel.node = 0;
+    channel.path = lc1::scene::AnimationChannel::Path::Rotation;
+    channel.times = {0, 3};
+    channel.values = {{0, 0, 0}, {0, 20, 0}};
+    clip.channels.push_back(channel);
+    model.animations.value().push_back(clip);
+    model.attack_animation.value() = "Attack";
+    record.model.value() = model;
+    lc1::Save::write(checkpoint.directory(), data);
+    lc1::GameWorld world{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    check(world.player(lc1::PlayerId{1}).config().attack_animation_duration == 3,
+          "world resolves the configured attack clip duration without graphics");
+    lc1::PlayerControls controls;
+    controls.view.keyboard_enabled = true;
+    controls.swing_weapon = true;
+    controls.movement = {1, 0};
+    auto const before = world.player(lc1::PlayerId{1}).position();
+    world.update(0, {{lc1::PlayerId{1}, controls}});
+    controls.swing_weapon = false;
+    world.update(1.5F, {{lc1::PlayerId{1}, controls}});
+    auto const state = lc1::capture_world(world);
+    check(std::abs(state.player(lc1::PlayerId{1}).attack_progress - 0.5F) < 0.0001F &&
+              world.player(lc1::PlayerId{1}).position().x == before.x,
+          "snapshot animation progress and movement lock share the resolved three-second timeline");
+}
+
+void transfer_control_and_checkpoint()
+{
+    Checkpoint checkpoint;
+    lc1::GameWorld world{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    auto const original = world.player(lc1::PlayerId{1}).id();
+    auto const target = lc1::CharacterId{world.snapshot().session.example};
+    world.update(0.4F, {{lc1::PlayerId{1}, {.crouch = true}}});
+    auto const crouch = world.character(original).crouch_amount();
+    check(crouch == 1, "original character is fully crouched before transfer");
+    check(world.transfer_control(lc1::PlayerId{1}, target), "transfer to example succeeds");
+    check(world.player(lc1::PlayerId{1}).id() == target && !world.character(original).controller(),
+          "old character has no controller after transfer");
+    auto const original_position = world.character(original).position();
+    auto const before = world.player(lc1::PlayerId{1}).position();
+    world.update(0.1F,
+                 {{lc1::PlayerId{1},
+                   {.view = {.keyboard_enabled = true}, .movement = {0, 1}, .sprint = true}}});
+    auto const distance = glm::length(world.player(lc1::PlayerId{1}).position() - before);
+    check(distance > world.player(lc1::PlayerId{1}).config().walk_speed() * 0.1F,
+          "Shift sprint reaches the newly controlled character");
+    check(world.character(original).position() == original_position,
+          "released character does not follow the transferred AI patrol");
+    check(world.character(original).crouch_amount() == crouch,
+          "released character retains its crouch pose without a controller");
+    auto const running = lc1::capture_world(world);
+    check(running.player(lc1::PlayerId{1}).running && running.player(lc1::PlayerId{1}).moving,
+          "newly controlled character publishes running movement from the simulation tick");
+    check(lc1::interpolate_world(running, running, 1.0F).player(lc1::PlayerId{1}).moving,
+          "repeated render samples of one tick keep the movement animation active");
+    world.update(0.1F, {{lc1::PlayerId{1}, {}}});
+    auto const stopped = lc1::capture_world(world).player(lc1::PlayerId{1});
+    check(!stopped.running && !stopped.moving, "stopping returns to idle animation state");
+    lc1::Save::write(checkpoint.directory(), world.snapshot());
+    lc1::GameWorld restored{lc1::Save{checkpoint.directory()}, "dialogs/catalog.yaml"};
+    check(restored.player(lc1::PlayerId{1}).id() == target,
+          "checkpoint restores transferred control");
+    auto *controller = world.player(lc1::PlayerId{1}).controller();
+    check(world.transfer_control(lc1::PlayerId{1}, original) &&
+              world.player(lc1::PlayerId{1}).controller() == controller &&
+              !world.character(target).controller(),
+          "transfer back to an uncontrolled character keeps the player controller");
 }
 
 void control_physics_camera_order()
@@ -651,12 +848,16 @@ void control_physics_camera_order()
               world.player(lc1::PlayerId{1}).body_yaw() == 0,
           "disabled controls cannot move or turn the player");
 }
+
 } // namespace
 
 int main()
 {
     try {
         inventory_equipment_and_flashlight();
+        crouch_checkpoint();
+        proportions_checkpoint();
+        debug_flight_input();
         melee_damage_and_checkpoint();
         control_physics_camera_order();
         independent_interactions();
@@ -665,7 +866,9 @@ int main()
         world_and_checkpoint();
         reload_world();
         world_applies_control();
-        restored_house_patrol();
+        transfer_control_and_checkpoint();
+        attack_animation_timing();
+        village_residents();
         scenario_inventory();
         std::cout << "Game world tests passed\n";
         return EXIT_SUCCESS;

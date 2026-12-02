@@ -49,6 +49,8 @@ endif
 
 PRESET    := $(PLATFORM)-$(shell echo $(BUILD_TYPE) | tr '[:upper:]' '[:lower:]')
 BUILD_DIR := build/$(PLATFORM)/$(BUILD_TYPE)
+CONAN_TOOLCHAIN := $(BUILD_DIR)/generators/conan_toolchain.cmake
+CONAN_BUILD_PROFILE := $(or $(CONAN_HOME),$(HOME)/.conan2)/profiles/default
 
 # Windows binaries cannot be executed by Linux, but wine runs them, which is the only
 # way to exercise the cross build without rebooting. Inside the gitignored build/ so
@@ -65,15 +67,16 @@ all: build
 
 # --build=missing builds whatever the local cache has no binary for, which is every
 # dependency the first time a platform is built.
-deps:
+deps $(CONAN_TOOLCHAIN): conanfile.py $(HOST_PROFILE) $(wildcard $(CONAN_BUILD_PROFILE) conan.lock)
 	conan install . -pr:h $(HOST_PROFILE) -pr:b default --build=missing -s build_type=$(BUILD_TYPE) -c tools.build:jobs=$(JOBS)
 
-# Configure explicitly instead of leaving it to `cmake --build`: a build preset needs
-# an already-configured tree, and a fresh clone has none.
-configure: deps
+# Bootstrap a fresh tree; subsequent builds let Ninja/CMake detect configuration
+# changes themselves. Keep explicit configure and deps targets for manual refreshes.
+# An explicit SLANGC override must reach the cache even in an existing tree.
+configure $(BUILD_DIR)/CMakeCache.txt: | $(CONAN_TOOLCHAIN)
 	cmake --preset $(PRESET) $(if $(SLANGC),-DSLANGC_EXECUTABLE=$(SLANGC))
 
-build: configure
+build: $(CONAN_TOOLCHAIN) $(if $(SLANGC),configure,$(BUILD_DIR)/CMakeCache.txt)
 	cmake --build --preset $(PRESET) -j $(JOBS)
 
 # `make run` runs whichever platform was asked for, because running the Windows build
@@ -87,21 +90,21 @@ build: configure
 #
 # The Windows side has the mirror-image problem: profiles/mingw64 deliberately does not
 # build the layers (see conanfile.py), and a plain wine prefix has none either, so a
-# Debug exe gets as far as instance creation and stops. LC1_NO_VALIDATION=1 is the
-# switch main.cpp already has for exactly this, and it is left to the caller to set:
+# Debug exe gets as far as instance creation and stops. The caller can pass
+# --no-validation via ARGS:
 # silently disabling the safety net on every wine run is how it stops being one.
 run: build
 	@case "$(PLATFORM)" in \
 	linux-x86_64) \
-		cd $(BUILD_DIR) && . ./generators/conanrun.sh && ./lc1 ;; \
+		cd $(BUILD_DIR) && . ./generators/conanrun.sh && ./lc1 $(ARGS) ;; \
 	windows-x86_64) \
 		command -v wine >/dev/null || { echo "run: wine is not installed"; exit 1; }; \
 		if [ ! -d $(WINE_PREFIX) ]; then \
 			echo "run: creating $(WINE_PREFIX) (first time only)"; \
 			$(WINE_ENV) wineboot -u >/dev/null 2>&1; \
 		fi; \
-		echo "run: if this stops at 'layer not available', use LC1_NO_VALIDATION=1 make run PLATFORM=$(PLATFORM)"; \
-		cd $(BUILD_DIR) && $(WINE_ENV) wine ./lc1.exe ;; \
+		echo "run: if this stops at 'layer not available', use make run PLATFORM=$(PLATFORM) ARGS=--no-validation"; \
+		cd $(BUILD_DIR) && $(WINE_ENV) wine ./lc1.exe $(ARGS) ;; \
 	*) \
 		echo "run: unknown platform $(PLATFORM)"; exit 1 ;; \
 	esac
@@ -114,7 +117,7 @@ run: build
 run-gdb: build
 	@case "$(PLATFORM)" in \
 	linux-x86_64) \
-		cd $(BUILD_DIR) && . ./generators/conanrun.sh && exec gdb ./lc1 ;; \
+		cd $(BUILD_DIR) && . ./generators/conanrun.sh && exec gdb --args ./lc1 $(ARGS) ;; \
 	*) \
 		echo "run-gdb: cannot debug PLATFORM=$(PLATFORM); only linux-x86_64 runs natively"; exit 1 ;; \
 	esac

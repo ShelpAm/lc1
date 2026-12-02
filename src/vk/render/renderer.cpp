@@ -71,7 +71,11 @@ Renderer::Renderer(Device const &device, std::vector<vk::Format> const &color_at
                   .samples = hdr_sample_count(device, depth_format_, samples),
                   .depth_test = true},
       shaders_{device, "shaders/shader.spv"}, tone_map_shaders_{device, "shaders/tone-map.spv"},
-      text_pass_{device, main_state_.samples}, ray_query_shadows_{device, depth_format_},
+      particle_shaders_{device, "shaders/particles.spv"},
+      particle_state_{
+          .samples = main_state_.samples, .depth_test = true, .depth_write = false, .blend = true},
+      bloom_shaders_{device, "shaders/bloom.spv"}, text_pass_{device, main_state_.samples},
+      ray_query_shadows_{device, depth_format_}, ddgi_{device}, cloud_renderer_{device},
       default_sampler_info_{Sampler::default_create_info(device)},
       white_srgb_(device, {.width = 1, .height = 1}, white_pixel, TextureColorSpace::Srgb),
       white_linear_(device, {.width = 1, .height = 1}, white_pixel, TextureColorSpace::Linear),
@@ -91,17 +95,24 @@ FrameResources Renderer::make_frame_resources(std::uint32_t object_capacity) con
                          vma::AllocationCreateFlagBits::eHostAccessSequentialWrite};
     };
     // Samplers: five material slots per draw plus the texture cache's default and
-    // the text pass's clamped font sampler. Images: the same five per draw, the
-    // HDR resolve, shadow visibility and the font atlas. Buffers: three per draw,
-    // the camera/lights/temporal/tone-mapping uniforms and the TLAS address.
-    auto heap =
-        std::make_unique<DescriptorHeap>(*device_, 5ULL * object_capacity + 2,
-                                         5ULL * object_capacity + 8, 3ULL * object_capacity + 6);
-    FrameResources result{std::move(heap), make_buffer(sizeof(CameraData)),
-                          make_buffer(sizeof(LightsData)), make_buffer(sizeof(TemporalShadowData)),
-                          make_buffer(sizeof(ToneMapData))};
+    // the text pass's clamped font sampler, DDGI and Bloom filters, and the cloud
+    // layer's wrap-addressed shape sampler. Images also include HDR/shadow histories,
+    // font atlas, DDGI, two Bloom images and the cloud pass's five slots.
+    // Buffers: three per draw, the shared frame uniforms, TLAS address, the DDGI UBO
+    // and the cloud parameters.
+    auto heap = std::make_unique<DescriptorHeap>(
+        *device_, 5ULL * object_capacity + 5,
+        5ULL * object_capacity + 15 + std::tuple_size_v<decltype(FrameResources::ddgi_images)>,
+        3ULL * object_capacity + 8);
+    FrameResources result{std::move(heap),
+                          make_buffer(sizeof(CameraData)),
+                          make_buffer(sizeof(LightsData)),
+                          make_buffer(sizeof(TemporalShadowData)),
+                          make_buffer(sizeof(ToneMapData)),
+                          make_buffer(sizeof(CloudData))};
     result.camera_index = result.descriptor_cache->buffer(result.camera_buffer);
     result.lights_index = result.descriptor_cache->buffer(result.lights_buffer);
+    result.cloud_index = result.descriptor_cache->buffer(result.cloud_buffer);
     result.pass_data.camera = result.camera_index;
     result.pass_data.lights = result.lights_index;
     result.pass_data.temporal = result.descriptor_cache->buffer(result.temporal_buffer);
@@ -137,8 +148,11 @@ void Renderer::ensure_attachments(FrameResources &resources, vk::Extent2D extent
             // of a combined format even though only depth is attached.
             depth_aspects |= vk::ImageAspectFlagBits::eStencil;
         }
+        // Sampled as well: the cloud pass reads scene depth to stop its march, which
+        // is the one consumer that needs the buffer after the attachment pass.
         resources.depth_image.emplace(*device_, depth_format_, extent, 1, main_state_.samples,
-                                      vk::ImageUsageFlagBits::eDepthStencilAttachment,
+                                      vk::ImageUsageFlagBits::eDepthStencilAttachment |
+                                          vk::ImageUsageFlagBits::eSampled,
                                       depth_aspects);
     }
     if (main_state_.samples != vk::SampleCountFlagBits::e1 &&
@@ -155,9 +169,12 @@ void Renderer::ensure_attachments(FrameResources &resources, vk::Extent2D extent
                                         vk::ImageUsageFlagBits::eSampled |
                                         vk::ImageUsageFlagBits::eTransferSrc,
                                     vk::ImageAspectFlagBits::eColor);
-        resources.pass_data.hdr_image =
-            resources.image_index(resources.hdr_index, *resources.hdr_image);
     }
+    // Published every frame, not only when the image is replaced: the cloud composite
+    // repoints it at the composited image for Bloom and tone mapping, so a reused slot
+    // would otherwise start the frame reading the previous frame's composite.
+    resources.pass_data.hdr_image =
+        resources.image_index(resources.hdr_index, *resources.hdr_image);
 }
 
 void Renderer::record(CommandBuffer &cmd, FrameResources &resources, RenderTarget const &target,
@@ -179,11 +196,27 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
     auto lights = input.lights();
     auto draws = input.draws();
     validate_draws(resources, target.extent, draws);
+    resources.skinned_geometry.resize(draws.size());
+    for (std::size_t i = 0; i < draws.size(); ++i) {
+        auto &draw = draws[i];
+        if (!draw.skinned_vertices)
+            continue;
+        auto &geometry = resources.skinned_geometry[i];
+        if (geometry.source != draw.mesh) {
+            geometry.mesh = std::make_unique<GpuMesh>(*device_, draw.skinned_vertices->size(),
+                                                      draw.skin_indices);
+            geometry.source = draw.mesh;
+        }
+        draw.source_mesh = draw.mesh;
+        draw.mesh = geometry.mesh.get();
+    }
     if (lights.size() > max_num_lights)
         fail("light count exceeds supported capacity {}", max_num_lights);
 
     if (!std::isfinite(output.exposure) || output.exposure <= 0.0F)
         fail("exposure must be finite and positive");
+    if (!std::isfinite(output.bloom_strength) || output.bloom_strength < 0)
+        fail("bloom strength must be finite and nonnegative");
     if (output.encoding == OutputEncoding::Srgb && color_format_ != vk::Format::eR8G8B8A8Unorm &&
         color_format_ != vk::Format::eB8G8R8A8Unorm)
         fail("manual sRGB output requires an RGBA8/BGRA8 UNORM target");
@@ -194,15 +227,46 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
         .camera = camera,
         .lights = std::move(lights),
         .draws = std::move(draws),
+        .diffuse_gi = input.diffuse_gi(),
+        .sky_color = input.sky() ? input.sky()->color : scene::Sky{}.color,
+        .fog = input.fog(),
+        .particles =
+            std::vector<scene::Particle>{input.particles().begin(), input.particles().end()},
     });
+    graph.add_pass("Skinned geometry", {"frame.inputs"}, {"geometry.ready"},
+                   [this, &resources, scene](CommandBuffer &cmd) {
+                       for (std::size_t i = 0; i < scene->draws.size(); ++i)
+                           if (auto const &vertices = scene->draws[i].skinned_vertices)
+                               resources.skinned_geometry[i].mesh->update_vertices(
+                                   *device_, cmd.raii(), *vertices);
+                   });
     ray_query_shadows_.add_passes(graph, resources, target.extent, scene);
     graph.add_pass(
-        "HDR lighting", {"shadow.frame", "shadow.filtered_visibility"}, {"hdr.color"},
-        [this, &resources, extent = target.extent, scene, text](CommandBuffer &commands) {
-            record_hdr(commands, resources, extent, scene->draws, scene->camera, text);
+        "Material preparation", {"frame.inputs"}, {"material.frame"},
+        [this, &resources, scene](CommandBuffer &) { prepare_materials(resources, scene->draws); });
+    ddgi_.add_passes(graph, resources, target.extent, scene);
+    graph.add_pass(
+        "HDR lighting",
+        {"shadow.frame", "shadow.filtered_visibility", "material.frame", "ddgi.irradiance"},
+        {"hdr.color"},
+        [this, &resources, extent = target.extent, scene, text, output](CommandBuffer &commands) {
+            record_hdr(commands, resources, extent, scene->draws, scene->camera, scene->sky_color,
+                       text, scene->particles, scene->fog, output.transparent_background);
         });
-    graph.add_pass("Tone mapping", {"hdr.color", "output.target"}, {"output.color"},
-                   [this, &resources, target, output](CommandBuffer &commands) {
+    // Clouds stand between the lit scene and the output chain: Bloom and tone mapping
+    // both read the composited HDR image, so the layer's radiance is bloomed and tone
+    // mapped with everything else instead of being pasted on afterwards.
+    if (cloud_settings_.enabled)
+        cloud_renderer_.add_passes(graph, resources, target.extent, cloud_settings_, scene);
+    auto const lit = cloud_settings_.enabled ? "hdr.cloud" : "hdr.color";
+    if (output.bloom_strength > 0)
+        graph.add_pass("Bloom", {lit}, {"bloom.color"},
+                       [this, &resources, extent = target.extent](CommandBuffer &commands) {
+                           record_bloom(commands, resources, extent);
+                       });
+    graph.add_pass("Tone mapping",
+                   {output.bloom_strength > 0 ? "bloom.color" : lit, "output.target"},
+                   {"output.color"}, [this, &resources, target, output](CommandBuffer &commands) {
                        tone_map(commands, resources, target, output);
                    });
     // Always registered, even with nothing to draw: the overlay passes consume its
@@ -213,102 +277,9 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
                    });
 }
 
-void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Extent2D extent,
-                          std::span<DrawItem const> draws, scene::FpsCamera const &camera,
-                          TextFrameInput const &text)
+void Renderer::prepare_materials(FrameResources &resources, std::span<DrawItem const> draws)
 {
-    auto &command_buffer = cmd.raii();
-    ensure_attachments(resources, extent);
     auto &heap = *resources.descriptor_heap;
-    auto const &visibility = *resources.ray_query.visibility;
-    if (resources.shadow_visibility_index)
-        heap.write_image(*resources.shadow_visibility_index, visibility);
-    else
-        resources.shadow_visibility_index = heap.allocate_image(visibility);
-    cmd.bind_descriptor_heap(heap);
-
-    GpuImage const &depth_image = *resources.depth_image;
-
-    constexpr auto depth_stages = vk::PipelineStageFlagBits2::eEarlyFragmentTests |
-                                  vk::PipelineStageFlagBits2::eLateFragmentTests;
-    // Depth is cleared every frame, so discard its old contents. Keep the
-    // dependency on earlier depth writes when reusing an existing image.
-    depth_image.transition_layout(command_buffer, vk::ImageLayout::eUndefined,
-                                  vk::ImageLayout::eDepthStencilAttachmentOptimal, depth_stages,
-                                  vk::AccessFlagBits2::eDepthStencilAttachmentWrite, depth_stages,
-                                  vk::AccessFlagBits2::eDepthStencilAttachmentRead |
-                                      vk::AccessFlagBits2::eDepthStencilAttachmentWrite);
-
-    vk::RenderingInfo rendering{
-        .renderArea =
-            {
-                .offset = vk::Offset2D{.x = 0, .y = 0},
-                .extent = extent,
-            },
-        // must not be 0: VUID-VkRenderingInfo-viewMask-06069
-        .layerCount = 1,
-    };
-    constexpr vk::ClearColorValue clear_color{0.24F, 0.42F, 0.64F, 1.0F};
-
-    // Preserve the dependency on prior shader reads when this frame slot is reused.
-    resources.hdr_image->transition_layout(
-        command_buffer, vk::ImageLayout::eUndefined, vk::ImageLayout::eColorAttachmentOptimal,
-        vk::PipelineStageFlagBits2::eFragmentShader |
-            vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-        vk::AccessFlagBits2::eShaderSampledRead | vk::AccessFlagBits2::eColorAttachmentWrite,
-        vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-        vk::AccessFlagBits2::eColorAttachmentWrite);
-    vk::RenderingAttachmentInfo color_attachment{
-        .imageView = *resources.hdr_image->view(),
-        // The HDR barrier above establishes this layout before rendering.
-        .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
-        .loadOp = vk::AttachmentLoadOp::eClear,
-        .storeOp = vk::AttachmentStoreOp::eStore,
-        .clearValue = vk::ClearValue{}.setColor(clear_color),
-    };
-    if (resources.color_image) {
-        resources.color_image->transition_layout(
-            command_buffer, vk::ImageLayout::eUndefined, vk::ImageLayout::eColorAttachmentOptimal,
-            vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-            vk::AccessFlagBits2::eColorAttachmentWrite,
-            vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-            vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eColorAttachmentWrite);
-        color_attachment.imageView = *resources.color_image->view();
-        color_attachment.resolveMode = vk::ResolveModeFlagBits::eAverage;
-        color_attachment.resolveImageView = *resources.hdr_image->view();
-        color_attachment.resolveImageLayout = vk::ImageLayout::eColorAttachmentOptimal;
-        // Only the single-sampled output must survive the rendering pass.
-        color_attachment.storeOp = vk::AttachmentStoreOp::eDontCare;
-    }
-    rendering.setColorAttachments(color_attachment);
-
-    vk::RenderingAttachmentInfo const depth_attachment{
-        .imageView = *depth_image.view(),
-        .imageLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
-        .loadOp = vk::AttachmentLoadOp::eClear,
-        .storeOp = vk::AttachmentStoreOp::eDontCare,
-        .clearValue = vk::ClearValue{}.setDepthStencil({.depth = 1.0F, .stencil = 0}),
-    };
-    rendering.setPDepthAttachment(&depth_attachment);
-
-    command_buffer.beginRendering(rendering);
-
-    shaders_.bind_to_command_buffer(cmd);
-    set_graphics_state(command_buffer, main_state_);
-    // Render area, viewport and scissor use the same caller-provided extent.
-    // Negative height flips Y for glm, whose clip-space Y points up where
-    // Vulkan's points down. y moves to the bottom edge to match: with y = 0,
-    // the flipped viewport would cover [-height, 0], entirely off-screen.
-    command_buffer.setViewportWithCount(vk::Viewport{
-        .x = 0.0F,
-        .y = static_cast<float>(extent.height),
-        .width = static_cast<float>(extent.width),
-        .height = -static_cast<float>(extent.height),
-        .minDepth = 0.0F,
-        .maxDepth = 1.0F,
-    });
-    command_buffer.setScissorWithCount(vk::Rect2D{.offset = {.x = 0, .y = 0}, .extent = extent});
-
     for (std::size_t i = 0; i < draws.size(); ++i) {
         // RayQueryShadows already uploaded these object transforms and receiver IDs.
         auto const &info = *draws[i].material;
@@ -356,6 +327,113 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
             .flags = info.normal.texture ? 1U : 0U,
         };
         resources.material_buffers[i].upload(std::as_bytes(std::span{&material_bo, 1}));
+    }
+}
+
+void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Extent2D extent,
+                          std::span<DrawItem const> draws, scene::FpsCamera const &camera,
+                          glm::vec3 sky_color, TextFrameInput const &text,
+                          std::span<scene::Particle const> particles,
+                          std::optional<scene::DistanceFog> const &fog, bool transparent_background)
+{
+    auto &command_buffer = cmd.raii();
+    ensure_attachments(resources, extent);
+    auto &heap = *resources.descriptor_heap;
+    auto const &visibility = *resources.ray_query.visibility;
+    if (resources.shadow_visibility_index)
+        heap.write_image(*resources.shadow_visibility_index, visibility);
+    else
+        resources.shadow_visibility_index = heap.allocate_image(visibility);
+    cmd.bind_descriptor_heap(heap);
+
+    GpuImage const &depth_image = *resources.depth_image;
+
+    constexpr auto depth_stages = vk::PipelineStageFlagBits2::eEarlyFragmentTests |
+                                  vk::PipelineStageFlagBits2::eLateFragmentTests;
+    // Depth is cleared every frame, so discard its old contents. Keep the
+    // dependency on earlier depth writes when reusing an existing image.
+    depth_image.transition_layout(command_buffer, vk::ImageLayout::eUndefined,
+                                  vk::ImageLayout::eDepthStencilAttachmentOptimal, depth_stages,
+                                  vk::AccessFlagBits2::eDepthStencilAttachmentWrite, depth_stages,
+                                  vk::AccessFlagBits2::eDepthStencilAttachmentRead |
+                                      vk::AccessFlagBits2::eDepthStencilAttachmentWrite);
+
+    vk::RenderingInfo rendering{
+        .renderArea =
+            {
+                .offset = vk::Offset2D{.x = 0, .y = 0},
+                .extent = extent,
+            },
+        // must not be 0: VUID-VkRenderingInfo-viewMask-06069
+        .layerCount = 1,
+    };
+    // The scene's sky is the background every uncovered pixel keeps.
+    vk::ClearColorValue const clear_color{std::array<float, 4>{
+        sky_color.x, sky_color.y, sky_color.z, transparent_background ? 0.0F : 1.0F}};
+
+    // Preserve the dependency on prior shader reads when this frame slot is reused.
+    resources.hdr_image->transition_layout(
+        command_buffer, vk::ImageLayout::eUndefined, vk::ImageLayout::eColorAttachmentOptimal,
+        vk::PipelineStageFlagBits2::eFragmentShader |
+            vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+        vk::AccessFlagBits2::eShaderSampledRead | vk::AccessFlagBits2::eColorAttachmentWrite,
+        vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+        vk::AccessFlagBits2::eColorAttachmentWrite);
+    vk::RenderingAttachmentInfo color_attachment{
+        .imageView = *resources.hdr_image->view(),
+        // The HDR barrier above establishes this layout before rendering.
+        .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
+        .loadOp = vk::AttachmentLoadOp::eClear,
+        .storeOp = vk::AttachmentStoreOp::eStore,
+        .clearValue = vk::ClearValue{}.setColor(clear_color),
+    };
+    if (resources.color_image) {
+        resources.color_image->transition_layout(
+            command_buffer, vk::ImageLayout::eUndefined, vk::ImageLayout::eColorAttachmentOptimal,
+            vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+            vk::AccessFlagBits2::eColorAttachmentWrite,
+            vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+            vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eColorAttachmentWrite);
+        color_attachment.imageView = *resources.color_image->view();
+        color_attachment.resolveMode = vk::ResolveModeFlagBits::eAverage;
+        color_attachment.resolveImageView = *resources.hdr_image->view();
+        color_attachment.resolveImageLayout = vk::ImageLayout::eColorAttachmentOptimal;
+        // Only the single-sampled output must survive the rendering pass.
+        color_attachment.storeOp = vk::AttachmentStoreOp::eDontCare;
+    }
+    rendering.setColorAttachments(color_attachment);
+
+    vk::RenderingAttachmentInfo const depth_attachment{
+        .imageView = *depth_image.view(),
+        .imageLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
+        .loadOp = vk::AttachmentLoadOp::eClear,
+        // Only the cloud pass reads depth after this rendering; every other frame
+        // discards it, which is the cheaper store.
+        .storeOp = cloud_settings_.enabled ? vk::AttachmentStoreOp::eStore
+                                           : vk::AttachmentStoreOp::eDontCare,
+        .clearValue = vk::ClearValue{}.setDepthStencil({.depth = 1.0F, .stencil = 0}),
+    };
+    rendering.setPDepthAttachment(&depth_attachment);
+
+    command_buffer.beginRendering(rendering);
+
+    shaders_.bind_to_command_buffer(cmd);
+    set_graphics_state(command_buffer, main_state_);
+    // Render area, viewport and scissor use the same caller-provided extent.
+    // Negative height flips Y for glm, whose clip-space Y points up where
+    // Vulkan's points down. y moves to the bottom edge to match: with y = 0,
+    // the flipped viewport would cover [-height, 0], entirely off-screen.
+    command_buffer.setViewportWithCount(vk::Viewport{
+        .x = 0.0F,
+        .y = static_cast<float>(extent.height),
+        .width = static_cast<float>(extent.width),
+        .height = -static_cast<float>(extent.height),
+        .minDepth = 0.0F,
+        .maxDepth = 1.0F,
+    });
+    command_buffer.setScissorWithCount(vk::Rect2D{.offset = {.x = 0, .y = 0}, .extent = extent});
+
+    for (std::size_t i = 0; i < draws.size(); ++i) {
         FrameResources::FrameBufferObject const frame_bo{
             .clear_color = {},
             .camera_index = resources.camera_index,
@@ -363,6 +441,7 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
             .object_data_index = resources.object_indices[i],
             .material_index = resources.material_indices[i],
             .shadow_visibility_index = *resources.shadow_visibility_index,
+            .diffuse_gi_index = resources.ddgi_active ? *resources.ddgi_index : 0xffffffffU,
         };
         resources.frame_buffers[i].upload(std::as_bytes(std::span{&frame_bo, 1}));
         FrameResources::PushData const push_data{.frame_buffer_index = resources.frame_indices[i]};
@@ -381,16 +460,17 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
         command_buffer.setFrontFace(glm::determinant(glm::mat3{item.model_matrix}) < 0.0F
                                         ? vk::FrontFace::eClockwise
                                         : vk::FrontFace::eCounterClockwise);
-        item.mesh->draw(command_buffer);
+        item.mesh->draw(command_buffer, item.view_index_count);
     }
 
-    // World text closes the scene: it shares this scope's colour and depth
+    // World text shares this scope's colour and depth
     // attachments, so it is occluded like any other scene geometry, needs no
     // second resolve, and the transient MSAA attachment keeps loadOp Clear.
     if (text.font != nullptr && !text.world.empty())
         text_pass_.draw_world(cmd, resources, *text.font, text.world,
                               camera.view_projection_matrix());
 
+    record_particles(cmd, resources, camera, particles, fog);
     command_buffer.endRendering();
     resources.hdr_image->transition_layout(
         command_buffer, vk::ImageLayout::eColorAttachmentOptimal,
@@ -448,6 +528,16 @@ namespace lc1 {
 vk::SampleCountFlagBits Renderer::sample_count() const
 {
     return main_state_.samples;
+}
+
+CloudSettings &Renderer::cloud_settings()
+{
+    return cloud_settings_;
+}
+
+CloudSettings const &Renderer::cloud_settings() const
+{
+    return cloud_settings_;
 }
 
 } // namespace lc1

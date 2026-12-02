@@ -7,6 +7,8 @@
 #include "lc1/vk/resources/gpu-buffer.hpp"
 #include "lc1/vk/resources/one-time-submit.hpp"
 #include <algorithm>
+#include <array>
+#include <limits>
 #include <optional>
 
 #include <spdlog/spdlog.h>
@@ -36,17 +38,37 @@ class GpuMesh {
     {
     }
 
-    // Binds the vertex buffer and draws. The pipeline must already be bound.
-    void draw(vk::raii::CommandBuffer const &command_buffer) const;
+    // Allocate per-slot deformable geometry without submitting or waiting on the queue.
+    GpuMesh(Device const &device, std::size_t vertex_count, std::span<std::uint32_t const> indices);
 
+    // Binds the vertex buffer and draws. The pipeline must already be bound.
+    void draw(vk::raii::CommandBuffer const &command_buffer,
+              std::optional<std::uint32_t> index_count = {}) const;
+
+    // Current frame slot must be idle. Staging and geometry survive GPU execution.
+    void update_vertices(Device const &device, vk::raii::CommandBuffer const &commands,
+                         std::span<Vertex const> vertices);
     bool has_tangents() const;
 
+    // Local-space bounds of the uploaded vertices, retained without CPU geometry.
+    std::array<glm::vec3, 2> const &bounds() const { return bounds_; }
+
+    std::uint32_t triangle_count() const { return index_count_ / 3; }
+
     vk::DeviceAddress acceleration_structure_address() const;
+    vk::DeviceAddress vertex_address() const;
+    vk::DeviceAddress index_address() const;
+    std::uint32_t index_stride() const;
 
   private:
+    void update_bounds(std::span<Vertex const> vertices);
+    std::array<glm::vec3, 2> bounds_{};
+    vk::AccelerationStructureGeometryKHR acceleration_geometry() const;
     void build_acceleration_structure(Device const &device);
 
     GpuBuffer vertices_;
+    std::optional<GpuBuffer> vertex_staging_;
+    std::optional<GpuBuffer> index_staging_;
     std::uint32_t vertex_count_;
     GpuBuffer indices_;
     std::uint32_t index_count_;
@@ -63,7 +85,7 @@ inline GpuMesh::GpuMesh(Device const &device, std::span<Vertex const> vertices,
                     vk::BufferUsageFlagBits2::eShaderDeviceAddress |
                     vk::BufferUsageFlagBits2::eAccelerationStructureBuildInputReadOnlyKHR},
       vertex_count_{static_cast<std::uint32_t>(vertices.size())},
-      indices_{device, indices.size_bytes(),
+      indices_{device, (indices.size_bytes() + 3) & ~std::size_t{3},
                vk::BufferUsageFlagBits2::eIndexBuffer | vk::BufferUsageFlagBits2::eTransferDst |
                    vk::BufferUsageFlagBits2::eShaderDeviceAddress |
                    vk::BufferUsageFlagBits2::eAccelerationStructureBuildInputReadOnlyKHR},
@@ -71,6 +93,7 @@ inline GpuMesh::GpuMesh(Device const &device, std::span<Vertex const> vertices,
       index_type_(vk::IndexTypeValue<T>::value),
       has_tangents_(!vertices.empty() && std::ranges::all_of(vertices, valid_tangent_frame))
 {
+    update_bounds(vertices);
     // Only needed until the copy has finished; one_time_submit waits for that,
     // so it can die at the end of this constructor.
     GpuBuffer staging_vertices{device, vertices.size_bytes(),
@@ -95,7 +118,8 @@ inline GpuMesh::GpuMesh(Device const &device, std::span<Vertex const> vertices,
             .srcStageMask = vk::PipelineStageFlagBits2::eCopy,
             .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
             .dstStageMask = vk::PipelineStageFlagBits2::eVertexAttributeInput |
-                            vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR,
+                            vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR |
+                            vk::PipelineStageFlagBits2::eFragmentShader,
             .dstAccessMask =
                 vk::AccessFlagBits2::eVertexAttributeRead | vk::AccessFlagBits2::eShaderRead,
             .buffer = *vertices_.raii(),
@@ -113,7 +137,8 @@ inline GpuMesh::GpuMesh(Device const &device, std::span<Vertex const> vertices,
             .srcStageMask = vk::PipelineStageFlagBits2::eCopy,
             .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
             .dstStageMask = vk::PipelineStageFlagBits2::eIndexInput |
-                            vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR,
+                            vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR |
+                            vk::PipelineStageFlagBits2::eFragmentShader,
             .dstAccessMask = vk::AccessFlagBits2::eIndexRead | vk::AccessFlagBits2::eShaderRead,
             .buffer = *indices_.raii(),
             .offset = 0,

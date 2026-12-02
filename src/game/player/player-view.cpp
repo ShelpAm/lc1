@@ -1,6 +1,7 @@
 #include "lc1/game/player/player-view.hpp"
 
 #include "lc1/game/character/character.hpp"
+#include "lc1/game/physics/world-collision.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -31,7 +32,7 @@ glm::vec2 edge_motion(glm::vec2 cursor, glm::vec2 size)
 PlayerView::PlayerView(Continent const &continent, glm::vec3 player_position)
     : continent_{&continent}, map_camera_{player_position}
 {
-    camera_.set_zfar(12800.0F);
+    camera_.set_zfar(128000.0F);
     map_camera_.apply(camera_);
 }
 
@@ -45,7 +46,16 @@ void PlayerView::toggle(CharacterPose const &player)
 {
     if (!oblique_)
         first_person_angles_ = {player.body_yaw() + player.look_yaw(), player.look_pitch()};
-    oblique_ = !oblique_;
+    if (oblique_)
+        oblique_ = false;
+    else if (!third_person_) {
+        third_person_ = true;
+        follow_angles_ = {player.body_yaw() + player.look_yaw(), player.look_pitch()};
+    }
+    else {
+        third_person_ = false;
+        oblique_ = true;
+    }
     view_changed_ = true;
     if (oblique_) {
         // Recenter while preserving zoom and the Y lock state.
@@ -53,10 +63,11 @@ void PlayerView::toggle(CharacterPose const &player)
         map_camera_.update(0.0F, camera_, player.position());
     }
     else {
-        follow_first_person(player.eye_position(), player.look_direction());
+        update_camera(0.0F, player);
     }
-    spdlog::info("[camera] {}",
-                 oblique_ ? "update_player2: oblique" : "update_player: first-person");
+    spdlog::info("[camera] {}", oblique_        ? "oblique"
+                                : third_person_ ? "third-person"
+                                                : "first-person");
 }
 
 void PlayerView::update_view_mode(GameInputRouter const &input, bool keyboard_enabled,
@@ -65,7 +76,8 @@ void PlayerView::update_view_mode(GameInputRouter const &input, bool keyboard_en
     if (keyboard_enabled && input.pressed(GameAction::ToggleCameraView))
         toggle(player);
 
-    recenter_ = oblique_ && keyboard_enabled && input.held(GameAction::RecenterCamera);
+    recenter_ = oblique_ && !player.debug_flying && keyboard_enabled &&
+                input.held(GameAction::RecenterCamera);
     if (oblique_ && keyboard_enabled && input.pressed(GameAction::ToggleCameraLock)) {
         map_camera_.toggle_lock();
         spdlog::info("[camera] {}", map_camera_.locked() ? "locked to player" : "free camera");
@@ -76,6 +88,10 @@ void PlayerView::update_view_mode(GameInputRouter const &input, bool keyboard_en
 
 void PlayerView::prepare_input(glm::vec2 look_delta, bool keyboard_enabled, bool mouse_enabled)
 {
+    if (third_person_ && mouse_enabled && !view_changed_) {
+        follow_angles_.x -= look_delta.x * 0.05F;
+        follow_angles_.y = std::clamp(follow_angles_.y - look_delta.y * 0.05F, -60.0F, 60.0F);
+    }
     character_input_ = {
         .look_delta = view_changed_ ? glm::vec2{} : look_delta,
         .keyboard_enabled = keyboard_enabled,
@@ -83,8 +99,10 @@ void PlayerView::prepare_input(glm::vec2 look_delta, bool keyboard_enabled, bool
         .oblique = oblique_,
         .view_changed = view_changed_,
         .restored_first_person_angles = first_person_angles_,
-        .view_heading =
-            oblique_ && (keyboard_enabled || mouse_enabled) ? camera_.heading() : glm::vec3{},
+        .view_heading = (oblique_ || third_person_) && (keyboard_enabled || mouse_enabled)
+                            ? camera_.heading()
+                            : glm::vec3{},
+        .third_person_follow = third_person_,
     };
     view_changed_ = false;
 }
@@ -108,15 +126,35 @@ void PlayerView::update_pointer(float delta_seconds, InputState const &devices,
 void PlayerView::update_camera(float delta_seconds, CharacterPose const &player,
                                std::optional<glm::mat4> eye_transform)
 {
+    if (third_person_) {
+        auto const yaw = glm::radians(follow_angles_.x);
+        glm::vec3 const heading{-std::sin(yaw), 0.0F, -std::cos(yaw)};
+        auto const target = player.position() + glm::vec3{0, player.body.height * 0.5F, 0};
+        auto const pitch = glm::radians(std::clamp(25.0F - follow_angles_.y, -35.0F, 85.0F));
+        auto const offset =
+            -heading * (10.F * std::cos(pitch)) + glm::vec3{0, 10.F * std::sin(pitch), 0};
+        auto const fraction =
+            player.debug_flying
+                ? 1.0F
+                : WorldCollision{*continent_}.camera_fraction(target, target + offset, 0.25F);
+        camera_.set_position(target + offset * fraction);
+        camera_.look_at(target);
+        return;
+    }
     if (!oblique_) {
         auto direction = player.look_direction();
         auto position = player.eye_position();
         if (eye_transform) {
             position = glm::vec3{(*eye_transform)[3]};
-            // The mount already includes body yaw; apply gameplay look in body-local space.
-            auto const local_look =
-                glm::inverse(glm::mat3{player.transform().model_matrix()}) * direction;
-            direction = glm::normalize(glm::mat3{*eye_transform} * local_look);
+            // Imported bone up/right axes can be flipped or stretched. Derive only
+            // the mount's forward orientation; mouse angles use world-up semantics.
+            auto const forward = glm::normalize(-glm::vec3{(*eye_transform)[2]});
+            auto const yaw = std::atan2(-forward.x, -forward.z) + glm::radians(player.look_yaw());
+            auto const pitch = glm::radians(std::clamp(
+                glm::degrees(std::asin(std::clamp(forward.y, -1.0F, 1.0F))) + player.look_pitch(),
+                -89.0F, 89.0F));
+            direction = glm::vec3{-std::sin(yaw) * std::cos(pitch), std::sin(pitch),
+                                  -std::cos(yaw) * std::cos(pitch)};
         }
         follow_first_person(position, direction);
         return;
@@ -138,6 +176,11 @@ void PlayerView::set_aspect_ratio(float aspect_ratio)
 bool PlayerView::oblique() const
 {
     return oblique_;
+}
+
+bool PlayerView::first_person() const
+{
+    return !oblique_ && !third_person_;
 }
 
 scene::FpsCamera const &PlayerView::camera() const

@@ -1,4 +1,5 @@
 #include "lc1/game/dialog/dialog.hpp"
+#include "lc1/text/utf8.hpp"
 
 #include "lc1/error.hpp"
 #include "lc1/game/character/character.hpp"
@@ -200,6 +201,19 @@ DialogCatalog::DialogCatalog(std::filesystem::path const &path)
     }
 }
 
+std::u32string DialogCatalog::codepoints() const
+{
+    std::u32string result;
+    for (auto const &[id, script] : scripts_) {
+        for (auto const &node : script.nodes) {
+            result.append(text::decode_utf8(node.text));
+            for (auto const &choice : node.choices)
+                result.append(text::decode_utf8(choice.text));
+        }
+    }
+    return result;
+}
+
 DialogScript const &DialogCatalog::script(std::string_view id) const
 {
     auto const found = scripts_.find(id);
@@ -223,7 +237,6 @@ std::string_view DialogCatalog::select(Character const &talker, Character const 
 
 Dialog::Dialog(DialogScript const &script) : script_(&script)
 {
-    script_->validate();
 }
 
 bool Dialog::start(Character &talker, Character &target)
@@ -327,9 +340,6 @@ void Dialog::respond(Character &character, int response_index)
 
 void Dialog::update(float delta_seconds, bool automatic_response, float line_seconds)
 {
-    validate_time(delta_seconds);
-    if (!std::isfinite(line_seconds) || line_seconds <= 0.0F)
-        fail("dialog line duration must be positive");
     if (!target_)
         return;
     elapsed_ += delta_seconds;
@@ -428,6 +438,11 @@ DialogSystem::DialogSystem(std::filesystem::path const &catalog_path)
 {
 }
 
+DialogCatalog const &DialogSystem::catalog() const
+{
+    return catalog_;
+}
+
 Dialog const *DialogSystem::find(Character const &character) const
 {
     auto const found = participant_sessions_.find(&character);
@@ -461,9 +476,8 @@ bool DialogSystem::cooling_down(Character const &character) const
 bool DialogSystem::can_start(Character const &talker, Character const &target,
                              DialogTrigger trigger) const
 {
-    return &talker != &target && !talker.dead() && !target.dead() &&
-           talker.reaction_time() >= combat::hit_duration &&
-           target.reaction_time() >= combat::hit_duration && !find(talker) && !find(target) &&
+    return &talker != &target && !talker.dead() && !target.dead() && !talker.reacting_to_hit() &&
+           !target.reacting_to_hit() && !find(talker) && !find(target) &&
            glm::distance(talker.position(), target.position()) <=
                catalog_.settings().start_distance &&
            (trigger != DialogTrigger::Nearby ||

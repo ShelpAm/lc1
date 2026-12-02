@@ -7,6 +7,7 @@
 #include "lc1/game/party/faction.hpp"
 #include "lc1/game/party/party.hpp"
 #include "lc1/game/resources/catalog.hpp"
+#include "lc1/utf8-path.hpp"
 
 #include <rfl/yaml.hpp>
 
@@ -95,7 +96,7 @@ std::filesystem::path Save::slot_directory(std::filesystem::path const &root, st
 {
     if (!valid_slot_name(name))
         fail("invalid save name: use 1-128 bytes without path separators or reserved characters");
-    return root / std::filesystem::path{std::u8string{name.begin(), name.end()}};
+    return root / path_from_utf8(name);
 }
 
 std::vector<std::string> Save::slots(std::filesystem::path const &root)
@@ -224,6 +225,11 @@ SerializedCharacter serialize_character(Character const &character)
                                .equipment = {},
                                .main_hand = config.main_hand ? config.main_hand->keyid() : 0,
                                .model = config.model,
+                               .body = character.body(),
+                               .proportions = character.proportions(),
+                               .base_walk_speed = config.base_walk_speed,
+                               .run_speed_bonus = config.run_speed_bonus,
+                               .jump_height = character.jump_height(),
                                .x = position.x,
                                .y = position.y,
                                .z = position.z,
@@ -236,7 +242,8 @@ SerializedCharacter serialize_character(Character const &character)
                                .bag_capacity = character.bag().max_weight(),
                                .bag = {},
                                .health_lost = config.health_lost,
-                               .flashlight_on = character.flashlight_on()};
+                               .flashlight_on = character.flashlight_on(),
+                               .crouch_amount = character.crouch_amount()};
     for (auto const &[slot, equipment] : config.equipment)
         record.equipment.emplace(slot, equipment->keyid());
     for (auto const &[keyid, quantity] : character.bag().quantities())
@@ -347,8 +354,6 @@ void Save::validate_references() const
             fail("character {} has multiple players", binding.character);
     }
     if (session_.example != 0) {
-        if (controlled_characters.contains(session_.example))
-            fail("session example {} is also player-controlled", session_.example);
         character(session_.example, "session example");
     }
     for (auto const &entry : parties_) {
@@ -433,8 +438,8 @@ void Save::validate_references() const
             !std::isfinite(state.look_pitch) || std::abs(state.look_yaw) > 85.0F ||
             std::abs(state.look_pitch) > 89.0F)
             fail("character {} has invalid saved pose", id);
-        if (state.patrol && id != session_.example)
-            fail("character {} is not the patrol example", id);
+        if (state.patrol && controlled_characters.contains(id))
+            fail("player character {} cannot patrol", id);
         if (state.companion_order != CompanionOrder::None &&
             state.companion_order != CompanionOrder::Follow &&
             state.companion_order != CompanionOrder::Wait)

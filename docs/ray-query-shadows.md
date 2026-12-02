@@ -1,7 +1,7 @@
 # Ray query 阴影
 
 使用 `VK_KHR_ray_query` 查询场景遮挡，方向光、点光和聚光灯发射一条硬阴影射线。
-`SphereLight` 支持球形面积光近似，结合帧内采样和跨帧累积求可见度。当前尚未实现环境光或 IBL。
+`SphereLight` 支持球形面积光近似，结合帧内采样和跨帧累积求可见度。可选漫反射间接光复用同一 TLAS，见 [DDGI](lighting.md#ddgi-漫反射间接光)；当前没有镜面 IBL。
 
 ## 球形光
 
@@ -70,7 +70,10 @@ visibility = 未被遮挡的射线数 / shadow_sample_count
 构建暂存缓冲区，等待该帧 fence 后才修改；实例列表不变时复用 TLAS，角色移动时重建。
 构建完成后通过屏障连接到后续 TLAS 构建或片元射线查询。整个已加载大陆参与遮挡；
 未来增加视锥剔除时，需单独保留视野外阴影投射者。
+第一人称头部/头盔隐藏只限制相机光栅绘制的索引前缀，不剔除 TLAS 中的几何；
+可见度表面的光栅通道与主材质通道使用同一前缀，射线仍查询完整 BLAS，因此自身完整投影及 GI 遮挡保留。
 
+TLAS 实例 custom index 保存当帧 draw 索引，供 DDGI 命中后读取对应 geometry/material。
 所有几何体按不透明、双面遮挡处理，未实现透明贴图裁剪或半透明阴影。
 需要支持 ray query、acceleration structure 和 buffer device address 的 GPU，未提供硬件回退。
 旧方向光深度图诊断接口已删除，渲染器只保留正常 ray-query 阴影路径。
@@ -169,3 +172,7 @@ cd build/linux-x86_64/Debug
 ```
 
 迁移与地址读取修复的实机结果见[历史验证记录](history/ray-query-validation.md)。
+
+蒙皮模型先在 `Skinned geometry` pass 上传本帧 CPU 变形并重建帧槽独立 BLAS，
+随后即使实例矩阵与 BLAS 地址未变，也重建 TLAS 以更新边界。
+光栅可见性和 ray query 使用同一网格；变形接收面不复用历史。蒙皮数据与资源归属见[资源管理](resources.md#骨骼蒙皮)。

@@ -2,6 +2,7 @@
 
 #include "lc1/scene/camera.hpp"
 #include "lc1/scene/lights/light.hpp"
+#include "lc1/scene/scene.hpp"
 #include "lc1/vk/render/draw-item.hpp"
 
 #include <vector>
@@ -14,6 +15,12 @@ struct FrameScene {
     scene::FpsCamera camera;
     std::vector<scene::Light> lights;
     std::vector<DrawItem> draws;
+    std::optional<scene::DiffuseGi> diffuse_gi;
+    // Resolved at registration: scenes without their own sky keep the neutral default,
+    // and both the clear colour and the cloud ambient read this one value.
+    glm::vec3 sky_color;
+    std::optional<scene::DistanceFog> fog;
+    std::vector<scene::Particle> particles;
 };
 
 } // namespace lc1

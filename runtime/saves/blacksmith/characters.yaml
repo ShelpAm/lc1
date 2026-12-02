@@ -8,62 +8,25 @@
   - [Head, 4]
   main_hand: 1001
   model:
-    path: lc-res/Modular Village/Prop_Barrel_1.obj
-    nodes:
-    - name: Body
-    - name: Head
-      parent_index: 0
-      transform:
-        translation: [0, 1.2, 0]
-    - name: Eyes
-      parent_index: 1
-      transform:
-        translation: [0, 0.45, 0]
-    - &right_hand_grip
-      name: RightHandGrip
-      parent_index: 0
-      transform:
-        translation: [0.5, 1.05, -0.4]
-        rotation_degrees: [-45, 0, 0]
-    - name: Barrel
-      parent_index: 1
-      mesh_index: 0
-      transform:
-        translation: [0, -1.2, 0]
-        scale: [1.242236, 3.6, 1.242236]
-    animations:
-    - &idle
-      name: Idle
-      channels:
-      - node: 1
-        path: Rotation
-        times: [0, 1, 2, 3, 4]
-        values:
-        - [0, 0, 0]
-        - [0, 10, 0]
-        - [0, 0, 0]
-        - [0, -10, 0]
-        - [0, 0, 0]
-    - &nod
-      name: Nod
-      channels:
-      - node: 1
-        path: Rotation
-        times: [0, 0.3, 0.6, 0.9, 1.2, 3]
-        values:
-        - [0, 0, 0]
-        - [-25, 0, 0]
-        - [0, 0, 0]
-        - [-25, 0, 0]
-        - [0, 0, 0]
-        - [0, 0, 0]
-    eyes: Eyes
-    weapon_mount: RightHandGrip
-    action_animation: Nod
+    path: models/rumble/rumble.glb
+    transform:
+      scale: [1.55, 1.55, 1.55]
+      rotation_degrees: [0, 180, 0]
+    first_person_hidden_nodes: [Pilot_Head]
+    eyes: Pilot_Head
+    eyes_offset:
+      translation: [0, 0.05068041955, 0.0109300701]
+      rotation_degrees: [0, 180, 0]
+    weapon_mount: R_Hand
+    idle_animation: Idle1_Base
+    move_animation: Run_Base
+    run_animation: Run2
+    attack_animation: Rumble_Skin03_Attack1.anm
+    death_animation: Death
+    action_animation: Rumble_Skin03_Joke.anm
     material:
-      base_color: [0.45, 0.22, 0.07, 1]
-      metallic: 0
-      roughness: 0.8
+      metallic: 0.25
+      roughness: 0.65
 - keyid: 2
   name: yyx
   sex: true
@@ -73,32 +36,25 @@
   equipment:
   - [Head, 4]
   main_hand: 1002
-  model: &npc_model
-    nodes:
-    - name: Body
-      mesh_index: 0
-    - name: Head
-      parent_index: 0
-      mesh_index: 1
-      transform:
-        translation: [0, 1.2, 0]
-    - name: Eyes
-      parent_index: 1
-      transform:
-        translation: [0, 0.45, 0]
-    - *right_hand_grip
-    animations:
-    - *idle
-    - *nod
-    idle_animation: Idle
-    action_animation: Nod
-    eyes: Eyes
-    weapon_mount: RightHandGrip
+  model:
+    path: models/yone/source.glb
+    transform:
+      rotation_degrees: [0, 180, 0]
+    eyes: Head
+    eyes_offset:
+      translation: [0.00003824915, 0.0661896513, -0.09662374575]
+    weapon_mount: R_Hand
+    idle_animation: Idle1_Base
+    move_animation: Run_Base
+    run_animation: Run_Fast
+    attack_animation: Attack1
+    death_animation: Death
+    action_animation: Joke_Loop
     material:
       metallic: 0
       roughness: 0.8
 - keyid: 3
-  name: 啥句冲个
+  name: 北极星使者_彗
   sex: true
   age: 18
   party: 1
@@ -106,7 +62,34 @@
   equipment:
   - [Head, 4]
   main_hand: 1003
-  model: *npc_model
+  model:
+    path: models/winterblessed-hwei/source.glb
+    transform:
+      rotation_degrees: [0, 180, 0]
+    eyes: Head
+    eyes_offset:
+      translation: [0, 0.0742561955, -0.04809295155]
+    weapon_mount: R_Hand
+    idle_animation: Idle1_Base
+    move_animation: RunSlow
+    run_animation: RunFast
+    attack_animation: Attack1_A
+    death_animation: Death
+    action_animation: Joke
+    material:
+      metallic: 0
+      roughness: 0.8
+- keyid: 12
+  name: 村民
+  sex: true
+  age: 30
+  party: 4
+  level: 1
+  equipment: []
+  main_hand: 1001
+  model:
+    path: models/characters/runtime/villager.glb
+    first_person_hidden_nodes: [head]
 - keyid: 4
   name: Blacksmith
   sex: false
@@ -115,4 +98,76 @@
   level: 1
   equipment: []
   main_hand: 0
-  model: *npc_model
+  model:
+    path: models/western-yone/western-yone.glb
+    transform:
+      rotation_degrees: [0, 180, 0]
+    eyes: Head
+    eyes_offset:
+      translation: [0.00003824915, 0.0661896513, -0.09662374575]
+    weapon_mount: R_Hand
+    idle_animation: Skin55_idle1.SKINS_Yone_Skin55.anm
+    move_animation: Yone_Walk01.SKINS_Yone_Skin55.anm
+    run_animation: Run_Fast
+    attack_animation: Attack01.SKINS_Yone_Skin55.anm
+    death_animation: Death
+    action_animation: Joke_Loop.SKINS_Yone_Skin58.anm
+    material:
+      metallic: 0
+      roughness: 0.8
+- keyid: 5
+  name: 乞丐
+  sex: true
+  age: 40
+  party: 3
+  level: 1
+  equipment: []
+  main_hand: 0
+  model:
+    path: models/winterblessed-hwei/source.glb
+    transform:
+      rotation_degrees: [0, 180, 0]
+    eyes: Head
+    eyes_offset:
+      translation: [0, 0.0742561955, -0.04809295155]
+    weapon_mount: R_Hand
+    idle_animation: Idle1_Base
+    move_animation: RunSlow
+    run_animation: RunFast
+    attack_animation: Attack1_A
+    death_animation: Death
+    action_animation: Joke
+    material:
+      metallic: 0
+      roughness: 0.8
+- keyid: 11
+  name: 心月狐
+  sex: true
+  age: 18
+  party: 2
+  level: 1
+  equipment: []
+  main_hand: 0
+  body:
+    half_width: 0.3
+    height: 1.75
+    eye_height: 1.45
+    step_height: 0.35
+    ground_snap_distance: 0.35
+  model:
+    path: models/xinyuehu/xinyuehu.glb
+    eyes: RootNode
+    transform:
+      rotation_degrees: [0, 180, 0]
+    eyes_offset:
+      translation: [0, 1.45, 0.03]
+      rotation_degrees: [0, 180, 0]
+    first_person_hidden_nodes: [Bip001Head]
+    weapon_mount: Bip001RHand
+    idle_animation: Idle
+    move_animation: Walk
+    run_animation: Run
+    material:
+      base_color_texture: textures/xinyuehu/base-color.png
+      metallic: 0
+      roughness: 0.8

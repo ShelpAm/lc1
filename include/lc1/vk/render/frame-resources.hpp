@@ -6,6 +6,7 @@
 #include "lc1/vk/resources/descriptor-heap-cache.hpp"
 #include "lc1/vk/resources/descriptor-heap.hpp"
 #include "lc1/vk/resources/gpu-image.hpp"
+#include "lc1/vk/resources/gpu-mesh.hpp"
 #include <memory>
 
 #include <optional>
@@ -13,6 +14,8 @@
 #include <vector>
 
 namespace lc1 {
+
+class GpuMesh;
 
 // Per-slot ray-query resources, reused only after the slot fence.
 struct RayQueryShadowFrameResources {
@@ -31,7 +34,7 @@ struct RayQueryShadowFrameResources {
 // Device and Renderer must outlive these resources.
 struct FrameResources {
     FrameResources(std::unique_ptr<DescriptorHeap> heap, GpuBuffer camera, GpuBuffer lights,
-                   GpuBuffer temporal, GpuBuffer tone_map);
+                   GpuBuffer temporal, GpuBuffer tone_map, GpuBuffer cloud);
 
     ~FrameResources() = default;
     FrameResources(FrameResources const &) = delete;
@@ -40,12 +43,47 @@ struct FrameResources {
     // Preserve heap/cache identity and the lifetime of resources referenced by descriptors.
     FrameResources &operator=(FrameResources &&) = delete;
 
+    // Independent dynamic geometry/BLAS per frame slot, reused after its fence.
+    struct SkinnedGeometry {
+        GpuMesh const *source = nullptr;
+        std::unique_ptr<GpuMesh> mesh;
+    };
+
+    std::vector<SkinnedGeometry> skinned_geometry;
     RayQueryShadowFrameResources ray_query;
+    bool ddgi_active = false;
+    std::optional<GpuBuffer> ddgi_uniform;
+    std::optional<GpuBuffer> ddgi_geometry;
+    std::optional<GpuBuffer> ddgi_emitters;
+    std::optional<GpuImage> ddgi_rays;
+    std::optional<GpuImage> ddgi_emission;
+    std::optional<GpuImage> ddgi_candidates;
+    std::optional<std::array<glm::vec4, 4>> ddgi_candidate_origins;
+    // Borrowed mesh identities, never dereferenced; only emitting placements affect the list.
+    std::vector<std::pair<GpuMesh const *, glm::mat4>> ddgi_candidate_emitters;
+    std::optional<GpuImage> ddgi_resolved;
+    std::optional<HeapIndex> ddgi_index;
+    std::array<std::optional<HeapIndex>, 8> ddgi_images;
+    std::optional<HeapIndex> ddgi_sampler;
     // Main material pass attachments; created lazily from the output extent.
     std::optional<GpuImage> depth_image;
     std::optional<GpuImage> color_image;
     // Single-sampled linear HDR resolve, kept for tone mapping and debug readback.
     std::optional<GpuImage> hdr_image;
+    std::array<std::optional<GpuImage>, 2> bloom_images;
+    std::array<std::optional<HeapIndex>, 2> bloom_indices;
+    std::optional<HeapIndex> bloom_sampler;
+    // Volumetric clouds: marched radiance/transmittance, then the HDR image with the
+    // layer composited into it. Both are created lazily from the output extent; the
+    // depth and shape-volume slots borrow resources owned by the caller.
+    std::optional<GpuImage> cloud_image;
+    std::optional<GpuImage> hdr_cloud_image;
+    std::optional<HeapIndex> cloud_image_index;
+    std::optional<HeapIndex> hdr_cloud_index;
+    std::optional<HeapIndex> cloud_depth_index;
+    std::optional<HeapIndex> cloud_noise_index;
+    std::optional<HeapIndex> cloud_detail_index;
+    std::optional<HeapIndex> cloud_noise_sampler;
 
     struct PushData {
         HeapIndex frame_buffer_index;
@@ -59,6 +97,7 @@ struct FrameResources {
         HeapIndex object_data_index; // model
         HeapIndex material_index;
         HeapIndex shadow_visibility_index;
+        HeapIndex diffuse_gi_index;
     };
 
     using CameraBufferObject = CameraData;
@@ -109,6 +148,8 @@ struct FrameResources {
 
     HeapIndex sampler_index(std::optional<HeapIndex> &slot, vk::SamplerCreateInfo const &info);
 
+    // Sorted particle instances, owned by this frame slot until its fence completes.
+    std::optional<GpuBuffer> particle_instances;
     // Text geometry for this slot. Host-visible and rebuilt by the text pass
     // during recording; the two passes need separate buffers because the GPU
     // reads them only after the whole frame has been recorded.
@@ -122,8 +163,11 @@ struct FrameResources {
     GpuBuffer lights_buffer;
     GpuBuffer temporal_buffer;
     GpuBuffer tone_map_buffer;
+    // Cloud layer parameters; rebuilt every frame the cloud pass runs.
+    GpuBuffer cloud_buffer;
     HeapIndex camera_index{};
     HeapIndex lights_index{};
+    HeapIndex cloud_index{};
     std::optional<HeapIndex> shadow_visibility_index;
     std::vector<GpuBuffer> frame_buffers;
     std::vector<GpuBuffer> object_buffers;
@@ -134,7 +178,7 @@ struct FrameResources {
     std::vector<std::array<TextureSlots, 5>> material_textures;
 };
 
-static_assert(sizeof(FrameResources::FrameBufferObject) == 36);
+static_assert(sizeof(FrameResources::FrameBufferObject) == 40);
 static_assert(offsetof(FrameResources::MaterialBufferObject, emissive_factor) == 64);
 static_assert(sizeof(FrameResources::MaterialBufferObject) == 88);
 

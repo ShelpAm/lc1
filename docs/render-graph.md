@@ -22,17 +22,28 @@
 | Shadow visibility | `shadow.scene`、`shadow.frame` | `shadow.raw_visibility`、`shadow.surface` |
 | Temporal shadow resolve | `shadow.raw_visibility`、`shadow.surface`、`shadow.history`、`shadow.frame` | `shadow.temporal_visibility`、`shadow.temporal_surface` |
 | Spatial shadow filter | `shadow.temporal_visibility`、`shadow.surface`、`shadow.frame` | `shadow.filtered_visibility` |
-| HDR lighting（含世界文字） | `shadow.frame`、`shadow.filtered_visibility` | `hdr.color` |
-| Tone mapping | `hdr.color`、`output.target` | `output.color` |
+| Material preparation | `frame.inputs` | `material.frame` |
+| DDGI probes | `shadow.scene`、`shadow.frame`、`shadow.surface`、`shadow.filtered_visibility`、`material.frame` | `ddgi.irradiance` |
+| HDR lighting（含世界文字与粒子） | `shadow.frame`、`shadow.filtered_visibility`、`material.frame`、`ddgi.irradiance` | `hdr.color` |
+| Cloud ray marching（可选） | `hdr.color`、场景深度、形态体纹理 | `cloud.result` |
+| Cloud composite（可选） | `hdr.color`、`cloud.result` | `hdr.cloud` |
+| Bloom（可选） | `hdr.color` 或 `hdr.cloud` | `bloom.color` |
+| Tone mapping | `hdr.color`、`hdr.cloud` 或 `bloom.color`、`output.target` | `output.color` |
 | UI text | `output.color` | `output.ui_text` |
 | ImGui overlay（应用添加） | `output.ui_text` | `output.ui` |
 
 `RayQueryShadows::add_passes()` 注册前四个 pass，Renderer 注册光照与色调映射以及界面文字的
-pass；应用将 ImGui 绘制注册为消费 `output.ui_text` 的最后一个节点，渲染层不依赖 ImGui。
+pass，以及材质上传和 DDGI 探针更新；应用将 ImGui 绘制注册为消费 `output.ui_text` 的最后一个节点，渲染层不依赖 ImGui。
+体积云两节点只在 `Renderer::cloud_settings().enabled` 时注册，顺序与依赖由
+`hdr.color → hdr.cloud` 决定；合成把 `pass_data.hdr_image` 指向合成图，Bloom 与色调映射
+因此读同一张结果。深度附件仅在启用云层时以 `eStore` 保留内容，并带 `SAMPLED_BIT` 供
+步进读取；其余帧仍使用 `eDontCare`。云层细节与参数见[体积云](volumetric-clouds.md)。
 场景准备包括 camera/light/object UBO 上传、TLAS 更新、附件创建与历史准备；
 光照 pass 保留线性 RGBA16F HDR、最多 4× MSAA 和 pass 内 resolve，之后才执行色调映射。
-世界文字在光照 pass 的同一个渲染实例末尾混合绘制：瞬态 MSAA 附件不保证跨实例内容，
+世界文字和透明粒子在光照 pass 的同一个渲染实例末尾依次混合绘制：瞬态 MSAA 附件不保证跨实例内容，
 留在同一实例里既能复用场景深度做遮挡，也不需要第二次 resolve。详见[文字渲染](text-rendering.md)。
+粒子启用深度测试但不写深度，按相机深度从后向前排序；不进入 TLAS 和 DDGI。
+Bloom 在 resolve 后执行半分辨率高亮提取和两次分离模糊；帧槽图片在各阶段显式同步，色调映射读取最终结果。
 图的执行顺序由输入／输出依赖决定，不要求生产者先于消费者注册。
 
 ## 逻辑资源与同步
@@ -48,7 +59,9 @@ pass；应用将 ImGui 绘制注册为消费 `output.ui_text` 的最后一个节
 图只负责依赖校验和命令录制调度，不分配图片或自动生成屏障。
 现有附件 layout transition、TLAS barrier、描述符 heap 绑定仍由各 pass 负责。
 原始附件和 HDR 附件属于 `FrameResources`，只能在其帧槽 fence 完成后复用。
-跨帧历史仍由 `RayQueryShadows` 双缓冲持有，resize 时等待整个设备空闲；
+阴影跨帧历史仍由 `RayQueryShadows` 双缓冲持有，resize 时等待整个设备空闲；
+DDGI 的固定尺寸双缓冲由 `Ddgi` 持有，发光三角形预处理、射线采集、探针融合、空间分块发光候选筛选（仅在缓存失效时）与半分辨率间接光在一个节点内顺序录制，
+与 HDR 采样之间有显式附件写入到片元读取屏障；
 空间滤波结果不写回时间历史。历史索引和上一帧信息在空间滤波录制后更新。
 
 `FrameLoop` 继续负责 acquire、submit、present 及输出图片转换。
@@ -85,3 +98,15 @@ Application 直接传入 `WorldPresentation::scene()` 与玩家相机；注册�
 运行命令与 Conan 环境见 [ray-query 阴影](ray-query-shadows.md)。
 
 历史实机结果见 [2026-10-09 验证记录](history/render-graph-validation-2026-10-09.md)。
+
+## 人物面板离屏预览
+
+Application 在世界图之前按需调用独立 Renderer 的 `record()`，将所选角色和当前装备绘入固定尺寸 UNORM 目标。
+预览不启用云、DDGI 或 Bloom，使用两盏固定摄影棚灯光。预览输出按主窗口的编码约定写入 UNORM 纹理，避免 ImGui 采样时重复 sRGB 解码。它与世界分别使用当前帧槽内的资源，
+图片随后转换为 `SHADER_READ_ONLY_OPTIMAL`，由 ImGui overlay 采样。下一次写入前的屏障覆盖上一帧的片元采样；
+后台共用同一 graphics queue。图片和 ImGui 描述符由 Application 管理，GPU 结束后才能销毁。
+界面、姿态和资产借用约定见[人物面板](code-layout.md#角色与背包界面)。
+
+预览开启 `OutputSettings::transparent_background`：HDR 背景清为 alpha 0，实体表面仍输出 alpha 1，
+色调映射保留 HDR alpha。预览关闭云、Bloom 和文字，背景为零辐射；ImGui 用 straight alpha
+将人物或物品直接混合到外层面板。普通游戏输出保持默认不透明清屏。

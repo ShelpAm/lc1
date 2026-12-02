@@ -84,8 +84,17 @@ PlayerControls PlayerCharacterController::read_input(GameInputRouter const &inpu
                                     static_cast<float>(input.held(GameAction::MoveBackward))}
                     : glm::vec2{},
             .sprint = frame.keyboard_enabled && input.held(GameAction::Sprint),
+            .crouch = frame.keyboard_enabled && input.held(GameAction::Crouch),
+            .toggle_prone = frame.keyboard_enabled && input.pressed(GameAction::ToggleProne),
+            .toggle_debug_flight =
+                frame.keyboard_enabled && input.pressed(GameAction::ToggleDebugFlight),
+            .flight_vertical = frame.keyboard_enabled
+                                   ? static_cast<float>(input.held(GameAction::Jump)) -
+                                         static_cast<float>(input.held(GameAction::Crouch))
+                                   : 0,
             .jump = frame.keyboard_enabled && input.pressed(GameAction::Jump),
             .swing_weapon = frame.mouse_enabled && input.pressed(GameAction::SwingWeapon),
+            .point = frame.mouse_enabled && input.held(GameAction::Point),
             .nod = frame.keyboard_enabled && input.pressed(GameAction::Nod),
             .interact = frame.keyboard_enabled && input.pressed(GameAction::Interact),
             .response_index = frame.keyboard_enabled ? response_index(input) : -1};
@@ -95,11 +104,11 @@ CharacterIntent PlayerCharacterController::decide(float)
 {
     auto const &character = this->character();
     auto const &[look_delta, keyboard_enabled, mouse_enabled, oblique, view_changed,
-                 restored_first_person_angles, view_heading] = input_->view;
+                 restored_first_person_angles, view_heading, third_person_follow] = input_->view;
     auto const movement = input_->movement;
     bool const enabled = keyboard_enabled || mouse_enabled;
     CharacterIntent intent;
-    if (!oblique) {
+    if (!oblique && !third_person_follow) {
         if (enabled || view_changed || look_delta != glm::vec2{})
             intent = first_person(character, movement, look_delta,
                                   view_changed ? restored_first_person_angles : std::nullopt);
@@ -111,8 +120,18 @@ CharacterIntent PlayerCharacterController::decide(float)
             intent.look = glm::vec2{};
     }
     intent.sprint = input_->sprint;
+    intent.crouch = input_->crouch;
+    intent.toggle_prone = input_->toggle_prone && character.config().model.path.value() ==
+                                                      "models/remiel-swimsuit/remiel.glb";
+    intent.toggle_debug_flight = input_->toggle_debug_flight;
+    intent.debug_flight_speed = input_->debug_flight_speed;
+    intent.flight_vertical = input_->flight_vertical;
     intent.jump = input_->jump;
-    intent.swing_weapon = input_->swing_weapon;
+    bool const remiel =
+        character.config().model.path.value() == "models/remiel-swimsuit/remiel.glb";
+    intent.swing_weapon = input_->swing_weapon && !remiel;
+    intent.point = input_->point && remiel;
+    intent.point_direction = input_->point_direction;
     intent.nod = input_->nod;
     return intent;
 }

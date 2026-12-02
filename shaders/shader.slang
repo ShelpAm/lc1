@@ -3,6 +3,7 @@ import shadow_values;
 import modules.pbr;
 #include "generated/modules/material.slang"
 import modules.normal;
+import ddgi_screen;
 
 struct PushData {
     uint frame_buffer_index;
@@ -20,6 +21,7 @@ struct FrameBufferObject {
     uint object_data_index; // model
     uint material_index;
     uint shadow_visibility_index;
+    uint diffuse_gi_index;
 };
 
 struct VSInput {
@@ -34,6 +36,8 @@ struct Camera {
     float4x4 view;
     float4x4 proj;
     float4 position;
+    float4 fog_radiance;
+    float4 fog_distances;
 };
 
 struct LightsData {
@@ -127,6 +131,11 @@ float4 fragMain(VSOutput input, uint sample_index: SV_SampleIndex) : SV_TARGET
     float3 color =
         material.emissive_texture.Sample(material.emissive_texture_sampler, input.uv).rgb *
         material.emissive_factor;
+    if (frame_buffer.diffuse_gi_index != 0xffffffffu) {
+        float3 irradiance = ddgi_screen_irradiance(frame_buffer.diffuse_gi_index,
+                                                 input.pos.xy, input.world_position, surface_normal);
+        color += irradiance * base_color * (1.0 - metallic) / 3.14159265359;
+    }
     for (uint i = 0; i < min(lights.count, 10u); ++i) {
         // Read fields before passing the light by value: nested arrays read
         // through a heap ConstantBuffer are mishandled; see docs/external-defects.md.
@@ -154,6 +163,11 @@ float4 fragMain(VSOutput input, uint sample_index: SV_SampleIndex) : SV_TARGET
         color += unpack_visibility(visibility, i) * sample.radiance * brdf * n_dot_l;
     }
 
+    if (camera.fog_radiance.w > 0) {
+        float distance = length(to_view);
+        float amount = smoothstep(camera.fog_distances.x, camera.fog_distances.y, distance);
+        color = lerp(color, camera.fog_radiance.rgb, amount);
+    }
     // Opaque output; preserve HDR up to the largest finite RGBA16F value.
     return float4(min(color, float3(65504.0)), 1.0);
 }

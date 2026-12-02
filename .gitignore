@@ -10,9 +10,11 @@ compile_commands.json
 .idea/
 *.user
 
-# Huge files assets
-runtime/assets/
+# Local save temporary files
 runtime/saves/*/*.yaml.tmp
 
 # AI
 .claude/
+
+# Local assets that are not referenced by the game or asset-generation scripts.
+runtime/assets/unused/

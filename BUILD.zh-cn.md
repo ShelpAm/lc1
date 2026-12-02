@@ -42,16 +42,23 @@ Libtool、pkg-config 等工具；具体安装列表可参考 [CI 配置](.github
 conan profile detect
 ```
 
-仓库不包含 `runtime/assets/` 内的外部资源。将所需资源放入该目录；只编译或运行 CPU 测试时，
-可以创建空目录以满足资源复制步骤。空目录不代表具备完整游戏运行资源。
+`runtime/assets/` 中启用的资源和文档图片通过 Git LFS 随仓库版本管理。克隆前先安装 Git LFS；
+已有工作区可执行以下命令初始化并下载完整资源：
 
 ```sh
-mkdir -p runtime/assets
+git lfs install
+git lfs pull
 make
 ```
 
+禁用 LFS 自动下载的工作区只有文本指针，构建或运行前需要执行 `git lfs pull`。
+具体跟踪范围见[资源版本管理](docs/resources.md#资源版本管理git-lfs)。
+模型、贴图和字体分别放在 `models/`、`textures/`、`fonts/`；未使用资源移到 `unused/`，
+由 Git 忽略，构建时也不复制。构建会重新生成输出目录中的 assets 副本，清理已移走资源的旧副本。
+
 `make` 默认使用 `PLATFORM=linux-x86_64`、`BUILD_TYPE=Debug`、`JOBS=8`，依次执行
-依赖安装、CMake 配置和构建。首次运行会下载依赖，并编译缓存中缺失的包，需要联网且耗时较长。
+首次构建所需的依赖安装、CMake 配置和增量构建。后续不会无条件重复安装和配置。
+首次运行会下载依赖，并编译缓存中缺失的包，需要联网且耗时较长。
 
 ```sh
 make run                        # 构建并启动
@@ -61,14 +68,20 @@ make run BUILD_TYPE=Release      # 运行 Release
 make JOBS=4                     # 限制依赖和项目构建的并行度
 ```
 
+`make deps` 可强制刷新依赖；修改上述 profile 文件以外的 Conan 配置后也应执行它。
+`make configure` 可强制刷新 CMake 配置。显式传入 `SLANGC=...` 时同样会执行配置，
+确保已有缓存采用指定路径。仅修改 `JOBS` 不会重跑 Conan，项目构建仍使用指定的并行度。
+
 Make 默认的 8 个并行任务用于控制本地内存占用，可按机器资源调整。
 
 ## 构建流程与输出
 
 1. `make deps` 调用 `conan install`，使用目标平台的 host profile 和本机的 `default`
    build profile。Conan 安装依赖并生成 CMake toolchain、presets 和运行环境脚本。
-2. `make configure` 先安装依赖，再执行 `cmake --preset <platform>-<build_type>`。
-3. `make build`（也是 `make` 的默认目标）完成前两步，再调用 CMake build preset。
+2. `make configure` 按需准备依赖，再显式执行 `cmake --preset <platform>-<build_type>`。
+3. `make build`（也是 `make` 的默认目标）补齐缺失的依赖和配置，再调用 CMake build preset。
+   后续仅在 `conanfile.py`、所选 host profile、默认 build profile 或已有的 `conan.lock`
+   变化时重新执行 Conan。CMake 输入变化时由构建系统自动重新配置，无变化时不重复显式配置。
    CMake 编译 `lc1_engine`、`lc1_game` 和可执行程序 `lc1`，并调用 Slang 生成 SPIR-V。
 4. 构建同时复制资源和对话文件，仅初始化尚无 `characters.yaml` 的槽位；已有槽位保留全部文件。
 
@@ -83,7 +96,7 @@ build/linux-x86_64/Debug/
 ├── generators/          # Conan toolchain、presets、conanrun.sh 等
 ├── shaders/             # 生成的着色器接口和 .spv
 ├── runtime/
-│   ├── assets/          # 从源码树复制的外部资源
+│   ├── assets/          # 从源码树复制的 LFS 资源
 │   ├── dialogs/         # 对话数据
 │   └── saves/           # 种子存档与运行进度
 ├── compile_commands.json
@@ -124,14 +137,16 @@ cd build/linux-x86_64/Debug
 ```
 
 着色器、对话和默认数据路径相对于工作目录解析，Release 同样需要从构建目录运行。
-`LC1_ASSET_ROOT` 可覆盖资源根目录，`LC1_SAVE_ROOT` 可覆盖默认存档目录
+`--asset-root 路径` 可覆盖资源根目录，`--save-root 路径` 可覆盖默认存档目录
 `runtime/saves/01`。存档行为见[存档文档](docs/save-data.md)。
 
 Debug 默认启用 Vulkan 验证和同步验证，Conan 也默认安装对应验证层。
 `with_validation_layers=False` 只控制依赖安装，不会关闭程序的 Debug 验证逻辑。
-在明确不使用验证的诊断场景，可通过 `LC1_NO_VALIDATION=1` 启动；该运行结果不能作为验证层检查通过的证据。
+在明确不使用验证的诊断场景，可传入 `--no-validation`；该运行结果不能作为验证层检查通过的证据。
 
-`LC1_PLAYER_ID` 选择本地玩家绑定，默认 `1`，与角色编号独立。绑定约定见[玩家与多人模拟](docs/players.md)。
+`--player-id ID` 选择本地玩家绑定，默认 `1`，与角色编号独立。绑定约定见[玩家与多人模拟](docs/players.md)。
+
+`--device 子串` 按名称筛选 GPU。`make run` 和 `make run-gdb` 通过 `ARGS` 转发参数，例如 `make run ARGS='--device Radeon --player-id 1'`。
 
 ## Windows 构建
 
@@ -154,7 +169,7 @@ Make 使用独立的 `build/wine-prefix`，不使用个人的 `~/.wine`。MinGW 
 在没有验证层的 Wine 环境中运行 Debug 时，需要显式选择：
 
 ```sh
-LC1_NO_VALIDATION=1 make run PLATFORM=windows-x86_64
+make run PLATFORM=windows-x86_64 ARGS=--no-validation
 ```
 
 ### Windows 原生 MSVC
@@ -165,10 +180,11 @@ LC1_NO_VALIDATION=1 make run PLATFORM=windows-x86_64
 执行 `conan profile detect`。通过 `conan profile show -pr:a default` 核对结果。
 检测到的编译器应为 MSVC，且必须支持项目使用的 C++23 功能；其他版本尚未由 Windows CI 验证。
 切换工具链后，更新 profile 以匹配当前工具链，并先移走旧构建树再安装依赖。
-资源仍需自行准备；以下空目录只满足构建步骤。
+先安装 Git LFS，并下载仓库中的实际资源。
 
 ```bat
-if not exist runtime\assets mkdir runtime\assets
+git lfs install
+git lfs pull
 conan install . -pr:a default -pr:a ./profiles/windows --build=missing -s:h build_type=Debug -s:b build_type=Release
 cmake --preset windows-x86_64-debug
 cmake --build --preset windows-x86_64-debug
@@ -219,7 +235,7 @@ cmake --preset linux-x86_64-debug -Dlc1_enable_asan=ON
   手动配置对应 `-DSLANGC_EXECUTABLE=/path/to/slangc`，路径会缓存到该构建树。
 - **Debug 提示找不到验证层**：先确认从构建目录加载了 Conan 运行环境，再检查是否安装了验证层依赖。
 - **缺少资源或复制目录失败**：检查 `runtime/assets/` 是否存在且内容齐全。
-  `LC1_ASSET_ROOT` 影响运行时加载路径，构建时仍会复制源码树中的该目录。
+  `--asset-root` 影响运行时加载路径，构建时仍会复制源码树中的该目录。
 - **CMake 报 preset 重复或引用失效**：检查生成的 `CMakeUserPresets.json`。
   修改 preset 生成规则后，应为其包含的每个平台和构建类型重新执行 Conan 安装。
 - **需要清理**：`make clean` 删除整个 `build/`，包括所有平台产物、Wine prefix

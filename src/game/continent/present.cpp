@@ -31,9 +31,7 @@ void add_terrain_relief(ContinentData &data)
     // the current controller to climb without stairs. The others shape the horizon.
     auto const height_at = [](glm::vec2 position) {
         float height = 0.0F;
-        // Keep the spawn/showcase clearing flat. The nearest hill starts well east of
-        // the exhibit floor, whose world footprint is roughly x in [-22, 22] and
-        // z in [11, 53] around the spawn.
+        // Keep the spawn clearing flat; the nearest hill starts to its east.
         height += hill_height(position, {96.0F, 32.0F}, 48.0F, 10.0F);
         height += hill_height(position, {-64.0F, 64.0F}, 32.0F, 7.0F);
         height += hill_height(position, {-180.0F, 150.0F}, 65.0F, 14.0F);
@@ -76,7 +74,7 @@ Continent Continent::make_present(std::span<ContinentBlock const> spawn_blocks)
               "Southfield Village",
               LocationType::Village,
               plain,
-              {{-64, 80}, {64, 160}},
+              {{-64, 80}, {64, 196}},
               {0, 112}},
              {shore,
               "South Bay Coast",
@@ -84,8 +82,18 @@ Continent Continent::make_present(std::span<ContinentBlock const> spawn_blocks)
               plain,
               {{-24, 224}, {24, 256}},
               {0, 240}}},
-        .roads = {{RoadId{1}, "City South Road", city, village, 8, {{0, 0}, {0, 112}}},
-                  {RoadId{6}, "South Bay Trail", village, shore, 4, {{0, 112}, {0, 240}}}},
+        .roads = {{RoadId{1},
+                   "City South Road",
+                   city,
+                   village,
+                   8,
+                   {{0, 0}, {0, 64}, {5, 78}, {0, 96}, {0, 112}}},
+                  {RoadId{6},
+                   "South Bay Trail",
+                   village,
+                   shore,
+                   4,
+                   {{0, 112}, {3, 144}, {-2, 166}, {4, 190}, {0, 215}, {0, 240}}}},
         .height_samples = {},
     };
     for (auto const &run : continent_land::runs)

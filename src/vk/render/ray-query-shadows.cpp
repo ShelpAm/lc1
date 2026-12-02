@@ -1,7 +1,6 @@
 #include "lc1/vk/render/ray-query-shadows.hpp"
 #include "lc1/vk/render/graphics-state.hpp"
 
-#include "draw-validation.hpp"
 #include "frame-scene.hpp"
 #include "lc1/scene/camera.hpp"
 #include "lc1/vk/core/device.hpp"
@@ -52,11 +51,11 @@ RayQueryShadows::RayQueryShadows(Device const &device, vk::Format depth_format)
 void RayQueryShadows::add_passes(RenderGraph &graph, FrameResources &resources, vk::Extent2D extent,
                                  std::shared_ptr<FrameScene const> scene)
 {
-    graph.add_pass("Shadow scene preparation", {"frame.inputs"},
+    graph.add_pass("Shadow scene preparation", {"frame.inputs", "geometry.ready"},
                    {"shadow.scene", "shadow.frame", "shadow.history"},
                    [this, &resources, extent, scene](CommandBuffer &cmd) {
                        prepare_frame(cmd, resources, extent, scene->camera, scene->lights,
-                                     scene->draws);
+                                     scene->draws, scene->fog);
                    });
     graph.add_pass("Shadow visibility", {"shadow.scene", "shadow.frame"},
                    {"shadow.raw_visibility", "shadow.surface"},
@@ -185,7 +184,7 @@ void RayQueryShadows::record_visibility(CommandBuffer &cmd, FrameResources &reso
         auto pass = resources.pass_data;
         pass.object = resources.object_indices[i];
         cmd.push_data(std::span{&pass, 1});
-        item.mesh->draw(commands);
+        item.mesh->draw(commands, item.view_index_count);
     }
     commands.endRendering();
     visibility.transition_layout(
@@ -208,7 +207,8 @@ void RayQueryShadows::update_acceleration_structure(vk::raii::CommandBuffer cons
     // The current scene submits the entire loaded continent, without view culling.
     std::vector<vk::AccelerationStructureInstanceKHR> instances;
     instances.reserve(draws.size());
-    for (auto const &draw : draws) {
+    for (std::size_t i = 0; i < draws.size(); ++i) {
+        auto const &draw = draws[i];
         if (!draw.casts_shadow)
             continue;
         vk::AccelerationStructureInstanceKHR instance{};
@@ -216,14 +216,18 @@ void RayQueryShadows::update_acceleration_structure(vk::raii::CommandBuffer cons
         for (int row = 0; row < 3; ++row)
             for (int column = 0; column < 4; ++column)
                 instance.transform.matrix[row][column] = draw.model_matrix[column][row];
+        instance.instanceCustomIndex = static_cast<std::uint32_t>(i);
         instance.mask = 0xff;
         // Opaque two-sided occluders also handle mirrored instances and thin walls.
         instance.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
         instance.accelerationStructureReference = draw.mesh->acceleration_structure_address();
         instances.push_back(instance);
     }
-    bool const rebuild_scene =
-        !resources.ray_query.scene || instances != resources.ray_query.built_instances;
+    bool const rebuild_scene = !resources.ray_query.scene ||
+                               instances != resources.ray_query.built_instances ||
+                               std::ranges::any_of(draws, [](auto const &draw) {
+                                   return draw.casts_shadow && draw.skinned_vertices;
+                               });
     if (rebuild_scene) {
         if (!resources.ray_query.instances)
             resources.ray_query.instances.emplace(
@@ -279,17 +283,18 @@ void RayQueryShadows::update_acceleration_structure(vk::raii::CommandBuffer cons
 void RayQueryShadows::prepare_frame(CommandBuffer &cmd, FrameResources &resources,
                                     vk::Extent2D extent, scene::FpsCamera const &camera,
                                     std::span<scene::Light const> lights,
-                                    std::span<DrawItem const> draws)
+                                    std::span<DrawItem const> draws,
+                                    std::optional<scene::DistanceFog> const &fog)
 {
     auto const &command_buffer = cmd.raii();
-    validate_draws(resources, extent, draws);
     for (std::size_t i = 0; i < draws.size(); ++i) {
         ObjectData const object_data{
             .model = draws[i].model_matrix,
             .normal_transform = glm::transpose(glm::inverse(draws[i].model_matrix)),
             .shadow_identity = {static_cast<std::uint32_t>(i + 1),
-                                i >= previous_draws_.size() ||
-                                        previous_draws_[i].mesh != draws[i].mesh ||
+                                draws[i].skinned_vertices || i >= previous_draws_.size() ||
+                                        previous_draws_[i].geometry_identity() !=
+                                            draws[i].geometry_identity() ||
                                         previous_draws_[i].model_matrix != draws[i].model_matrix
                                     ? 1U
                                     : 0U,
@@ -303,18 +308,13 @@ void RayQueryShadows::prepare_frame(CommandBuffer &cmd, FrameResources &resource
         .view = camera.view_matrix(),
         .proj = camera.projection_matrix(),
         .position = glm::vec4{camera.position(), 1.0F},
+        .fog_radiance = fog ? glm::vec4{fog->radiance, 1} : glm::vec4{0},
+        .fog_distances = fog ? glm::vec4{fog->start, fog->end, 0, 0} : glm::vec4{0},
     };
     resources.camera_buffer.upload(std::as_bytes(std::span{&ubo, 1}));
 
-    LightsData const lights_data{
-        .count = static_cast<std::uint32_t>(std::min(lights.size(), std::size_t{max_num_lights})),
-        .lights =
-            [&] {
-                std::array<scene::Light, max_num_lights> arr{};
-                std::copy_n(lights.begin(), std::min(lights.size(), arr.size()), arr.begin());
-                return arr;
-            }(),
-    };
+    LightsData lights_data{.count = static_cast<std::uint32_t>(lights.size()), .lights = {}};
+    std::ranges::copy(lights, lights_data.lights.begin());
     resources.lights_buffer.upload(std::as_bytes(std::span{&lights_data, 1}));
 
     update_acceleration_structure(command_buffer, resources, draws);
@@ -327,10 +327,11 @@ void RayQueryShadows::prepare_frame(CommandBuffer &cmd, FrameResources &resource
     prepare_history(command_buffer, resources, extent);
     bool const same_topology =
         draws.size() == previous_draws_.size() &&
-        std::equal(draws.begin(), draws.end(), previous_draws_.begin(),
-                   [](auto const &a, auto const &b) {
-                       return a.mesh == b.mesh && a.casts_shadow == b.casts_shadow;
-                   });
+        std::equal(
+            draws.begin(), draws.end(), previous_draws_.begin(), [](auto const &a, auto const &b) {
+                return a.geometry_identity() == b.geometry_identity() &&
+                       a.casts_shadow == b.casts_shadow && a.view_index_count == b.view_index_count;
+            });
     TemporalShadowData const temporal{
         .previous_view_projection = previous_view_projection_,
         .frame_info = {history_valid_ && same_topology &&
@@ -352,9 +353,8 @@ void RayQueryShadows::finish_frame(scene::FpsCamera const &camera,
     previous_view_projection_ = camera.view_projection_matrix();
     previous_draws_.assign(draws.begin(), draws.end());
     previous_lights_ = {};
-    previous_light_count_ =
-        static_cast<std::uint32_t>(std::min(lights.size(), previous_lights_.size()));
-    std::copy_n(lights.begin(), previous_light_count_, previous_lights_.begin());
+    previous_light_count_ = static_cast<std::uint32_t>(lights.size());
+    std::ranges::copy(lights, previous_lights_.begin());
 }
 
 } // namespace lc1

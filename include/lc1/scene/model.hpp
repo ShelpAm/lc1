@@ -3,14 +3,36 @@
 #include "lc1/scene/mesh.hpp"
 #include "lc1/scene/model-definition.hpp"
 #include "lc1/scene/model-node.hpp"
+#include "lc1/scene/pbr-material.hpp"
+#include "lc1/scene/skin.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <vector>
 
 namespace lc1::scene {
+
+struct EmbeddedImage {
+    glm::uvec2 extent;
+    std::vector<std::uint8_t> rgba;
+};
+
+struct EmbeddedMaterial {
+    PbrParameters parameters;
+    std::optional<std::size_t> base_color;
+    std::optional<std::size_t> metallic_roughness;
+    std::optional<std::size_t> normal;
+    std::optional<std::size_t> emissive;
+};
+
+struct EmbeddedMaterials {
+    std::vector<EmbeddedImage> images;
+    std::vector<EmbeddedMaterial> materials;
+    std::vector<std::size_t> mesh_materials;
+};
 
 // CPU geometry and shared definition, fully assembled by construction.
 class Model {
@@ -23,7 +45,8 @@ class Model {
 
     // Hierarchical models keep authored node transforms.
     Model(std::vector<Mesh> meshes, std::vector<ModelNode> nodes,
-          std::vector<AnimationClip> animations = {});
+          std::vector<AnimationClip> animations = {}, std::vector<SkinnedMesh> skins = {},
+          EmbeddedMaterials materials = {});
 
     std::size_t mesh_count() const;
     ModelDefinition const &definition() const &;
@@ -34,12 +57,18 @@ class Model {
 
     std::span<std::uint32_t const> indices(std::size_t mesh_index = 0) const;
 
+    std::span<SkinnedMesh const> skins() const;
+    EmbeddedMaterials const &embedded_materials() const &;
+    EmbeddedMaterials embedded_materials() &&;
+
     // Preprocess before uploading or borrowing the model from any instance.
     void generate_tangents();
 
   private:
     std::vector<Mesh> meshes_;
     ModelDefinition definition_;
+    std::vector<SkinnedMesh> skins_;
+    EmbeddedMaterials materials_;
 };
 
 } // namespace lc1::scene

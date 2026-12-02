@@ -18,9 +18,14 @@ enum class GameAction : std::uint8_t {
     MoveLeft,
     MoveRight,
     Sprint,
+    Crouch,
+    ToggleCrouch,
+    ToggleProne,
     Jump,
+    ToggleDebugFlight,
     Nod,
     SwingWeapon,
+    Point,
     Interact,
     ToggleCameraView,
     CycleLighting,
@@ -36,7 +41,7 @@ enum class GameAction : std::uint8_t {
     SaveGame,
     LoadGame,
     TogglePlayerInfo,
-    QuitGame,
+    ToggleMenu,
     Count,
 };
 
