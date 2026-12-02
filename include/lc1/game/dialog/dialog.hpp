@@ -1,5 +1,7 @@
 #pragma once
 
+#include <rfl/DefaultVal.hpp>
+
 #include <cstdint>
 #include <filesystem>
 #include <list>
@@ -17,7 +19,7 @@ class Character;
 
 enum class DialogRole { Talker, Target };
 enum class DialogCondition { Always, CanRecruit, CanBeRecruited, SameParty, CanCommand };
-enum class DialogAction { None, Recruit, Follow, Wait, ForgeIronHelmet };
+enum class DialogAction { None, Recruit, Follow, Wait, Craft };
 enum class DialogTrigger { Interaction, Nearby };
 
 struct DialogChoice {
@@ -28,6 +30,8 @@ struct DialogChoice {
     DialogRole recruiter;
     int npc_priority;
     std::string next; // Reserved target "end" closes the conversation.
+    rfl::DefaultVal<std::string> recipe{};
+    rfl::DefaultVal<DialogRole> customer{DialogRole::Talker};
 };
 
 struct DialogNode {

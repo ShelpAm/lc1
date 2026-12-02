@@ -9,4 +9,9 @@ Recipe const &iron_helmet_recipe()
     return recipe;
 }
 
+Recipe const *find_recipe(std::string_view id)
+{
+    return id == "iron_helmet" ? &iron_helmet_recipe() : nullptr;
+}
+
 } // namespace lc1::game

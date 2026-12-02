@@ -11,9 +11,9 @@ nodes:
   - id: offer
     speaker: Target
     respondent: Talker
-    text: "One Iron Helmet costs 5 PigIron, 2 Wood and 20 moneta. I need all three, and room in your bag, before I can begin."
+    text: "One Iron Helmet costs 1 PigIron, 1 Wood and 5 moneta. I need all three, and room in your bag, before I can begin."
     choices:
-      - {id: forge, text: "Here are the materials and fee. Forge it.", condition: Always, action: ForgeIronHelmet, recruiter: Talker, npc_priority: 0, next: forged}
+      - {id: forge, text: "Here are the materials and fee. Forge it.", condition: Always, action: Craft, recipe: iron_helmet, customer: Talker, recruiter: Talker, npc_priority: 0, next: forged}
       - {id: cancel, text: "Not now.", condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}
   - id: forged
     speaker: Target

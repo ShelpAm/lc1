@@ -262,6 +262,25 @@ void blacksmith_forging()
               bag.quantity_of(wood.keyid) == 0 && bag.quantity_of(pig_iron.keyid) == 0,
           "forging consumes exactly one recipe and repeated input cannot duplicate the result");
     check(!craft(bag, iron_helmet_recipe()), "missing materials cannot forge a second helmet");
+    auto target_script = script;
+    auto &target_choice = target_script.nodes[1].choices[0];
+    target_choice.customer = lc1::DialogRole::Target;
+    target_script.validate();
+    auto &smith_bag = smith.bag();
+    check(smith_bag.add(moneta, 5) && smith_bag.add(wood, 1) && smith_bag.add(iron, 1),
+          "prepare ingredients for the target customer");
+    lc1::Dialog target_dialog{target_script};
+    target_dialog.start(player, smith);
+    target_dialog.respond(player, 0);
+    target_dialog.update(1.5F, false, 1.5F);
+    check(target_dialog.response_id(0) == "forge", "availability uses the selected customer bag");
+    target_dialog.respond(player, 0);
+    check(smith_bag.quantity_of(iron_helmet.keyid) == 1 &&
+              smith_bag.quantity_of(moneta.keyid) == 0 &&
+              smith_bag.quantity_of(pig_iron.keyid) == 0 &&
+              smith_bag.quantity_of(wood.keyid) == 0 && bag.quantity_of(iron_helmet.keyid) == 1,
+          "Craft uses customer independently of the respondent and recruiter");
+
     check(bag.remove(helmet, 1) && bag.add(wood, 3) && !bag.add(wood, 1),
           "crafting commits the weight counter together with the stacks");
     Bag overflow{std::numeric_limits<std::uint32_t>::max()};
@@ -330,6 +349,15 @@ void dialog_script_validation()
         rejects([&] { copy.validate(); }, message);
     };
     invalid([](auto &s) { s.version = 3; }, "unsupported script version is rejected");
+    invalid([](auto &s) { s.nodes[0].choices[0].action = lc1::DialogAction::Craft; },
+            "Craft requires a recipe ID");
+    invalid(
+        [](auto &s) {
+            s.nodes[0].choices[0].action = lc1::DialogAction::Craft;
+            s.nodes[0].choices[0].recipe = "missing_recipe";
+        },
+        "unknown recipe IDs fail at script validation");
+
     invalid([](auto &s) { s.entry = "missing"; }, "missing entry is rejected");
     invalid([](auto &s) { s.nodes.push_back(s.nodes.front()); }, "duplicate nodes are rejected");
     invalid([](auto &s) { s.nodes[0].id = "end"; }, "end is a reserved node id");

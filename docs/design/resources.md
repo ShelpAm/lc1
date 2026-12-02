@@ -4,6 +4,7 @@
 
 `resources/recipe.hpp` 的 `Recipe` 拥有输入与输出 `RecipeStack` 列表，借用只读资源定义；
 `can_craft` / `craft` 负责检查与执行。铁盔配方位于 `resources/crafting.hpp`：
+`find_recipe("iron_helmet")` 按 ID 返回进程期只读 Recipe，未知 ID 返回 nullptr；Dialog 在脚本加载时检查 ID。
 生铁 1、木材 1、Moneta 5 → 铁盔 1。该配方使用进程期只读定义，不依赖铁匠背包中的零数量占位。
 
 `Bag` 按资源编号保存数量。`quantity_of()` 查询单项，`quantities()` 提供只读视图。

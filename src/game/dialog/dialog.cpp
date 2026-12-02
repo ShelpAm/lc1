@@ -145,8 +145,15 @@ void DialogScript::validate() const
                 fail("unknown dialog condition in node '{}'", node.id);
             if (choice.action != DialogAction::None && choice.action != DialogAction::Recruit &&
                 choice.action != DialogAction::Follow && choice.action != DialogAction::Wait &&
-                choice.action != DialogAction::ForgeIronHelmet)
+                choice.action != DialogAction::Craft)
                 fail("unknown dialog action in node '{}'", node.id);
+            if (choice.action == DialogAction::Craft) {
+                if (!game::find_recipe(choice.recipe.value()))
+                    fail("unknown crafting recipe '{}' in node '{}' choice '{}'",
+                         choice.recipe.value(), node.id, choice.id);
+                if (!valid_role(choice.customer.value()))
+                    fail("unknown customer role in node '{}'", node.id);
+            }
             if (!valid_role(choice.recruiter))
                 fail("unknown recruiter role in node '{}'", node.id);
             if (choice.condition == DialogCondition::Always && choice.action == DialogAction::None)
@@ -277,9 +284,9 @@ bool Dialog::available(DialogChoice const &choice) const
 {
     if (!matches(choice.condition, *talker_, *target_))
         return false;
-    if (choice.action == DialogAction::ForgeIronHelmet) {
-        auto const *customer = participant(choice.recruiter);
-        return game::can_craft(customer->bag(), game::iron_helmet_recipe());
+    if (choice.action == DialogAction::Craft) {
+        auto const *customer = participant(choice.customer.value());
+        return game::can_craft(customer->bag(), *game::find_recipe(choice.recipe.value()));
     }
     if (choice.action == DialogAction::Recruit) {
         auto const *recruiter = participant(choice.recruiter);
@@ -323,9 +330,9 @@ void Dialog::respond(Character &character, int response_index)
                                     choice.action == DialogAction::Follow ? CompanionOrder::Follow
                                                                           : CompanionOrder::Wait);
     }
-    if (choice.action == DialogAction::ForgeIronHelmet) {
-        auto *customer = participant(choice.recruiter);
-        if (!game::craft(customer->bag(), game::iron_helmet_recipe())) {
+    if (choice.action == DialogAction::Craft) {
+        auto *customer = participant(choice.customer.value());
+        if (!game::craft(customer->bag(), *game::find_recipe(choice.recipe.value()))) {
             refresh();
             return;
         }

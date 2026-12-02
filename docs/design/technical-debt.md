@@ -12,9 +12,3 @@
 - [ ] **按 definition 准备 animation metadata。** GameWorld 在装配角色时调用 resolve_character_motion；读取 motion profile 或外部 model 的 animation duration 会进入完整 model import，WorldPresentation 随后又为显示加载 model。同模型角色也未共享这一步解析结果。
   建议按 definition 准备并复用 animation metadata，再用于角色装配。攻击时序继续由 simulation 决定。后续用同模型多角色的加载次数和耗时验证收益。
   [角色约定](../character.md) · [角色装配](../../src/game/world/game-world.cpp) · [motion profile 加载](../../src/game/character/animation-motion.cpp) · [animation duration 解析](../../src/game/character/model-config.cpp)
-
-## 随功能扩展处理或待确认
-
-- [ ] **让 Dialog 的 crafting action 引用 recipe。** 当前 ForgeIronHelmet 直接出现在 DialogAction、选项可用性判断和执行分支中；recruiter 字段也被复用为顾客。新增另一种打造内容会牵动 Dialog 实现。
-  当前只有一个 recipe，可以暂留。扩展 crafting 时考虑 Craft action 加 recipe ID，并使用明确的参与者字段；材料、容量和执行规则继续归 crafting 处理。
-  [现行 Dialog 约定](../dialog.md) · [action 定义](../../include/lc1/game/dialog/dialog.hpp) · [可用性与执行](../../src/game/dialog/dialog.cpp)
