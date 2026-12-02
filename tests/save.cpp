@@ -231,7 +231,7 @@ void ambient_patrol_bindings()
     check(glm::distance(world.character(walker).position(), moved) < 0.001F,
           "save pose takes precedence over patrol spawn");
     auto &member = world.character(walker);
-    auto &party = *member.config().party;
+    auto &party = *member.party();
     party.command(world.character(*party.leader()), member, CompanionOrder::Wait);
     party.change_leader([&](CharacterId id) -> Character & { return world.character(id); },
                         std::nullopt);
@@ -609,8 +609,8 @@ void character_levels()
         slot.patch("characters.yaml", field, "level: 1");
     }
     GameWorld world{Save{slot.directory()}, "dialogs/catalog.yaml"};
-    auto const &player = world.player(PlayerId{1}).config();
-    check(player.level.value() == 1 && player.max_health() == 101 && player.walk_speed() > 0,
+    auto const &player = world.player(PlayerId{1});
+    check(player.level().value() == 1 && player.max_health() == 101 && player.walk_speed() > 0,
           "level one loads with its established health and speed");
     auto data = world.snapshot();
     Save::write(slot.directory(), data);
@@ -620,7 +620,7 @@ void character_levels()
             Save::write(slot.directory(), data);
         },
         "invalid character level 0: minimum is 1");
-    check(Save{slot.directory()}.characters().at(player.keyid).level.value() == 1,
+    check(Save{slot.directory()}.characters().at(player.id().value).level.value() == 1,
           "an invalid level cannot replace the last good save");
 }
 

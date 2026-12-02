@@ -75,7 +75,7 @@ Application 通过 `GameSession::world()`、`world_presentation()`、`player_vie
 模型与实例的索引及借用约定见[资源文档](resources.md#模型资源与实例)。`scene::Object` 仍可用于其他渲染场景，不再是角色世界姿态的所有者。
 
 CPU 侧的 `game/debug/world-setup.*` 装配示例内容。`game/world/world-setup.hpp` 定义 scenario 的输入数据，供 `GameWorld` 和展示代码引用。
-`GameWorld` 按存档的大陆标识选择临时 `WorldSetup`。大陆含展示碰撞体，scenario 提供示例巡逻和命名的 ambient route。角色与 ambient route 的绑定见[存档格式](save-data.md#会话-sessionyaml)。
+`GameWorld` 直接拥有 `Continent`，由 debug scenario 的 `make_continent()` 按存档标识创建并加入展示碰撞体。示例及 ambient controller 由具体 factory 装配 route、arrival radius 和 resume position；不经过 `WorldSetup` / `PatrolSetup` 中间对象。角色与 ambient route 的绑定见[存档格式](save-data.md#会话-sessionyaml)。
 这些演示内容不作为世界构造参数；以后移除时不影响调用方。
 `GameWorld` 的对话目录路径由外部调用方显式传入，构造函数不提供默认参数。
 展示绘制和碰撞共用 `showcase_blocks()`；原 `PbrShowcase::spawn_blocks()` 转发该 CPU 数据入口。
@@ -148,7 +148,11 @@ Application 不启用 ImGui 键盘导航，并显式保留 `io.ConfigNavCaptureK
 窗口没有可绘制的交换链图像时，Application 只释放当前本地玩家的持续控制输入，其他玩家和世界仍继续模拟。
 
 输入、快照指针和存档请求由短时间持有的同一个 mutex 保护；推进世界、复制快照和序列化
-在锁外执行。快照全部拥有值，不包含指向活动世界的借用；主线程可继续持有旧快照。
+在锁外执行。快照拥有动态值并共享不可变 definitions，不包含指向活动世界的借用；主线程可继续持有旧快照。
+`WorldDefinitions` 保存 equipment 与 weapon catalog，每次 `GameWorld::load()` 装配一次。
+`WorldSnapshot::definitions` 和 `CharacterSnapshot::model` 分别持有 catalog 与角色 `ModelConfig` 的 `shared_ptr<const ...>`。
+`capture_world()` 和 `interpolate_world()` 保留这些 handles，不逐 tick 复制 definitions 或合并 animation bindings。
+reload 创建新的 definitions；旧 snapshot 保留旧 definitions，直到最后一个持有者释放。
 `WorldSnapshot::parties` 按 keyid 排序，保存模拟队伍的独立 `Party` 值副本，不另定义 `PartySnapshot`。
 队伍成员关系使用 `CharacterId`，模拟与表现共用名册查询；具体规则见[角色身份与队伍关系](character.md#身份与队伍关系)。
 人物面板从同一帧快照读取角色资料、装备值、背包与队员命令，不借用模拟中的角色、装备或队伍对象。

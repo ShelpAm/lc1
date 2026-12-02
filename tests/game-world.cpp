@@ -28,6 +28,24 @@
 #include <utility>
 
 namespace {
+lc1::CharacterInit copy_character_init(lc1::Character const &character)
+{
+    return {.keyid = character.id().value,
+            .name = character.name(),
+            .sex = character.sex(),
+            .age = character.age(),
+            .party = character.party(),
+            .level = character.level(),
+            .equipment = character.equipment(),
+            .main_hand = character.main_hand(),
+            .model = character.model(),
+            .animation_motion = character.animation_motion(),
+            .attack_animation_duration = character.attack_animation_duration(),
+            .health_lost = character.health_lost(),
+            .base_walk_speed = character.base_walk_speed(),
+            .run_speed_bonus = character.run_speed_bonus()};
+}
+
 static_assert(std::is_copy_constructible_v<lc1::Party>);
 static_assert(!std::is_convertible_v<lc1::PlayerId, lc1::CharacterId>);
 static_assert(!std::is_invocable_v<decltype(&lc1::Party::command), lc1::Party const &,
@@ -106,7 +124,7 @@ lc1::Character const &find(lc1::GameWorld const &world, std::uint32_t id)
 {
     auto const characters = world.characters();
     auto const result = std::ranges::find_if(
-        characters, [id](auto const *character) { return character->config().keyid == id; });
+        characters, [id](auto const *character) { return character->id().value == id; });
     check(result != characters.end(), "character exists in runtime roster");
     return **result;
 }
@@ -193,35 +211,35 @@ void inventory_equipment_and_flashlight()
         check(bag.add(*input.resource, input.quantity), "prepare crafting materials");
     check(craft(bag, iron_helmet_recipe()), "forge a wearable helmet");
     request(iron_helmet.keyid, true, player.id());
-    check(player.config().equipment.at(EquipmentType::Head)->keyid() == iron_helmet.keyid &&
+    check(player.equipment().at(EquipmentType::Head)->keyid() == iron_helmet.keyid &&
               bag.quantity_of(iron_helmet.keyid) == 0,
           "crafted resource moves into the head slot");
     world.update(0, {},
                  {{PlayerId{1}, {player.id(), iron_helmet.keyid, false}},
                   {PlayerId{1}, {player.id(), iron_helmet.keyid, true}}});
-    check(player.config().equipment.contains(EquipmentType::Head) &&
+    check(player.equipment().contains(EquipmentType::Head) &&
               bag.quantity_of(iron_helmet.keyid) == 0,
           "unequip followed by equip in the same tick leaves the helmet worn");
     check(player.unequip(EquipmentType::Head), "return the helmet to the bag");
     world.update(0, {});
-    check(!player.config().equipment.contains(EquipmentType::Head) &&
+    check(!player.equipment().contains(EquipmentType::Head) &&
               bag.quantity_of(iron_helmet.keyid) == 1,
           "a later tick without commands cannot replay the equip request");
     request(iron_helmet.keyid, true, player.id());
     Save::write(save.directory(), world.snapshot());
     GameWorld restored{Save{save.directory()}, "dialogs/catalog.yaml"};
-    check(restored.player(PlayerId{1}).config().equipment.at(EquipmentType::Head)->keyid() ==
+    check(restored.player(PlayerId{1}).equipment().at(EquipmentType::Head)->keyid() ==
               iron_helmet.keyid,
           "equipped crafted helmet survives save assembly");
     check(bag.add(wood, 20), "fill backpack while helmet is equipped");
     request(iron_helmet.keyid, false, player.id());
-    check(player.config().equipment.contains(EquipmentType::Head) &&
+    check(player.equipment().contains(EquipmentType::Head) &&
               bag.quantity_of(iron_helmet.keyid) == 0,
           "failed unequip preserves worn item and inventory");
     check(bag.remove(wood, 20), "make room for unequipping");
     request(iron_helmet.keyid, false, player.id());
     request(iron_helmet.keyid, false, player.id());
-    check(!player.config().equipment.contains(EquipmentType::Head) &&
+    check(!player.equipment().contains(EquipmentType::Head) &&
               bag.quantity_of(iron_helmet.keyid) == 1,
           "unequipping returns exactly one item");
     request(iron_helmet.keyid, true, CharacterId{100024});
@@ -229,21 +247,20 @@ void inventory_equipment_and_flashlight()
           "cannot equip an unrelated character from this backpack");
     request(moneta.keyid, true, player.id());
     request(999999, true, player.id());
-    check(!player.config().equipment.contains(EquipmentType::Head),
+    check(!player.equipment().contains(EquipmentType::Head),
           "ordinary and unknown resources cannot be equipped");
     check(bag.remove(iron_helmet, 1) && bag.add(sword, 1) && bag.add(flashlight, 1),
           "prepare hand items");
     request(sword.keyid, true, player.id());
     check(bag.add(wood, 19), "fill pack before replacing heavy weapon with lighter tool");
     request(flashlight.keyid, true, player.id());
-    check(player.config().main_hand->keyid() == sword.keyid &&
-              bag.quantity_of(flashlight.keyid) == 1 && bag.quantity_of(sword.keyid) == 0,
+    check(player.main_hand()->keyid() == sword.keyid && bag.quantity_of(flashlight.keyid) == 1 &&
+              bag.quantity_of(sword.keyid) == 0,
           "failed swap cannot lose or duplicate either hand item");
     check(bag.remove(wood, 19), "make room for old weapon");
     request(flashlight.keyid, true, player.id());
-    check(player.config().main_hand->kind() == WeaponKind::Tool &&
-              bag.quantity_of(sword.keyid) == 1 && bag.quantity_of(flashlight.keyid) == 0 &&
-              !player.flashlight_on(),
+    check(player.main_hand()->kind() == WeaponKind::Tool && bag.quantity_of(sword.keyid) == 1 &&
+              bag.quantity_of(flashlight.keyid) == 0 && !player.flashlight_on(),
           "flashlight occupies the one main-hand slot, initially off");
     auto const attacks = player.attack_sequence();
     world.update(0, {{PlayerId{1}, {.swing_weapon = true}}});
@@ -260,23 +277,22 @@ void inventory_equipment_and_flashlight()
     check(!player.flashlight_on(), "second left click turns the flashlight off");
     world.update(0, {{PlayerId{1}, {.swing_weapon = true}}});
     request(flashlight.keyid, false, player.id());
-    check(!player.config().main_hand && !player.flashlight_on() &&
-              bag.quantity_of(flashlight.keyid) == 1,
+    check(!player.main_hand() && !player.flashlight_on() && bag.quantity_of(flashlight.keyid) == 1,
           "unequipping the flashlight returns it and removes its light");
     check(bag.add(torch, 1), "prepare torch");
     request(torch.keyid, true, player.id());
-    check(player.config().main_hand && player.config().main_hand->action() == WeaponAction::Torch &&
-              player.config().main_hand->kind() == WeaponKind::Tool && !player.flashlight_on(),
+    check(player.main_hand() && player.main_hand()->action() == WeaponAction::Torch &&
+              player.main_hand()->kind() == WeaponKind::Tool && !player.flashlight_on(),
           "torch equips as a tool without using the flashlight switch");
     auto const torch_attacks = player.attack_sequence();
     world.update(0, {{PlayerId{1}, {.swing_weapon = true}}});
     check(player.attack_sequence() == torch_attacks, "using a torch never starts melee combat");
     Save::write(save.directory(), world.snapshot());
     GameWorld restored_torch{Save{save.directory()}, "dialogs/catalog.yaml"};
-    check(restored_torch.player(PlayerId{1}).config().main_hand->action() == WeaponAction::Torch,
+    check(restored_torch.player(PlayerId{1}).main_hand()->action() == WeaponAction::Torch,
           "equipped torch survives save loading");
     request(torch.keyid, false, player.id());
-    check(!player.config().main_hand && bag.quantity_of(torch.keyid) == 1,
+    check(!player.main_hand() && bag.quantity_of(torch.keyid) == 1,
           "torch returns to backpack on unequip");
 }
 
@@ -297,11 +313,11 @@ void melee_damage_and_save()
     lc1::Save::write(save.directory(), data);
     lc1::GameWorld world{lc1::Save{save.directory()}, "dialogs/catalog.yaml"};
     auto &target = world.character(lc1::CharacterId{100025});
-    float const maximum = target.config().max_health();
+    float const maximum = target.max_health();
     update_world(world, 0, {.player_intent = {.swing_weapon = true}});
     auto const before = lc1::capture_world(world);
     world.update(0.1F, {});
-    check(target.config().health() == maximum, "world attack windup causes no damage");
+    check(target.health() == maximum, "world attack windup causes no damage");
     world.update(0.2F, {});
     auto after = lc1::capture_world(world);
     auto const &hit = after.character(target.id());
@@ -313,7 +329,7 @@ void melee_damage_and_save()
           "hit stun prevents conversations");
     lc1::Save::write(save.directory(), world.snapshot());
     lc1::GameWorld injured{lc1::Save{save.directory()}, "dialogs/catalog.yaml"};
-    check(injured.character(target.id()).config().health() == maximum - 10,
+    check(injured.character(target.id()).health() == maximum - 10,
           "save round trip preserves partial damage");
     target.take_damage(maximum);
     world.update(0.7F, {});
@@ -338,8 +354,7 @@ void melee_damage_and_save()
         output << legacy;
     }
     lc1::GameWorld old_save{lc1::Save{save.directory()}, "dialogs/catalog.yaml"};
-    check(old_save.character(target.id()).config().health() == maximum,
-          "old saves default to full health");
+    check(old_save.character(target.id()).health() == maximum, "old saves default to full health");
     data = world.snapshot();
     auto &state =
         *std::ranges::find(data.characters, target.id().value, &lc1::SerializedCharacter::keyid);
@@ -411,13 +426,30 @@ void snapshot_lifetime()
 {
     auto const snapshot = [] {
         lc1::GameWorld world{lc1::Save{"saves/01"}, "dialogs/catalog.yaml"};
-        return lc1::capture_world(world);
+        auto before = lc1::capture_world(world);
+        auto next = lc1::capture_world(world);
+        check(before.definitions == next.definitions &&
+                  before.characters.front().model == next.characters.front().model,
+              "ticks retain immutable model and equipment definitions");
+        auto interpolated = lc1::interpolate_world(before, next, 0.5F);
+        check(interpolated.definitions == next.definitions &&
+                  interpolated.characters.front().model == next.characters.front().model,
+              "interpolation retains definitions without copying them");
+        auto model = *before.characters.front().model;
+        world.load(lc1::Save{"saves/01"});
+        check(before.definitions != world.definitions() &&
+                  before.characters.front().model != world.characters().front()->model_definition(),
+              "reload creates definitions without invalidating published snapshots");
+        check(before.characters.front().model->path.value() == model.path.value(),
+              "old snapshot model survives reload");
+        return before;
     }();
     auto const &fighter = snapshot.character(lc1::CharacterId{100024});
     check(fighter.main_hand &&
-              snapshot.weapons.at(*fighter.main_hand).action() == lc1::WeaponAction::MeleeAttack &&
-              snapshot.equipments.at(fighter.equipment.at(lc1::EquipmentType::Head)).type() ==
-                  lc1::EquipmentType::Head,
+              snapshot.definitions->weapons.at(*fighter.main_hand).action() ==
+                  lc1::WeaponAction::MeleeAttack &&
+              snapshot.definitions->equipments.at(fighter.equipment.at(lc1::EquipmentType::Head))
+                      .type() == lc1::EquipmentType::Head,
           "equipped slots resolve to owned definitions after world destruction");
     for (auto const &party : snapshot.parties) {
         if (party.leader())
@@ -439,7 +471,7 @@ void dynamic_npc_roster()
     TestSaveSlot save;
     GameWorld world{Save{save.directory()}, "dialogs/catalog.yaml"};
     auto const &player = world.player(PlayerId{1});
-    auto config = player.config();
+    auto config = copy_character_init(player);
     config.keyid = 123456;
     config.name = "New NPC";
     config.equipment.erase(EquipmentType::Head);
@@ -454,7 +486,7 @@ void dynamic_npc_roster()
           "spawn registers both the NPC and its party membership");
     Save::write(save.directory(), world.snapshot());
     GameWorld restored{Save{save.directory()}, "dialogs/catalog.yaml"};
-    check(restored.character(id).config().name == "New NPC", "spawn persists through a save");
+    check(restored.character(id).name() == "New NPC", "spawn persists through a save");
     check(!world.remove_npc(player.id()) && world.remove_npc(id) && !world.remove_npc(id),
           "only the existing non-leader NPC can be removed");
     check(!world.parties().at(party_id).has_member(id) &&
@@ -476,7 +508,7 @@ void dynamic_npc_roster()
     auto &next = world.spawn_npc(party_id, std::move(config), next_pose);
     check(next.bag().add(helmet, 1), "give the replacement NPC a helmet");
     world.update(0, {}, {{PlayerId{1}, pending}});
-    check(!next.config().equipment.contains(EquipmentType::Head) &&
+    check(!next.equipment().contains(EquipmentType::Head) &&
               next.bag().quantity_of(helmet.keyid) == 1,
           "an equipment request for a departed NPC cannot change its replacement");
     auto const frame = interpolate_world(spawned, capture_world(world), 0.5F);
@@ -486,7 +518,7 @@ void dynamic_npc_roster()
 
     Save::write(save.directory(), world.snapshot());
     world.load(Save{save.directory()});
-    auto after_load = world.player(PlayerId{1}).config();
+    auto after_load = copy_character_init(world.player(PlayerId{1}));
     after_load.keyid = id.value;
     check(world.spawn_npc(party_id, std::move(after_load), pose).id() == id,
           "loading starts a new world lifetime for IDs absent from the save");
@@ -502,7 +534,7 @@ void player_party_membership()
     auto &leader = world.player(lc1::PlayerId{17});
     auto &member = world.player(lc1::PlayerId{29});
     auto *controller = member.controller();
-    auto *party = leader.config().party;
+    auto *party = leader.party();
     check(party->can_recruit(leader, member),
           "a human-controlled ordinary member can join another party");
     auto const snapshot_before = lc1::capture_world(world);
@@ -514,7 +546,7 @@ void player_party_membership()
               lc1::PlayerId{17}, snapshot_before.character(lc1::CharacterId{100026})),
           "a player cannot manage equipment in another party");
     party->recruit(leader, member);
-    check(member.config().party == party && member.controller() == controller &&
+    check(member.party() == party && member.controller() == controller &&
               member.companion_order() == lc1::CompanionOrder::None &&
               !party->can_command(leader, member),
           "recruitment preserves human control and does not offer AI orders");
@@ -543,11 +575,11 @@ void player_party_membership()
     world.update(0, {},
                  {{PlayerId{17}, {member.id(), helmet.keyid, true}},
                   {PlayerId{17}, {npc.id(), helmet.keyid, true}}});
-    check(!member.config().equipment.contains(EquipmentType::Head) &&
-              npc.config().equipment.at(EquipmentType::Head)->keyid() == helmet.keyid,
+    check(!member.equipment().contains(EquipmentType::Head) &&
+              npc.equipment().at(EquipmentType::Head)->keyid() == helmet.keyid,
           "the same leader request equips an NPC and leaves the other player's bag alone");
     world.update(0, {}, {{PlayerId{29}, {member.id(), helmet.keyid, true}}});
-    check(member.config().equipment.at(EquipmentType::Head)->keyid() == helmet.keyid &&
+    check(member.equipment().at(EquipmentType::Head)->keyid() == helmet.keyid &&
               !member.bag().quantity_of(helmet.keyid),
           "the player can equip their own helmet");
     auto const before = member.position();
@@ -558,16 +590,16 @@ void player_party_membership()
     check(member.position().x > before.x, "recruited players continue consuming their own input");
     lc1::Save::write(save.directory(), world.snapshot());
     lc1::GameWorld restored{lc1::Save{save.directory()}, "dialogs/catalog.yaml"};
-    check(restored.player(lc1::PlayerId{17}).config().party ==
-                  restored.player(lc1::PlayerId{29}).config().party &&
+    check(restored.player(lc1::PlayerId{17}).party() ==
+                  restored.player(lc1::PlayerId{29}).party() &&
               !restored.player(lc1::PlayerId{29}).ai_controller(),
           "save restore preserves multiple human members in a party");
-    leader.take_damage(leader.config().max_health());
+    leader.take_damage(leader.max_health());
     auto const after_death = lc1::capture_world(world);
     check(!after_death.can_manage_equipment(PlayerId{17}, after_death.character(npc.id())),
           "a dead leader cannot manage a living NPC's equipment");
     world.update(0, {}, {{PlayerId{17}, {npc.id(), helmet.keyid, false}}});
-    check(npc.config().equipment.contains(EquipmentType::Head),
+    check(npc.equipment().contains(EquipmentType::Head),
           "the simulation rechecks the leader's state when an older request arrives");
 }
 
@@ -578,13 +610,11 @@ void world_and_save()
     lc1::GameWorld world{lc1::Save{save.directory()}, "dialogs/catalog.yaml"};
     check(world.characters().size() == 7, "headless world builds the entire fixture");
     check(std::ranges::is_sorted(world.characters(), {},
-                                 [](auto const *character) { return character->config().keyid; }),
+                                 [](auto const *character) { return character->id().value; }),
           "runtime roster has stable identity order");
-    check(world.player(lc1::PlayerId{1}).config().party->leader() ==
-              world.player(lc1::PlayerId{1}).id(),
+    check(world.player(lc1::PlayerId{1}).party()->leader() == world.player(lc1::PlayerId{1}).id(),
           "membership is linked");
-    check(find(world, 100025).config().equipment.size() == 1,
-          "equipment links survive world assembly");
+    check(find(world, 100025).equipment().size() == 1, "equipment links survive world assembly");
 
     check(world.player(lc1::PlayerId{1}).bag().total_weight() == 0,
           "a plain world has no implicit demonstration supplies");
@@ -603,7 +633,7 @@ void world_and_save()
     check(world.dialogs().find(world.player(lc1::PlayerId{1}))->current_node_id() == "offer",
           "conversation consumes the full elapsed time of a long frame");
     update_world(world, 0, {.response_index = 0});
-    check(find(world, 100025).config().party == world.player(lc1::PlayerId{1}).config().party,
+    check(find(world, 100025).party() == world.player(lc1::PlayerId{1}).party(),
           "dialog action transfers both sides of membership");
     check(find(world, 100025).companion_order() == lc1::CompanionOrder::Follow,
           "recruited character follows the leader");
@@ -630,8 +660,7 @@ void world_and_save()
               restored.player(lc1::PlayerId{1}).look_yaw() == 20 &&
               restored.player(lc1::PlayerId{1}).look_pitch() == 10,
           "save restores body and look angles");
-    check(find(restored, 100025).config().party ==
-                  restored.player(lc1::PlayerId{1}).config().party &&
+    check(find(restored, 100025).party() == restored.player(lc1::PlayerId{1}).party() &&
               find(restored, 100025).companion_order() == lc1::CompanionOrder::Follow,
           "save restores recruitment and companion commands");
     check(!restored.dialogs().find(restored.player(lc1::PlayerId{1})),
@@ -670,7 +699,7 @@ void reload_world()
         check(!world.interaction_target(lc1::PlayerId{1}) &&
                   !world.dialogs().find(world.player(lc1::PlayerId{1})),
               "reload clears interactions and active conversations");
-        check(world.player(lc1::PlayerId{1}).config().party->leader() ==
+        check(world.player(lc1::PlayerId{1}).party()->leader() ==
                   world.player(lc1::PlayerId{1}).id(),
               "reload relinks party membership");
         update_world(world, 0, interact);
@@ -697,8 +726,7 @@ void reload_world()
     data.session.example = 0;
     lc1::Save::write(save.directory(), data);
     world.load(lc1::Save{save.directory()});
-    check(world.player(lc1::PlayerId{1}).config().keyid == 100025,
-          "reload changes player identity");
+    check(world.player(lc1::PlayerId{1}).id().value == 100025, "reload changes player identity");
     check(world.snapshot().session.example == 0, "reload clears the previous example identity");
     update_world(world, 0.1F, {});
 }
@@ -735,7 +763,7 @@ void village_residents()
 {
     TestSaveSlot slot;
     auto data = lc1::Save{slot.directory()}.data();
-    auto const setup = lc1::demo::world_setup(data.continent);
+    auto const continent = lc1::demo::make_continent(data.continent);
     data.parties.push_back(
         {.keyid = 4, .faction = 1, .leader = 6, .members = {7, 8, 9, 11}, .captives = {}});
     data.parties.push_back({.keyid = 5, .faction = 1, .leader = 10, .members = {}, .captives = {}});
@@ -747,7 +775,7 @@ void village_residents()
         record.party = id == 10 ? 5 : 4;
         record.model = lc1::ModelConfig{};
         auto const route = std::format("resident_{}", id);
-        auto const position = setup.ambient_routes.at(route).route.front().position;
+        auto const position = lc1::demo::ambient_route(continent, route).front().position;
         record.x = position.x;
         record.y = position.y;
         record.z = position.z;
@@ -828,7 +856,7 @@ void world_applies_control()
         {.player_intent = {
              .move = {1, 0}, .body_yaw = 45, .look = glm::vec2{0, 10}, .face_movement = false}});
     check(std::abs(world.player(lc1::PlayerId{1}).position().x - before.x -
-                   world.player(lc1::PlayerId{1}).config().walk_speed() * 0.5F) < 0.001F,
+                   world.player(lc1::PlayerId{1}).walk_speed() * 0.5F) < 0.001F,
           "world applies movement with the full elapsed time");
     check(world.player(lc1::PlayerId{1}).body_yaw() == 45 &&
               world.player(lc1::PlayerId{1}).look_pitch() == 10,
@@ -867,7 +895,7 @@ void attack_animation_timing()
     record.model.value() = model;
     lc1::Save::write(save.directory(), data);
     lc1::GameWorld world{lc1::Save{save.directory()}, "dialogs/catalog.yaml"};
-    check(world.player(lc1::PlayerId{1}).config().attack_animation_duration == 3,
+    check(world.player(lc1::PlayerId{1}).attack_animation_duration() == 3,
           "world resolves the configured attack clip duration without graphics");
     lc1::PlayerControls controls;
     controls.view.keyboard_enabled = true;
@@ -901,7 +929,7 @@ void player_movement_and_save()
                  {{lc1::PlayerId{1},
                    {.view = {.keyboard_enabled = true}, .movement = {0, 1}, .sprint = true}}});
     auto const distance = glm::length(world.player(lc1::PlayerId{1}).position() - before);
-    check(distance > world.player(lc1::PlayerId{1}).config().walk_speed() * 0.1F,
+    check(distance > world.player(lc1::PlayerId{1}).walk_speed() * 0.1F,
           "Shift sprint reaches the newly controlled character");
     check(world.character(original).position() == original_position,
           "released character does not follow the transferred AI patrol");
@@ -983,8 +1011,8 @@ void villager_activity(std::filesystem::path const &runtime,
     auto &villager = world.character(villager_id);
     auto const spawn = villager.position();
     auto const model =
-        lc1::load_configured_model(villager.config().model, runtime / "assets", villager.body());
-    auto const &profile = villager.config().animation_motion;
+        lc1::load_configured_model(villager.model(), runtime / "assets", villager.body());
+    auto const &profile = villager.animation_motion();
     check(profile.has_value(), "villager loads its motion profile");
     auto const motion = *profile;
     constexpr auto action_count = static_cast<std::size_t>(CharacterAnimation::Action);
@@ -1025,8 +1053,9 @@ void villager_activity(std::filesystem::path const &runtime,
           "villager save restores position");
 
     auto const exercise = [&](auto run) {
-        lc1::Character character{
-            world.continent(), {.position = spawn}, world.character(villager_id).config()};
+        lc1::Character character{world.continent(),
+                                 {.position = spawn},
+                                 copy_character_init(world.character(villager_id))};
         auto const tick = [&](float seconds, lc1::CharacterIntent const &intent) {
             for (int frame = 0; frame < static_cast<int>(std::round(seconds * 120)); ++frame) {
                 apply_character_intent(character, 1.0F / 120, world.continent(), intent);
@@ -1083,12 +1112,12 @@ void villager_activity(std::filesystem::path const &runtime,
         tick(0.5F, forward);
         check(character.timed_animation()->clip == CharacterAnimation::HitReact,
               "hit reaction interrupts slash and locks locomotion through the authored clip");
-        character.take_damage(character.config().max_health());
+        character.take_damage(character.max_health());
         tick(3, forward);
         auto const death = *character.timed_animation();
         check(death.clip == CharacterAnimation::Death &&
                   death.seconds ==
-                      (*character.config().animation_motion)[CharacterAnimation::Death].duration,
+                      (*character.animation_motion())[CharacterAnimation::Death].duration,
               "death keeps its last authored frame");
     });
     for (std::size_t index = 0; index < seen.size(); ++index)

@@ -59,8 +59,8 @@ class WorldPresentation {
 
     ~WorldPresentation() = default;
 
-    scene::SceneModel const &character_model(std::uint32_t keyid) const;
-    scene::SceneModel const *weapon_model(std::uint32_t keyid) const;
+    scene::Model const &character_model(std::uint32_t keyid) const;
+    scene::Model const *weapon_model(std::uint32_t keyid) const;
 
     // Advance animation before the camera reads its mount, then update the listener afterwards.
     // Time is the finite, nonnegative render delta accepted by GameSession.
@@ -110,7 +110,7 @@ class WorldPresentation {
     std::filesystem::path asset_root_;
 
     struct WeaponModel {
-        scene::SceneModel *model;
+        scene::Model *model;
         std::optional<std::size_t> attack_animation;
         WeaponAction action;
         bool operator==(WeaponModel const &) const = default;
@@ -118,7 +118,7 @@ class WorldPresentation {
 
     struct CharacterModels {
         std::uint32_t keyid;
-        scene::SceneModel *character;
+        scene::Model *character;
         std::optional<WeaponModel> weapon;
         std::optional<std::size_t> mount;
         std::uint64_t attack_sequence;
@@ -142,7 +142,7 @@ class WorldPresentation {
         float emission = 0;
         std::uint32_t particle_sequence = 0;
         bool burning = false;
-        scene::SceneModel *helmet = nullptr;
+        scene::Model *helmet = nullptr;
         std::optional<std::size_t> head_mount;
         std::optional<std::size_t> eyes_mount;
         glm::mat4 eyes_offset{1};
@@ -184,7 +184,7 @@ class WorldPresentation {
         model_textures_;
     std::vector<std::unique_ptr<ModelResources>> model_resources_;
     // Required scene-owned borrows, valid until scene_ is destroyed.
-    std::vector<scene::SceneModel *> showcase_models_;
+    std::vector<scene::Model *> showcase_models_;
     std::vector<scene::SceneLight *> lights_;
 
     float flame_time_ = 0;
@@ -197,7 +197,9 @@ class WorldPresentation {
         scene::GpuModel model;
         MaterialInfo material;
 
-        PreviewItem(Device const &device, scene::Model model) : model(device, std::move(model)) {}
+        PreviewItem(Device const &device, scene::ModelData model) : model(device, std::move(model))
+        {
+        }
     };
 
     std::map<std::uint32_t, std::unique_ptr<PreviewItem>> preview_items_;
@@ -211,7 +213,7 @@ class WorldPresentation {
     float time_rate_ = 1.0F;
     int grass_density_ = 4;
     FogSettings fog_settings_;
-    std::vector<std::pair<scene::SceneModel *, int>> grass_models_;
+    std::vector<std::pair<scene::Model *, int>> grass_models_;
     scene::SceneLight *sun_ = nullptr; // Scene-owned, valid until scene_ is destroyed.
     audio::AudioContext audio_context_;
     audio::Listener audio_listener_{audio_context_};

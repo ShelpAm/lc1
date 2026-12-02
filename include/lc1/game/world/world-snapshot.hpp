@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -25,7 +26,7 @@ struct CharacterSnapshot {
     std::string name;
     std::string faction;
     CharacterPose pose;
-    ModelConfig model;
+    std::shared_ptr<ModelConfig const> model;
     std::uint64_t attack_sequence;
     std::uint64_t nod_sequence;
     std::uint64_t hit_sequence = 0;
@@ -70,16 +71,20 @@ struct PlayerSnapshot {
     std::optional<DialogSnapshot> dialog;
 };
 
-// Owned values only. Public character state and per-player state have separate identities.
-// This local exchange is not a network replication or visibility policy.
+struct WorldDefinitions {
+    std::map<std::uint32_t, Equipment> equipments;
+    std::map<std::uint32_t, WeaponDefinition> weapons;
+};
+
+// Values and shared immutable definitions only. Public character state and per-player state have
+// separate identities. This local exchange is not a network replication or visibility policy.
 struct WorldSnapshot {
     std::uint64_t ab = 0;
     std::uint64_t tick = 0;
     std::vector<CharacterSnapshot> characters;
     std::vector<Party> parties;
     std::map<PlayerId, PlayerSnapshot> players;
-    std::map<std::uint32_t, Equipment> equipments;
-    std::map<std::uint32_t, WeaponDefinition> weapons;
+    std::shared_ptr<WorldDefinitions const> definitions;
 
     CharacterSnapshot const &character(CharacterId id) const;
     CharacterSnapshot const &player(PlayerId id) const;

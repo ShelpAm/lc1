@@ -513,7 +513,7 @@ ContinentView::ContinentView(Device const &device, GpuTexture const &texture,
     auto const bounds = continent.bounds();
 
     struct PendingDraw {
-        scene::Model model;
+        scene::ModelData model;
         glm::vec3 origin;
         int grass_level;
         MaterialInfo const *material;
@@ -531,7 +531,7 @@ ContinentView::ContinentView(Device const &device, GpuTexture const &texture,
             lower = glm::min(lower, vertex.position);
             upper = glm::max(upper, vertex.position);
         }
-        scene::Model model{geometry.vertices, geometry.indices};
+        scene::ModelData model{geometry.vertices, geometry.indices};
         if (material.normal.texture)
             model.generate_tangents();
         pending.push_back({.model = std::move(model),
@@ -664,7 +664,7 @@ std::span<ContinentView::GrassBatch const> ContinentView::grass_batches() const
     return grass_batches_;
 }
 
-std::span<scene::SceneModel const> ContinentView::draw_items() const
+std::span<scene::Model const> ContinentView::draw_items() const
 {
     return draws_;
 }

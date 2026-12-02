@@ -17,8 +17,8 @@
 #include "lc1/game/resources/catalog.hpp"
 #include "lc1/game/resources/crafting.hpp"
 #include "lc1/game/world/world-save.hpp"
+#include "lc1/scene/model-data.hpp"
 #include "lc1/scene/model-instance.hpp"
-#include "lc1/scene/model.hpp"
 #include "lc1/tangent-space.hpp"
 
 #include <algorithm>
@@ -114,7 +114,7 @@ void villager_activity()
     clips[static_cast<std::size_t>(CharacterAnimation::Attack)] = {.name = {}, .duration = 1};
     clips[static_cast<std::size_t>(CharacterAnimation::HitReact)] = {.name = {}, .duration = 1};
     clips[static_cast<std::size_t>(CharacterAnimation::Death)] = {.name = {}, .duration = 2};
-    lc1::CharacterConfig config{};
+    lc1::CharacterInit config{};
     config.main_hand = &weapon;
     config.animation_motion = motion;
     config.attack_animation_duration = motion[CharacterAnimation::Attack].duration;
@@ -156,7 +156,7 @@ void villager_activity()
     apply_character_intent(villager, 0.5F, world, movement);
     expect_clip(CharacterAnimation::HitReact, 0.5F, "a hit interrupts the swing");
     check(near(villager.position(), hit_position), "hit reaction locks locomotion");
-    villager.take_damage(villager.config().max_health());
+    villager.take_damage(villager.max_health());
     apply_character_intent(villager, 3, world, movement);
     expect_clip(CharacterAnimation::Death, motion[CharacterAnimation::Death].duration,
                 "death keeps its final frame");
@@ -407,14 +407,14 @@ void companion_orders()
     lc1::Party party{1, faction.keyid()};
     lc1::Party other{2, faction.keyid()};
     auto config = [](std::uint32_t id, lc1::Party &owner) {
-        return lc1::CharacterConfig{.keyid = id,
-                                    .name = "Character",
-                                    .sex = false,
-                                    .age = 18,
-                                    .party = &owner,
-                                    .level = 1,
-                                    .equipment = {},
-                                    .main_hand = nullptr};
+        return lc1::CharacterInit{.keyid = id,
+                                  .name = "Character",
+                                  .sex = false,
+                                  .age = 18,
+                                  .party = &owner,
+                                  .level = 1,
+                                  .equipment = {},
+                                  .main_hand = nullptr};
     };
     lc1::Character leader{world, {.position = {0, 0, 0}}, config(1, party)};
     lc1::Character member{world, {.position = {-8, 0, 0}}, config(2, party)};
@@ -532,14 +532,14 @@ void recruitment_dialog()
     lc1::Party party{1, faction.keyid()};
     lc1::Party other{2, faction.keyid()};
     auto const config = [](std::uint32_t keyid, std::string_view name, lc1::Party &owner) {
-        return lc1::CharacterConfig{.keyid = keyid,
-                                    .name = std::string{name},
-                                    .sex = false,
-                                    .age = 18,
-                                    .party = &owner,
-                                    .level = 1,
-                                    .equipment = {},
-                                    .main_hand = nullptr};
+        return lc1::CharacterInit{.keyid = keyid,
+                                  .name = std::string{name},
+                                  .sex = false,
+                                  .age = 18,
+                                  .party = &owner,
+                                  .level = 1,
+                                  .equipment = {},
+                                  .main_hand = nullptr};
     };
     lc1::Character player{world, {.position = world.spawn()}, config(1, "Player", party)};
     lc1::Character npc{world, {.position = world.spawn()}, config(2, "Recruit", party)};
@@ -645,7 +645,7 @@ void recruitment_dialog()
     choose(dialog, player, 0);
     check(dialog.current_node_id() == "joined" && party.members().size() == 1 &&
               party.members().front() == npc.id() && party.captives().empty() &&
-              npc.config().party == &party && npc.controller() &&
+              npc.party() == &party && npc.controller() &&
               npc.companion_order() == lc1::CompanionOrder::Follow,
           "recruiting releases an own captive, adds membership and stops the old patrol");
     check(dialog.candidate_responses().size() == 1 && dialog.response_id(0) == "goodbye",
@@ -670,7 +670,7 @@ void recruitment_dialog()
     check(dialog.target() == &outsider && dialog.candidate_responses().size() == 2 &&
               dialog.current_node_id() == "offer" && party.members().size() == 2 &&
               other.members().size() == 1 && other.members().front() == reordered_recruit.id() &&
-              outsider.config().party == &party && other.leader() == stranger.id(),
+              outsider.party() == &party && other.leader() == stranger.id(),
           "stale choices refresh without a second transfer and preserve the source leader");
     choose(dialog, player, 1);
     check(!dialog.target(), "a stale confirmation can still exit the dialogue");
@@ -684,8 +684,7 @@ void recruitment_dialog()
           "serialization retains recruitment, a separate leader and the stopped patrol");
 
     rejects([&] { party.recruit(player, captive); }, "foreign captives cannot be recruited");
-    check(captive.config().party == &other && other.captives().size() == 1 &&
-              party.members().size() == 2,
+    check(captive.party() == &other && other.captives().size() == 1 && party.members().size() == 2,
           "a rejected transfer leaves both parties unchanged");
 
     // Always does not bypass the action's own eligibility check.
@@ -695,7 +694,7 @@ void recruitment_dialog()
     reordered.start(player, reordered_recruit);
     choose(reordered, player, 0);
     choose(reordered, player, 1);
-    check(!reordered.target() && reordered_recruit.config().party == &party,
+    check(!reordered.target() && reordered_recruit.party() == &party,
           "recruitment executes by authored action rather than visible index");
     reordered.start(player, reordered_recruit);
     choose(reordered, player, 0);
@@ -822,9 +821,8 @@ void pose_and_movement()
     lc1::Character walker{world, {.position = world.spawn()}, {}};
     walker.set_look_angles(0, 89);
     walker.walk(0.1F, world, walker.look_direction(), false);
-    check(near(walker.position(),
-               world.spawn() + glm::vec3{0, 0, -walker.config().walk_speed() * 0.1F} *
-                                   std::cos(glm::radians(89.0F))),
+    check(near(walker.position(), world.spawn() + glm::vec3{0, 0, -walker.walk_speed() * 0.1F} *
+                                                      std::cos(glm::radians(89.0F))),
           "walk discards vertical direction and preserves analog magnitude");
     walker.walk(0.1F, world, {0, 0, -1}, true);
     check(near(walker.position().y, 0), "running cannot make the ground character fly");
@@ -956,7 +954,7 @@ void long_frame_platform_motion()
     apply_character_intent(long_frame, 1.0F, world, intent);
     for (int i = 0; i < 60; ++i)
         apply_character_intent(short_frames, 1.0F / 60.0F, world, intent);
-    check(near(long_frame.position(), {0, 0.3F, 2 - long_frame.config().walk_speed()}) &&
+    check(near(long_frame.position(), {0, 0.3F, 2 - long_frame.walk_speed()}) &&
               long_frame.on_ground(),
           "a long frame walks the full distance and climbs a low platform");
     check(near(long_frame.position(), short_frames.position()),
@@ -1037,8 +1035,8 @@ void motion_configuration()
     // Identity and address remain stable while parties, dialogs and registries borrow a character.
     static_assert(!std::is_move_constructible_v<lc1::Character>);
     static_assert(!std::is_move_assignable_v<lc1::Character>);
-    static_assert(std::is_same_v<decltype(std::declval<lc1::Character &>().config()),
-                                 lc1::CharacterConfig const &>);
+    static_assert(std::is_same_v<decltype(std::declval<lc1::Character &>().equipment()),
+                                 std::map<lc1::EquipmentType, lc1::Equipment *> const &>);
     // Motion itself has no persistent pose borrow and remains independently movable.
     lc1::WorldCollision collision{world};
     lc1::CharacterBody body;
@@ -1056,7 +1054,7 @@ void player_controllers()
 {
     auto const world = make_world();
     lc1::Character character{world, {.position = world.spawn()}, {}};
-    float const distance = character.config().walk_speed() * 0.1F;
+    float const distance = character.walk_speed() * 0.1F;
     auto apply = [&](lc1::CharacterIntent const &intent) {
         apply_character_intent(character, 0.1F, world, intent);
     };
@@ -1112,8 +1110,7 @@ void bound_player_controller()
     input.update(devices);
     controls = lc1::PlayerCharacterController::read_input(input, frame);
     player.update(0.1F, world);
-    check(near(player.position(),
-               world.spawn() + glm::vec3{0, 0, -player.config().walk_speed() * 0.1F}),
+    check(near(player.position(), world.spawn() + glm::vec3{0, 0, -player.walk_speed() * 0.1F}),
           "the installed player controller reads bound actions through Character update");
 
     auto const stopped = player.position();
@@ -1126,10 +1123,9 @@ void bound_player_controller()
     frame.view_heading = {1, 0, 0};
     controls = lc1::PlayerCharacterController::read_input(input, frame);
     player.update(0.1F, world);
-    check(
-        player.controller() == controller &&
-            near(player.position(), stopped + glm::vec3{player.config().walk_speed() * 0.1F, 0, 0}),
-        "one binding follows later input frames and camera bases without replacing controllers");
+    check(player.controller() == controller &&
+              near(player.position(), stopped + glm::vec3{player.walk_speed() * 0.1F, 0, 0}),
+          "one binding follows later input frames and camera bases without replacing controllers");
 
     devices.begin_frame();
     devices.on_key(lc1::Key::W, false);
@@ -1158,8 +1154,7 @@ void intent_rules()
     // Character, not the controller, chooses the speed that belongs to a sprint request.
     auto sprinter = make_character();
     apply_character_intent(sprinter, 0.1F, world, {.move = {0, -1}, .sprint = true});
-    check(near(sprinter.position(),
-               world.spawn() + glm::vec3{0, 0, -sprinter.config().run_speed() * 0.1F}),
+    check(near(sprinter.position(), world.spawn() + glm::vec3{0, 0, -sprinter.run_speed() * 0.1F}),
           "sprint intent uses the character's run speed");
 
     // The same jump request is accepted only by the grounded state rule in Character.
@@ -1261,7 +1256,7 @@ void concrete_ai_behaviors()
     lc1::DialogSystem dialogs{"runtime/dialogs/catalog.yaml"};
     auto const world = make_world();
     lc1::Party party{1, 1};
-    lc1::CharacterConfig config{};
+    lc1::CharacterInit config{};
     config.keyid = 1;
     config.party = &party;
     lc1::Character leader{world, {.position = world.spawn()}, config};
@@ -1331,7 +1326,7 @@ void model_node_transforms()
     std::vector<std::uint32_t> indices{0, 1, 2};
     lc1::generate_tangents(vertices, indices);
     auto const rotation = glm::angleAxis(glm::radians(-90.0F), glm::vec3{1, 0, 0});
-    lc1::scene::Model const model{
+    lc1::scene::ModelData const model{
         std::vector<lc1::scene::Mesh>{lc1::scene::Mesh{vertices, indices}},
         {{.name = "Import",
           .transform = {.translation = {1, 2, 3}, .rotation = rotation, .scale = {2, 3, 4}}},
@@ -1355,7 +1350,7 @@ void model_node_transforms()
           "instance correction does not mutate another instance or the shared asset");
     rejects([&] { mirrored.set_local_transform(0, {.scale = {1, 0, 1}}); },
             "singular node correction is rejected");
-    rejects([] { lc1::scene::Model invalid{triangle(), {0, 1, 9}}; },
+    rejects([] { lc1::scene::ModelData invalid{triangle(), {0, 1, 9}}; },
             "invalid model indices are rejected");
 }
 
@@ -1405,7 +1400,7 @@ void debug_flight()
         auto const before = character.position();
         character.update(0.01F, world);
         auto const displacement = character.position() - before;
-        auto const expected = character.config().walk_speed() * multiplier * 0.01F;
+        auto const expected = character.walk_speed() * multiplier * 0.01F;
         check(near(displacement.x, expected) && near(displacement.y, expected),
               "debug flight multiplier scales both horizontal travel and ascent at both limits");
     }
@@ -1426,7 +1421,7 @@ void prone_toggle()
     auto data = make_world_data();
     data.blocks.push_back({{1, 0.6F, -1}, {4, 0.8F, 1}});
     lc1::Continent world{std::move(data)};
-    lc1::CharacterConfig config{.keyid = 44};
+    lc1::CharacterInit config{.keyid = 44};
     config.model.path = "models/remiel-swimsuit/remiel.glb";
     lc1::Character character{world, {.position = {0, 0, 0}}, config};
     lc1::InputState devices;
@@ -1466,7 +1461,7 @@ void prone_toggle()
 void remiel_point_input()
 {
     auto const world = make_world();
-    lc1::CharacterConfig config{.keyid = 44};
+    lc1::CharacterInit config{.keyid = 44};
     config.model.path = "models/remiel-swimsuit/remiel.glb";
     lc1::Character character{world, {.position = {0, 0, 0}}, config};
     lc1::InputState devices;

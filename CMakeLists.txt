@@ -146,7 +146,8 @@ add_library(lc1_engine STATIC
     src/scene/model-instance.cpp
     src/scene/model-node.cpp
     src/scene/model.cpp
-    src/scene/model-gltf.cpp
+    src/scene/model-data.cpp
+    src/scene/model-data-gltf.cpp
     src/scene/object.cpp
     src/scene/scene.cpp
     src/scene/transform.cpp

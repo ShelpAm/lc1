@@ -220,7 +220,7 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
                                              std::span<std::uint32_t const>{indices}}};
     lc1::scene::Scene scene;
     scene.add_model(
-        lc1::scene::SceneModel{.model = &ground, .material = &material, .depth_bias = false});
+        lc1::scene::Model{.model = &ground, .material = &material, .depth_bias = false});
     // Sun in front of the camera and well above the horizon: the layer must show
     // directional lighting, forward scattering and self shadowing.
     scene.add_light(lc1::scene::to_light(

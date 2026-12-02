@@ -31,7 +31,7 @@ void check(bool condition, char const *message)
 std::vector<std::uint8_t> render(lc1::Device const &device, lc1::Renderer &renderer,
                                  lc1::FrameResources &frame, lc1::scene::FpsCamera &camera,
                                  std::span<lc1::scene::Light const> lights,
-                                 std::span<lc1::scene::SceneModel const> draws,
+                                 std::span<lc1::scene::Model const> draws,
                                  vk::Extent2D extent = {64, 64})
 {
     lc1::GpuImage output{device,
@@ -101,8 +101,7 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
     std::array<std::uint32_t, 6> const indices{0, 1, 2, 0, 2, 3};
     lc1::scene::GpuModel mesh{lc1::GpuMesh{device, std::span<lc1::Vertex const>{vertices},
                                            std::span<std::uint32_t const>{indices}}};
-    std::array draws{
-        lc1::scene::SceneModel{.model = &mesh, .material = &material, .depth_bias = false}};
+    std::array draws{lc1::scene::Model{.model = &mesh, .material = &material, .depth_bias = false}};
     std::array const lights{
         lc1::scene::to_light(lc1::scene::DirectionalLight{.base = {}, .direction = {0, -1, 0}})};
     lc1::scene::FpsCamera camera;
@@ -175,14 +174,13 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
     // caster membership must change pixels, catching a missing/incorrect TLAS lookup.
     auto occlusion_frame = renderer.make_frame_resources(2);
     std::array occlusion_draws{
-        lc1::scene::SceneModel{.model = &mesh, .material = &material, .depth_bias = false},
-        lc1::scene::SceneModel{
-            .model = &mesh,
-            .material = &material,
-            .world_transform =
-                glm::scale(glm::translate(glm::mat4{1}, glm::vec3{0, 1, 0}), glm::vec3{0.3F}),
-            .casts_shadow = false,
-            .depth_bias = false},
+        lc1::scene::Model{.model = &mesh, .material = &material, .depth_bias = false},
+        lc1::scene::Model{.model = &mesh,
+                          .material = &material,
+                          .world_transform = glm::scale(
+                              glm::translate(glm::mat4{1}, glm::vec3{0, 1, 0}), glm::vec3{0.3F}),
+                          .casts_shadow = false,
+                          .depth_bias = false},
     };
     auto const unshadowed =
         render(device, renderer, occlusion_frame, camera, lights, occlusion_draws);
@@ -230,16 +228,16 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
         .influences = std::vector<lc1::scene::VertexInfluences>(
             patch.size(), {.joints = {0, 0, 0, 0}, .weights = {1, 0, 0, 0}})};
     lc1::scene::GpuModel moving_patch{device,
-                                      lc1::scene::Model{{{floor, face}, {patch, face}},
-                                                        {{.name = "floor", .mesh_index = 0},
-                                                         {.name = "caster", .mesh_index = 1},
-                                                         {.name = "joint"}},
-                                                        {},
-                                                        {std::move(skin)}}};
-    std::array skinned{lc1::scene::SceneModel{.model = &moving_patch,
-                                              .material = &material,
-                                              .use_view_indices = true,
-                                              .view_hidden_nodes = {false, true, false}}};
+                                      lc1::scene::ModelData{{{floor, face}, {patch, face}},
+                                                            {{.name = "floor", .mesh_index = 0},
+                                                             {.name = "caster", .mesh_index = 1},
+                                                             {.name = "joint"}},
+                                                            {},
+                                                            {std::move(skin)}}};
+    std::array skinned{lc1::scene::Model{.model = &moving_patch,
+                                         .material = &material,
+                                         .use_view_indices = true,
+                                         .view_hidden_nodes = {false, true, false}}};
     auto skin_frame = renderer.make_frame_resources(2);
     skinned.front().pose.set_local_transform(2, {.translation = {6, 0, 0}});
     auto const clear = render(device, renderer, skin_frame, camera, lights, skinned);

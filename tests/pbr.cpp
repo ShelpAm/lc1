@@ -25,8 +25,8 @@
 #include "lc1/scene/lights/point-light.hpp"
 #include "lc1/scene/lights/sphere-light.hpp"
 #include "lc1/scene/lights/spot-light.hpp"
+#include "lc1/scene/model-data.hpp"
 #include "lc1/scene/model-instance.hpp"
-#include "lc1/scene/model.hpp"
 #include "lc1/vk/render/graphics-shaders.hpp"
 #include "lc1/vk/render/graphics-state.hpp"
 #include "lc1/vk/render/render-graph.hpp"
@@ -185,7 +185,7 @@ capture(lc1::Device const &device, lc1::Renderer &renderer, lc1::FrameResources 
 
 Capture capture(lc1::Device const &device, lc1::Renderer &renderer, lc1::FrameResources &frame,
                 lc1::scene::FpsCamera &camera, std::span<lc1::scene::Light const> lights,
-                std::span<lc1::scene::SceneModel const> draws,
+                std::span<lc1::scene::Model const> draws,
                 vk::Extent2D extent = {.width = 65, .height = 65},
                 lc1::OutputSettings settings = {}, vk::Format format = vk::Format::eR8G8B8A8Unorm,
                 lc1::TextFrameInput text = {})
@@ -692,7 +692,7 @@ void material_tests(lc1::Device const &device, vk::SampleCountFlagBits samples)
                                lc1::OutputSettings settings = {}) {
         auto material = info;
         std::array draws{
-            lc1::scene::SceneModel{.model = &mesh, .material = &material, .depth_bias = false}};
+            lc1::scene::Model{.model = &mesh, .material = &material, .depth_bias = false}};
         return capture(device, renderer, frame, camera, active_lights, draws,
                        {.width = 65, .height = 65}, settings);
     };
@@ -809,18 +809,16 @@ void mutable_material_tests(lc1::Device const &device)
     lc1::MaterialInfo left{.parameters = {.emissive_factor = {1, 0, 0}}};
     lc1::MaterialInfo right{.parameters = {.emissive_factor = {0, 1, 0}}};
     std::array draws{
-        lc1::scene::SceneModel{.model = &mesh,
-                               .material = &left,
-                               .world_transform =
-                                   glm::translate(glm::mat4{1}, glm::vec3{-0.8F, 0, 0}),
-                               .casts_shadow = false,
-                               .depth_bias = false},
-        lc1::scene::SceneModel{.model = &mesh,
-                               .material = &right,
-                               .world_transform =
-                                   glm::translate(glm::mat4{1}, glm::vec3{0.8F, 0, 0}),
-                               .casts_shadow = false,
-                               .depth_bias = false},
+        lc1::scene::Model{.model = &mesh,
+                          .material = &left,
+                          .world_transform = glm::translate(glm::mat4{1}, glm::vec3{-0.8F, 0, 0}),
+                          .casts_shadow = false,
+                          .depth_bias = false},
+        lc1::scene::Model{.model = &mesh,
+                          .material = &right,
+                          .world_transform = glm::translate(glm::mat4{1}, glm::vec3{0.8F, 0, 0}),
+                          .casts_shadow = false,
+                          .depth_bias = false},
     };
     auto check_pair = [&](lc1::FrameResources &frame, glm::vec3 expected_left,
                           glm::vec3 expected_right) {
@@ -884,10 +882,10 @@ void normal_map_tests(lc1::Device const &device, vk::SampleCountFlagBits samples
     auto render = [&](lc1::scene::GpuModel const &geometry, lc1::MaterialInfo const &parameters,
                       glm::mat4 transform = glm::mat4{1}) {
         auto material = parameters;
-        std::array draws{lc1::scene::SceneModel{.model = &geometry,
-                                                .material = &material,
-                                                .world_transform = transform,
-                                                .depth_bias = false}};
+        std::array draws{lc1::scene::Model{.model = &geometry,
+                                           .material = &material,
+                                           .world_transform = transform,
+                                           .depth_bias = false}};
         return capture(device, renderer, frame, camera, lights, draws);
     };
     auto const baseline = render(no_tangents, info).center();
@@ -977,7 +975,7 @@ void model_animation_test(lc1::Device const &device)
             std::vector<lc1::scene::Mesh> meshes;
             meshes.emplace_back(vertices, std::vector<std::uint32_t>{0, 1, 2, 0, 2, 3});
             meshes.emplace_back(std::move(vertices), std::vector<std::uint32_t>{0, 1, 2, 0, 2, 3});
-            return lc1::scene::Model{
+            return lc1::scene::ModelData{
                 std::move(meshes),
                 {{.mesh_index = 0},
                  {.parent_index = 0, .transform = {.translation = {-1, 0, 0}}, .mesh_index = 0},
@@ -1034,8 +1032,8 @@ void model_animation_test(lc1::Device const &device)
     near(render(instance).center().r, 2, "restarting animation restores rendered geometry");
 }
 
-void check_weapon_mount(lc1::scene::SceneModel const &weapon,
-                        lc1::scene::SceneModel const &character, std::size_t mount)
+void check_weapon_mount(lc1::scene::Model const &weapon, lc1::scene::Model const &character,
+                        std::size_t mount)
 {
     auto const hand = character.node_world_matrix(mount)[3];
     auto const rotation =
@@ -1079,7 +1077,7 @@ void xinyuehu_test(lc1::Device const &device)
     check(display.model->skins().size() == 8, "Xinyuehu retains all eight skinned meshes");
     lc1::scene::Scene isolated;
     auto const scale =
-        world.character(lc1::CharacterId{11}).config().model.transform.value().scale.value();
+        world.character(lc1::CharacterId{11}).model().transform.value().scale.value();
     auto *model = isolated.add_model(
         {.model = display.model,
          .material = display.material,
@@ -1257,8 +1255,7 @@ void giantess_test(lc1::Device const &device)
         {.model = display.model,
          .material = display.material,
          .world_transform = glm::scale(
-             glm::mat4{1},
-             glm::vec3{1.0F / giant.config().model.transform.value().scale.value()[0]})});
+             glm::mat4{1}, glm::vec3{1.0F / giant.model().transform.value().scale.value()[0]})});
     isolated.add_light(lc1::scene::to_light(
         lc1::scene::DirectionalLight{.base = {.color = {1, 0.95F, 0.9F}, .intensity = 3},
                                      .direction = glm::normalize(glm::vec3{-1, -1, 1})}));
@@ -1518,16 +1515,15 @@ void player_models_test(lc1::Device const &device)
         presentation.set_grass_density(4);
         auto const observed_eye = glm::vec3{presentation.observer_eye_transform()[3]};
         auto const &observer = world.player(lc1::PlayerId{73});
-        auto const &observer_model = presentation.character_model(observer.config().keyid);
-        auto const &observer_config = observer.config().model;
+        auto const &observer_model = presentation.character_model(observer.id().value);
+        auto const &observer_config = observer.model();
         auto const expected_eye =
             glm::vec3{(observer_model.node_world_matrix(
                            *observer_model.pose.model().find_node(observer_config.eyes.value())) *
                        observer_config.eyes_offset.value().transform().matrix())[3]};
         check(glm::distance(observed_eye, expected_eye) < 0.001F,
               "the observer camera mount belongs to the explicitly bound second player");
-        auto const *equipped =
-            presentation.weapon_model(world.player(lc1::PlayerId{1}).config().keyid);
+        auto const *equipped = presentation.weapon_model(world.player(lc1::PlayerId{1}).id().value);
         check(equipped, "presentation owns YAML-created weapon models");
         auto const &pbr = *equipped->material;
         check(pbr.base_color.texture && pbr.metallic_roughness.texture && pbr.emissive.texture,
@@ -1536,20 +1532,20 @@ void player_models_test(lc1::Device const &device)
                   pbr.metallic_roughness.texture->color_space() == lc1::TextureColorSpace::Linear,
               "texture cache distinguishes color and data uses of the same image");
         for (auto *bearer : world.characters())
-            bearer->set_body_yaw(static_cast<float>(bearer->config().keyid) * 30);
+            bearer->set_body_yaw(static_cast<float>(bearer->id().value) * 30);
         lc1::CharacterIntent swing_intent;
         swing_intent.swing_weapon = true;
         for (auto *bearer : world.characters()) {
             apply_character_intent(*bearer, 0, world.continent(), swing_intent);
-            auto const *weapon = bearer->config().main_hand;
+            auto const *weapon = bearer->main_hand();
             if (!weapon)
                 continue;
             state = lc1::capture_world(world);
             presentation.update(0, {});
-            auto const &pose = presentation.weapon_model(bearer->config().keyid)->pose;
+            auto const &pose = presentation.weapon_model(bearer->id().value)->pose;
             if (bearer->timed_animation()) {
                 check(!pose.playback(), "villager's hand drives the sword without weapon Swing");
-                auto const &body = presentation.character_model(bearer->config().keyid).pose;
+                auto const &body = presentation.character_model(bearer->id().value).pose;
                 check(body.playback() &&
                           body.model().animations()[body.playback()->animation].name == "Slash",
                       "equipped villager plays Slash from the simulation snapshot");
@@ -1576,7 +1572,7 @@ void player_models_test(lc1::Device const &device)
             near(pose.playback()->time, phase * clip_duration,
                  "continuous swing requests cannot restart an attack during cooldown");
             auto const recovery =
-                std::max({lc1::combat::cooldown, bearer->config().attack_animation_duration,
+                std::max({lc1::combat::cooldown, bearer->attack_animation_duration(),
                           weapon->property().attack_duration});
             apply_character_intent(*bearer, recovery, world.continent(), {});
             auto const sequence = bearer->attack_sequence();
@@ -1606,25 +1602,25 @@ void player_models_test(lc1::Device const &device)
         state = lc1::capture_world(world);
         presentation.update(0.28F, {});
         auto const &remote_nod =
-            presentation.character_model(world.player(lc1::PlayerId{1}).config().keyid).pose;
+            presentation.character_model(world.player(lc1::PlayerId{1}).id().value).pose;
         check(remote_nod.playback() && remote_nod.playback()->time > 0.27F,
               "another player's nod sequence starts and advances its character animation");
-        std::vector<lc1::scene::SceneModel const *> weapon_models;
+        std::vector<lc1::scene::Model const *> weapon_models;
         for (auto const *bearer : world.characters()) {
-            auto const *weapon = bearer->config().main_hand;
+            auto const *weapon = bearer->main_hand();
             if (!weapon)
                 continue;
-            auto const *model = presentation.weapon_model(bearer->config().keyid);
+            auto const *model = presentation.weapon_model(bearer->id().value);
             check(model && !std::ranges::contains(weapon_models, model),
                   "each player's or NPC's equipped weapon has its own scene instance");
             check(bearer->timed_animation() ||
                       (model->pose.playback() && model->pose.playback()->time > 0.27F),
                   "player and NPC weapon swings advance through character intent");
             weapon_models.push_back(model);
-            auto const mount = *presentation.character_model(bearer->config().keyid)
+            auto const mount = *presentation.character_model(bearer->id().value)
                                     .model->definition()
-                                    .find_node(bearer->config().model.weapon_mount.value());
-            check_weapon_mount(*model, presentation.character_model(bearer->config().keyid), mount);
+                                    .find_node(bearer->model().weapon_mount.value());
+            check_weapon_mount(*model, presentation.character_model(bearer->id().value), mount);
         }
         check(weapon_models.size() == 4, "default player and all three armed NPCs display weapons");
         check(weapon_models[1]->model == weapon_models[2]->model,
@@ -1634,11 +1630,11 @@ void player_models_test(lc1::Device const &device)
         for (auto const *bearer : world.characters()) {
             if (bearer == &world.player(lc1::PlayerId{1}))
                 continue;
-            auto const *weapon = bearer->config().main_hand;
+            auto const *weapon = bearer->main_hand();
             if (!weapon)
                 continue;
             lc1::scene::Scene isolated;
-            isolated.add_model(presentation.character_model(bearer->config().keyid));
+            isolated.add_model(presentation.character_model(bearer->id().value));
             isolated.add_light(lc1::scene::to_light(
                 lc1::scene::DirectionalLight{.base = {.color = {1, 0.95F, 0.9F}, .intensity = 3},
                                              .direction = glm::normalize(glm::vec3{-1, -1, 1})}));
@@ -1646,7 +1642,7 @@ void player_models_test(lc1::Device const &device)
             camera.look_at(bearer->position() + glm::vec3{0.1F, 1, -0.3F});
             auto const unarmed = capture(device, renderer, configured_frame, camera, isolated,
                                          {.width = 800, .height = 600});
-            isolated.add_model(*presentation.weapon_model(bearer->config().keyid));
+            isolated.add_model(*presentation.weapon_model(bearer->id().value));
             auto const armed = capture(device, renderer, configured_frame, camera, isolated,
                                        {.width = 800, .height = 600});
             std::size_t changed = 0;
@@ -1659,7 +1655,7 @@ void player_models_test(lc1::Device const &device)
                                              bearer->id().value, weapon->keyid(), changed));
             save_capture(
                 armed,
-                std::format("artifacts/character-{}-weapon.ppm", bearer->config().keyid).c_str());
+                std::format("artifacts/character-{}-weapon.ppm", bearer->id().value).c_str());
         }
         auto &victim = world.character(lc1::CharacterId{2});
         victim.set_controller(nullptr);
@@ -1694,7 +1690,7 @@ void player_models_test(lc1::Device const &device)
                 recoil.output[pixel + 2] != standing.output[pixel + 2])
                 ++reaction_pixels;
         check(reaction_pixels > 100, "production hit state visibly animates the character");
-        victim.take_damage(victim.config().max_health());
+        victim.take_damage(victim.max_health());
         victim.update(0.3F, world.continent());
         state = lc1::capture_world(world);
         presentation.update(0, {});
@@ -1715,7 +1711,7 @@ void player_models_test(lc1::Device const &device)
         auto const transform = fallen.world_transform;
         auto const &definition = fallen.pose.model();
         auto const death = definition.find_animatinon(
-            victim.config().model.animation_name(lc1::CharacterAnimation::Death));
+            victim.model().animation_name(lc1::CharacterAnimation::Death));
         if (death) {
             auto const duration = definition.animations()[*death].duration();
             presentation.update(duration + 1, {});
@@ -2226,11 +2222,12 @@ void village_test(lc1::Device const &device)
     auto const other = std::ranges::find(state.characters, 5, &lc1::CharacterSnapshot::keyid);
     check(other != state.characters.end(), "the seed save includes a second NPC for overrides");
     auto &override_character = *other;
-    override_character.model = villager->model;
-    override_character.model.animation_bindings.value() = {{"Idle", "Idle"}, {"Walk", "Walk"}};
+    auto override_config = *villager->model;
+    override_config.animation_bindings.value() = {{"Idle", "Idle"}, {"Walk", "Walk"}};
     override_character.timed_animation = lc1::TimedCharacterAnimation{};
-    override_character.model.material.value().base_color_texture =
+    override_config.material.value().base_color_texture =
         std::string{"textures/prototype-white.png"};
+    override_character.model = std::make_shared<lc1::ModelConfig const>(std::move(override_config));
     lc1::WorldPresentation presentation{
         device,
         "runtime/assets",
@@ -2254,7 +2251,7 @@ void village_test(lc1::Device const &device)
     auto const &villager_pose = presentation.character_model(villager->keyid).pose;
     for (std::size_t index = 0; index < lc1::character_animation_count; ++index) {
         auto const action = static_cast<lc1::CharacterAnimation>(index);
-        auto const name = villager->model.animation_name(action);
+        auto const name = villager->model->animation_name(action);
         if (name.empty())
             continue;
         auto const clip = villager_pose.model().find_animatinon(name);
@@ -2267,7 +2264,7 @@ void village_test(lc1::Device const &device)
               "villager presentation samples the simulation's clip and time");
         if (action == lc1::CharacterAnimation::Attack) {
             auto const &body = presentation.character_model(villager->keyid);
-            auto const grip = *body.pose.model().find_node(villager->model.weapon_mount.value());
+            auto const grip = *body.pose.model().find_node(villager->model->weapon_mount.value());
             auto const *sword = presentation.weapon_model(villager->keyid);
             check(sword && !sword->pose.playback(),
                   "villager Slash drives the sword from the hand animation");
@@ -2390,8 +2387,7 @@ void showcase_test(lc1::Device const &device)
                       lc1::text::GlyphAtlas{"runtime/assets/fonts/LiberationSans-Regular.ttf"}};
     lc1::TextFrameInput const text{
         .font = &font, .world = {scene.labels().begin(), scene.labels().end()}, .screen = {}};
-    std::vector<lc1::scene::SceneModel> draws{terrain.draw_items().begin(),
-                                              terrain.draw_items().end()};
+    std::vector<lc1::scene::Model> draws{terrain.draw_items().begin(), terrain.draw_items().end()};
     auto const offset = draws.size();
     draws.insert(draws.end(), scene.draws().begin(), scene.draws().end());
     auto frame = renderer.make_frame_resources(static_cast<std::uint32_t>(draws.size()));
@@ -2414,7 +2410,7 @@ void showcase_test(lc1::Device const &device)
     };
     std::filesystem::create_directories("artifacts");
     lc1::scene::Scene gi_scene;
-    std::vector<lc1::scene::SceneModel *> gi_models;
+    std::vector<lc1::scene::Model *> gi_models;
     for (auto const &draw : draws)
         gi_models.push_back(gi_scene.add_model(draw));
     for (auto const &light : lights)

@@ -9,7 +9,7 @@
 namespace lc1::scene {
 
 class Mesh {
-    friend class Model;
+    friend class ModelData;
 
   public:
     Mesh(std::vector<Vertex> vertices, std::vector<std::uint32_t> indices);

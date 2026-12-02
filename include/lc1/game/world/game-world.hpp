@@ -1,13 +1,13 @@
 #pragma once
 
 #include "lc1/game/character/character.hpp"
+#include "lc1/game/continent/continent.hpp"
 #include "lc1/game/dialog/dialog.hpp"
 #include "lc1/game/party/faction.hpp"
 #include "lc1/game/party/party.hpp"
 #include "lc1/game/player/equipment-request.hpp"
 #include "lc1/game/player/player-character-controller.hpp"
 #include "lc1/game/session/save.hpp"
-#include "lc1/game/world/world-setup.hpp"
 
 #include <map>
 #include <memory>
@@ -16,6 +16,8 @@
 #include <unordered_set>
 
 namespace lc1 {
+
+struct WorldDefinitions;
 
 struct WorldPlayer {
     Character *character; // Non-null; owned by the world.
@@ -45,7 +47,7 @@ class GameWorld {
 
     Character &player(PlayerId id);
     Character const &player(PlayerId id) const;
-    Character &spawn_npc(std::uint32_t party_id, CharacterConfig config, scene::Transform pose);
+    Character &spawn_npc(std::uint32_t party_id, CharacterInit config, scene::Transform pose);
     bool remove_npc(CharacterId id);
 
     std::map<PlayerId, WorldPlayer> const &players() const;
@@ -72,6 +74,8 @@ class GameWorld {
 
     SerializedWorld snapshot() const;
 
+    auto const &definitions() const { return definitions_; }
+
     auto const &equipments() const { return equipments_; }
 
     auto const &weapons() const { return weapons_; }
@@ -85,7 +89,8 @@ class GameWorld {
     Character *find_interaction_target(Character &actor, std::span<Character *const> nearby) const;
 
     std::filesystem::path asset_root_;
-    WorldSetup setup_;
+    Continent continent_;
+    std::shared_ptr<WorldDefinitions const> definitions_;
 
     std::map<std::uint32_t, std::string> ambient_patrols_;
     std::unordered_map<std::uint32_t, std::unique_ptr<Faction>> factions_;

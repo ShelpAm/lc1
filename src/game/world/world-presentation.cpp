@@ -9,7 +9,7 @@
 #include "lc1/scene/lights/directional-light.hpp"
 #include "lc1/scene/lights/sphere-light.hpp"
 #include "lc1/scene/lights/spot-light.hpp"
-#include "lc1/scene/model.hpp"
+#include "lc1/scene/model-data.hpp"
 #include "lc1/text/utf8.hpp"
 #include "lc1/utf8-path.hpp"
 #include <algorithm>
@@ -56,7 +56,7 @@ std::u32string font_codepoints(WorldSnapshot const &world, DialogCatalog const &
     return codepoints;
 }
 
-CharacterPreview make_preview(std::vector<scene::SceneModel> models, float zoom)
+CharacterPreview make_preview(std::vector<scene::Model> models, float zoom)
 {
     CharacterPreview result;
     auto &preview = result.scene;
@@ -208,8 +208,8 @@ WorldPresentation::WorldPresentation(Device const &device, std::filesystem::path
     for (auto const &light : showcase_.lights())
         lights_.push_back(scene_.add_light(light));
 
-    auto const add_draw = [this](scene::SceneModel const &draw) { return scene_.add_model(draw); };
-    std::vector<scene::SceneModel *> terrain_models;
+    auto const add_draw = [this](scene::Model const &draw) { return scene_.add_model(draw); };
+    std::vector<scene::Model *> terrain_models;
     for (auto const &draw : continent_view_.draw_items())
         terrain_models.push_back(add_draw(draw));
     for (auto const &batch : continent_view_.grass_batches())
@@ -251,9 +251,9 @@ void WorldPresentation::sync_character_models()
             continue;
         }
         auto const i = next.size();
-        auto const &config = character.model;
+        auto const &config = *character.model;
         auto &resources = resources_for(*device_, asset_root_, config, character.pose.body);
-        auto *model = scene_.add_model(scene::SceneModel{
+        auto *model = scene_.add_model(scene::Model{
             .model = &resources.model,
             .material = resources.model.has_embedded_materials() ? nullptr : &resources.material,
             .world_transform = character.pose.transform().model_matrix(),
@@ -310,7 +310,7 @@ void WorldPresentation::sync_character_models()
         std::optional<WeaponModel> equipped;
         // Preload definition assets and retain hidden placements. Switching equipment
         // does not destroy resources borrowed by in-flight frames or grow frame capacity.
-        for (auto const &[id, definition] : world_->weapons) {
+        for (auto const &[id, definition] : world_->definitions->weapons) {
             auto const &weapon_config = definition.model_config();
             if (weapon_config.path.value().empty())
                 continue;
@@ -370,7 +370,7 @@ void WorldPresentation::sync_character_models()
     character_models_ = std::move(next);
 }
 
-scene::SceneModel const &WorldPresentation::character_model(std::uint32_t keyid) const
+scene::Model const &WorldPresentation::character_model(std::uint32_t keyid) const
 {
     auto const found = std::ranges::find(character_models_, keyid, &CharacterModels::keyid);
     if (found == character_models_.end())
@@ -378,7 +378,7 @@ scene::SceneModel const &WorldPresentation::character_model(std::uint32_t keyid)
     return *found->character;
 }
 
-scene::SceneModel const *WorldPresentation::weapon_model(std::uint32_t keyid) const
+scene::Model const *WorldPresentation::weapon_model(std::uint32_t keyid) const
 {
     auto const found = std::ranges::find(character_models_, keyid, &CharacterModels::keyid);
     if (found == character_models_.end())
@@ -793,7 +793,7 @@ CharacterPreview WorldPresentation::character_preview(CharacterId id, float yaw,
         fail("missing character preview {}", id.value);
     auto const normalization = glm::rotate(glm::mat4{1}, glm::radians(yaw), glm::vec3{0, 1, 0}) *
                                glm::inverse(world_->character(id).pose.transform().model_matrix());
-    std::vector<scene::SceneModel> models;
+    std::vector<scene::Model> models;
     for (auto const *source :
          {found->character, found->helmet, found->weapon ? found->weapon->model : nullptr}) {
         if (!source || !source->visible)
@@ -811,14 +811,14 @@ CharacterPreview WorldPresentation::item_preview(std::uint32_t resource, float y
     auto const rotation = glm::rotate(glm::mat4{1}, glm::radians(yaw), glm::vec3{0, 1, 0}) *
                           glm::rotate(glm::mat4{1}, glm::radians(25.0F), glm::vec3{1, 0, 0});
     if (resource == game::iron_helmet.keyid)
-        return make_preview({scene::SceneModel{.model = &helmet_model_,
-                                               .material = &helmet_material_,
-                                               .world_transform = rotation}},
+        return make_preview({scene::Model{.model = &helmet_model_,
+                                          .material = &helmet_material_,
+                                          .world_transform = rotation}},
                             zoom);
     if (auto found = preview_items_.find(resource); found != preview_items_.end())
-        return make_preview({scene::SceneModel{.model = &found->second->model,
-                                               .material = &found->second->material,
-                                               .world_transform = rotation}},
+        return make_preview({scene::Model{.model = &found->second->model,
+                                          .material = &found->second->material,
+                                          .world_transform = rotation}},
                             zoom);
     for (auto const &character : character_models_) {
         if (auto const found = character.weapons.find(resource); found != character.weapons.end()) {

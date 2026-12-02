@@ -112,7 +112,7 @@ Save 只负责 YAML 记录、文件读写及引用校验；GameWorld 负责运�
 
 ### 角色与武器的 `model`
 
-模型配置属于武器定义；多个角色可装备同一资源定义，外观资源共享，每个角色保持独立 SceneModel 和动画。
+模型配置属于武器定义；多个角色可装备同一资源定义，外观资源共享，每个角色保持独立 scene::Model 和动画。
 资源、装备、武器的关联见 [资源与穿戴](design/resources.md)。当前种子完整示例见
 [`characters.yaml`](../runtime/saves/01/characters.yaml) 和 [`weapons.yaml`](../runtime/saves/01/weapons.yaml)。
 
@@ -251,6 +251,8 @@ ambient_patrols:
 及俘虏互斥、角色与队伍关系双向一致。
 
 ## 运行进度与写入
+
+存档记录与 runtime 对象分开：载入记录先构造 `CharacterInit`，再创建独立的 `Character`；不把存档 aggregate 留作可变的配置对象。YAML 文件布局和字段保持原约定。
 
 `GameWorld::snapshot()` 在 `game/world/world-save.cpp` 把运行中的角色、AI 和队伍转换为 `SerializedWorld`。`Save::write()` 接收这些记录，校验后写入 YAML。
 运行中的保存由主线程提交请求，模拟线程在完整 tick 结束后生成该快照，再由主线程写盘；

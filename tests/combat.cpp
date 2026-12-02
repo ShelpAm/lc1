@@ -41,9 +41,9 @@ lc1::ContinentData terrain(std::vector<lc1::ContinentBlock> blocks)
             .height_samples = {}};
 }
 
-lc1::CharacterConfig config(std::uint32_t id, lc1::Weapon *weapon = nullptr)
+lc1::CharacterInit config(std::uint32_t id, lc1::Weapon *weapon = nullptr)
 {
-    lc1::CharacterConfig result{};
+    lc1::CharacterInit result{};
     result.keyid = id;
     if (weapon)
         result.main_hand = weapon;
@@ -96,9 +96,9 @@ void polymorphic_weapon_use()
 
     lc1::Continent world{terrain({})};
     lc1::Character user{world, {.position = {0, 0, 0}}, config(1, &weapon)};
-    auto const health = user.config().health();
+    auto const health = user.health();
     apply_character_intent(user, 0, world, {.swing_weapon = true});
-    check(user.config().health() == health - 2 && user.attack_sequence() == 0,
+    check(user.health() == health - 2 && user.attack_sequence() == 0,
           "main-hand use dispatches to the derived behavior rather than its saved discriminator");
 
     lc1::RangedWeapon ranged{1004, {.attack = 10, .range = 20}};
@@ -113,14 +113,12 @@ void damage_and_reactions()
     Arena arena;
     auto &target = arena.target;
     target.take_damage(10);
-    check(target.config().health() == target.config().max_health() - 10 &&
-              target.hit_sequence() == 1,
+    check(target.health() == target.max_health() - 10 && target.hit_sequence() == 1,
           "ten damage removes ten health and records one hit");
     target.take_damage(0);
     rejects([&] { target.take_damage(-1); });
     rejects([&] { target.take_damage(std::numeric_limits<float>::quiet_NaN()); });
-    check(target.config().health() == target.config().max_health() - 10 &&
-              target.hit_sequence() == 1,
+    check(target.health() == target.max_health() - 10 && target.hit_sequence() == 1,
           "zero and invalid damage do not change health or restart recoil");
     lc1::CharacterIntent move{};
     move.move = {1, 0};
@@ -137,7 +135,7 @@ void damage_and_reactions()
     target.update(0.1F, arena.world);
     check(target.position().x > before.x, "movement resumes when hit stun ends");
     target.take_damage(1000);
-    check(target.dead() && target.config().health() == 0, "lethal damage clamps health at zero");
+    check(target.dead() && target.health() == 0, "lethal damage clamps health at zero");
     auto const death_sequence = target.hit_sequence();
     target.take_damage(1);
     check(target.hit_sequence() == death_sequence, "a corpse cannot be hit again");
@@ -218,34 +216,33 @@ void attack_timing_and_deduplication()
     Arena arena;
     arena.swing();
     arena.step(0.1F);
-    check(arena.target.config().health() == arena.target.config().max_health(),
-          "windup does not deal damage");
+    check(arena.target.health() == arena.target.max_health(), "windup does not deal damage");
     arena.step(0.15F);
-    check(arena.target.config().health() == arena.target.config().max_health() - 10,
+    check(arena.target.health() == arena.target.max_health() - 10,
           "active sword sweep damages its target");
     arena.step(0.02F);
     arena.attacker.resolve_attack(arena.characters, arena.world);
-    check(arena.target.config().health() == arena.target.config().max_health() - 10,
+    check(arena.target.health() == arena.target.max_health() - 10,
           "one swing hits each target at most once");
     arena.swing();
     check(arena.attacker.attack_sequence() == 1, "cooldown rejects repeated attack requests");
     arena.step(2);
     arena.swing();
     arena.step(0.3F);
-    check(arena.target.config().health() == arena.target.config().max_health() - 20 &&
+    check(arena.target.health() == arena.target.max_health() - 20 &&
               arena.attacker.attack_sequence() == 2,
           "a later swing can hit the same target again");
 
     Arena long_tick;
     long_tick.swing();
     long_tick.step(1);
-    check(long_tick.target.config().health() == long_tick.target.config().max_health() - 10,
+    check(long_tick.target.health() == long_tick.target.max_health() - 10,
           "a tick spanning the complete active window still detects the swing");
     Arena interrupted;
     interrupted.swing();
     interrupted.attacker.take_damage(1);
     interrupted.step(1);
-    check(interrupted.target.config().health() == interrupted.target.config().max_health(),
+    check(interrupted.target.health() == interrupted.target.max_health(),
           "being hit cancels pending damage");
 
     Arena unarmed;
@@ -262,7 +259,7 @@ void frame_rates_and_multiple_targets()
         arena.swing();
         for (float elapsed = 0; elapsed < 0.6F; elapsed += delta)
             arena.step(delta);
-        check(arena.target.config().health() == arena.target.config().max_health() - 10,
+        check(arena.target.health() == arena.target.max_health() - 10,
               "30, 60 and 144 Hz all produce one hit for the same swing");
     }
     Arena arena;
@@ -273,8 +270,8 @@ void frame_rates_and_multiple_targets()
         character->update(0.3F, arena.world);
     for (auto *character : targets)
         character->resolve_attack(targets, arena.world);
-    check(arena.target.config().health() == arena.target.config().max_health() - 10 &&
-              other.config().health() == other.config().max_health() - 10,
+    check(arena.target.health() == arena.target.max_health() - 10 &&
+              other.health() == other.max_health() - 10,
           "one swing can hit several intersecting characters");
     lc1::Party party{1, 1};
     auto friendly_attacker_config = config(4, &arena.weapon);
@@ -289,14 +286,14 @@ void frame_rates_and_multiple_targets()
     attack.swing_weapon = true;
     apply_character_intent(friendly_attacker, 0.3F, arena.world, attack);
     friendly_attacker.resolve_attack(friends, arena.world);
-    check(friendly_target.config().health() == friendly_target.config().max_health() - 10,
+    check(friendly_target.health() == friendly_target.max_health() - 10,
           "same-party characters can be damaged by friendly fire");
     arena.attacker.take_damage(1000);
     auto const sequence = arena.attacker.attack_sequence();
     arena.swing();
     arena.step(3);
     check(arena.attacker.attack_sequence() == sequence &&
-              arena.target.config().health() == arena.target.config().max_health() - 10,
+              arena.target.health() == arena.target.max_health() - 10,
           "a dead armed character cannot accept or resolve an attack");
 }
 
@@ -307,24 +304,24 @@ void geometry_and_occlusion()
         Arena arena{{}, position};
         arena.swing();
         arena.step(0.3F);
-        check(arena.target.config().health() == arena.target.config().max_health(),
+        check(arena.target.health() == arena.target.max_health(),
               "out-of-range, behind, side and other-floor targets are not hit");
     }
     Arena wall{{{{-2, 0, -0.65F}, {2, 3, -0.55F}}}};
     wall.swing();
     wall.step(0.3F);
-    check(wall.target.config().health() == wall.target.config().max_health(),
+    check(wall.target.health() == wall.target.max_health(),
           "a thin solid wall blocks sword damage");
     Arena decoration{{{{-2, 0, -0.65F}, {2, 3, -0.55F}, lc1::ContinentSurface::Stone, false}}};
     decoration.swing();
     decoration.step(0.3F);
-    check(decoration.target.config().health() == decoration.target.config().max_health() - 10,
+    check(decoration.target.health() == decoration.target.max_health() - 10,
           "non-solid decoration does not block a sword");
     Arena turned{{}, {1, 0, 0}};
     turned.attacker.set_body_yaw(-90);
     turned.swing();
     turned.step(0.3F);
-    check(turned.target.config().health() == turned.target.config().max_health() - 10,
+    check(turned.target.health() == turned.target.max_health() - 10,
           "sword sweep follows the attacker's body heading");
 }
 

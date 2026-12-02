@@ -169,7 +169,7 @@ void player_and_city()
           "feet and camera remain at ground level");
     lc1::Character resumed{flat, {.position = flat.spawn()}, {}};
     resumed.walk(1.0F, flat, {1, 0, 0}, false);
-    check(near(resumed.position().x, resumed.config().walk_speed()),
+    check(near(resumed.position().x, resumed.walk_speed()),
           "walking consumes the full elapsed time");
 
     lc1::Continent const city = lc1::Continent::make_prototype();
@@ -248,12 +248,12 @@ void present_relief()
 
 void showcase_platform_jump()
 {
-    auto const setup = lc1::demo::world_setup({"present", 1});
-    check(lc1::WorldCollision{setup.continent}.can_stand(setup.continent.spawn(), 0.3F, 1.8F),
+    auto const continent = lc1::demo::make_continent({"present", 1});
+    check(lc1::WorldCollision{continent}.can_stand(continent.spawn(), 0.3F, 1.8F),
           "relocated showcase leaves the spawn clear");
-    auto const exhibit_origin = setup.continent.spawn() + glm::vec3{-120, 0, 0};
-    check(!lc1::WorldCollision{setup.continent}.can_stand(exhibit_origin + glm::vec3{13.5F, 0, 16},
-                                                          0.3F, 1.8F),
+    auto const exhibit_origin = continent.spawn() + glm::vec3{-120, 0, 0};
+    check(!lc1::WorldCollision{continent}.can_stand(exhibit_origin + glm::vec3{13.5F, 0, 16}, 0.3F,
+                                                    1.8F),
           "showcase collision moves with the exhibit");
     auto const blocks = lc1::demo::showcase_blocks();
     lc1::Continent const world = lc1::Continent::make_present(blocks);

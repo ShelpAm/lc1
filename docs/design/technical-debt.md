@@ -9,10 +9,6 @@
   建议先明确 resource cache 与 audio 的 ownership，让 WorldPresentation 保留协调职责。拆分时保留 Scene 对资源的借用关系及 GPU 使用结束后才能销毁资源的约定。
   [现行边界](../code-layout.md) · [资源生命周期](../resources.md) · [WorldPresentation](../../include/lc1/game/world/world-presentation.hpp) · [音乐装配](../../src/game/session/game-session.cpp)
 
-- [ ] **分离不可变 definition 与动态 snapshot。** capture_world 每个 simulation tick 都复制 equipment、weapon definition 和角色 ModelConfig，并重复合并 animation binding；interpolate_world 又复制整个 snapshot。这些工作会随角色、定义数量和更新频率增加，但尚未测量它们对帧时间的影响。
-  建议 session 共享不可变 definition，snapshot 通过 ID 引用定义并保存动态状态，animation binding 在加载时解析一次。共享定义必须覆盖 simulation 和 presentation 的使用周期，维持线程间读取不可变数据的约定。
-  [现行定义与快照约定](resources.md) · [snapshot 实现](../../src/game/world/world-snapshot.cpp) · [simulation 发布与读取](../../src/game/session/game-simulation.cpp)
-
 - [ ] **按 definition 准备 animation metadata。** GameWorld 在装配角色时调用 resolve_character_motion；读取 motion profile 或外部 model 的 animation duration 会进入完整 model import，WorldPresentation 随后又为显示加载 model。同模型角色也未共享这一步解析结果。
   建议按 definition 准备并复用 animation metadata，再用于角色装配。攻击时序继续由 simulation 决定。后续用同模型多角色的加载次数和耗时验证收益。
   [角色约定](../character.md) · [角色装配](../../src/game/world/game-world.cpp) · [motion profile 加载](../../src/game/character/animation-motion.cpp) · [animation duration 解析](../../src/game/character/model-config.cpp)

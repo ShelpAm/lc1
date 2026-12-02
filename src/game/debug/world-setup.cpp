@@ -1,5 +1,10 @@
 #include "lc1/game/debug/world-setup.hpp"
+#include "lc1/error.hpp"
 #include "lc1/game/continent/patrol-house.hpp"
+#include "lc1/game/debug/demo-ai-character-controller.hpp"
+
+#include <map>
+#include <utility>
 
 namespace lc1::demo {
 glm::vec3 showcase_offset(ContinentIdentity const &identity)
@@ -28,7 +33,7 @@ std::vector<ContinentBlock> showcase_blocks()
     return blocks;
 }
 
-WorldSetup world_setup(ContinentIdentity const &identity)
+Continent make_continent(ContinentIdentity const &identity)
 {
     auto blocks = showcase_blocks();
     auto const offset = showcase_offset(identity);
@@ -36,65 +41,62 @@ WorldSetup world_setup(ContinentIdentity const &identity)
         block.min += offset;
         block.max += offset;
     }
-    WorldSetup setup{.continent = Continent::load(identity, blocks),
-                     .example_patrol = PatrolSetup{}};
-    auto &patrol = *setup.example_patrol;
-    if (identity.id == "present") {
-        glm::vec3 const square{-3, 0, 34};
-        setup.ambient_routes.emplace("village_square",
-                                     PatrolSetup{.route = {{square, 2.0F},
-                                                           {{-3, 0, 41}, 1.5F},
-                                                           {{4, 0, 48}, 2.0F, true},
-                                                           {{4, 0, 34}, 1.5F}},
-                                                 .arrival_radius = 0.55F,
-                                                 .resume_nearest = true});
-        patrol.arrival_radius = 0.4F;
-        patrol.resume_nearest = true;
-        for (auto const position : patrol_house_route())
-            patrol.route.push_back(
-                {.position = position,
-                 .wait_seconds = position == glm::vec3{36, 7.8F, 23} ? 2.0F : 0.0F});
+    return Continent::load(identity, blocks);
+}
+
+std::unique_ptr<AiCharacterController> make_example_controller(Continent const &continent,
+                                                               DialogSystem const &dialogs,
+                                                               CharacterLookup characters,
+                                                               std::span<Character *const> targets,
+                                                               glm::vec3 position)
+{
+    std::vector<Waypoint> route;
+    if (continent.identity().id == "present") {
+        for (auto const point : patrol_house_route())
+            route.push_back({.position = point,
+                             .wait_seconds = point == glm::vec3{36, 7.8F, 23} ? 2.0F : 0.0F});
+        return std::make_unique<DemoAiCharacterController>(dialogs, std::move(characters), targets,
+                                                           std::move(route), 0.4F, position);
     }
-    else {
-        auto const spawn = setup.continent.spawn();
-        patrol.route = {{.position = spawn + glm::vec3{3.27F, 0, -1.84F}, .wait_seconds = 1.83F},
-                        {.position = spawn + glm::vec3{-4.12F, 0, 2.65F}, .wait_seconds = 2.47F},
-                        {.position = spawn + glm::vec3{1.58F, 0, 4.03F}, .wait_seconds = 2.92F},
-                        {.position = spawn + glm::vec3{-2.96F, 0, -3.41F}, .wait_seconds = 1.61F}};
-    }
-    if (identity.id == "present") {
-        // Out-and-back paths follow the authored road bends; staggered stops keep
-        // villagers from moving as one synchronized group.
-        setup.ambient_routes.insert({
-            {"resident_11",
-             {.route = {{{2, 0, 100}, 6}, {{0, 0, 112}, 5}},
-              .arrival_radius = 0.35F,
-              .resume_nearest = true}},
-            {"resident_10",
-             {.route = {{{-18, 0, 72}, 10}}, .arrival_radius = 0.35F, .resume_nearest = true}},
-            {"resident_6",
-             {.route = {{{0, 0, 112}, 3}, {{5, 0, 119}, 0}, {{10, 0, 125}, 8}, {{5, 0, 119}, 0}},
-              .arrival_radius = 0.35F,
-              .resume_nearest = true}},
-            {"resident_7",
-             {.route = {{{-13, 0, 110}, 6}, {{-5, 0, 115}, 2}, {{0, 0, 112}, 4}, {{-5, 0, 115}, 0}},
-              .arrival_radius = 0.35F,
-              .resume_nearest = true}},
-            {"resident_8",
-             {.route = {{{10, 0, 125}, 5}, {{12, 0, 145}, 2}, {{6, 0, 161}, 7}, {{12, 0, 145}, 0}},
-              .arrival_radius = 0.35F,
-              .resume_nearest = true}},
-            {"resident_9",
-             {.route = {{{-8, 0, 183}, 9}, {{-8, 0, 174}, 0}, {{6, 0, 161}, 4}, {{-8, 0, 174}, 0}},
-              .arrival_radius = 0.35F,
-              .resume_nearest = true}},
-        });
-        for (auto &[name, patrol] : setup.ambient_routes) {
-            for (auto &point : patrol.route)
-                point.position.y =
-                    *setup.continent.ground_height({point.position.x, point.position.z});
-        }
-    }
-    return setup;
+    auto const spawn = continent.spawn();
+    route = {{.position = spawn + glm::vec3{3.27F, 0, -1.84F}, .wait_seconds = 1.83F},
+             {.position = spawn + glm::vec3{-4.12F, 0, 2.65F}, .wait_seconds = 2.47F},
+             {.position = spawn + glm::vec3{1.58F, 0, 4.03F}, .wait_seconds = 2.92F},
+             {.position = spawn + glm::vec3{-2.96F, 0, -3.41F}, .wait_seconds = 1.61F}};
+    return std::make_unique<DemoAiCharacterController>(dialogs, std::move(characters), targets,
+                                                       std::move(route));
+}
+
+std::vector<Waypoint> ambient_route(Continent const &continent, std::string_view name)
+{
+    // Out-and-back paths follow the authored road bends; staggered stops keep
+    // villagers from moving as one synchronized group.
+    static std::map<std::string_view, std::vector<Waypoint>> const routes{
+        {"village_square",
+         {{{-3, 0, 34}, 2}, {{-3, 0, 41}, 1.5F}, {{4, 0, 48}, 2, true}, {{4, 0, 34}, 1.5F}}},
+        {"resident_11", {{{2, 0, 100}, 6}, {{0, 0, 112}, 5}}},
+        {"resident_10", {{{-18, 0, 72}, 10}}},
+        {"resident_6", {{{0, 0, 112}, 3}, {{5, 0, 119}, 0}, {{10, 0, 125}, 8}, {{5, 0, 119}, 0}}},
+        {"resident_7",
+         {{{-13, 0, 110}, 6}, {{-5, 0, 115}, 2}, {{0, 0, 112}, 4}, {{-5, 0, 115}, 0}}},
+        {"resident_8", {{{10, 0, 125}, 5}, {{12, 0, 145}, 2}, {{6, 0, 161}, 7}, {{12, 0, 145}, 0}}},
+        {"resident_9", {{{-8, 0, 183}, 9}, {{-8, 0, 174}, 0}, {{6, 0, 161}, 4}, {{-8, 0, 174}, 0}}},
+    };
+    auto const found = routes.find(name);
+    if (continent.identity().id != "present" || found == routes.end())
+        fail("unknown ambient patrol '{}' on continent '{}'", name, continent.identity().id);
+    auto route = found->second;
+    for (auto &point : route)
+        point.position.y = *continent.ground_height({point.position.x, point.position.z});
+    return route;
+}
+
+std::unique_ptr<AiCharacterController>
+make_ambient_controller(Continent const &continent, std::string_view route,
+                        DialogSystem const &dialogs, CharacterLookup characters, glm::vec3 position)
+{
+    return std::make_unique<PatrolAiCharacterController>(
+        dialogs, std::move(characters), ambient_route(continent, route),
+        route == "village_square" ? 0.55F : 0.35F, position);
 }
 } // namespace lc1::demo

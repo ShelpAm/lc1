@@ -1,5 +1,5 @@
 #include "lc1/error.hpp"
-#include "lc1/scene/model.hpp"
+#include "lc1/scene/model-data.hpp"
 
 #include <spdlog/spdlog.h>
 #include <tiny_gltf.h>
@@ -311,7 +311,7 @@ Mesh import_primitive(tinygltf::Model const &model, tinygltf::Primitive const &p
 }
 } // namespace
 
-Model Model::load_from_gltf(std::filesystem::path const &path)
+ModelData ModelData::load_from_gltf(std::filesystem::path const &path)
 {
     auto const extension = path.extension();
     if (extension != ".gltf" && extension != ".glb")
@@ -541,7 +541,7 @@ Model Model::load_from_gltf(std::filesystem::path const &path)
         }
         skins.push_back(std::move(imported));
     }
-    // The Model constructor owns the final validation of palette indices and transforms.
+    // The ModelData constructor owns the final validation of palette indices and transforms.
     std::vector<SkinnedMesh> bindings;
     for (std::size_t i = 0; i < source.nodes.size(); ++i) {
         auto const &node = source.nodes[i];
@@ -563,7 +563,7 @@ Model Model::load_from_gltf(std::filesystem::path const &path)
                                 .influences = influences[mesh]});
         }
     }
-    return Model{std::move(meshes), std::move(nodes), std::move(animations), std::move(bindings),
-                 std::move(imported_materials)};
+    return ModelData{std::move(meshes), std::move(nodes), std::move(animations),
+                     std::move(bindings), std::move(imported_materials)};
 }
 } // namespace lc1::scene
