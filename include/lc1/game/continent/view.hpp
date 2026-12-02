@@ -35,7 +35,7 @@ class ContinentView {
         int level; // 1..8; each group contributes roughly 25% of the default density.
     };
 
-    std::span<scene::SceneModel const> draw_items() const;
+    std::span<scene::Model const> draw_items() const;
     std::span<GrassBatch const> grass_batches() const;
 
   private:
@@ -44,7 +44,7 @@ class ContinentView {
     MaterialInfo material_;
     std::vector<std::unique_ptr<scene::GpuModel>> models_;
     // Placements borrow the owned models and material_ until this view is destroyed.
-    std::vector<scene::SceneModel> draws_;
+    std::vector<scene::Model> draws_;
     std::vector<GrassBatch> grass_batches_;
 };
 

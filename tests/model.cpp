@@ -1,4 +1,4 @@
-#include "lc1/scene/model.hpp"
+#include "lc1/scene/model-data.hpp"
 #include "lc1/scene/model-instance.hpp"
 
 #include <iostream>
@@ -35,7 +35,7 @@ bool near(glm::vec3 a, glm::vec3 b)
 
 void hierarchy_and_instances()
 {
-    lc1::scene::Model const model{
+    lc1::scene::ModelData const model{
         std::vector<lc1::scene::Mesh>{lc1::scene::Mesh{{}, {}}},
         {{.name = "body", .transform = {.translation = {1, 0, 0}}, .mesh_index = 0},
          {.name = "hand",
@@ -69,28 +69,30 @@ void hierarchy_and_instances()
 
 void invalid_models()
 {
+    rejects([] {
+        lc1::scene::ModelData model{std::vector<lc1::scene::Mesh>{}, {{.parent_index = 0}}};
+    });
+    rejects([] {
+        lc1::scene::ModelData model{std::vector<lc1::scene::Mesh>{},
+                                    {{.parent_index = 1}, {.parent_index = 0}}};
+    });
     rejects(
-        [] { lc1::scene::Model model{std::vector<lc1::scene::Mesh>{}, {{.parent_index = 0}}}; });
+        [] { lc1::scene::ModelData model{std::vector<lc1::scene::Mesh>{}, {{.mesh_index = 0}}}; });
     rejects([] {
-        lc1::scene::Model model{std::vector<lc1::scene::Mesh>{},
-                                {{.parent_index = 1}, {.parent_index = 0}}};
-    });
-    rejects([] { lc1::scene::Model model{std::vector<lc1::scene::Mesh>{}, {{.mesh_index = 0}}}; });
-    rejects([] {
-        lc1::scene::Model model{std::vector<lc1::scene::Mesh>{},
-                                {{.transform = {.rotation = {0, 0, 0, 0}}}}};
+        lc1::scene::ModelData model{std::vector<lc1::scene::Mesh>{},
+                                    {{.transform = {.rotation = {0, 0, 0, 0}}}}};
     });
     rejects([] {
-        lc1::scene::Model model{
+        lc1::scene::ModelData model{
             std::vector<lc1::scene::Mesh>{},
             {{.transform = {.translation = {std::numeric_limits<float>::infinity(), 0, 0}}}}};
     });
     rejects([] {
-        lc1::scene::Model model{std::vector<lc1::scene::Mesh>{lc1::scene::Mesh{{}, {0, 1, 2}}},
-                                {{.mesh_index = 0}}};
+        lc1::scene::ModelData model{std::vector<lc1::scene::Mesh>{lc1::scene::Mesh{{}, {0, 1, 2}}},
+                                    {{.mesh_index = 0}}};
     });
-    lc1::scene::Model const empty{std::vector<lc1::scene::Mesh>{},
-                                  std::vector<lc1::scene::ModelNode>{}};
+    lc1::scene::ModelData const empty{std::vector<lc1::scene::Mesh>{},
+                                      std::vector<lc1::scene::ModelNode>{}};
     check(lc1::scene::ModelInstance{empty.definition()}.model_matrices().empty(),
           "empty model has an empty pose");
     rejects([&] { empty.vertices(); });
@@ -103,8 +105,8 @@ void shared_meshes()
                         std::vector<std::uint32_t>{});
     meshes.emplace_back(std::vector<lc1::Vertex>{{.position = {2, 0, 0}, .uv = {0, 0}}},
                         std::vector<std::uint32_t>{});
-    lc1::scene::Model const model{std::move(meshes),
-                                  {{.mesh_index = 1}, {.mesh_index = 0}, {.mesh_index = 1}}};
+    lc1::scene::ModelData const model{std::move(meshes),
+                                      {{.mesh_index = 1}, {.mesh_index = 0}, {.mesh_index = 1}}};
     check(model.mesh_count() == 2 &&
               model.definition().nodes()[0].mesh_index == model.definition().nodes()[2].mesh_index,
           "multiple nodes can reference one mesh without duplicating its geometry");
@@ -116,8 +118,9 @@ void shared_meshes()
 
 void single_mesh_compatibility()
 {
-    lc1::scene::Model const model{std::vector<lc1::Vertex>{{.position = {1, 0, 0}, .uv = {0, 0}}},
-                                  std::vector<std::uint32_t>{}};
+    lc1::scene::ModelData const model{
+        std::vector<lc1::Vertex>{{.position = {1, 0, 0}, .uv = {0, 0}}},
+        std::vector<std::uint32_t>{}};
     check(model.mesh_count() == 1 && model.definition().nodes().size() == 1 &&
               model.definition().nodes()[0].mesh_index == 0,
           "legacy geometry creates one mesh and an identity root");

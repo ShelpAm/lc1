@@ -41,7 +41,7 @@ AnimationChannel translation()
     return {.times = {0, 2}, .values = std::vector<glm::vec3>{{0, 0, 0}, {4, 0, 0}}};
 }
 
-Model animated_model(AnimationClip clip)
+ModelData animated_model(AnimationClip clip)
 {
     return {std::vector<Mesh>{},
             {{.transform = {.translation = {7, 0, 0}}},
@@ -55,7 +55,7 @@ void linear_and_independent_playback()
     move.times = {1, 3};
     glm::quat const rest{1, 0, 0, 0};
     auto const turn = glm::angleAxis(glm::radians(90.0F), glm::vec3{0, 0, 1});
-    Model const model =
+    ModelData const model =
         animated_model({.name = "Move",
                         .channels = {move,
                                      {.node = 1,
@@ -108,7 +108,7 @@ void steps_and_rotations()
     channel.interpolation = AnimationChannel::Interpolation::Step;
     channel.times = {0, 1, 2};
     channel.values = std::vector<glm::vec3>{{0, 0, 0}, {2, 0, 0}, {4, 0, 0}};
-    Model const model = animated_model({.channels = {channel}});
+    ModelData const model = animated_model({.channels = {channel}});
     ModelInstance instance{model.definition()};
     instance.play_animation(0);
     instance.update_animation(0.5F);
@@ -123,7 +123,7 @@ void steps_and_rotations()
           "loop boundary samples the first key");
 
     glm::quat const rotation = glm::angleAxis(0.7F, glm::vec3{0, 1, 0});
-    Model const antipodal = animated_model(
+    ModelData const antipodal = animated_model(
         {.channels = {{.path = AnimationChannel::Path::Rotation,
                        .times = {0, 1},
                        .values = std::vector<glm::quat>{rotation * 2.0F, -rotation * 3.0F}}}});
@@ -136,7 +136,7 @@ void steps_and_rotations()
     check(std::abs(glm::length(turn.local_transforms()[0].rotation) - 1) < 1e-5F,
           "sampled quaternions are normalized");
 
-    Model const single =
+    ModelData const single =
         animated_model({.channels = {{.times = {0}, .values = std::vector<glm::vec3>{{1, 2, 3}}}}});
     ModelInstance hold{single.definition()};
     hold.play_animation(0);
@@ -193,7 +193,7 @@ void invalid_data_and_atomic_updates()
     channel = translation();
     rejects([&] { animated_model({.channels = {channel, channel}}); });
 
-    Model const model = animated_model({.channels = {translation()}});
+    ModelData const model = animated_model({.channels = {translation()}});
     ModelInstance instance{model.definition()};
     instance.play_animation(0);
     instance.update_animation(0.5F);
@@ -207,7 +207,7 @@ void invalid_data_and_atomic_updates()
     channel.path = AnimationChannel::Path::Scale;
     channel.times = {0, 1};
     channel.values = std::vector<glm::vec3>{{1, 1, 1}, {-1, 1, 1}};
-    Model const crossing = animated_model({.channels = {channel}});
+    ModelData const crossing = animated_model({.channels = {channel}});
     ModelInstance scale{crossing.definition()};
     scale.play_animation(0);
     rejects([&] { scale.update_animation(0.5F); });
@@ -238,7 +238,7 @@ void definition_outlives_geometry()
 
 void mesh_expansion_and_character_content()
 {
-    Model const model{
+    ModelData const model{
         std::vector<Mesh>{Mesh{{}, {}}, Mesh{{}, {}}},
         {{.transform = {.translation = {1, 0, 0}}},
          {.parent_index = 0, .transform = {.translation = {0, 2, 0}}, .mesh_index = 1},

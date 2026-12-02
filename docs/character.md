@@ -15,9 +15,9 @@
 | 世界位置与身体朝向 | `Character` 内部的 `transform_`，只保存一份 |
 | 相对身体的观察角度 | `Character` |
 | 身体宽高、眼睛高度 | 每个角色的 `CharacterBody` |
-| 行走和奔跑速度 | `CharacterConfig::walk_speed()` / `run_speed()`，由基础速度配置与敏捷计算 |
+| 行走和奔跑速度 | `Character::walk_speed()` / `run_speed()`，由基础速度配置与敏捷计算 |
 | 模型原点、单位、坐标轴的校正 | `ModelDefinition` 的根节点变换，随实例姿态参与绘制 |
-| CPU 顶点和索引 | `Model` |
+| CPU 顶点和索引 | `ModelData` |
 | GPU 顶点、索引和 BLAS | `WorldPresentation` 拥有共享 `GpuModel`；蒙皮变形缓冲与 BLAS 由每个帧槽独立拥有 |
 | 绘制资源引用 | `WorldPresentation` 生成的 `DrawItem`，借用资源 |
 | 玩家输入和控制决策 | `PlayerCharacterController` 解释输入并产生 `CharacterIntent`；角色不包含 `GameInputRouter`、`Window` 或相机 |
@@ -36,7 +36,12 @@
 
 ## 身份与队伍关系
 
-`Character::config()` 只返回只读配置，外部不能改写角色编号、所属队伍或装备槽映射。
+`CharacterInit` 只是构造参数，不作为 runtime aggregate 留在 `Character` 内。
+角色直接拥有各自的身份、属性、装备槽、health、motion 和 action state；当前没有需要共享的 Character definition，因此不增加 `CharacterDefinition` / `CharacterInstance`。
+调用方通过 `id()`、`level()`、`health()`、`equipment()` 等查询读取，通过 gameplay 操作修改状态。
+`ModelConfig` 是资源选择与导入配置；构造时补齐已解析的 animation bindings，再以不可变对象保存。
+`model()` 返回只读借用，`model_definition()` 提供同一对象的 shared ownership，供 snapshot 保持生命周期。
+这只共享只读外观配置；每个角色的动作、健康值和模型播放 state 仍独立。
 角色禁止复制、移动；注册表和对话中的角色借用因此保持对象地址稳定。
 `CharacterId` 是角色 `keyid` 的强类型值，与 `PlayerId` 独立，不包含指针、槽位或代数。
 `Party` 是可复制的值类型：势力保存编号，队长保存可选 `CharacterId`，普通成员与俘虏分别保存 ID 列表；
@@ -62,7 +67,7 @@ snapshot 按此顺序复制 `Party`，因此世界中的招募或换队长不会
 lc1::Character character{
     continent,
     {.position = continent.spawn()},
-    lc1::CharacterConfig{},
+    lc1::CharacterInit{},
     lc1::CharacterBody{}};
 
 character.set_body_yaw(90.0F);
@@ -125,7 +130,7 @@ XZ 坐标上重叠。`ContinentBlock::walkable_top` 标记可站立的体块顶�
 ## 模型校正
 
 模型原点、单位和坐标轴校正由 `ModelDefinition` 的根节点 `NodeTransform` 表达。
-`Model` 的文件加载和单网格构造不接受 correction 参数，也不修改 CPU 顶点与索引；
+`ModelData` 的文件加载和单网格构造不接受 correction 参数，也不修改 CPU 顶点与索引；
 需要校正时，使用多网格构造入口提供一个校正根节点，让几何节点成为它的子节点。
 节点使用平移、四元数旋转和缩放，组合约定见[资源管理](resources.md#模型资源与实例)。
 

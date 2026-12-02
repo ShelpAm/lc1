@@ -23,7 +23,7 @@ class PbrShowcase {
     PbrShowcase(PbrShowcase const &) = delete;
     PbrShowcase &operator=(PbrShowcase const &) = delete;
 
-    std::span<scene::SceneModel const> draws() const;
+    std::span<scene::Model const> draws() const;
 
     // Panel text, laid out against the font each frame. The strings are owned
     // here; the items only borrow them.
@@ -49,7 +49,7 @@ class PbrShowcase {
     // Textures are declared before materials, which borrow them.
     std::vector<std::unique_ptr<GpuTexture>> textures_;
     std::deque<MaterialInfo> materials_;
-    std::vector<scene::SceneModel> draws_;
+    std::vector<scene::Model> draws_;
     // The strings live in a deque so the views below survive every insertion.
     std::deque<std::string> label_text_;
     std::vector<WorldTextItem> labels_;

@@ -23,7 +23,8 @@ struct NodeTransform {
 
 struct ModelNode {
     std::string name;
-    // Indices refer to the owning Model. Parents precede children; no parent means a root.
+    // Indices refer to the owning ModelDefinition. Parents precede children; no parent means a
+    // root.
     std::optional<std::size_t> parent_index = std::nullopt;
     NodeTransform transform{};
     std::optional<std::size_t> mesh_index = std::nullopt;

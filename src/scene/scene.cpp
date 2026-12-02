@@ -15,18 +15,6 @@ template <typename Collection, typename T> void remove_owned(Collection &entries
 }
 } // namespace
 
-ModelDefinition const &SceneModel::definition(GpuModel const *model)
-{
-    if (!model)
-        fail("scene model requires a GPU model");
-    return model->definition();
-}
-
-glm::mat4 SceneModel::node_world_matrix(std::size_t node) const
-{
-    return pose.node_world_matrix(node, world_transform);
-}
-
 void Scene::set_diffuse_gi(std::optional<DiffuseGi> settings)
 {
     if (settings) {
@@ -90,7 +78,7 @@ void Scene::remove_light(SceneLight const *light)
     remove_owned(lights_, light);
 }
 
-SceneModel *Scene::add_model(SceneModel model)
+Model *Scene::add_model(Model model)
 {
     if (!model.model || &model.pose.model() != &model.model->definition())
         fail("scene model pose does not match its GPU model");
@@ -99,13 +87,13 @@ SceneModel *Scene::add_model(SceneModel model)
     if (!model.view_hidden_nodes.empty() &&
         model.view_hidden_nodes.size() != model.pose.model().nodes().size())
         fail("view visibility mask must match the model nodes");
-    auto owned = std::make_unique<SceneModel>(std::move(model));
+    auto owned = std::make_unique<Model>(std::move(model));
     auto *pointer = owned.get();
     models_.emplace(pointer, std::move(owned));
     return pointer;
 }
 
-void Scene::remove_model(SceneModel const *model)
+void Scene::remove_model(Model const *model)
 {
     remove_owned(models_, model);
 }

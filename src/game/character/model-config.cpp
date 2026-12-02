@@ -230,16 +230,16 @@ std::vector<bool> first_person_hidden_nodes(ModelConfig const &config,
     return hidden;
 }
 
-scene::Model load_configured_model(ModelConfig const &config,
-                                   std::filesystem::path const &asset_root,
-                                   CharacterBody const &body)
+scene::ModelData load_configured_model(ModelConfig const &config,
+                                       std::filesystem::path const &asset_root,
+                                       CharacterBody const &body)
 {
     auto imported =
         config.path.value() == "builtin:flashlight" ? make_flashlight_model()
         : config.path.value() == "builtin:torch"    ? make_torch_model()
         : config.path.value().empty()
             ? make_character_model(body)
-            : scene::Model::load_from_file(asset_root / path_from_utf8(config.path.value()));
+            : scene::ModelData::load_from_file(asset_root / path_from_utf8(config.path.value()));
     auto const &material = config.material.value();
     auto const parameters = material.material().parameters;
     auto embedded = std::move(imported).embedded_materials();
@@ -308,8 +308,8 @@ scene::Model load_configured_model(ModelConfig const &config,
         skin.indices = std::move(body_indices);
         meshes[*nodes[skin.node].mesh_index] = scene::Mesh{skin.vertices, skin.indices};
     }
-    scene::Model model{std::move(meshes), std::move(nodes), std::move(animations), std::move(skins),
-                       std::move(embedded)};
+    scene::ModelData model{std::move(meshes), std::move(nodes), std::move(animations),
+                           std::move(skins), std::move(embedded)};
     if (!material.normal_texture.value().empty())
         model.generate_tangents();
     return model;

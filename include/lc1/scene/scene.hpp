@@ -2,7 +2,7 @@
 
 #include "lc1/scene/gpu-model.hpp"
 #include "lc1/scene/lights/light.hpp"
-#include "lc1/scene/model-instance.hpp"
+#include "lc1/scene/model.hpp"
 #include "lc1/vk/render/draw-item.hpp"
 
 #include <array>
@@ -13,27 +13,6 @@
 #include <vector>
 
 namespace lc1::scene {
-
-// Model and any material override are borrows, alive and unmoved until removal.
-struct SceneModel {
-    GpuModel const *model = nullptr;
-    ModelInstance pose{definition(model)};
-    MaterialInfo const *material = nullptr;
-    glm::mat4 world_transform{1.0F};
-    bool casts_shadow = true;
-    bool depth_bias = false;
-    bool visible = true;
-    // View-only controls; retained draws still participate in shadows and GI.
-    bool view_visible = true;
-    bool use_view_indices = false;
-    std::vector<bool> view_hidden_nodes{};
-    std::optional<std::array<glm::vec3, 2>> local_bounds{};
-
-    glm::mat4 node_world_matrix(std::size_t node) const;
-
-  private:
-    static ModelDefinition const &definition(GpuModel const *model);
-};
 
 // Camera-facing emissive effects. Size is the full world-space width/height.
 // Opacity uses straight alpha; sparks use a tighter radial profile.
@@ -89,8 +68,8 @@ class Scene {
     SceneLight *add_light(Light light);
     void remove_light(SceneLight const *light);
 
-    SceneModel *add_model(SceneModel model);
-    void remove_model(SceneModel const *model);
+    Model *add_model(Model model);
+    void remove_model(Model const *model);
 
     void update_animations(float delta_seconds);
     void set_particles(std::vector<Particle> particles);
@@ -109,7 +88,7 @@ class Scene {
     std::optional<Sky> sky_;
     std::optional<DistanceFog> fog_;
     std::unordered_map<SceneLight const *, std::unique_ptr<SceneLight>> lights_;
-    std::unordered_map<SceneModel const *, std::unique_ptr<SceneModel>> models_;
+    std::unordered_map<Model const *, std::unique_ptr<Model>> models_;
 };
 
 } // namespace lc1::scene

@@ -9,22 +9,22 @@ namespace lc1 {
 
 SerializedCharacter serialize_character(Character const &character)
 {
-    auto const &config = character.config();
     auto const position = character.position();
     auto const *ai = character.ai_controller();
-    SerializedCharacter record{.keyid = config.keyid,
-                               .name = config.name,
-                               .sex = config.sex,
-                               .age = config.age,
-                               .party = config.party->keyid(),
-                               .level = config.level,
+    SerializedCharacter record{.keyid = character.id().value,
+                               .name = character.name(),
+                               .sex = character.sex(),
+                               .age = character.age(),
+                               .party = character.party()->keyid(),
+                               .level = character.level(),
                                .equipment = {},
-                               .main_hand = config.main_hand ? config.main_hand->keyid() : 0,
-                               .model = config.model,
+                               .main_hand =
+                                   character.main_hand() ? character.main_hand()->keyid() : 0,
+                               .model = character.model(),
                                .body = character.body(),
                                .proportions = character.proportions(),
-                               .base_walk_speed = config.base_walk_speed,
-                               .run_speed_bonus = config.run_speed_bonus,
+                               .base_walk_speed = character.base_walk_speed(),
+                               .run_speed_bonus = character.run_speed_bonus(),
                                .jump_height = character.jump_height(),
                                .x = position.x,
                                .y = position.y,
@@ -36,10 +36,10 @@ SerializedCharacter serialize_character(Character const &character)
                                .companion_order = character.companion_order(),
                                .bag_capacity = character.bag().max_weight(),
                                .bag = {},
-                               .health_lost = config.health_lost,
+                               .health_lost = character.health_lost(),
                                .flashlight_on = character.flashlight_on(),
                                .crouch_amount = character.crouch_amount()};
-    for (auto const &[slot, equipment] : config.equipment)
+    for (auto const &[slot, equipment] : character.equipment())
         record.equipment.emplace(slot, equipment->keyid());
     for (auto const &[keyid, quantity] : character.bag().quantities())
         record.bag.push_back({keyid, quantity});
@@ -64,8 +64,8 @@ SerializedParty serialize_party(Party const &party)
 SerializedWorld GameWorld::snapshot() const
 {
     SerializedWorld world{
-        .continent = setup_.continent.identity(),
-        .session = {.players = {}, .example = example_ ? example_->config().keyid : 0},
+        .continent = continent_.identity(),
+        .session = {.players = {}, .example = example_ ? example_->id().value : 0},
         .factions = {},
         .equipments = {},
         .weapons = {},
@@ -75,7 +75,7 @@ SerializedWorld GameWorld::snapshot() const
     for (auto const &[id, route] : ambient_patrols_)
         patrols.push_back({id, route});
     for (auto const &[id, player] : players_)
-        world.session.players.push_back({id.value, player.character->config().keyid});
+        world.session.players.push_back({id.value, player.character->id().value});
     for (auto const &[id, faction] : factions_)
         world.factions.push_back({.keyid = id, .name = faction->name()});
     for (auto const &[id, equipment] : equipments_)

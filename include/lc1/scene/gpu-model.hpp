@@ -1,6 +1,6 @@
 #pragma once
 
-#include "lc1/scene/model.hpp"
+#include "lc1/scene/model-data.hpp"
 #include "lc1/vk/render/material.hpp"
 #include "lc1/vk/resources/gpu-mesh.hpp"
 #include "lc1/vk/resources/gpu-texture.hpp"
@@ -14,7 +14,7 @@ namespace lc1::scene {
 // borrow the definition and meshes, so this owner stays at a stable address.
 class GpuModel {
   public:
-    GpuModel(Device const &device, Model model, MaterialInfo const &texture_overrides = {});
+    GpuModel(Device const &device, ModelData model, MaterialInfo const &texture_overrides = {});
     // Adopt an uploaded mesh as a model with one identity root node.
     explicit GpuModel(GpuMesh mesh);
     // Adopt runtime resources together; every mesh-bearing node must resolve.

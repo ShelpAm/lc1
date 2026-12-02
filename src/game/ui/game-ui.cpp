@@ -155,7 +155,7 @@ void character_stats(WorldSnapshot const &world, CharacterSnapshot const &person
         panel_heading("ATTRIBUTES");
         float armor = 0;
         for (auto const &[type, id] : person.equipment)
-            armor += world.equipments.at(id).property().armor;
+            armor += world.definitions->equipments.at(id).property().armor;
         ImGui::Text("Health: %.0f / %.0f%s", person.health, person.max_health,
                     person.dead ? " (Dead)" : "");
         ImGui::Text("Armor: %.1f", armor);
@@ -473,10 +473,10 @@ void equipment_details(CharacterSnapshot const &person, ImVec2 size, game::Resou
                        int &slot, float &slot_position, float &slot_target,
                        GameUiContext const &info, GameUiActions &actions)
 {
-    auto const armor =
-        resource ? info.world.equipments.find(resource->keyid) : info.world.equipments.end();
-    auto const weapon =
-        resource ? info.world.weapons.find(resource->keyid) : info.world.weapons.end();
+    auto const armor = resource ? info.world.definitions->equipments.find(resource->keyid)
+                                : info.world.definitions->equipments.end();
+    auto const weapon = resource ? info.world.definitions->weapons.find(resource->keyid)
+                                 : info.world.definitions->weapons.end();
     if (ImGui::BeginChild("Equipment details", size, ImGuiChildFlags_Borders)) {
         float const scale = ui_scale();
         panel_heading("EQUIPMENT");
@@ -543,11 +543,12 @@ void equipment_details(CharacterSnapshot const &person, ImVec2 size, game::Resou
                     ImGui::TextColored(accent, "CURRENT / %s", slot_names[slot]);
                     ImGui::TextUnformatted(current->name.c_str());
                     if (slot < 3) {
-                        ImGui::Text("Armor: %.1f",
-                                    info.world.equipments.at(current->keyid).property().armor);
+                        ImGui::Text(
+                            "Armor: %.1f",
+                            info.world.definitions->equipments.at(current->keyid).property().armor);
                     }
                     else {
-                        auto const &equipped = info.world.weapons.at(current->keyid);
+                        auto const &equipped = info.world.definitions->weapons.at(current->keyid);
                         if (equipped.action() == WeaponAction::Torch)
                             ImGui::TextUnformatted(person.dead ? "Extinguished" : "Burning");
                         else if (equipped.action() == WeaponAction::ToggleLight)
@@ -571,12 +572,12 @@ void equipment_details(CharacterSnapshot const &person, ImVec2 size, game::Resou
                         ImGui::TextWrapped("Raw iron for the blacksmith's forge.");
                     else if (resource->keyid == game::moneta.keyid)
                         ImGui::TextWrapped("Coins used for goods and services.");
-                    if (armor != info.world.equipments.end()) {
+                    if (armor != info.world.definitions->equipments.end()) {
                         ImGui::Text("Slot: %s",
                                     std::string{to_string(armor->second.type())}.c_str());
                         ImGui::Text("Armor: %.1f", armor->second.property().armor);
                     }
-                    if (weapon != info.world.weapons.end()) {
+                    if (weapon != info.world.definitions->weapons.end()) {
                         ImGui::TextUnformatted("Slot: Main hand");
                         if (weapon->second.action() == WeaponAction::ToggleLight)
                             ImGui::TextUnformatted("Left click: toggle light");
@@ -593,10 +594,11 @@ void equipment_details(CharacterSnapshot const &person, ImVec2 size, game::Resou
         }
         ImGui::EndChild();
         bool const controllable = info.world.can_manage_equipment(info.player_id, person);
-        bool const wearable =
-            armor != info.world.equipments.end() || weapon != info.world.weapons.end();
-        auto const *replaced =
-            armor != info.world.equipments.end() ? worn_armor(armor->second.type()) : main_hand;
+        bool const wearable = armor != info.world.definitions->equipments.end() ||
+                              weapon != info.world.definitions->weapons.end();
+        auto const *replaced = armor != info.world.definitions->equipments.end()
+                                   ? worn_armor(armor->second.type())
+                                   : main_hand;
         bool const can_equip =
             controllable && wearable && person.bag.can_exchange(resource, replaced);
         ImGui::BeginDisabled(!can_equip);
@@ -1095,11 +1097,11 @@ void GameUi::player_info(GameUiContext const &info, GameUiActions &actions)
             preview_item_ = true;
             preview_yaw_ = -20;
             preview_zoom_ = 1;
-            if (auto const found = info.world.equipments.find(resource->keyid);
-                found != info.world.equipments.end())
+            if (auto const found = info.world.definitions->equipments.find(resource->keyid);
+                found != info.world.definitions->equipments.end())
                 selected_slot_ = static_cast<int>(found->second.type());
-            else if (auto const found = info.world.weapons.find(resource->keyid);
-                     found != info.world.weapons.end())
+            else if (auto const found = info.world.definitions->weapons.find(resource->keyid);
+                     found != info.world.definitions->weapons.end())
                 selected_slot_ = 3;
             if (selected_slot_ >= 0)
                 slot_target_ = static_cast<float>(selected_slot_);

@@ -96,7 +96,7 @@ std::optional<TimedCharacterAnimation> Character::timed_animation() const
 {
     if (!timed_motion_)
         return std::nullopt;
-    auto const &profile = *config_.animation_motion;
+    auto const &profile = *animation_motion_;
     if (dead())
         return profile[CharacterAnimation::Death].duration > 0
                    ? std::optional{TimedCharacterAnimation{CharacterAnimation::Death,
@@ -120,7 +120,7 @@ void Character::update_animation_motion(float delta_seconds, Continent const &co
                                         CharacterIntent const &intent)
 {
     auto &animation = *timed_motion_;
-    auto const &profile = *config_.animation_motion;
+    auto const &profile = *animation_motion_;
     auto const start = [&](CharacterAnimation clip, CharacterAnimation fallback) {
         animation = {profile[clip].duration > 0 ? clip : fallback};
         animation_turn_start_ = body_yaw();

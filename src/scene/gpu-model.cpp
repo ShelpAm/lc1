@@ -7,7 +7,7 @@
 
 namespace lc1::scene {
 namespace {
-std::vector<GpuMesh> upload_meshes(Device const &device, Model const &model)
+std::vector<GpuMesh> upload_meshes(Device const &device, ModelData const &model)
 {
     std::vector<GpuMesh> meshes;
     meshes.reserve(model.mesh_count());
@@ -17,7 +17,7 @@ std::vector<GpuMesh> upload_meshes(Device const &device, Model const &model)
 }
 } // namespace
 
-GpuModel::GpuModel(Device const &device, Model model, MaterialInfo const &texture_overrides)
+GpuModel::GpuModel(Device const &device, ModelData model, MaterialInfo const &texture_overrides)
     : meshes_(upload_meshes(device, model)), definition_(std::move(model).definition()),
       skins_(model.skins().begin(), model.skins().end())
 {

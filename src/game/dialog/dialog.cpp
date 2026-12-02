@@ -37,7 +37,7 @@ bool valid_condition(DialogCondition condition)
 
 bool can_recruit(Character const &recruiter, Character const &candidate)
 {
-    auto const *party = recruiter.config().party;
+    auto const *party = recruiter.party();
     return party && party->can_recruit(recruiter, candidate);
 }
 
@@ -51,9 +51,9 @@ bool matches(DialogCondition condition, Character const &talker, Character const
     case DialogCondition::CanBeRecruited:
         return can_recruit(target, talker);
     case DialogCondition::CanCommand:
-        return talker.config().party && talker.config().party->can_command(talker, target);
+        return talker.party() && talker.party()->can_command(talker, target);
     case DialogCondition::SameParty:
-        return talker.config().party && talker.config().party == target.config().party;
+        return talker.party() && talker.party() == target.party();
     }
     return false;
 }
@@ -226,8 +226,8 @@ std::string_view DialogCatalog::select(Character const &talker, Character const 
                                        DialogTrigger trigger) const
 {
     for (auto const &rule : rules_) {
-        if (rule.trigger == trigger && (rule.talker == 0 || rule.talker == talker.config().keyid) &&
-            (rule.target == 0 || rule.target == target.config().keyid) &&
+        if (rule.trigger == trigger && (rule.talker == 0 || rule.talker == talker.id().value) &&
+            (rule.target == 0 || rule.target == target.id().value) &&
             std::ranges::all_of(rule.conditions,
                                 [&](auto condition) { return matches(condition, talker, target); }))
             return rule.dialog;
@@ -291,8 +291,7 @@ bool Dialog::available(DialogChoice const &choice) const
         auto const *commander = participant(choice.recruiter);
         auto const *member = participant(
             choice.recruiter == DialogRole::Talker ? DialogRole::Target : DialogRole::Talker);
-        return commander->config().party &&
-               commander->config().party->can_command(*commander, *member);
+        return commander->party() && commander->party()->can_command(*commander, *member);
     }
     return true;
 }
@@ -314,15 +313,15 @@ void Dialog::respond(Character &character, int response_index)
         auto *recruiter = participant(choice.recruiter);
         auto *candidate = participant(choice.recruiter == DialogRole::Talker ? DialogRole::Target
                                                                              : DialogRole::Talker);
-        recruiter->config().party->recruit(*recruiter, *candidate);
+        recruiter->party()->recruit(*recruiter, *candidate);
     }
     if (choice.action == DialogAction::Follow || choice.action == DialogAction::Wait) {
         auto *commander = participant(choice.recruiter);
         auto *member = participant(choice.recruiter == DialogRole::Talker ? DialogRole::Target
                                                                           : DialogRole::Talker);
-        commander->config().party->command(
-            *commander, *member,
-            choice.action == DialogAction::Follow ? CompanionOrder::Follow : CompanionOrder::Wait);
+        commander->party()->command(*commander, *member,
+                                    choice.action == DialogAction::Follow ? CompanionOrder::Follow
+                                                                          : CompanionOrder::Wait);
     }
     if (choice.action == DialogAction::ForgeIronHelmet) {
         auto *customer = participant(choice.recruiter);
@@ -379,11 +378,11 @@ std::string Dialog::expand(std::string_view text) const
     std::string result;
     while (!text.empty()) {
         if (text.starts_with("{target_name}")) {
-            result += target_->config().name;
+            result += target_->name();
             text.remove_prefix(std::string_view{"{target_name}"}.size());
         }
         else if (text.starts_with("{talker_name}")) {
-            result += talker_->config().name;
+            result += talker_->name();
             text.remove_prefix(std::string_view{"{talker_name}"}.size());
         }
         else {
@@ -469,7 +468,7 @@ std::string_view DialogSystem::dialog_id(Character const &character) const
 
 bool DialogSystem::cooling_down(Character const &character) const
 {
-    auto const found = cooldowns_.find(character.config().keyid);
+    auto const found = cooldowns_.find(character.id().value);
     return found != cooldowns_.end() && found->second > 0.0F;
 }
 
@@ -524,7 +523,7 @@ bool DialogSystem::start(Character &talker, Character &target, DialogTrigger tri
 void DialogSystem::finish(Session &session)
 {
     for (auto const *character : {session.talker, session.target})
-        cooldowns_[character->config().keyid] = catalog_.settings().cooldown_seconds;
+        cooldowns_[character->id().value] = catalog_.settings().cooldown_seconds;
     participant_sessions_.erase(session.talker);
     participant_sessions_.erase(session.target);
     session.dialog.clear();
@@ -590,8 +589,7 @@ void DialogSystem::update(float delta_seconds, std::span<Character *const> chara
     for (auto const *character : ordered_)
         if (!character)
             fail("dialog scheduler requires non-null characters");
-    std::ranges::sort(ordered_, {},
-                      [](auto const *character) { return character->config().keyid; });
+    std::ranges::sort(ordered_, {}, [](auto const *character) { return character->id().value; });
     by_x_ = ordered_;
     std::ranges::sort(by_x_, {}, [](auto const *character) { return character->position().x; });
     float const radius = catalog_.settings().start_distance;
@@ -613,8 +611,7 @@ void DialogSystem::update(float delta_seconds, std::span<Character *const> chara
                 continue;
             auto const distance = glm::distance(talker->position(), target->position());
             if (distance <= best_distance && can_start(*talker, *target, DialogTrigger::Nearby) &&
-                (!best || distance < best_distance ||
-                 target->config().keyid < best->config().keyid)) {
+                (!best || distance < best_distance || target->id().value < best->id().value)) {
                 best = target;
                 best_distance = distance;
             }

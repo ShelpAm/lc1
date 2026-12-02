@@ -58,7 +58,7 @@ lc1::Continent make_world()
                            .height_samples = {}}};
 }
 
-lc1::CharacterConfig config(std::uint32_t id, std::string name, lc1::Party &party)
+lc1::CharacterInit config(std::uint32_t id, std::string name, lc1::Party &party)
 {
     return {.keyid = id,
             .name = std::move(name),
@@ -195,7 +195,7 @@ void npc_initiates_and_player_decides(std::filesystem::path const &path)
     auto *const original_controller = world.captive.controller();
     dialog->respond(world.player, 0);
     check(world.party.members().size() == 1 && world.party.captives().empty() &&
-              world.captive.config().party == &world.party &&
+              world.captive.party() == &world.party &&
               world.captive.controller() == original_controller && dialog->displaying_response(),
           "explicit Target recruiter roles let the player recruit an initiating NPC");
     auto request = world.captive.controller()->decide(0.1F);

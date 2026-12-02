@@ -43,7 +43,8 @@ enum class CharacterStatus : std::uint8_t {
     Captive,
 };
 
-struct CharacterConfig {
+// Construction values only; Character takes ownership and exposes gameplay operations.
+struct CharacterInit {
     std::uint32_t keyid;
     std::string name;
     bool sex;
@@ -60,25 +61,13 @@ struct CharacterConfig {
     float health_lost = 0;
     float base_walk_speed = 4.5F;
     float run_speed_bonus = 4.5F;
-
-    float max_health() const { return level.max_health(); }
-
-    float health() const { return max_health() - health_lost; }
-
-    float strenth() const { return 0.1F * static_cast<float>(level.value()); }
-
-    float agility() const { return level.agility(); }
-
-    float walk_speed() const { return base_walk_speed + glm::log(1.0F + level.agility()); }
-
-    float run_speed() const { return walk_speed() + run_speed_bonus; }
 };
 
 // One upright, ground-level character, independent of input devices and cameras.
 // transform_ is the sole world pose; its origin is at the character's feet.
 class Character {
   public:
-    Character(Continent const &continent, scene::Transform transform, CharacterConfig config,
+    Character(Continent const &continent, scene::Transform transform, CharacterInit config,
               CharacterBody body = {}, CharacterMotionSettings motion_settings = {},
               float crouch_amount = 0, CharacterProportions proportions = {});
 
@@ -88,7 +77,28 @@ class Character {
     Character &operator=(Character &&) = delete;
     ~Character();
 
-    CharacterConfig const &config() const;
+    std::string const &name() const;
+    bool sex() const;
+    int age() const;
+    Party *party() const;
+    CharacterLevel level() const;
+    std::map<EquipmentType, Equipment *> const &equipment() const;
+    Weapon *main_hand() const;
+    ModelConfig const &model() const;
+
+    std::shared_ptr<ModelConfig const> const &model_definition() const { return model_; }
+
+    std::optional<AnimationMotion> const &animation_motion() const;
+    float attack_animation_duration() const;
+    float health_lost() const;
+    float base_walk_speed() const;
+    float run_speed_bonus() const;
+    float max_health() const;
+    float health() const;
+    float strenth() const;
+    float agility() const;
+    float walk_speed() const;
+    float run_speed() const;
     CharacterId id() const;
 
     std::uint64_t attack_sequence() const;
@@ -209,12 +219,12 @@ class Character {
 
     float attack_windup() const
     {
-        return config_.animation_motion ? config_.animation_motion->attack_start : combat::windup;
+        return animation_motion_ ? animation_motion_->attack_start : combat::windup;
     }
 
     float attack_active_end() const
     {
-        return config_.animation_motion ? config_.animation_motion->attack_end : combat::active_end;
+        return animation_motion_ ? animation_motion_->attack_end : combat::active_end;
     }
 
     void update_animation_motion(float delta_seconds, Continent const &continent,
@@ -231,7 +241,20 @@ class Character {
     std::uint64_t attack_sequence_ = 0;
     std::uint64_t nod_sequence_ = 0;
 
-    CharacterConfig config_;
+    std::uint32_t keyid_;
+    std::string name_;
+    bool sex_;
+    int age_;
+    Party *party_;
+    CharacterLevel level_;
+    std::map<EquipmentType, Equipment *> equipment_;
+    Weapon *main_hand_;
+    std::shared_ptr<ModelConfig const> model_;
+    std::optional<AnimationMotion> animation_motion_;
+    float attack_animation_duration_;
+    float health_lost_;
+    float base_walk_speed_;
+    float run_speed_bonus_;
     CharacterBody body_;
     CharacterProportions proportions_;
     float crouch_amount_ = 0;

@@ -10,6 +10,8 @@
 #include "lc1/game/resources/catalog.hpp"
 #include "lc1/game/world/interactable.hpp"
 
+#include <rfl/enums.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -58,10 +60,26 @@ CharacterBody crouched_body(CharacterBody body, float amount, float prone = 0)
 
 } // namespace
 
-Character::Character(Continent const &continent, scene::Transform transform, CharacterConfig config,
+Character::Character(Continent const &continent, scene::Transform transform, CharacterInit config,
                      CharacterBody body, CharacterMotionSettings motion_settings,
                      float crouch_amount, CharacterProportions proportions)
-    : config_(std::move(config)), body_(body), proportions_(proportions),
+    : keyid_(config.keyid), name_(std::move(config.name)), sex_(config.sex), age_(config.age),
+      party_(config.party), level_(config.level), equipment_(std::move(config.equipment)),
+      main_hand_(config.main_hand), model_([&] {
+          if (config.animation_motion) {
+              for (std::size_t slot = 0; slot < config.animation_motion->clips.size(); ++slot) {
+                  auto const &clip = config.animation_motion->clips[slot];
+                  if (!clip.name.empty())
+                      config.model.animation_bindings.value().try_emplace(
+                          rfl::enum_to_string(static_cast<CharacterAnimation>(slot)), clip.name);
+              }
+          }
+          return std::make_shared<ModelConfig const>(std::move(config.model));
+      }()),
+      animation_motion_(std::move(config.animation_motion)),
+      attack_animation_duration_(config.attack_animation_duration),
+      health_lost_(config.health_lost), base_walk_speed_(config.base_walk_speed),
+      run_speed_bonus_(config.run_speed_bonus), body_(body), proportions_(proportions),
       crouch_amount_(crouch_amount), bag_{game::default_bag_capacity}, transform_(transform),
       motion_([&] {
           if (!std::isfinite(body.half_width) || body.half_width <= 0.0F ||
@@ -87,15 +105,15 @@ Character::Character(Continent const &continent, scene::Transform transform, Cha
                                  motion_settings};
       }())
 {
-    if (!std::isfinite(config_.attack_animation_duration) || config_.attack_animation_duration < 0)
+    if (!std::isfinite(attack_animation_duration_) || attack_animation_duration_ < 0)
         fail("character attack animation duration must be finite and nonnegative");
-    if (!config_.level.allows_health_loss(config_.health_lost))
+    if (!level_.allows_health_loss(health_lost_))
         fail("invalid character health");
-    if (!std::isfinite(config_.base_walk_speed) || config_.base_walk_speed < 0 ||
-        !std::isfinite(config_.run_speed_bonus) || config_.run_speed_bonus < 0)
+    if (!std::isfinite(base_walk_speed_) || base_walk_speed_ < 0 ||
+        !std::isfinite(run_speed_bonus_) || run_speed_bonus_ < 0)
         fail("character movement speeds must be finite and nonnegative");
     set_body_yaw(transform_.rotation.y);
-    if (config_.animation_motion) {
+    if (animation_motion_) {
         timed_motion_.emplace();
         reaction_time_ = reaction_limit();
     }
@@ -110,7 +128,7 @@ void Character::set_interactable(std::unique_ptr<Interactable> interactable)
 
 std::uint32_t Character::faction() const
 {
-    return config_.party->faction();
+    return party_->faction();
 }
 
 void Character::apply_intent(float delta_seconds, CharacterIntent const &intent)
@@ -147,8 +165,8 @@ void Character::apply_intent(float delta_seconds, CharacterIntent const &intent)
         ++nod_sequence_;
 
     weapon_attack_cooldown_ = std::max(0.0F, weapon_attack_cooldown_ - delta_seconds);
-    if (intent.swing_weapon && config_.main_hand)
-        config_.main_hand->use(*this);
+    if (intent.swing_weapon && main_hand_)
+        main_hand_->use(*this);
 
     // Resolve attacks first so attacking and jumping in the same tick cannot bypass the lock.
     if (!debug_flying() && !prone_ && intent.jump && !intent.crouch &&
@@ -163,7 +181,7 @@ void Character::begin_melee_attack(WeaponProperty property)
     weapon_attack_cooldown_ = combat::cooldown;
     ++attack_sequence_;
     attack_elapsed_ = 0;
-    attack_duration_ = std::max(config_.attack_animation_duration, property.attack_duration);
+    attack_duration_ = std::max(attack_animation_duration_, property.attack_duration);
     attack_property_ = property;
     attack_victims_.clear();
 }
@@ -229,8 +247,7 @@ void Character::update(float delta_seconds, Continent const &continent)
         auto velocity = walking_velocity({intent.move.x, 0.0F, intent.move.y}, sprint,
                                          intent.face_movement, delta_seconds);
         if (debug_flying()) {
-            velocity.y =
-                intent.flight_vertical * (sprint ? config_.run_speed() : config_.walk_speed());
+            velocity.y = intent.flight_vertical * (sprint ? run_speed() : walk_speed());
             velocity *= intent.debug_flight_speed;
         }
         else {
@@ -275,7 +292,7 @@ glm::vec3 Character::walking_velocity(glm::vec3 direction, bool running, bool fa
     if (face_movement)
         turn_toward(direction, delta_seconds);
 
-    float const speed = running ? config_.run_speed() : config_.walk_speed();
+    float const speed = running ? run_speed() : walk_speed();
     return direction * speed;
 }
 
@@ -343,11 +360,6 @@ glm::vec3 Character::eye_position() const
 {
     // Character-space metres; independent of the source model's origin and units.
     return CharacterPose{*this}.eye_position();
-}
-
-CharacterConfig const &Character::config() const
-{
-    return config_;
 }
 
 CharacterBody const &Character::body() const
@@ -491,14 +503,14 @@ bool Character::equip(game::Resource const &resource, Equipment &equipment)
         fail("equipment definition does not match resource {}", resource.keyid);
     if (dead())
         return false;
-    auto const previous = config_.equipment.find(equipment.type());
+    auto const previous = equipment_.find(equipment.type());
     auto candidate = bag_;
-    if (!candidate.exchange(&resource, previous == config_.equipment.end()
+    if (!candidate.exchange(&resource, previous == equipment_.end()
                                            ? nullptr
                                            : game::find_resource(previous->second->keyid())))
         return false;
     // Allocate a new slot before committing the inventory.
-    config_.equipment.insert_or_assign(equipment.type(), &equipment);
+    equipment_.insert_or_assign(equipment.type(), &equipment);
     bag_ = std::move(candidate);
     return true;
 }
@@ -509,11 +521,9 @@ bool Character::equip(game::Resource const &resource, Weapon &weapon)
         fail("weapon definition does not match resource {}", resource.keyid);
     if (dead())
         return false;
-    if (!bag_.exchange(&resource, config_.main_hand
-                                      ? game::find_resource(config_.main_hand->keyid())
-                                      : nullptr))
+    if (!bag_.exchange(&resource, main_hand_ ? game::find_resource(main_hand_->keyid()) : nullptr))
         return false;
-    config_.main_hand = &weapon;
+    main_hand_ = &weapon;
     flashlight_on_ = false;
     attack_sweep_.reset();
     attack_elapsed_ = combat::swing_duration;
@@ -524,22 +534,22 @@ bool Character::unequip(EquipmentType slot)
 {
     if (dead())
         return false;
-    auto const found = config_.equipment.find(slot);
-    if (found == config_.equipment.end())
+    auto const found = equipment_.find(slot);
+    if (found == equipment_.end())
         return false;
     if (!bag_.exchange(nullptr, game::find_resource(found->second->keyid())))
         return false;
-    config_.equipment.erase(found);
+    equipment_.erase(found);
     return true;
 }
 
 bool Character::unequip_weapon()
 {
-    if (dead() || !config_.main_hand)
+    if (dead() || !main_hand_)
         return false;
-    if (!bag_.exchange(nullptr, game::find_resource(config_.main_hand->keyid())))
+    if (!bag_.exchange(nullptr, game::find_resource(main_hand_->keyid())))
         return false;
-    config_.main_hand = nullptr;
+    main_hand_ = nullptr;
     flashlight_on_ = false;
     attack_sweep_.reset();
     attack_elapsed_ = combat::swing_duration;
@@ -548,8 +558,8 @@ bool Character::unequip_weapon()
 
 bool Character::flashlight_on() const
 {
-    return !dead() && flashlight_on_ && config_.main_hand &&
-           config_.main_hand->action() == WeaponAction::ToggleLight;
+    return !dead() && flashlight_on_ && main_hand_ &&
+           main_hand_->action() == WeaponAction::ToggleLight;
 }
 
 void Character::set_flashlight_on(bool on)
@@ -563,7 +573,7 @@ void Character::take_damage(float amount)
         fail("damage must be finite and nonnegative");
     if (dead() || amount == 0)
         return;
-    config_.health_lost += std::min(amount, config_.health());
+    health_lost_ += std::min(amount, health());
     ++hit_sequence_;
     reaction_time_ = 0;
     attack_elapsed_ = combat::swing_duration;
@@ -597,7 +607,7 @@ std::uint64_t Character::attack_sequence() const
 
 CharacterId Character::id() const
 {
-    return CharacterId{config_.keyid};
+    return CharacterId{keyid_};
 }
 
 } // namespace lc1
@@ -605,22 +615,21 @@ CharacterId Character::id() const
 namespace lc1 {
 bool Character::dead() const
 {
-    return config_.health() == 0;
+    return health() == 0;
 }
 
 bool Character::reacting_to_hit() const
 {
-    auto const duration = config_.animation_motion
-                              ? (*config_.animation_motion)[CharacterAnimation::HitReact].duration
-                              : 0;
+    auto const duration =
+        animation_motion_ ? (*animation_motion_)[CharacterAnimation::HitReact].duration : 0;
     return reaction_time_ < (duration > 0 ? duration : combat::hit_duration);
 }
 
 float Character::reaction_limit() const
 {
-    if (!config_.animation_motion)
+    if (!animation_motion_)
         return combat::death_duration;
-    auto const &profile = *config_.animation_motion;
+    auto const &profile = *animation_motion_;
     auto const death = profile[CharacterAnimation::Death].duration;
     if (dead() && death > 0)
         return death;
@@ -699,5 +708,100 @@ void Character::resolve_attack(std::span<Character *const> targets, Continent co
             target->take_damage(attack_property_.attack);
         }
     }
+}
+
+std::string const &Character::name() const
+{
+    return name_;
+}
+
+bool Character::sex() const
+{
+    return sex_;
+}
+
+int Character::age() const
+{
+    return age_;
+}
+
+Party *Character::party() const
+{
+    return party_;
+}
+
+CharacterLevel Character::level() const
+{
+    return level_;
+}
+
+std::map<EquipmentType, Equipment *> const &Character::equipment() const
+{
+    return equipment_;
+}
+
+Weapon *Character::main_hand() const
+{
+    return main_hand_;
+}
+
+ModelConfig const &Character::model() const
+{
+    return *model_;
+}
+
+std::optional<AnimationMotion> const &Character::animation_motion() const
+{
+    return animation_motion_;
+}
+
+float Character::attack_animation_duration() const
+{
+    return attack_animation_duration_;
+}
+
+float Character::health_lost() const
+{
+    return health_lost_;
+}
+
+float Character::base_walk_speed() const
+{
+    return base_walk_speed_;
+}
+
+float Character::run_speed_bonus() const
+{
+    return run_speed_bonus_;
+}
+
+float Character::max_health() const
+{
+    return level_.max_health();
+}
+
+float Character::health() const
+{
+    return max_health() - health_lost_;
+}
+
+float Character::strenth() const
+{
+    return 0.1F * static_cast<float>(level_.value());
+}
+
+float Character::agility() const
+{
+    return level_.agility();
+}
+
+float Character::walk_speed() const
+{
+    return base_walk_speed_ + glm::log(1.0F + agility());
+}
+
+float Character::run_speed() const
+{
+    return walk_speed() + run_speed_bonus_;
 }
 } // namespace lc1

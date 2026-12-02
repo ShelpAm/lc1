@@ -1,4 +1,5 @@
 #include "lc1/game/world/game-world.hpp"
+#include "lc1/game/world/world-snapshot.hpp"
 
 #include "lc1/error.hpp"
 #include "lc1/game/character/idle-ai-character-controller.hpp"
@@ -16,7 +17,7 @@
 
 namespace lc1 {
 namespace {
-void resolve_character_motion(CharacterConfig &config, std::filesystem::path const &asset_root)
+void resolve_character_motion(CharacterInit &config, std::filesystem::path const &asset_root)
 {
     config.animation_motion = load_animation_motion(config.model, asset_root);
     config.attack_animation_duration =
@@ -39,22 +40,24 @@ void insert_unique(Map &map, std::uint32_t keyid, Value value, std::string_view 
 
 GameWorld::GameWorld(Save const &save, std::filesystem::path const &dialog_catalog,
                      std::filesystem::path const &asset_root)
-    : asset_root_(asset_root), setup_(demo::world_setup(save.continent())), dialogs_(dialog_catalog)
+    : asset_root_(asset_root), continent_(demo::make_continent(save.continent())),
+      dialogs_(dialog_catalog)
 {
     load(save);
 }
 
 void GameWorld::load(Save const &save)
 {
-    if (save.continent() != setup_.continent.identity())
+    if (save.continent() != continent_.identity())
         fail("cannot load a different continent into an existing world");
-    if (save.has_example() && save.characters().at(save.example()).patrol && !setup_.example_patrol)
-        fail("saved patrol requires a scenario route");
+    auto lookup = [this](CharacterId id) -> Character & { return character(id); };
+    std::map<std::uint32_t, std::unique_ptr<AiCharacterController>> patrol_controllers;
     std::map<std::uint32_t, std::string> patrols;
     for (auto const &binding : save.ambient_patrols()) {
-        if (!setup_.ambient_routes.contains(binding.route))
-            fail("character {} refers to unknown ambient patrol '{}' on continent '{}'",
-                 binding.character, binding.route, save.continent().id);
+        auto const &record = save.characters().at(binding.character);
+        patrol_controllers.emplace(binding.character, demo::make_ambient_controller(
+                                                          continent_, binding.route, dialogs_,
+                                                          lookup, {record.x, record.y, record.z}));
         patrols.emplace(binding.character, binding.route);
     }
     ambient_patrols_ = std::move(patrols);
@@ -72,6 +75,12 @@ void GameWorld::load(Save const &save)
     factions_.clear();
 
     build_world(save);
+    auto definitions = std::make_shared<WorldDefinitions>();
+    for (auto const &[id, equipment] : equipments_)
+        definitions->equipments.emplace(id, *equipment);
+    for (auto const &[id, weapon] : weapons_)
+        definitions->weapons.emplace(id, *weapon);
+    definitions_ = std::move(definitions);
     std::vector<Character *> controlled;
     for (auto const &binding : save.players()) {
         auto *character = character_by_id(binding.character, "player binding");
@@ -82,16 +91,11 @@ void GameWorld::load(Save const &save)
             controllers_.emplace_back(std::make_unique<PlayerCharacterController>(player.controls));
         character->set_controller(controller.get());
     }
-    auto lookup = [this](CharacterId id) -> Character & { return character(id); };
     if (save.has_example()) {
         example_ = character_by_id(save.example(), "AI example");
-        if (example_->controller() == nullptr && setup_.example_patrol &&
-            save.characters().at(save.example()).patrol) {
-            auto const &patrol = *setup_.example_patrol;
-            auto &controller =
-                controllers_.emplace_back(std::make_unique<DemoAiCharacterController>(
-                    dialogs_, lookup, controlled, patrol.route, patrol.arrival_radius,
-                    patrol.resume_nearest ? std::optional{example_->position()} : std::nullopt));
+        if (example_->controller() == nullptr && save.characters().at(save.example()).patrol) {
+            auto &controller = controllers_.emplace_back(demo::make_example_controller(
+                continent_, dialogs_, lookup, controlled, example_->position()));
             example_->set_controller(controller.get());
         }
     }
@@ -99,12 +103,7 @@ void GameWorld::load(Save const &save)
         if (!character->controller()) {
             if (auto const binding = ambient_patrols_.find(id);
                 binding != ambient_patrols_.end() && save.characters().at(id).patrol) {
-                auto const &patrol = setup_.ambient_routes.at(binding->second);
-                auto &controller =
-                    controllers_.emplace_back(std::make_unique<PatrolAiCharacterController>(
-                        dialogs_, lookup, patrol.route, patrol.arrival_radius,
-                        patrol.resume_nearest ? std::optional{character->position()}
-                                              : std::nullopt));
+                auto &controller = controllers_.emplace_back(std::move(patrol_controllers.at(id)));
                 character->set_controller(controller.get());
             }
             else {
@@ -119,7 +118,7 @@ void GameWorld::load(Save const &save)
     for (auto const &[id, state] : save.characters()) {
         if (state.companion_order != CompanionOrder::None) {
             auto *character = character_by_id(id, "companion order");
-            auto *party = character->config().party;
+            auto *party = character->party();
             party->command(this->character(*party->leader()), *character, state.companion_order);
         }
     }
@@ -176,7 +175,7 @@ void GameWorld::build_world(Save const &save)
 
     for (auto const &entry : save.characters()) {
         auto const &record = entry.second;
-        CharacterConfig config{
+        CharacterInit config{
             .keyid = record.keyid,
             .name = record.name,
             .sex = record.sex,
@@ -199,7 +198,7 @@ void GameWorld::build_world(Save const &save)
                                     .rotation = {0, record.body_yaw, 0}};
         config.health_lost = record.health_lost.value();
         auto character = std::make_unique<Character>(
-            setup_.continent, pose, std::move(config), record.body.value(),
+            continent_, pose, std::move(config), record.body.value(),
             CharacterMotionSettings{.jump_height = record.jump_height.value()},
             record.crouch_amount.value(), record.proportions.value());
         character->set_look_angles(record.look_yaw, record.look_pitch);
@@ -222,11 +221,10 @@ void GameWorld::refresh_character_roster()
     for (auto const &[_, character] : characters_)
         character_roster_.push_back(character.get());
     std::ranges::sort(character_roster_, {},
-                      [](Character const *character) { return character->config().keyid; });
+                      [](Character const *character) { return character->id().value; });
 }
 
-Character &GameWorld::spawn_npc(std::uint32_t party_id, CharacterConfig config,
-                                scene::Transform pose)
+Character &GameWorld::spawn_npc(std::uint32_t party_id, CharacterInit config, scene::Transform pose)
 {
     auto &party = parties_.at(party_id);
     if (config.keyid == 0 || characters_.contains(config.keyid))
@@ -235,7 +233,7 @@ Character &GameWorld::spawn_npc(std::uint32_t party_id, CharacterConfig config,
         fail("character keyid {} was already removed from this world", config.keyid);
     config.party = &party;
     resolve_character_motion(config, asset_root_);
-    auto character = std::make_unique<Character>(setup_.continent, pose, std::move(config));
+    auto character = std::make_unique<Character>(continent_, pose, std::move(config));
     auto &npc = *character;
     auto controller = std::make_unique<IdleAiCharacterController>(
         dialogs_, [this](CharacterId id) -> Character & { return this->character(id); });
@@ -257,7 +255,7 @@ bool GameWorld::remove_npc(CharacterId id)
     if (found == characters_.end())
         return false;
     auto &npc = *found->second;
-    auto &party = *npc.config().party;
+    auto &party = *npc.party();
     if (party.leader() == id || std::ranges::any_of(players_, [&](auto const &entry) {
             return entry.second.character == &npc;
         }))
@@ -369,24 +367,22 @@ void GameWorld::apply_equipment(Character &actor, EquipmentRequest const &reques
     auto &character = *target->second;
     bool const target_is_player = std::ranges::any_of(
         players_, [&](auto const &entry) { return entry.second.character == &character; });
-    if (!actor.config().party->can_manage_equipment(actor.id(), character.id(), target_is_player))
+    if (!actor.party()->can_manage_equipment(actor.id(), character.id(), target_is_player))
         return;
     if (auto const definition = equipments_.find(resource->keyid);
         definition != equipments_.end()) {
         auto &equipment = *definition->second;
         if (request.equip)
             character.equip(*resource, equipment);
-        else if (auto const slot = character.config().equipment.find(equipment.type());
-                 slot != character.config().equipment.end() &&
-                 slot->second->keyid() == resource->keyid)
+        else if (auto const slot = character.equipment().find(equipment.type());
+                 slot != character.equipment().end() && slot->second->keyid() == resource->keyid)
             character.unequip(equipment.type());
     }
     else if (auto const definition = weapons_.find(resource->keyid); definition != weapons_.end()) {
         auto &weapon = *definition->second;
         if (request.equip)
             character.equip(*resource, weapon);
-        else if (character.config().main_hand &&
-                 character.config().main_hand->keyid() == resource->keyid)
+        else if (character.main_hand() && character.main_hand()->keyid() == resource->keyid)
             character.unequip_weapon();
     }
 }
@@ -400,10 +396,10 @@ void GameWorld::update(float delta_seconds, std::map<PlayerId, PlayerControls> c
     // participates in the first phase, so its intent is applied before followers decide.
     for (auto *character : character_roster_)
         if (character->companion_order() != CompanionOrder::Follow)
-            character->update(delta_seconds, setup_.continent);
+            character->update(delta_seconds, continent_);
     for (auto *character : character_roster_)
         if (character->companion_order() == CompanionOrder::Follow)
-            character->update(delta_seconds, setup_.continent);
+            character->update(delta_seconds, continent_);
 
     auto by_x = character_roster_;
     auto const x = [](Character const *character) { return character->position().x; };
@@ -422,7 +418,7 @@ void GameWorld::update(float delta_seconds, std::map<PlayerId, PlayerControls> c
             auto const candidates = nearby(bounds->x - max_half_width, bounds->y + max_half_width);
             attack_candidates.assign(candidates.begin(), candidates.end());
             std::ranges::sort(attack_candidates, {}, &Character::id);
-            character->resolve_attack(attack_candidates, setup_.continent);
+            character->resolve_attack(attack_candidates, continent_);
         }
     for (auto *character : character_roster_)
         if (character->dead() || character->reacting_to_hit())
@@ -438,7 +434,7 @@ void GameWorld::update(float delta_seconds, std::map<PlayerId, PlayerControls> c
             auto const request = *input.proportions;
             if (auto target = characters_.find(request.character.value);
                 target != characters_.end())
-                target->second->set_proportions(setup_.continent, request.proportions);
+                target->second->set_proportions(continent_, request.proportions);
             input.proportions.reset();
         }
         auto const [first, last] = equipment_requests.equal_range(id);
@@ -477,7 +473,7 @@ namespace lc1 {
 
 Continent const &GameWorld::continent() const
 {
-    return setup_.continent;
+    return continent_;
 }
 
 Character &GameWorld::player(PlayerId id)

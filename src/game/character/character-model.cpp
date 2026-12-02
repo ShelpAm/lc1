@@ -11,7 +11,7 @@
 namespace lc1 {
 namespace {
 // Closed surfaces of revolution, shared by the wooden shaft and flame silhouette.
-scene::Model revolved_model(std::span<glm::vec2 const> profile, glm::vec3 color)
+scene::ModelData revolved_model(std::span<glm::vec2 const> profile, glm::vec3 color)
 {
     std::vector<Vertex> vertices;
     std::vector<std::uint32_t> indices;
@@ -39,7 +39,7 @@ scene::Model revolved_model(std::span<glm::vec2 const> profile, glm::vec3 color)
                 indices.push_back(base + index);
         }
     }
-    return scene::Model{std::move(vertices), std::move(indices)};
+    return scene::ModelData{std::move(vertices), std::move(indices)};
 }
 } // namespace
 
@@ -220,7 +220,7 @@ void apply_remiel_leg_height(scene::ModelInstance &pose, float scale, float pron
     pose.set_local_transform(*lower, lower_transform);
 }
 
-scene::Model make_inventory_model(std::uint32_t resource)
+scene::ModelData make_inventory_model(std::uint32_t resource)
 {
     if (resource == 1) {
         std::array const profile{glm::vec2{0, -0.035F},    glm::vec2{0.38F, -0.035F},
@@ -287,10 +287,10 @@ scene::Model make_inventory_model(std::uint32_t resource)
     }
     else
         fail("no inventory model for resource {}", resource);
-    return scene::Model{std::move(vertices), std::move(indices)};
+    return scene::ModelData{std::move(vertices), std::move(indices)};
 }
 
-scene::Model make_torch_model()
+scene::ModelData make_torch_model()
 {
     std::array const profile{glm::vec2{0, -0.18F},     glm::vec2{0.025F, -0.18F},
                              glm::vec2{0.035F, 0.32F}, glm::vec2{0.065F, 0.36F},
@@ -298,7 +298,7 @@ scene::Model make_torch_model()
     return revolved_model(profile, {0.25F, 0.12F, 0.045F});
 }
 
-scene::Model make_flashlight_model()
+scene::ModelData make_flashlight_model()
 {
     std::vector<Vertex> vertices;
     std::vector<std::uint32_t> indices;
@@ -332,11 +332,11 @@ scene::Model make_flashlight_model()
             indices.insert(indices.end(), {cap, cap + (front ? 2U : 1U), cap + (front ? 1U : 2U)});
         }
     }
-    return scene::Model{std::move(vertices), std::move(indices)};
+    return scene::ModelData{std::move(vertices), std::move(indices)};
 }
 
 // Unit-radius iron helmet: flared brim, straight band and a low polygon dome.
-scene::Model make_helmet_model()
+scene::ModelData make_helmet_model()
 {
     std::vector<Vertex> vertices;
     std::vector<std::uint32_t> indices;
@@ -386,11 +386,11 @@ scene::Model make_helmet_model()
                     indices.push_back(base + index);
         }
     }
-    return scene::Model{std::move(vertices), std::move(indices)};
+    return scene::ModelData{std::move(vertices), std::move(indices)};
 }
 
 // The placeholder mesh and collision body use the same dimensions.
-scene::Model make_character_model(CharacterBody const &body)
+scene::ModelData make_character_model(CharacterBody const &body)
 {
     if (!std::isfinite(body.half_width) || body.half_width <= 0.0F || !std::isfinite(body.height) ||
         body.height <= 0.0F)
@@ -449,7 +449,7 @@ scene::Model make_character_model(CharacterBody const &body)
                       .path = scene::AnimationChannel::Path::Rotation,
                       .times = {0.0F, 0.3F, 0.6F, 0.9F, 1.2F, 3.0F},
                       .values = std::vector<glm::quat>{rest, down, rest, down, rest, rest}}}};
-    return scene::Model{std::move(meshes), std::move(nodes), {std::move(idle), std::move(nod)}};
+    return scene::ModelData{std::move(meshes), std::move(nodes), {std::move(idle), std::move(nod)}};
 }
 
 } // namespace lc1

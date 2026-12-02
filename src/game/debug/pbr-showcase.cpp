@@ -377,7 +377,7 @@ void PbrShowcase::update(float seconds)
 
 namespace lc1::demo {
 
-std::span<scene::SceneModel const> PbrShowcase::draws() const
+std::span<scene::Model const> PbrShowcase::draws() const
 {
     return draws_;
 }

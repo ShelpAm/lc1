@@ -1,74 +1,33 @@
 #pragma once
 
-#include "lc1/scene/mesh.hpp"
-#include "lc1/scene/model-definition.hpp"
-#include "lc1/scene/model-node.hpp"
-#include "lc1/scene/pbr-material.hpp"
-#include "lc1/scene/skin.hpp"
+#include "lc1/scene/gpu-model.hpp"
+#include "lc1/scene/model-instance.hpp"
 
-#include <cstddef>
-#include <cstdint>
-#include <filesystem>
+#include <array>
 #include <optional>
-#include <span>
 #include <vector>
 
 namespace lc1::scene {
 
-struct EmbeddedImage {
-    glm::uvec2 extent;
-    std::vector<std::uint8_t> rgba;
-};
+// GpuModel and any material override are borrows, alive and unmoved until removal.
+struct Model {
+    GpuModel const *model = nullptr;
+    ModelInstance pose{definition(model)};
+    MaterialInfo const *material = nullptr;
+    glm::mat4 world_transform{1.0F};
+    bool casts_shadow = true;
+    bool depth_bias = false;
+    bool visible = true;
+    // View-only controls; retained draws still participate in shadows and GI.
+    bool view_visible = true;
+    bool use_view_indices = false;
+    std::vector<bool> view_hidden_nodes{};
+    std::optional<std::array<glm::vec3, 2>> local_bounds{};
 
-struct EmbeddedMaterial {
-    PbrParameters parameters;
-    std::optional<std::size_t> base_color;
-    std::optional<std::size_t> metallic_roughness;
-    std::optional<std::size_t> normal;
-    std::optional<std::size_t> emissive;
-};
-
-struct EmbeddedMaterials {
-    std::vector<EmbeddedImage> images;
-    std::vector<EmbeddedMaterial> materials;
-    std::vector<std::size_t> mesh_materials;
-};
-
-// CPU geometry and shared definition, fully assembled by construction.
-class Model {
-  public:
-    static Model load_from_file(std::filesystem::path const &path);
-    static Model load_from_obj(std::filesystem::path const &path);
-    static Model load_from_gltf(std::filesystem::path const &path);
-
-    Model(std::vector<Vertex> vertices, std::vector<std::uint32_t> indices);
-
-    // Hierarchical models keep authored node transforms.
-    Model(std::vector<Mesh> meshes, std::vector<ModelNode> nodes,
-          std::vector<AnimationClip> animations = {}, std::vector<SkinnedMesh> skins = {},
-          EmbeddedMaterials materials = {});
-
-    std::size_t mesh_count() const;
-    ModelDefinition const &definition() const &;
-    ModelDefinition definition() &&;
-    ModelDefinition definition() const && = delete;
-
-    std::span<Vertex const> vertices(std::size_t mesh_index = 0) const;
-
-    std::span<std::uint32_t const> indices(std::size_t mesh_index = 0) const;
-
-    std::span<SkinnedMesh const> skins() const;
-    EmbeddedMaterials const &embedded_materials() const &;
-    EmbeddedMaterials embedded_materials() &&;
-
-    // Preprocess before uploading or borrowing the model from any instance.
-    void generate_tangents();
+    glm::mat4 node_world_matrix(std::size_t node) const;
 
   private:
-    std::vector<Mesh> meshes_;
-    ModelDefinition definition_;
-    std::vector<SkinnedMesh> skins_;
-    EmbeddedMaterials materials_;
+    static ModelDefinition const &definition(GpuModel const *model);
 };
 
 } // namespace lc1::scene

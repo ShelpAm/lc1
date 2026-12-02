@@ -19,7 +19,7 @@ void Party::restore_roster(Character *leader, std::vector<Character *> members,
         fail("party {} roster is already restored", keyid_);
     std::vector<CharacterId> seen;
     auto check = [&](Character *character) {
-        if (!character || character->config().party != this ||
+        if (!character || character->party() != this ||
             std::ranges::contains(seen, character->id()))
             fail("party {} roster requires unique characters belonging to this party", keyid_);
         seen.push_back(character->id());
@@ -50,7 +50,7 @@ void Party::change_leader(CharacterLookup const &characters, std::optional<Chara
         fail("party {} roster is not restored", keyid_);
     if (leader == leader_)
         return;
-    if (leader && (characters(*leader).config().party != this || !has_member(*leader)))
+    if (leader && (characters(*leader).party() != this || !has_member(*leader)))
         fail("party {} new leader must be an ordinary member", keyid_);
     // Allocate before changing either role, preserving the roster on failure.
     if (leader_)
@@ -88,25 +88,25 @@ bool Party::can_manage_equipment(CharacterId actor, CharacterId target, bool tar
 
 bool Party::can_command(Character const &commander, Character const &member) const
 {
-    return leader_ == commander.id() && commander.config().party == this &&
-           member.config().party == this && &commander != &member && has_member(member.id()) &&
-           !has_captive(member.id()) && member.ai_controller();
+    return leader_ == commander.id() && commander.party() == this && member.party() == this &&
+           &commander != &member && has_member(member.id()) && !has_captive(member.id()) &&
+           member.ai_controller();
 }
 
 void Party::command(Character const &commander, Character &member, CompanionOrder order)
 {
     if (!can_command(commander, member) ||
         (order != CompanionOrder::Follow && order != CompanionOrder::Wait))
-        fail("character {} cannot command character {} in party {}", commander.config().keyid,
-             member.config().keyid, keyid_);
+        fail("character {} cannot command character {} in party {}", commander.id().value,
+             member.id().value, keyid_);
     member.ai_controller()->set_order(order);
 }
 
 bool Party::can_recruit(Character const &recruiter, Character const &candidate) const
 {
-    auto const *source = candidate.config().party;
+    auto const *source = candidate.party();
     if (!roster_restored_ || !source || !source->roster_restored_ || &recruiter == &candidate ||
-        recruiter.config().party != this || leader_ != recruiter.id() ||
+        recruiter.party() != this || leader_ != recruiter.id() ||
         source->leader_ == candidate.id() || has_member(candidate.id()))
         return false;
     if (source == this)
@@ -118,16 +118,16 @@ bool Party::can_recruit(Character const &recruiter, Character const &candidate) 
 void Party::recruit(Character &recruiter, Character &candidate)
 {
     if (!can_recruit(recruiter, candidate))
-        fail("character {} cannot recruit character {} into party {}", recruiter.config().keyid,
-             candidate.config().keyid, keyid_);
-    auto *source = candidate.config_.party;
+        fail("character {} cannot recruit character {} into party {}", recruiter.id().value,
+             candidate.id().value, keyid_);
+    auto *source = candidate.party_;
     auto *ai = candidate.ai_controller();
     // Allocate before mutating the source so allocation failure preserves membership.
     members_.push_back(candidate.id());
     if (source != this)
         std::erase(source->members_, candidate.id());
     std::erase(source->captives_, candidate.id());
-    candidate.config_.party = this;
+    candidate.party_ = this;
     // AI recruits follow the new leader; human recruits keep their input controller.
     if (ai)
         ai->set_order(CompanionOrder::Follow);
