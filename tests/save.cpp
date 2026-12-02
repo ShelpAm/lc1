@@ -259,15 +259,23 @@ void ambient_patrol_bindings()
           "removing the final assigned NPC persists an explicitly empty binding list");
 
     slot.write("session.yaml", "players: []\nexample: 0\n");
-    Save const old{slot.directory()};
-    check(old.ambient_patrols().size() == 1 &&
-              old.ambient_patrols().front().character == lookalike.value,
-          "legacy seeds recover the former model-based binding at load");
-    world.load(old);
+    Save const unassigned{slot.directory()};
+    check(unassigned.ambient_patrols().empty(),
+          "a villager model does not implicitly assign a gameplay route");
+    world.load(unassigned);
     auto const previous_position = world.character(lookalike).position();
+    for (int tick = 0; tick < 360; ++tick)
+        world.update(1.0F / 60, {});
+    check(glm::distance(world.character(lookalike).position(), previous_position) < 0.001F,
+          "a model without a route remains idle after loading");
+    auto missing_route = unassigned.data().characters;
+    std::ranges::find(missing_route, lookalike.value, &SerializedCharacter::keyid)->patrol = true;
+    slot.write("characters.yaml", rfl::yaml::write(missing_route));
+    check_rejected_in(slot, "has no assigned patrol route");
+    slot.write("characters.yaml", rfl::yaml::write(unassigned.data().characters));
     slot.write("session.yaml", "players: []\nexample: 0\nambient_patrols: []\n");
     check(Save{slot.directory()}.ambient_patrols().empty(),
-          "an explicit empty assignment disables the legacy fallback");
+          "an explicit empty assignment leaves ambient patrols disabled");
     slot.write("session.yaml",
                "players: []\nexample: 0\nambient_patrols: [{character: 100026, route: missing}]\n");
     bool rejected = false;

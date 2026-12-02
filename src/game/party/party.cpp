@@ -17,19 +17,6 @@ void Party::restore_roster(Character *leader, std::vector<Character *> members,
 {
     if (roster_restored_)
         fail("party {} roster is already restored", keyid_);
-    std::vector<CharacterId> seen;
-    auto check = [&](Character *character) {
-        if (!character || character->party() != this ||
-            std::ranges::contains(seen, character->id()))
-            fail("party {} roster requires unique characters belonging to this party", keyid_);
-        seen.push_back(character->id());
-    };
-    if (leader)
-        check(leader);
-    for (auto *member : members)
-        check(member);
-    for (auto *captive : captives)
-        check(captive);
     std::vector<CharacterId> member_ids;
     std::vector<CharacterId> captive_ids;
     member_ids.reserve(members.size());

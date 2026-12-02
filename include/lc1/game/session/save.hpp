@@ -14,7 +14,6 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -80,8 +79,8 @@ struct AmbientPatrolBinding {
 struct SerializedSession {
     std::vector<SerializedPlayer> players;
     std::uint32_t example; // 0 means this save has no AI demonstration.
-    // Missing in older files. Save resolves it before exposing the bindings.
-    rfl::DefaultVal<std::optional<std::vector<AmbientPatrolBinding>>> ambient_patrols{};
+    // Omitted bindings mean no ambient patrols; models do not select gameplay routes.
+    rfl::DefaultVal<std::vector<AmbientPatrolBinding>> ambient_patrols{};
 };
 
 using SerializedResourceStack = game::ResourceStack;
