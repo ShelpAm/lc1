@@ -1,6 +1,7 @@
 import pass_data;
 struct ToneMapData {
     float4 output; // Exposure, manual sRGB encoding, Bloom strength, reserved.
+    float4 extent;
 };
 
 [shader("vertex")]
@@ -22,14 +23,17 @@ float4 fragMain(float4 position : SV_Position) : SV_Target
     ConstantBuffer<ToneMapData> settings = ResourceDescriptorHeap[pass_data.tone_map];
     Texture2D<float4> hdr_color = ResourceDescriptorHeap[pass_data.hdr_image];
 
-    float4 hdr = hdr_color.Load(int3(int2(position.xy), 0));
+    SamplerState filter = SamplerDescriptorHeap[pass_data.bloom_sampler];
+    float2 uv = position.xy / settings.extent.xy;
+    float4 hdr = all(settings.extent.xy == settings.extent.zw) ?
+        hdr_color.Load(int3(int2(position.xy), 0)) : hdr_color.SampleLevel(filter, uv, 0);
     float3 value = max(hdr.rgb, float3(0));
     if (settings.output.z > 0) {
         Texture2D<float4> bloom = ResourceDescriptorHeap[pass_data.bloom_image];
-        SamplerState filter = SamplerDescriptorHeap[pass_data.bloom_sampler];
+
         uint width, height;
         hdr_color.GetDimensions(width, height);
-        value += bloom.SampleLevel(filter, position.xy / float2(width, height), 0).rgb * settings.output.z;
+        value += bloom.SampleLevel(filter, uv, 0).rgb * settings.output.z;
     }
     // Equivalent to x/(1+x), also finite if a very large exposure overflows x.
     float3 mapped = 1.0 - 1.0 / (1.0 + value * settings.output.x);

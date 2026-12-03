@@ -97,3 +97,14 @@ ShadowOutput visibilityMain(VSOutput input)
     output.surface = float4(input.world_position, pack_normal(normal));
     return output;
 }
+
+[shader("fragment")]
+[earlydepthstencil]
+ShadowOutput surfaceMain(VSOutput input)
+{
+    ShadowOutput output;
+    output.visibility = uint4(0xffffffffu);
+    float3 normal = input.world_normal * rsqrt(max(dot(input.world_normal, input.world_normal), 1e-8));
+    output.surface = float4(input.world_position, pack_normal(normal));
+    return output;
+}

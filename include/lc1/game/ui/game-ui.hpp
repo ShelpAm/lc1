@@ -64,6 +64,9 @@ class GameUi {
     GameUiActions update(GameUiContext const &context);
 
     bool gameplay_enabled() const;
+
+    bool settings_open() const { return state_ == State::InSettings; }
+
     std::optional<CharacterPreviewRequest> character_preview() const;
 
     void open_save(std::string_view name);

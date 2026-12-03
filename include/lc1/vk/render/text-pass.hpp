@@ -64,6 +64,8 @@ class TextPass {
   public:
     TextPass(Device const &device, vk::SampleCountFlagBits samples);
 
+    void set_samples(vk::SampleCountFlagBits samples) { world_state_.samples = samples; }
+
     TextPass(TextPass const &) = delete;
     TextPass &operator=(TextPass const &) = delete;
     TextPass(TextPass &&) = delete;

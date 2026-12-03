@@ -5,7 +5,7 @@
 namespace lc1 {
 
 // Owns storage and build scratch. Device and referenced BLASes must outlive it.
-// Rebuild only after this frame slot's previous GPU use has completed.
+// Build/update only after this frame slot's previous GPU use has completed.
 class AccelerationStructure {
   public:
     AccelerationStructure(Device const &device, vk::AccelerationStructureTypeKHR type,
@@ -20,6 +20,11 @@ class AccelerationStructure {
     AccelerationStructure &operator=(AccelerationStructure &&) = delete;
     ~AccelerationStructure() = default;
 
+    // Borrows geometry through command recording. Update requires an earlier ALLOW_UPDATE build
+    // with identical topology. Caller orders batched builds and their consumers.
+    vk::AccelerationStructureBuildGeometryInfoKHR
+    build_info(vk::AccelerationStructureGeometryKHR const &geometry,
+               vk::BuildAccelerationStructureModeKHR mode) const;
     void build(vk::raii::CommandBuffer const &commands,
                vk::AccelerationStructureGeometryKHR const &geometry,
                std::uint32_t primitive_count) const;

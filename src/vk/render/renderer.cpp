@@ -83,6 +83,18 @@ Renderer::Renderer(Device const &device, std::vector<vk::Format> const &color_at
 {
 }
 
+void Renderer::apply_settings(GraphicsSettings const &settings)
+{
+    settings_ = settings;
+    cloud_settings_.view_steps = settings.cloud_view_steps;
+    cloud_settings_.light_steps = settings.cloud_light_steps;
+    main_state_.samples = hdr_sample_count(*device_, depth_format_,
+                                           static_cast<vk::SampleCountFlagBits>(settings.msaa));
+    particle_state_.samples = main_state_.samples;
+    text_pass_.set_samples(main_state_.samples);
+    reset_history();
+}
+
 void Renderer::reset_history() noexcept
 {
     ray_query_shadows_.reset_history();
@@ -144,6 +156,11 @@ FrameResources Renderer::make_frame_resources(std::uint32_t object_capacity) con
 
 void Renderer::ensure_attachments(FrameResources &resources, vk::Extent2D extent) const
 {
+    if (resources.attachment_samples != main_state_.samples) {
+        resources.depth_image.reset();
+        resources.color_image.reset();
+        resources.attachment_samples = main_state_.samples;
+    }
     // The caller has waited for these resources. Other submissions use their
     // own resources, so replacing these images needs no device-wide wait here.
     if (!resources.depth_image || resources.depth_image->extent() != extent) {
@@ -194,7 +211,16 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
                           scene::Scene const &input, scene::FpsCamera const &camera,
                           OutputSettings output, TextFrameInput text)
 {
+    vk::Extent2D const extent{
+        std::max(1U, static_cast<std::uint32_t>(target.extent.width * settings_.render_scale)),
+        std::max(1U, static_cast<std::uint32_t>(target.extent.height * settings_.render_scale))};
+    if (!settings_.bloom)
+        output.bloom_strength = 0;
     auto lights = input.lights();
+    for (auto &light : lights)
+        light.shadow_sample_count = std::min(light.shadow_sample_count, settings_.shadow_samples);
+    bool const ray_queries =
+        settings_.shadows || (settings_.ddgi && input.diffuse_gi().has_value());
     auto draws = input.draws(camera.view_projection_matrix());
     validate_draws(resources, target.extent, draws);
     resources.skinned_geometry.resize(draws.size());
@@ -228,33 +254,40 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
         .camera = camera,
         .lights = std::move(lights),
         .draws = std::move(draws),
-        .diffuse_gi = input.diffuse_gi(),
+        .diffuse_gi = settings_.ddgi ? input.diffuse_gi() : std::nullopt,
         .sky_color = input.sky() ? input.sky()->color : scene::Sky{}.color,
         .fog = input.fog(),
         .particles =
             std::vector<scene::Particle>{input.particles().begin(), input.particles().end()},
+        .graphics = settings_,
     });
     graph.add_pass("Frame uniforms", {"frame.inputs"}, {"frame.uniforms"},
                    [&resources, scene](CommandBuffer &) { resources.upload_uniforms(*scene); });
     graph.add_pass("Skinned geometry", {"frame.inputs"}, {"geometry.ready"},
-                   [this, &resources, scene](CommandBuffer &cmd) {
+                   [this, &resources, scene, ray_queries](CommandBuffer &cmd) {
+                       std::vector<MeshDeformation> updates;
                        for (std::size_t i = 0; i < scene->draws.size(); ++i)
                            if (auto const &vertices = scene->draws[i].skinned_vertices)
-                               resources.skinned_geometry[i].mesh->update_vertices(
-                                   *device_, cmd.raii(), *vertices);
+                               updates.push_back(
+                                   {resources.skinned_geometry[i].mesh.get(), *vertices});
+                       GpuMesh::update_vertices(*device_, cmd.raii(), updates, ray_queries);
                    });
-    graph.add_pass("Ray-query scene", {"frame.inputs", "geometry.ready"}, {"ray.scene"},
-                   [&resources, scene](CommandBuffer &cmd) {
-                       resources.ray_scene.update(cmd.raii(), scene->draws);
-                   });
-    ray_query_shadows_.add_passes(graph, resources, target.extent, scene);
+    if (ray_queries)
+        graph.add_pass("Ray-query scene", {"frame.inputs", "geometry.ready"}, {"ray.scene"},
+                       [&resources, scene](CommandBuffer &cmd) {
+                           resources.ray_scene.update(cmd.raii(), scene->draws);
+                       });
+    ray_query_shadows_.add_passes(graph, resources, extent, scene);
     graph.add_pass(
         "Material preparation", {"frame.inputs"}, {"material.frame"},
         [this, &resources, scene](CommandBuffer &) { prepare_materials(resources, scene->draws); });
-    ddgi_.add_passes(graph, resources, target.extent, scene);
-    bool const clouds_enabled = cloud_settings_.enabled;
-    std::vector<std::string> hdr_inputs{"frame.inputs", "frame.uniforms",
-                                        "shadow.filtered_visibility", "material.frame"};
+    ddgi_.add_passes(graph, resources, extent, scene);
+    bool const clouds_enabled = cloud_settings_.enabled && settings_.clouds;
+    std::vector<std::string> hdr_inputs{"frame.inputs", "frame.uniforms", "geometry.ready",
+                                        "material.frame"};
+    if (settings_.shadows)
+        hdr_inputs.emplace_back(settings_.shadow_filter ? "shadow.filtered_visibility"
+                                                        : "shadow.temporal_visibility");
     if (scene->diffuse_gi) {
         hdr_inputs.emplace_back("scene.surface");
         hdr_inputs.emplace_back("ddgi.irradiance");
@@ -262,7 +295,7 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
     graph.add_attachment_pass(
         "HDR lighting", std::move(hdr_inputs),
         {{"hdr.color", resources.hdr_image}, {"scene.depth", resources.depth_image}},
-        [this, &resources, extent = target.extent, scene, text,
+        [this, &resources, extent, scene, text,
          output](CommandBuffer &commands, std::span<vk::AttachmentStoreOp const> stores) {
             record_hdr(commands, resources, extent, *scene, text, stores[0], stores[1],
                        output.transparent_background);
@@ -270,18 +303,18 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
     // Clouds stand between the lit scene and the output chain: Bloom and tone mapping
     // both read the composited HDR image, so the layer's radiance is bloomed and tone
     // mapped with everything else instead of being pasted on afterwards.
-    if (clouds_enabled)
-        cloud_renderer_.add_passes(graph, resources, target.extent, cloud_settings_, scene);
+    if (clouds_enabled) {
+        cloud_renderer_.add_passes(graph, resources, extent, cloud_settings_, scene);
+    }
     auto const [hdr_name, hdr_slot] = clouds_enabled
                                           ? std::pair{"hdr.cloud", &resources.hdr_cloud_index}
                                           : std::pair{"hdr.color", &resources.hdr_index};
     std::vector<std::string> tone_map_inputs{hdr_name};
     if (output.bloom_strength > 0) {
-        graph.add_pass(
-            "Bloom", {hdr_name}, {"bloom.color"},
-            [this, &resources, extent = target.extent, hdr_slot](CommandBuffer &commands) {
-                record_bloom(commands, resources, extent, hdr_slot->value());
-            });
+        graph.add_pass("Bloom", {hdr_name}, {"bloom.color"},
+                       [this, &resources, extent, hdr_slot](CommandBuffer &commands) {
+                           record_bloom(commands, resources, extent, hdr_slot->value());
+                       });
         tone_map_inputs.emplace_back("bloom.color");
     }
     graph.add_in_place_pass("Tone mapping", std::move(tone_map_inputs), "output.target",
@@ -454,7 +487,11 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
             .lights_index = resources.lights_index,
             .object_data_index = resources.object_indices[i],
             .material_index = resources.material_indices[i],
-            .shadow_visibility_index = *resources.shadow_visibility_index,
+            .shadow_visibility_index =
+                scene.graphics.shadows
+                    ? (scene.graphics.shadow_filter ? *resources.shadow_visibility_index
+                                                    : *resources.resolved_visibility_index)
+                    : 0xffffffffU,
             .diffuse_gi_index = scene.diffuse_gi ? *resources.ddgi_index : 0xffffffffU,
         };
         resources.frame_buffers[i].upload(std::as_bytes(std::span{&frame_bo, 1}));

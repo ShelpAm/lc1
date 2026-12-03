@@ -4,6 +4,7 @@
 #include "lc1/scene/lights/light.hpp"
 #include "lc1/scene/scene.hpp"
 #include "lc1/vk/render/draw-item.hpp"
+#include "lc1/vk/render/graphics-settings.hpp"
 
 #include <vector>
 
@@ -21,6 +22,7 @@ struct FrameScene {
     glm::vec3 sky_color;
     std::optional<scene::DistanceFog> fog;
     std::vector<scene::Particle> particles;
+    GraphicsSettings graphics;
 };
 
 } // namespace lc1

@@ -335,6 +335,7 @@ target_link_libraries(lc1_game PUBLIC lc1_engine imgui::imgui Threads::Threads)
 add_executable(lc1
     app/main.cpp
     app/application.cpp
+    app/graphics-settings.cpp
 )
 target_link_libraries(lc1 PRIVATE lc1_game)
 add_imgui_backends(TARGET lc1 BACKENDS vulkan glfw DEPS
@@ -386,6 +387,7 @@ add_custom_target(copy_saves
     VERBATIM
 )
 configure_file(runtime/config.yaml runtime/config.yaml COPYONLY)
+configure_file(runtime/graphics-presets.yaml runtime/graphics-presets.yaml COPYONLY)
 add_dependencies(lc1 shaders copy_assets copy_saves copy_dialogs)
 
 include(CTest)
@@ -510,6 +512,11 @@ if(BUILD_TESTING)
     target_link_libraries(lc1_game_ui_tests PRIVATE lc1_game)
     lc1_enable_warnings(lc1_game_ui_tests)
     add_test(NAME game_ui COMMAND lc1_game_ui_tests)
+    add_executable(lc1_graphics_settings_tests tests/graphics-settings.cpp app/graphics-settings.cpp)
+    target_link_libraries(lc1_graphics_settings_tests PRIVATE lc1_engine imgui::imgui)
+    lc1_enable_warnings(lc1_graphics_settings_tests)
+    add_test(NAME graphics_settings COMMAND lc1_graphics_settings_tests)
+
     add_executable(lc1_render_graph_tests tests/render-graph.cpp)
     target_link_libraries(lc1_render_graph_tests PRIVATE lc1_engine)
     lc1_enable_warnings(lc1_render_graph_tests)

@@ -88,9 +88,11 @@ float4 fragMain(VSOutput input, uint sample_index: SV_SampleIndex) : SV_TARGET
     // enables full sample shading; evaluate UVs at that sample for texture detail.
     input.uv = EvaluateAttributeAtSample(input.uv, sample_index);
     Material material = load_material(frame_buffer.material_index);
-    Texture2D<uint4> shadow_visibility_values =
-        ResourceDescriptorHeap[frame_buffer.shadow_visibility_index];
-    uint4 visibility = shadow_visibility_values.Load(int3(int2(input.pos.xy), 0));
+    uint4 visibility = uint4(0xffffffffu);
+    if (frame_buffer.shadow_visibility_index != 0xffffffffu) {
+        Texture2D<uint4> shadow_visibility_values = ResourceDescriptorHeap[frame_buffer.shadow_visibility_index];
+        visibility = shadow_visibility_values.Load(int3(int2(input.pos.xy), 0));
+    }
     float3 base_color = saturate(
         material.base_color_texture.Sample(material.base_color_texture_sampler, input.uv).rgb *
         material.base_color_factor.rgb * input.color);

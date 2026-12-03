@@ -29,9 +29,6 @@ GpuMesh::GpuMesh(Device const &device, std::size_t vertex_count,
     index_staging_.emplace(device, indices.size_bytes(), vk::BufferUsageFlagBits2::eTransferSrc,
                            vma::AllocationCreateFlagBits::eHostAccessSequentialWrite);
     index_staging_->upload(std::as_bytes(indices));
-    acceleration_structure_.emplace(device, vk::AccelerationStructureTypeKHR::eBottomLevel,
-                                    acceleration_geometry(), index_count_ / 3,
-                                    vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastBuild);
 }
 
 vk::AccelerationStructureGeometryKHR GpuMesh::acceleration_geometry() const
@@ -54,10 +51,11 @@ vk::AccelerationStructureGeometryKHR GpuMesh::acceleration_geometry() const
 }
 
 void GpuMesh::update_vertices(Device const &device, vk::raii::CommandBuffer const &commands,
-                              std::span<Vertex const> vertices)
+                              std::span<MeshDeformation const> updates, bool ray_queries)
 {
-    update_bounds(vertices);
-    // Order the previous use of this slot's vertex/index buffers, BLAS and scratch.
+    if (updates.empty())
+        return;
+    // One dependency for the whole idle frame slot, before any of its copies or AS updates.
     vk::MemoryBarrier2 const before_update{
         .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
         .srcAccessMask = vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eMemoryWrite,
@@ -67,44 +65,86 @@ void GpuMesh::update_vertices(Device const &device, vk::raii::CommandBuffer cons
                          vk::AccessFlagBits2::eAccelerationStructureReadKHR |
                          vk::AccessFlagBits2::eAccelerationStructureWriteKHR};
     commands.pipelineBarrier2(vk::DependencyInfo{}.setMemoryBarriers(before_update));
-    if (vertices.size() != vertex_count_)
-        fail("deformation cannot change mesh vertex count");
-    if (!vertex_staging_)
-        vertex_staging_.emplace(device, vertices.size_bytes(),
-                                vk::BufferUsageFlagBits2::eTransferSrc,
-                                vma::AllocationCreateFlagBits::eHostAccessSequentialWrite);
-    has_tangents_ = std::ranges::all_of(vertices, valid_tangent_frame);
-    vertex_staging_->upload(std::as_bytes(vertices));
-    if (index_staging_) {
-        commands.copyBuffer(*index_staging_->raii(), *indices_.raii(),
-                            vk::BufferCopy{.size = index_count_ * sizeof(std::uint32_t)});
-        vk::BufferMemoryBarrier2 const index_barrier{
-            .srcStageMask = vk::PipelineStageFlagBits2::eCopy,
-            .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
-            .dstStageMask = vk::PipelineStageFlagBits2::eIndexInput |
-                            vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR |
-                            vk::PipelineStageFlagBits2::eFragmentShader,
-            .dstAccessMask = vk::AccessFlagBits2::eIndexRead | vk::AccessFlagBits2::eShaderRead,
-            .buffer = *indices_.raii(),
-            .offset = 0,
-            .size = vk::WholeSize};
-        commands.pipelineBarrier2(vk::DependencyInfo{}.setBufferMemoryBarriers(index_barrier));
+
+    std::vector<vk::AccelerationStructureGeometryKHR> geometries(updates.size());
+    std::vector<vk::AccelerationStructureBuildGeometryInfoKHR> builds;
+    std::vector<vk::AccelerationStructureBuildRangeInfoKHR> ranges(updates.size());
+    std::vector<vk::AccelerationStructureBuildRangeInfoKHR const *> range_pointers;
+    builds.reserve(updates.size());
+    range_pointers.reserve(updates.size());
+    for (std::size_t i = 0; i < updates.size(); ++i) {
+        auto &mesh = *updates[i].mesh;
+        auto const vertices = updates[i].vertices;
+        if (vertices.size() != mesh.vertex_count_)
+            fail("deformation cannot change mesh vertex count");
+        mesh.update_bounds(vertices);
+        if (!mesh.vertex_staging_)
+            mesh.vertex_staging_.emplace(device, vertices.size_bytes(),
+                                         vk::BufferUsageFlagBits2::eTransferSrc,
+                                         vma::AllocationCreateFlagBits::eHostAccessSequentialWrite);
+        mesh.has_tangents_ = std::ranges::all_of(vertices, valid_tangent_frame);
+        mesh.vertex_staging_->upload(std::as_bytes(vertices));
+        if (!mesh.deformation_initialized_) {
+            commands.copyBuffer(*mesh.index_staging_->raii(), *mesh.indices_.raii(),
+                                vk::BufferCopy{.size = mesh.index_count_ * sizeof(std::uint32_t)});
+        }
+        else {
+            // The slot fence has completed the first copy; topology never changes.
+            mesh.index_staging_.reset();
+        }
+        commands.copyBuffer(*mesh.vertex_staging_->raii(), *mesh.vertices_.raii(),
+                            vk::BufferCopy{.size = vertices.size_bytes()});
+        if (ray_queries) {
+            geometries[i] = mesh.acceleration_geometry();
+            if (!mesh.acceleration_structure_)
+                mesh.acceleration_structure_.emplace(
+                    device, vk::AccelerationStructureTypeKHR::eBottomLevel, geometries[i],
+                    mesh.index_count_ / 3,
+                    vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastBuild |
+                        vk::BuildAccelerationStructureFlagBitsKHR::eAllowUpdate);
+            builds.push_back(mesh.acceleration_structure_->build_info(
+                geometries[i], mesh.acceleration_initialized_
+                                   ? vk::BuildAccelerationStructureModeKHR::eUpdate
+                                   : vk::BuildAccelerationStructureModeKHR::eBuild));
+            ranges[i].primitiveCount = mesh.index_count_ / 3;
+            range_pointers.push_back(&ranges[i]);
+            mesh.acceleration_initialized_ = true;
+        }
     }
-    commands.copyBuffer(*vertex_staging_->raii(), *vertices_.raii(),
-                        vk::BufferCopy{.size = vertices.size_bytes()});
-    vk::BufferMemoryBarrier2 const barrier{
+    vk::MemoryBarrier2 const copied{
         .srcStageMask = vk::PipelineStageFlagBits2::eCopy,
         .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
         .dstStageMask = vk::PipelineStageFlagBits2::eVertexAttributeInput |
+                        vk::PipelineStageFlagBits2::eIndexInput |
                         vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR |
                         vk::PipelineStageFlagBits2::eFragmentShader,
-        .dstAccessMask =
-            vk::AccessFlagBits2::eVertexAttributeRead | vk::AccessFlagBits2::eShaderRead,
-        .buffer = *vertices_.raii(),
-        .offset = 0,
-        .size = vk::WholeSize};
-    commands.pipelineBarrier2(vk::DependencyInfo{}.setBufferMemoryBarriers(barrier));
-    acceleration_structure_->build(commands, acceleration_geometry(), index_count_ / 3);
+        .dstAccessMask = vk::AccessFlagBits2::eVertexAttributeRead |
+                         vk::AccessFlagBits2::eIndexRead | vk::AccessFlagBits2::eShaderRead};
+    commands.pipelineBarrier2(vk::DependencyInfo{}.setMemoryBarriers(copied));
+    // Each mesh owns distinct BLAS storage and scratch, so these builds can run independently.
+    if (!builds.empty())
+        commands.buildAccelerationStructuresKHR(builds, range_pointers);
+    vk::MemoryBarrier2 const built{
+        .srcStageMask = vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR,
+        .srcAccessMask = vk::AccessFlagBits2::eAccelerationStructureWriteKHR,
+        .dstStageMask = vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR |
+                        vk::PipelineStageFlagBits2::eFragmentShader,
+        .dstAccessMask = vk::AccessFlagBits2::eAccelerationStructureReadKHR};
+    commands.pipelineBarrier2(vk::DependencyInfo{}.setMemoryBarriers(built));
+    for (auto const &update : updates)
+        update.mesh->deformation_initialized_ = true;
+}
+
+void GpuMesh::ensure_acceleration_structure(Device const &device,
+                                            vk::raii::CommandBuffer const &commands) const
+{
+    if (acceleration_initialized_)
+        return;
+    auto const geometry = acceleration_geometry();
+    acceleration_structure_.emplace(device, vk::AccelerationStructureTypeKHR::eBottomLevel,
+                                    geometry, index_count_ / 3);
+    acceleration_structure_->build(commands, geometry, index_count_ / 3);
+    acceleration_initialized_ = true;
 }
 
 void GpuMesh::draw(vk::raii::CommandBuffer const &command_buffer,
@@ -142,7 +182,7 @@ bool GpuMesh::has_tangents() const
 
 vk::DeviceAddress GpuMesh::acceleration_structure_address() const
 {
-    return acceleration_structure_->address();
+    return acceleration_structure_.value().address();
 }
 
 } // namespace lc1

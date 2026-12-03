@@ -54,7 +54,7 @@ DdgiOutput ddgiBlend(float4 position : SV_Position)
     float2 moments = float2(0);
     float distance_weight = 0.0;
     uint backfaces = 0;
-    for (uint i = 0; i < 64u; ++i) {
+    for (uint i = 0; i < data.resolve.w; ++i) {
         float4 value = rays.Load(int3(i + cascade * data.emission_info.y, local_probe - data.update[cascade].x, 0));
         backfaces += value.w < 0.0 ? 1u : 0u;
         float cosine = max(dot(direction, ddgi_ray_direction(ddgi_index, i)), 0.0);
@@ -64,9 +64,9 @@ DdgiOutput ddgiBlend(float4 position : SV_Position)
         moments += float2(distance, distance * distance) * weight;
         distance_weight += weight;
     }
-    irradiance *= 4.0 * 3.14159265359 / 64.0;
+    irradiance *= 4.0 * 3.14159265359 / float(data.resolve.w);
     for (uint i = 0; i < data.emission_info.x; ++i) {
-        float4 value = rays.Load(int3(64u + i + cascade * data.emission_info.y,
+        float4 value = rays.Load(int3(data.resolve.w + i + cascade * data.emission_info.y,
                                      local_probe - data.update[cascade].x, 0));
         // All directional texels of a probe read the same sample. Reject its
         // zero energy before unpacking/normalizing the direction.
@@ -74,7 +74,7 @@ DdgiOutput ddgiBlend(float4 position : SV_Position)
             irradiance += value.rgb * max(dot(direction, unpack_normal(value.w)), 0.0);
     }
     moments /= max(distance_weight, 1e-6);
-    float valid = backfaces < 16u ? 1.0 : 0.0;
+    float valid = backfaces * 4u < data.resolve.w ? 1.0 : 0.0;
     // Near probes refresh every 32 frames, farther cascades every 64/128/128. Keep a modest history so sun
     // motion and extinguished emitters converge rather than persisting for seconds.
     float history_weight = has_history && output.irradiance.a > 0.0 && valid > 0.0 ? 0.5 : 0.0;

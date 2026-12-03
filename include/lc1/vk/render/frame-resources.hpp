@@ -27,6 +27,7 @@ struct ShadowAttachments {
 // for its previous GPU use before recording, replacing or destroying it.
 // Device and Renderer must outlive these resources.
 struct FrameResources {
+    vk::SampleCountFlagBits attachment_samples = vk::SampleCountFlagBits::e1;
     FrameResources(RayQueryScene ray_scene, std::unique_ptr<DescriptorHeap> heap, GpuBuffer camera,
                    GpuBuffer lights, GpuBuffer temporal, GpuBuffer tone_map, GpuBuffer cloud);
 

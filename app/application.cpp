@@ -17,8 +17,10 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <fstream>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 namespace lc1::app {
@@ -270,7 +272,13 @@ PFN_vkVoidFunction load_imgui_vulkan_function(char const *name, void *user_data)
 } // namespace
 
 Application::Application(int argc, char const *const *argv)
-    : config_(read_config(argc, argv)), window_{1280, 720, "lc1"},
+    : config_(read_config(argc, argv)),
+      graphics_settings_file_(config_.game_config.ui_settings_file.parent_path() /
+                              "graphics-settings.yaml"),
+      graphics_presets_(read_graphics_presets("runtime/graphics-presets.yaml")),
+      graphics_settings_(
+          read_graphics_settings(graphics_settings_file_, graphics_presets_.at("High"))),
+      graphics_draft_(graphics_settings_), window_{1280, 720, "lc1"},
       instance_{make_instance(loader_, window_, config_.enable_validation)},
       surface_{instance_, window_},
       device_{make_device(instance_, surface_, config_.device_filter)},
@@ -298,6 +306,7 @@ Application::Application(int argc, char const *const *argv)
           return ApplicationFrame{renderer_.make_frame_resources(frame_object_capacity_), {}};
       }))
 {
+    renderer_.apply_settings(graphics_settings_);
     spdlog::info("[world] WASD: walk, wheel: zoom, Shift: run, Y: camera lock, Space: "
                  "recenter, M: first-person/oblique view, left click: swing weapon, Esc: quit");
     spdlog::info("[showcase] F4: lighting, "
@@ -406,7 +415,8 @@ bool Application::prepare_swapchain()
     auto const modes = device_.raii_physical().getSurfacePresentModesKHR(surface_.raii());
     SwapchainConfig const config{
         .surface_format = surface_format_,
-        .present_mode = pick_present_mode(modes),
+        .present_mode =
+            graphics_settings_.vsync ? vk::PresentModeKHR::eFifo : pick_present_mode(modes),
         .min_image_count = pick_image_count(caps),
         .composite_alpha = pick_composite_alpha(caps.supportedCompositeAlpha),
     };
@@ -583,6 +593,7 @@ void Application::run_loop(std::function<bool()> const &stop_requested)
     };
 
     while (!game_->quit_requested() && !stop_requested()) {
+        auto const frame_started = std::chrono::steady_clock::now();
         window_.poll_events();
 
         if (auto directory = game_->take_save_request()) {
@@ -608,6 +619,16 @@ void Application::run_loop(std::function<bool()> const &stop_requested)
         game_->update(delta_seconds, window_.input(), preview_texture_);
         if (game_->quit_requested())
             break;
+        if (game_->ui().settings_open() &&
+            graphics_settings_ui(graphics_draft_, graphics_settings_, graphics_presets_,
+                                 static_cast<unsigned>(renderer_.sample_count()))) {
+            save_graphics_settings(graphics_settings_file_, graphics_draft_);
+            device_.wait_idle();
+            recreate_requested_ |= graphics_settings_.vsync != graphics_draft_.vsync;
+            graphics_settings_ = graphics_draft_;
+            renderer_.apply_settings(graphics_settings_);
+            stopwatch.tick();
+        }
         auto const required_capacity = game_->world_presentation().object_capacity();
         if (required_capacity > frame_object_capacity_) {
             device_.wait_idle();
@@ -632,6 +653,9 @@ void Application::run_loop(std::function<bool()> const &stop_requested)
             fail("VK_ERROR_SURFACE_LOST_KHR: the presentation surface is gone "
                  "and is not recoverable in this milestone");
         }
+        if (graphics_settings_.fps_limit != 0)
+            std::this_thread::sleep_until(
+                frame_started + std::chrono::duration<double>(1.0 / graphics_settings_.fps_limit));
     }
 }
 

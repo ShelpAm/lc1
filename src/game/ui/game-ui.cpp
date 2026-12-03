@@ -669,14 +669,6 @@ void clouds(lc1::CloudSettings *settings)
     ImGui::SetNextItemWidth(180.0F * ui_scale());
     ImGui::SliderFloat3("Wind (m/s)", &clouds.wind_velocity.x, -40.0F, 40.0F, "%.1f",
                         ImGuiSliderFlags_AlwaysClamp);
-    int view_steps = static_cast<int>(clouds.view_steps);
-    ImGui::SetNextItemWidth(180.0F * ui_scale());
-    if (ImGui::SliderInt("View steps", &view_steps, 8, 256, "%d", ImGuiSliderFlags_AlwaysClamp))
-        clouds.view_steps = static_cast<std::uint32_t>(view_steps);
-    int light_steps = static_cast<int>(clouds.light_steps);
-    ImGui::SetNextItemWidth(180.0F * ui_scale());
-    if (ImGui::SliderInt("Light steps", &light_steps, 1, 16, "%d", ImGuiSliderFlags_AlwaysClamp))
-        clouds.light_steps = static_cast<std::uint32_t>(light_steps);
     constexpr std::array<char const *, 5> const debug_names{"Off", "Density", "Sun transmittance",
                                                             "View transmittance", "Step count"};
     int debug = static_cast<int>(clouds.debug);

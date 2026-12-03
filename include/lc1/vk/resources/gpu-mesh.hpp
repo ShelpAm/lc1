@@ -20,6 +20,13 @@
 namespace lc1 {
 
 class Device;
+class GpuMesh;
+
+struct MeshDeformation {
+    // Non-null borrow; mesh and vertices must survive this call, GPU resources survive submission.
+    GpuMesh *mesh;
+    std::span<Vertex const> vertices;
+};
 
 struct MeshUploadBatch {
     vk::raii::CommandBuffer const &commands;
@@ -52,9 +59,13 @@ class GpuMesh {
     void draw(vk::raii::CommandBuffer const &command_buffer,
               std::optional<std::uint32_t> index_count = {}) const;
 
+    // Each mesh must come from the deformable constructor and occur once in this batch.
     // Current frame slot must be idle. Staging and geometry survive GPU execution.
-    void update_vertices(Device const &device, vk::raii::CommandBuffer const &commands,
-                         std::span<Vertex const> vertices);
+    static void update_vertices(Device const &device, vk::raii::CommandBuffer const &commands,
+                                std::span<MeshDeformation const> updates, bool ray_queries = true);
+    // Lazy static BLAS: record before its first ray consumer on the same queue.
+    void ensure_acceleration_structure(Device const &device,
+                                       vk::raii::CommandBuffer const &commands) const;
     bool has_tangents() const;
 
     // Local-space bounds of the uploaded vertices, retained without CPU geometry.
@@ -79,8 +90,10 @@ class GpuMesh {
     GpuBuffer indices_;
     std::uint32_t index_count_;
     vk::IndexType index_type_;
-    std::optional<AccelerationStructure> acceleration_structure_;
+    mutable std::optional<AccelerationStructure> acceleration_structure_;
+    mutable bool acceleration_initialized_ = false;
     bool has_tangents_ = false;
+    bool deformation_initialized_ = false;
 };
 
 template <std::unsigned_integral T>
@@ -114,10 +127,6 @@ inline GpuMesh::GpuMesh(Device const &device, std::span<Vertex const> vertices,
     if (vertex_count_ == 0 || index_count_ == 0 || index_count_ % 3 != 0 ||
         (index_type_ != vk::IndexType::eUint16 && index_type_ != vk::IndexType::eUint32))
         fail("ray query meshes require nonempty indexed triangles with uint16/uint32 indices");
-    auto const geometry = acceleration_geometry();
-    acceleration_structure_.emplace(device, vk::AccelerationStructureTypeKHR::eBottomLevel,
-                                    geometry, index_count_ / 3);
-
     auto const record = [&](vk::raii::CommandBuffer const &command_buffer) {
         command_buffer.copyBuffer(*staging_vertices.raii(), *vertices_.raii(),
                                   vk::BufferCopy{.size = vertices.size_bytes()});
@@ -157,7 +166,6 @@ inline GpuMesh::GpuMesh(Device const &device, std::span<Vertex const> vertices,
             .size = vk::WholeSize,
         };
         command_buffer.pipelineBarrier2(vk::DependencyInfo{}.setBufferMemoryBarriers(barrier2));
-        acceleration_structure_->build(command_buffer, geometry, index_count_ / 3);
     };
     if (batch) {
         record(batch->commands);

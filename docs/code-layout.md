@@ -291,3 +291,10 @@ Debug 提供存档逐对象明细、controller/route 绑定、model cache miss �
 
 异常继续向既有 UI 或应用边界传播并记录一次：`lc1::Error` 记录 `diagnostic()`，UI 显示 `what()`。
 最外层 fatal 使用 Critical，保留原有 Debug rethrow；不在每一层添加 catch 或重复记录同一异常。
+
+## Graphics settings ownership
+
+Application owns GraphicsSettings, presets, persistence and the Graphics settings window. GameUi only
+reports whether its Settings menu is open. Application applies changes before frame submission;
+Renderer receives concrete settings and snapshots them for the render graph. Settings persist across
+GameSession replacement and do not enter gameplay saves. See [RenderGraph](render-graph.md#graphics-settings).

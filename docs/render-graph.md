@@ -145,3 +145,45 @@ Application 在世界图之前按需调用独立 Renderer 的 `record()`，将�
 预览开启 `OutputSettings::transparent_background`：HDR 背景清为 alpha 0，实体表面仍输出 alpha 1，
 色调映射保留 HDR alpha。预览关闭云、Bloom 和文字，背景为零辐射；ImGui 用 straight alpha
 将人物或物品直接混合到外层面板。普通游戏输出保持默认不透明清屏。
+
+## Graphics settings
+
+`Application` owns the active and editable `GraphicsSettings`. Presets are complete records in
+`runtime/graphics-presets.yaml`; selecting one replaces the editable record. A modified record
+is shown as Custom. The Graphics window appears with the Settings menu. Apply saves the record
+beside the configured UI settings file as `graphics-settings.yaml`, waits for outstanding GPU work,
+and passes it to `Renderer::apply_settings()`. Loading a world leaves the active settings intact.
+MSAA is resolved against the HDR/depth formats supported by the device; the UI shows the active value.
+The initial choice is High when no user settings file exists. Parsing validates external values once.
+
+The first implementation exposes render scale, MSAA, VSync, FPS limit, ray-query shadows and their
+sample cap/spatial filter, DDGI rays/update budget, cloud march budgets, and Bloom enablement.
+Preset values do not change scene lights, weather, collision, animation timing or simulation ticks.
+Shadow Map, independent shadow/cloud resolution controls and GPU skinning are not implemented.
+The current presets are tuning starting points, not FPS guarantees.
+
+Settings are copied into the immutable `FrameScene`. Internal HDR, depth, shadows, DDGI resolve,
+clouds and Bloom use the scaled extent. Tone mapping samples the HDR image at output resolution;
+at native resolution it retains the original texel load. Screen text and ImGui remain at output
+resolution. When MSAA changes, each idle frame slot replaces its depth/MSAA attachments on reuse.
+Applying settings invalidates temporal histories; resizing a shared history retains its existing
+all-submissions wait requirement. VSync changes recreate the swapchain on the next loop iteration.
+VSync off uses the existing Mailbox/FIFO fallback policy; FPS limit zero disables the CPU limiter.
+
+The render graph registers `Ray-query scene` only when shadows or scene DDGI need it. Dynamic
+vertex uploads still run for rasterization, but their BLAS builds/updates are skipped without ray
+consumers. Static BLASes are built lazily when a ray scene first references them. Existing BLAS/TLAS
+allocations may remain cached when disabled. A later enable uses the current deformation and updates
+TLAS before the first query. Mesh ownership and GPU completion constraints remain unchanged.
+
+With shadows disabled and DDGI active, `Scene surface` generates positions/normals with a fragment
+entry point that performs no ray queries. It does not register shadow temporal resolve or filtering.
+With both disabled, surface generation is skipped too. HDR uses full visibility without reading a
+shadow descriptor. With spatial filtering disabled, HDR reads the current temporal result directly.
+`HDR lighting` explicitly depends on `geometry.ready` even when no ray-query pass exists.
+
+`lc1_graphics_settings_tests` covers preset loading, custom-setting round trips and input errors.
+`lc1_shadow_path_tests` covers independent DDGI, shadow disable/enable after deformation, resolution
+and MSAA changes, and exact pixels after restoring the original settings. Run these GPU checks with
+validation enabled. Performance runs disable validation separately and use identical save/view/output
+resolution, with warmup excluded.

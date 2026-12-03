@@ -176,10 +176,15 @@ GLB/glTF 支持一个顶点最多四个关节的线性混合蒙皮。加载器�
 
 Scene 的 DrawItem 保存本帧变形顶点的不可变快照。Renderer 在各个 FrameResources 中独立拥有
 动态顶点/索引缓冲、上传暂存和 BLAS，仅在对应帧槽 fence 完成后复用。
-`Skinned geometry` pass 在同一次帧提交中上传顶点并重建 BLAS，随后重建 TLAS；
+`Skinned geometry` pass 在同一次帧提交中集中上传本帧的变形顶点，在需要 ray query 时再批量构建或更新 BLAS，随后更新 TLAS。
+每个动态 mesh 在各帧槽首次需要 ray query 时以 `ALLOW_UPDATE | PreferFastBuild` 构建 BLAS，之后用 in-place `UPDATE`；
+vertex/index format、顶点数、triangle 数和 index buffer 保持不变，rasterization 与 ray query 使用完整原始几何。
+index buffer 仅在首次使用时复制；其 staging 在该槽下一次 fence 完成后释放。
+copy → geometry reads 和 BLAS → TLAS/ray query 的 barrier 按整批录制，每个 mesh 保有独立的 BLAS storage 与 scratch，
+scratch 分配覆盖 build 和 update 两种需求。批量录制不引入逐 mesh 等待；
 光栅、ray-query 阴影和 DDGI 读取相同的变形几何，不使用绑定姿态阴影，也不逐帧等待队列空闲。
 阴影历史使用原始资产身份，避免不同帧槽缓冲导致全场景拓扑失效；变形接收面本身拒绝历史。
-当前使用 CPU 蒙皮与 GPU 上传。每帧重建的角色 BLAS 采用 `PreferFastBuild`，静态几何仍以追踪性能优先。
+当前使用 CPU 蒙皮与 GPU 上传。角色 BLAS 更新沿用初次构建时的 flags，静态几何仍以追踪性能优先。
 尚无 GPU 蒙皮、动画混合或 root motion。
 
 兰博接入资源由 `python scripts/prepare-rumble.py` 从原始 `models/rumble/source.glb` 生成；
@@ -238,3 +243,7 @@ GPU 目标 `lc1_pbr_tests` 增加共享网格的多节点动画回读，检查�
 
 `GpuMesh` 上传静态顶点、更新帧槽蒙皮顶点时同时保留局部空间包围盒，不保留整份静态 CPU 顶点。
 人物面板用各网格包围盒与当前节点变换计算人物及装备的整体范围，自动取景；预览资产仍借用原有 GPU 模型。
+
+静态 mesh 的 BLAS 延迟到首个 ray-query consumer 录制时构建。画质设置关闭所有 ray-query consumer 后，
+动态 vertex 上传继续执行，BLAS/TLAS 不再更新；已有 allocations 保留供重新开启使用。设置与 pass 依赖见
+[RenderGraph](render-graph.md#graphics-settings)。

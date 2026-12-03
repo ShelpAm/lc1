@@ -57,6 +57,7 @@ GraphicsShaders make_shadow_temporal_shaders(Device const &device)
 RayQueryShadows::RayQueryShadows(Device const &device, vk::Format depth_format)
     : device_{&device}, depth_format_{depth_format},
       visibility_shaders_{make_shadow_visibility_shaders(device)},
+      surface_shaders_{device, "shaders/visibility.spv", "vertMain", "surfaceMain"},
       temporal_shaders_{make_shadow_temporal_shaders(device)},
       spatial_shaders_{device, "shaders/spatial-shadows.spv", "spatialVert", "spatialFrag"}
 {
@@ -73,6 +74,28 @@ void RayQueryShadows::reset_history() noexcept
 void RayQueryShadows::add_passes(RenderGraph &graph, FrameResources &resources, vk::Extent2D extent,
                                  std::shared_ptr<FrameScene const> scene)
 {
+    if (!scene->graphics.shadows) {
+        graph.add_pass("Invalidate shadow history", {}, {},
+                       [this](CommandBuffer &) { reset_history(); });
+        if (!scene->diffuse_gi)
+            return;
+        graph.add_pass("Surface preparation", {"frame.inputs"}, {"surface.frame"},
+                       [this, &resources, extent](CommandBuffer &) {
+                           ensure_attachments(resources, extent);
+                           resources.pass_data.current_surface = resources.image_index(
+                               resources.surface_index, *resources.scene_surface);
+                       });
+        graph.add_attachment_pass(
+            "Scene surface", {"frame.uniforms", "geometry.ready", "surface.frame"},
+            {{"scene.surface", resources.scene_surface}},
+            [this, &resources, extent, scene](CommandBuffer &cmd,
+                                              std::span<vk::AttachmentStoreOp const> stores) {
+                cmd.bind_descriptor_heap(*resources.descriptor_heap);
+                record_visibility(cmd, resources, extent, scene->draws,
+                                  vk::AttachmentStoreOp::eDontCare, stores[0], false);
+            });
+        return;
+    }
     graph.add_pass("Shadow frame preparation", {"frame.inputs"}, {"shadow.frame", "shadow.history"},
                    [this, &resources, extent, scene](CommandBuffer &cmd) {
                        prepare_frame(cmd, resources, extent, scene->lights, scene->draws);
@@ -95,13 +118,14 @@ void RayQueryShadows::add_passes(RenderGraph &graph, FrameResources &resources, 
                        resolve_history(cmd, resources, extent);
                        finish_frame(scene->camera, scene->lights, scene->draws);
                    });
-    graph.add_in_place_pass("Spatial shadow filter",
-                            {"shadow.temporal_visibility", "scene.surface", "frame.uniforms"},
-                            "shadow.raw_visibility", "shadow.filtered_visibility",
-                            [this, &resources, extent](CommandBuffer &cmd) {
-                                cmd.bind_descriptor_heap(*resources.descriptor_heap);
-                                filter_history(cmd, resources, extent);
-                            });
+    if (scene->graphics.shadow_filter)
+        graph.add_in_place_pass("Spatial shadow filter",
+                                {"shadow.temporal_visibility", "scene.surface", "frame.uniforms"},
+                                "shadow.raw_visibility", "shadow.filtered_visibility",
+                                [this, &resources, extent](CommandBuffer &cmd) {
+                                    cmd.bind_descriptor_heap(*resources.descriptor_heap);
+                                    filter_history(cmd, resources, extent);
+                                });
 }
 
 void RayQueryShadows::ensure_attachments(FrameResources &resources, vk::Extent2D extent) const
@@ -133,7 +157,7 @@ void RayQueryShadows::ensure_attachments(FrameResources &resources, vk::Extent2D
 void RayQueryShadows::record_visibility(CommandBuffer &cmd, FrameResources &resources,
                                         vk::Extent2D extent, std::span<DrawItem const> draws,
                                         vk::AttachmentStoreOp visibility_store,
-                                        vk::AttachmentStoreOp surface_store) const
+                                        vk::AttachmentStoreOp surface_store, bool shadows) const
 {
     auto const &commands = cmd.raii();
     auto const &visibility = *resources.shadow.visibility;
@@ -191,7 +215,7 @@ void RayQueryShadows::record_visibility(CommandBuffer &cmd, FrameResources &reso
     std::array const attachments{color_attachment, surface_attachment};
     rendering.setColorAttachments(attachments);
     commands.beginRendering(rendering);
-    visibility_shaders_.bind_to_command_buffer(cmd);
+    (shadows ? visibility_shaders_ : surface_shaders_).bind_to_command_buffer(cmd);
     set_graphics_state(commands, visibility_state_);
     commands.setViewportWithCount(vk::Viewport{
         .y = static_cast<float>(extent.height),
@@ -216,7 +240,7 @@ void RayQueryShadows::record_visibility(CommandBuffer &cmd, FrameResources &reso
             .lights = resources.lights_index,
             .object = resources.object_indices[i],
             .temporal = resources.pass_data.temporal,
-            .scene = resources.ray_scene.address(),
+            .scene = shadows ? resources.ray_scene.address() : 0,
             .surface_id = static_cast<std::uint32_t>(i + 1),
             .moving = moving ? 1U : 0U,
         };

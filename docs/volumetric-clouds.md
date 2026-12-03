@@ -235,3 +235,7 @@ GPU 测试同时要求细节侵蚀能把薄边缘切成空隙、长太阳路径�
 `artifacts/solar-day-clear.ppm`、`solar-day-clouds.ppm` 与 `solar-sunset.ppm` 使用正常 55° 视场角、
 960×540、曝光 2、Bloom 0.12 与 sRGB 输出，供检查正常视角的太阳／天空关系。
 GPU 数值检查额外覆盖圆盘外的亮晕与没有方向光时不产生太阳。
+
+Cloud view/light step budgets for the game are applied through GraphicsSettings. The Cloud debug
+panel retains weather/shape and debug-view controls. Presets do not replace authored cloud density,
+coverage or lighting. See [Graphics settings](render-graph.md#graphics-settings).

@@ -181,6 +181,15 @@ directory. `make run` uses the build directory, including for Release.
 `--device SUBSTRING` filters GPUs by device name. Pass options through `make run`
 or `make run-gdb` with `ARGS`, for example `make run ARGS='--device Radeon --player-id 1'`.
 
+### Graphics quality
+
+Open Settings from the main menu (Esc during play), then use the Graphics window. Select a preset
+or adjust individual values and choose Apply & save. Presets live in `runtime/graphics-presets.yaml`;
+user graphics settings are stored next to `game_config.ui_settings_file` as `graphics-settings.yaml`.
+High preserves the previous rendering budgets. Low disables ray-query shadows, DDGI, clouds and
+Bloom, uses 1x MSAA and 75% render scale. Output/UI resolution stays unchanged. See
+[the settings contract](docs/render-graph.md#graphics-settings) for runtime application and limitations.
+
 ## Windows builds
 
 ### Cross-compiling on Linux

@@ -12,9 +12,17 @@ void Renderer::tone_map(CommandBuffer &wrapped, FrameResources &resources,
     wrapped.bind_descriptor_heap(*resources.descriptor_heap);
     auto pass = resources.pass_data;
     pass.hdr_image = hdr_index;
+    auto sampler = Sampler::default_create_info(*device_);
+    sampler.addressModeU = sampler.addressModeV = sampler.addressModeW =
+        vk::SamplerAddressMode::eClampToEdge;
+    sampler.anisotropyEnable = false;
+    pass.bloom_sampler = resources.sampler_index(resources.bloom_sampler, sampler);
     wrapped.push_data(std::span{&pass, 1});
     ToneMapData const data{{output.exposure, output.encoding == OutputEncoding::Srgb ? 1.0F : 0.0F,
-                            output.bloom_strength, 0.0F}};
+                            output.bloom_strength, 0.0F},
+                           {target.extent.width, target.extent.height,
+                            resources.hdr_image->extent().width,
+                            resources.hdr_image->extent().height}};
     resources.tone_map_buffer.upload(std::as_bytes(std::span{&data, 1}));
     vk::RenderingAttachmentInfo const attachment{
         .imageView = **target.view,

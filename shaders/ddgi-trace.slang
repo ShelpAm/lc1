@@ -23,8 +23,8 @@ float4 ddgiTrace(float4 pixel : SV_Position) : SV_Target
     uint ray_index = uint(pixel.x) % data.emission_info.y;
     uint probe = data.update[cascade].x + uint(pixel.y);
     float3 origin = data.origin_spacing[cascade].xyz + float3(ddgi_probe_coord(probe)) * data.origin_spacing[cascade].w;
-    if (ray_index >= 64u)
-        return ddgi_emission(ddgi_index, ray_index - 64u, origin, false, float3(0));
+    if (ray_index >= data.resolve.w)
+        return ddgi_emission(ddgi_index, ray_index - data.resolve.w, origin, false, float3(0));
     float3 direction = ddgi_ray_direction(ddgi_index, ray_index);
     RaytracingAccelerationStructure scene = RaytracingAccelerationStructure(data.scene);
     RayDesc ray;

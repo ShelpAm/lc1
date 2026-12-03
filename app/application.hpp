@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics-settings.hpp"
 #include "lc1/vk/render/renderer.hpp"
 
 #include "lc1/game/session/game-session.hpp"
@@ -61,6 +62,10 @@ class Application {
     void run_loop(std::function<bool()> const &stop_requested);
 
     ApplicationConfig config_;
+    std::filesystem::path graphics_settings_file_;
+    GraphicsPresets graphics_presets_;
+    GraphicsSettings graphics_settings_;
+    GraphicsSettings graphics_draft_;
 
     // Declaration order is the lifetime contract: the loader dies last, Window
     // outlives the surface, and all GPU objects die before Device/Instance.

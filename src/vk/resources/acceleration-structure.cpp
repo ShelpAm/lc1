@@ -1,11 +1,13 @@
 #include "lc1/vk/resources/acceleration-structure.hpp"
 #include "lc1/vk/core/device.hpp"
+#include <algorithm>
 
 namespace lc1 {
 namespace {
 vk::AccelerationStructureBuildGeometryInfoKHR
-build_info(vk::AccelerationStructureTypeKHR type, vk::BuildAccelerationStructureFlagsKHR flags,
-           vk::AccelerationStructureGeometryKHR const &geometry)
+geometry_build_info(vk::AccelerationStructureTypeKHR type,
+                    vk::BuildAccelerationStructureFlagsKHR flags,
+                    vk::AccelerationStructureGeometryKHR const &geometry)
 {
     vk::AccelerationStructureBuildGeometryInfoKHR info{
         .type = type,
@@ -31,7 +33,7 @@ build_sizes(Device const &device, vk::AccelerationStructureTypeKHR type,
             vk::AccelerationStructureGeometryKHR const &geometry, std::uint32_t capacity)
 {
     return device.raii().getAccelerationStructureBuildSizesKHR(
-        vk::AccelerationStructureBuildTypeKHR::eDevice, build_info(type, flags, geometry),
+        vk::AccelerationStructureBuildTypeKHR::eDevice, geometry_build_info(type, flags, geometry),
         capacity);
 }
 } // namespace
@@ -46,7 +48,9 @@ AccelerationStructure::AccelerationStructure(Device const &device,
       storage_{device, sizes_.accelerationStructureSize,
                vk::BufferUsageFlagBits2::eAccelerationStructureStorageKHR |
                    vk::BufferUsageFlagBits2::eShaderDeviceAddress},
-      scratch_{device, sizes_.buildScratchSize + scratch_alignment(device),
+      scratch_{device,
+               std::max(sizes_.buildScratchSize, sizes_.updateScratchSize) +
+                   scratch_alignment(device),
                vk::BufferUsageFlagBits2::eStorageBuffer |
                    vk::BufferUsageFlagBits2::eShaderDeviceAddress},
       scratch_address_{(device.raii().getBufferAddress({.buffer = *scratch_.raii()}) +
@@ -59,15 +63,27 @@ AccelerationStructure::AccelerationStructure(Device const &device,
 {
 }
 
+vk::AccelerationStructureBuildGeometryInfoKHR
+AccelerationStructure::build_info(vk::AccelerationStructureGeometryKHR const &geometry,
+                                  vk::BuildAccelerationStructureModeKHR mode) const
+{
+    auto info = geometry_build_info(type_, flags_, geometry);
+    info.mode = mode;
+    info.srcAccelerationStructure = mode == vk::BuildAccelerationStructureModeKHR::eUpdate
+                                        ? *handle_
+                                        : vk::AccelerationStructureKHR{};
+    info.dstAccelerationStructure = *handle_;
+    info.scratchData.deviceAddress = scratch_address_;
+    return info;
+}
+
 void AccelerationStructure::build(vk::raii::CommandBuffer const &commands,
                                   vk::AccelerationStructureGeometryKHR const &geometry,
                                   std::uint32_t primitive_count) const
 {
     if (primitive_count > capacity_)
         fail("acceleration structure build exceeds capacity");
-    auto info = build_info(type_, flags_, geometry);
-    info.dstAccelerationStructure = *handle_;
-    info.scratchData.deviceAddress = scratch_address_;
+    auto info = build_info(geometry, vk::BuildAccelerationStructureModeKHR::eBuild);
     vk::AccelerationStructureBuildRangeInfoKHR const range{.primitiveCount = primitive_count};
     commands.buildAccelerationStructuresKHR(info, &range);
     // BLAS -> TLAS build, and TLAS -> fragment ray query. Applies to later submits too.

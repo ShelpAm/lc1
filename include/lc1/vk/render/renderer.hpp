@@ -2,6 +2,7 @@
 
 #include "lc1/vk/render/ddgi.hpp"
 #include "lc1/vk/render/draw-item.hpp"
+#include "lc1/vk/render/graphics-settings.hpp"
 
 #include "lc1/scene/scene.hpp"
 #include "lc1/vk/core/common.hpp"
@@ -60,6 +61,8 @@ class Renderer {
     Renderer &operator=(Renderer &&) = delete;
 
     vk::SampleCountFlagBits sample_count() const;
+    // Caller drains outstanding GPU work before applying changes.
+    void apply_settings(GraphicsSettings const &settings);
 
     // Layer-based volumetric clouds are configured and enabled here. Disabled by
     // default: the pass, the 3D shape volume and both intermediate images exist only
@@ -136,6 +139,7 @@ class Renderer {
     Ddgi ddgi_;
     VolumetricCloudRenderer cloud_renderer_;
     CloudSettings cloud_settings_;
+    GraphicsSettings settings_;
     vk::SamplerCreateInfo default_sampler_info_;
     // Fallback textures for omitted material slots.
     GpuTexture white_srgb_;

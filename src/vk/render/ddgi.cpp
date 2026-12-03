@@ -17,7 +17,7 @@ namespace {
 constexpr vk::Extent2D atlas_extent{512,
                                     1024}; // Four cascades of 64 x 32 tiles, 8 x 8 texels each.
 constexpr std::uint32_t probe_count = 2048;
-constexpr std::uint32_t ray_count = 64;
+
 constexpr std::array spacings{4.0F, 16.0F, 64.0F, 256.0F};
 constexpr std::array batches{64U, 32U, 16U, 16U};
 
@@ -147,6 +147,7 @@ void Ddgi::record(CommandBuffer &cmd, FrameResources &resources, vk::Extent2D ex
         }
     }
     auto const emission_samples = static_cast<std::uint32_t>(emitters.size()) * 4U;
+    auto const ray_count = scene.graphics.gi_rays;
     auto const rays_per_cascade = ray_count + emission_samples;
     auto const mask_count = std::max(1U, (emission_samples + 127U) / 128U);
     vk::Extent2D const candidate_extent{64U * mask_count, 128U};
@@ -158,7 +159,7 @@ void Ddgi::record(CommandBuffer &cmd, FrameResources &resources, vk::Extent2D ex
     vk::Extent2D const emission_extent{4, std::max(1U, emission_samples)};
     if (!resources.ddgi_emission || resources.ddgi_emission->extent() != emission_extent)
         resources.ddgi_emission.emplace(make_image(emission_extent));
-    auto const count = valid_ ? batches.front() : probe_count;
+    auto const count = valid_ ? batches.front() / scene.graphics.gi_update_divisor : probe_count;
     vk::Extent2D const rays_extent{rays_per_cascade * 4U, count};
     if (!resources.ddgi_rays || resources.ddgi_rays->extent() != rays_extent)
         resources.ddgi_rays.emplace(make_image(rays_extent));
@@ -209,14 +210,15 @@ void Ddgi::record(CommandBuffer &cmd, FrameResources &resources, vk::Extent2D ex
         .outputs = {indices[3], indices[4], resources.lights_index, indices[5]},
         .geometry = resources.ddgi_geometry->device_address(),
         .scene = resources.ray_scene.address(),
-        .resolve = {*resources.surface_index, extent.width, extent.height, 0},
+        .resolve = {*resources.surface_index, extent.width, extent.height, ray_count},
         .directions = {},
         .emitters = resources.ddgi_emitters->device_address(),
         .emission_info = {emission_samples, rays_per_cascade},
         .emitter_images = {indices[6], indices[7], mask_count, 0},
     };
     for (std::size_t cascade = 0; cascade < spacings.size(); ++cascade) {
-        auto const batch = valid_ ? batches[cascade] : probe_count;
+        auto const batch =
+            valid_ ? batches[cascade] / scene.graphics.gi_update_divisor : probe_count;
         auto const first = (sequence_ % (probe_count / batch)) * batch;
         data.update[cascade] = {first, batch, sequence_, valid_ ? 1U : 0U};
     }

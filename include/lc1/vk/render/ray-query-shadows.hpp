@@ -57,7 +57,7 @@ class RayQueryShadows {
     void ensure_attachments(FrameResources &resources, vk::Extent2D extent) const;
     void record_visibility(CommandBuffer &cmd, FrameResources &resources, vk::Extent2D extent,
                            std::span<DrawItem const> draws, vk::AttachmentStoreOp visibility_store,
-                           vk::AttachmentStoreOp surface_store) const;
+                           vk::AttachmentStoreOp surface_store, bool shadows = true) const;
     void prepare_history(vk::raii::CommandBuffer const &commands, FrameResources &resources,
                          vk::Extent2D extent);
     void resolve_history(CommandBuffer &commands, FrameResources &resources,
@@ -70,6 +70,7 @@ class RayQueryShadows {
     GraphicsState visibility_state_{
         .vertex_input = VertexInput::Mesh, .color_attachment_count = 2, .depth_test = true};
     GraphicsShaders visibility_shaders_;
+    GraphicsShaders surface_shaders_;
     GraphicsState temporal_state_{.color_attachment_count = 2};
     GraphicsShaders temporal_shaders_;
     GraphicsState spatial_state_{};

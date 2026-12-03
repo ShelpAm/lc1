@@ -32,7 +32,7 @@ std::vector<std::uint8_t> render(lc1::Device const &device, lc1::Renderer &rende
                                  lc1::FrameResources &frame, lc1::scene::FpsCamera &camera,
                                  std::span<lc1::scene::Light const> lights,
                                  std::span<lc1::scene::Model const> draws,
-                                 vk::Extent2D extent = {64, 64})
+                                 vk::Extent2D extent = {64, 64}, bool gi = false)
 {
     lc1::GpuImage output{device,
                          vk::Format::eR8G8B8A8Unorm,
@@ -47,6 +47,8 @@ std::vector<std::uint8_t> render(lc1::Device const &device, lc1::Renderer &rende
         {.flags = vma::AllocationCreateFlagBits::eHostAccessRandom,
          .usage = vma::MemoryUsage::eAuto});
     lc1::scene::Scene scene;
+    if (gi)
+        scene.set_diffuse_gi(lc1::scene::DiffuseGi{.sky_radiance = glm::vec3{0.2F}});
     for (auto const &light : lights)
         scene.add_light(light);
     for (auto const &draw : draws)
@@ -227,19 +229,25 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
         .indices = face,
         .influences = std::vector<lc1::scene::VertexInfluences>(
             patch.size(), {.joints = {0, 0, 0, 0}, .weights = {1, 0, 0, 0}})};
-    lc1::scene::GpuModel moving_patch{device,
-                                      lc1::scene::ModelData{{{floor, face}, {patch, face}},
-                                                            {{.name = "floor", .mesh_index = 0},
-                                                             {.name = "caster", .mesh_index = 1},
-                                                             {.name = "joint"}},
-                                                            {},
-                                                            {std::move(skin)}}};
+    auto second_skin = skin;
+    second_skin.node = 3;
+    second_skin.skin.joints = {4};
+    lc1::scene::GpuModel moving_patch{
+        device, lc1::scene::ModelData{{{floor, face}, {patch, face}},
+                                      {{.name = "floor", .mesh_index = 0},
+                                       {.name = "caster", .mesh_index = 1},
+                                       {.name = "joint"},
+                                       {.name = "second caster", .mesh_index = 1},
+                                       {.name = "second joint"}},
+                                      {},
+                                      {std::move(skin), std::move(second_skin)}}};
     std::array skinned{lc1::scene::Model{.model = &moving_patch,
                                          .material = &material,
                                          .use_view_indices = true,
-                                         .view_hidden_nodes = {false, true, false}}};
-    auto skin_frame = renderer.make_frame_resources(2);
+                                         .view_hidden_nodes = {false, true, false, true, false}}};
+    auto skin_frame = renderer.make_frame_resources(3);
     skinned.front().pose.set_local_transform(2, {.translation = {6, 0, 0}});
+    skinned.front().pose.set_local_transform(4, {.translation = {-6, 0, 0}});
     auto const clear = render(device, renderer, skin_frame, camera, lights, skinned);
     auto const tlas = skin_frame.ray_scene.address();
     auto const blas = skin_frame.skinned_geometry[1].mesh->acceleration_structure_address();
@@ -250,6 +258,73 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
           "a joint-only pose change must reuse the slot's TLAS and BLAS allocations");
     check(clear[center] > occluded[center] + 30,
           "the updated TLAS must trace the hidden caster at its new skinned bounds");
+
+    // Updated BLASes in two reused slots must reproduce a fresh build, including large
+    // deformations, two independent casters in one batch, and returning to an earlier pose.
+    auto second_slot = renderer.make_frame_resources(3);
+    std::array slots{&skin_frame, &second_slot};
+    std::array const poses{glm::vec2{6, -6}, glm::vec2{0, -6}, glm::vec2{6, 0},
+                           glm::vec2{0, 0},  glm::vec2{6, -6}, glm::vec2{6, 0}};
+    for (std::size_t i = 0; i < poses.size(); ++i) {
+        skinned.front().pose.set_local_transform(2, {.translation = {poses[i].x, 0, 0}});
+        skinned.front().pose.set_local_transform(4, {.translation = {poses[i].y, 0, 0}});
+        renderer.reset_history();
+        auto const updated =
+            render(device, renderer, *slots[i % slots.size()], camera, lights, skinned);
+        auto fresh = renderer.make_frame_resources(3);
+        renderer.reset_history();
+        check(updated == render(device, renderer, fresh, camera, lights, skinned),
+              "batched skinned updates must match freshly built geometry and shadows");
+    }
+
+    lc1::GraphicsSettings quality;
+    quality.msaa = static_cast<std::uint32_t>(samples);
+    auto const high = quality;
+    renderer.apply_settings(high);
+    auto const high_pixels = render(device, renderer, skin_frame, camera, lights, skinned);
+    quality.shadows = false;
+    quality.ddgi = false;
+    renderer.apply_settings(quality);
+    auto low_frame = renderer.make_frame_resources(3);
+    auto const low_pixels = render(device, renderer, low_frame, camera, lights, skinned);
+    check(!std::ranges::equal(low_pixels, high_pixels),
+          "shadow switch must change shadowed pixels");
+    check(std::ranges::empty(low_frame.ray_scene.draw_indices()),
+          "no ray consumers must skip TLAS population");
+    check(!low_frame.scene_surface && !low_frame.shadow.visibility,
+          "no ray consumers must skip surface and shadow attachments");
+    skinned.front().pose.set_local_transform(2, {.translation = {0.4F, 0, 0}});
+    render(device, renderer, low_frame, camera, lights, skinned);
+    renderer.apply_settings(high);
+    auto const restored = render(device, renderer, low_frame, camera, lights, skinned);
+    auto fresh_quality = renderer.make_frame_resources(3);
+    renderer.reset_history();
+    check(restored == render(device, renderer, fresh_quality, camera, lights, skinned),
+          "enabling ray queries after untraced deformation must match a fresh build");
+    quality.render_scale = 0.5F;
+    quality.msaa = 1;
+    renderer.apply_settings(quality);
+    render(device, renderer, low_frame, camera, lights, skinned);
+    check(low_frame.hdr_image->extent() == vk::Extent2D{32, 32},
+          "render scale must change internal resolution");
+    renderer.apply_settings(high);
+    auto const full = render(device, renderer, low_frame, camera, lights, skinned);
+    renderer.reset_history();
+    check(full == render(device, renderer, fresh_quality, camera, lights, skinned),
+          "restoring resolution and MSAA must restore pixels");
+    quality = high;
+    quality.shadow_filter = false;
+    renderer.apply_settings(quality);
+    render(device, renderer, low_frame, camera, lights, skinned);
+    quality.shadows = false;
+    quality.gi_rays = 16;
+    quality.gi_update_divisor = 4;
+    renderer.apply_settings(quality);
+    render(device, renderer, low_frame, camera, lights, skinned, {64, 64}, true);
+    render(device, renderer, low_frame, camera, lights, skinned, {64, 64}, true);
+    check(low_frame.scene_surface && low_frame.ddgi_rays,
+          "DDGI must work independently of shadows");
+    renderer.apply_settings(high);
 
     // An excluded draw before a caster must leave the original draw index intact for DDGI.
     lc1::RayQueryScene isolated{device, 2};

@@ -27,9 +27,10 @@ static_assert(sizeof(PassData) == 44);
 
 struct ToneMapData {
     glm::vec4 output; // Exposure, manual sRGB encoding (0/1), Bloom strength, reserved.
+    glm::vec4 extent; // Output width/height and HDR width/height.
 };
 
-static_assert(sizeof(ToneMapData) == 16);
+static_assert(sizeof(ToneMapData) == 32);
 
 // Scene uniforms shared by the material, visibility and DDGI shaders; see frame_uniforms.slang.
 struct CameraData {

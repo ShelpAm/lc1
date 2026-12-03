@@ -26,7 +26,7 @@ struct DdgiData {
     glm::uvec4 outputs; // Current irradiance, distance, lights, half-resolution irradiance.
     vk::DeviceAddress geometry;
     vk::DeviceAddress scene;
-    glm::uvec4 resolve; // Scene surface, full width and height, padding.
+    glm::uvec4 resolve; // Scene surface, render width/height, active ray count.
     std::array<glm::vec4, 64> directions;
     vk::DeviceAddress emitters; // uint2 geometry/triangle indices.
     glm::uvec2 emission_info;   // Sample count, rays per cascade.

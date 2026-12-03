@@ -35,6 +35,7 @@ void RayQueryScene::update(vk::raii::CommandBuffer const &commands, std::span<Dr
         auto const &draw = draws[i];
         if (!draw.casts_shadow)
             continue;
+        draw.mesh->ensure_acceleration_structure(*device_, commands);
         auto &instance = instances.emplace_back();
         // GLM is column-major; Vulkan instance transforms are row-major affine 3x4.
         for (int row = 0; row < 3; ++row)
