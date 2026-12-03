@@ -1,3 +1,5 @@
+#include "../app/character-preview-renderer.hpp"
+#include "../app/imgui-layer.hpp"
 #include "character-input.hpp"
 #include "lc1/game/ui/game-ui.hpp"
 #include "lc1/game/ui/music-browser.hpp"
@@ -1820,37 +1822,9 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
     std::array frames{
         renderer.make_frame_resources(static_cast<std::uint32_t>(preview_scene.draw_count())),
         renderer.make_frame_resources(static_cast<std::uint32_t>(preview_scene.draw_count()))};
-    lc1::GpuImage portrait{device,
-                           vk::Format::eR8G8B8A8Unorm,
-                           vk::Extent2D{512, 768},
-                           1,
-                           vk::SampleCountFlagBits::e1,
-                           vk::ImageUsageFlagBits::eColorAttachment |
-                               vk::ImageUsageFlagBits::eSampled,
-                           vk::ImageAspectFlagBits::eColor};
-    lc1::Renderer portrait_renderer{
-        device, {vk::Format::eR8G8B8A8Unorm}, vk::SampleCountFlagBits::e1};
-    auto portrait_frame = portrait_renderer.make_frame_resources(
-        static_cast<std::uint32_t>(preview_scene.draw_count()));
+    lc1::app::CharacterPreviewRenderer portrait_renderer{device, lc1::OutputEncoding::Srgb};
+    std::array<lc1::app::CharacterPreviewRenderer::Frame, 2> portrait_frames;
     auto camera = preview.camera;
-    lc1::one_time_submit(device, [&](lc1::CommandBuffer &commands) {
-        portrait.transition_layout(commands.raii(), vk::ImageLayout::eUndefined,
-                                   vk::ImageLayout::eColorAttachmentOptimal,
-                                   vk::PipelineStageFlagBits2::eNone, {},
-                                   vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-                                   vk::AccessFlagBits2::eColorAttachmentWrite);
-        portrait_renderer.record(commands, portrait_frame, {&portrait.view(), portrait.extent()},
-                                 preview_scene, camera,
-                                 {.exposure = 1.2F,
-                                  .encoding = lc1::OutputEncoding::Srgb,
-                                  .transparent_background = true});
-        portrait.transition_layout(commands.raii(), vk::ImageLayout::eColorAttachmentOptimal,
-                                   vk::ImageLayout::eShaderReadOnlyOptimal,
-                                   vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-                                   vk::AccessFlagBits2::eColorAttachmentWrite,
-                                   vk::PipelineStageFlagBits2::eFragmentShader,
-                                   vk::AccessFlagBits2::eShaderSampledRead);
-    });
 
     for (auto const *resource : lc1::game::resources) {
         auto item = presentation.item_preview(resource->keyid, -20);
@@ -1868,63 +1842,18 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
         check(visible, "every catalog item has visible 3D geometry");
     }
 
-    struct ImGuiLifetime {
-        ImGuiLifetime() { ImGui::CreateContext(); }
-
-        ~ImGuiLifetime()
-        {
-            if (ImGui::GetIO().BackendRendererUserData)
-                ImGui_ImplVulkan_Shutdown();
-            ImGui::DestroyContext();
-        }
-    } imgui;
-
-    struct Functions {
-        PFN_vkGetInstanceProcAddr get;
-        VkInstance instance;
-    } functions{loader.raii().getDispatcher()->vkGetInstanceProcAddr, instance.handle()};
-
-    check(ImGui_ImplVulkan_LoadFunctions(
-              vk::ApiVersion14,
-              [](char const *name, void *data) -> PFN_vkVoidFunction {
-                  auto const &functions = *static_cast<Functions const *>(data);
-                  return functions.get(functions.instance, name);
-              },
-              &functions),
-          "load inventory UI Vulkan functions");
-    VkFormat const format = VK_FORMAT_R8G8B8A8_UNORM;
-    ImGui_ImplVulkan_InitInfo backend{};
-    backend.ApiVersion = vk::ApiVersion14;
-    backend.Instance = instance.handle();
-    backend.PhysicalDevice = *device.raii_physical();
-    backend.Device = *device.raii();
-    backend.QueueFamily = device.queue_family();
-    backend.Queue = *device.raii_queue();
-    backend.DescriptorPoolSize = IMGUI_IMPL_VULKAN_MINIMUM_SAMPLED_IMAGE_POOL_SIZE;
-    backend.MinImageCount = backend.ImageCount = 2;
-    backend.UseDynamicRendering = true;
-    backend.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
-    backend.PipelineInfoMain.PipelineRenderingCreateInfo = {
-        VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
-        nullptr,
-        0,
-        1,
-        &format,
-        VK_FORMAT_UNDEFINED,
-        VK_FORMAT_UNDEFINED};
-    check(ImGui_ImplVulkan_Init(&backend), "initialize inventory UI renderer");
-    auto const texture = std::bit_cast<std::uint64_t>(
-        ImGui_ImplVulkan_AddTexture(*portrait.view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
+    glfwSetWindowSize(window.handle(), 1280, 900);
+    glfwPollEvents();
+    lc1::app::ImGuiLayer imgui{window, loader, instance, device, "runtime/assets"};
+    check(imgui.prepare_swapchain(vk::Format::eR8G8B8A8Unorm, 2, 2),
+          "initial backend creation requires texture registration");
+    auto texture = imgui.register_texture(*portrait_renderer.image().view());
     lc1::GameUi ui{{}};
     presentation.set_volume(0);
     lc1::MusicBrowser music{presentation.audio_context()};
     ui.start_game();
     ui.toggle_player_info();
     auto &io = ImGui::GetIO();
-    io.Fonts->SetFontLoader(ImGuiFreeType::GetFontLoader());
-    check(io.Fonts->AddFontFromFileTTF("runtime/assets/fonts/SourceHanSansCN-Regular.otf", 13.0F) !=
-              nullptr,
-          "inventory uses the same Chinese-capable font as the application");
     io.IniFilename = nullptr;
     io.DisplaySize = {1280, 900};
     io.DeltaTime = 1.0F / 30.0F;
@@ -1940,8 +1869,16 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
             io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
             io.AddMousePosEvent(1000, 850);
         }
-        ImGui_ImplVulkan_NewFrame();
-        ImGui::NewFrame();
+        if (frame == 12) {
+            device.wait_idle();
+            check(imgui.prepare_swapchain(vk::Format::eR8G8B8A8Unorm, 2, 3),
+                  "changed swapchain image count requires texture registration");
+            texture = imgui.register_texture(*portrait_renderer.image().view());
+        }
+        check(!imgui.prepare_swapchain(vk::Format::eR8G8B8A8Unorm, 2, frame < 12 ? 2 : 3),
+              "unchanged swapchain preserves texture registrations");
+        imgui.begin_frame();
+        io.DisplaySize = {1280, 900};
         ui.update({.world = state,
                    .player_id = lc1::PlayerId{1},
                    .presentation = presentation,
@@ -1951,57 +1888,27 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
                    .saves = {},
                    .current_save = "01",
                    .character_preview_texture = texture});
+        check(ui.character_preview().has_value(),
+              "open inventory requests a real character preview");
         auto const request = *ui.character_preview();
         auto current =
             request.resource
                 ? presentation.item_preview(*request.resource, request.yaw, request.zoom)
                 : presentation.character_preview(request.character, request.yaw, request.zoom);
         lc1::one_time_submit(device, [&](lc1::CommandBuffer &commands) {
-            portrait.transition_layout(commands.raii(), vk::ImageLayout::eShaderReadOnlyOptimal,
-                                       vk::ImageLayout::eColorAttachmentOptimal,
-                                       vk::PipelineStageFlagBits2::eFragmentShader,
-                                       vk::AccessFlagBits2::eShaderSampledRead,
-                                       vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-                                       vk::AccessFlagBits2::eColorAttachmentWrite);
-            portrait_renderer.record(commands, portrait_frame,
-                                     {&portrait.view(), portrait.extent()}, current.scene,
-                                     current.camera,
-                                     {.exposure = 1.2F,
-                                      .encoding = lc1::OutputEncoding::Srgb,
-                                      .transparent_background = true});
-            portrait.transition_layout(commands.raii(), vk::ImageLayout::eColorAttachmentOptimal,
-                                       vk::ImageLayout::eShaderReadOnlyOptimal,
-                                       vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-                                       vk::AccessFlagBits2::eColorAttachmentWrite,
-                                       vk::PipelineStageFlagBits2::eFragmentShader,
-                                       vk::AccessFlagBits2::eShaderSampledRead);
+            portrait_renderer.record(commands, portrait_frames[frame % 2], current);
         });
-        ImGui::Render();
-        check(ui.character_preview().has_value(),
-              "open inventory requests a real character preview");
-        auto const image = capture(
-            device, renderer, frames[frame % 2], camera, backdrop, {.width = 1280, .height = 900},
-            {}, vk::Format::eR8G8B8A8Unorm, {}, nullptr,
-            [&](lc1::CommandBuffer &commands, lc1::GpuImage const &target) {
-                vk::MemoryBarrier2 const barrier{
-                    .srcStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-                    .srcAccessMask = vk::AccessFlagBits2::eColorAttachmentWrite,
-                    .dstStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-                    .dstAccessMask = vk::AccessFlagBits2::eColorAttachmentRead |
-                                     vk::AccessFlagBits2::eColorAttachmentWrite};
-                commands.raii().pipelineBarrier2(vk::DependencyInfo{}.setMemoryBarriers(barrier));
-                vk::RenderingAttachmentInfo const color{
-                    .imageView = *target.view(),
-                    .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
-                    .loadOp = vk::AttachmentLoadOp::eLoad,
-                    .storeOp = vk::AttachmentStoreOp::eStore};
-                vk::RenderingInfo rendering{.renderArea = {{0, 0}, target.extent()},
-                                            .layerCount = 1};
-                rendering.setColorAttachments(color);
-                commands.raii().beginRendering(rendering);
-                ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), *commands.raii());
-                commands.raii().endRendering();
-            });
+        imgui.end_frame();
+        auto const image =
+            capture(device, renderer, frames[frame % 2], camera, backdrop,
+                    {.width = 1280, .height = 900}, {}, vk::Format::eR8G8B8A8Unorm, {}, nullptr,
+                    [&](lc1::CommandBuffer &commands, lc1::GpuImage const &target) {
+                        lc1::RenderGraph graph;
+                        graph.import_resource("output.ui_text");
+                        imgui.add_pass(graph, {&target.view(), target.extent()});
+                        check(graph.compile().has_value(), "compile inventory overlay");
+                        graph.execute(commands);
+                    });
         if (frame == 23) {
             std::ofstream file{"artifacts/inventory.ppm", std::ios::binary};
             file << "P6\n1280 900\n255\n";

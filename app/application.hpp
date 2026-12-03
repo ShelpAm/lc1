@@ -1,6 +1,8 @@
 #pragma once
 
+#include "character-preview-renderer.hpp"
 #include "graphics-settings.hpp"
+#include "imgui-layer.hpp"
 #include "lc1/vk/render/renderer.hpp"
 
 #include "lc1/game/session/game-session.hpp"
@@ -49,7 +51,7 @@ class Application {
     Application(Application &&) = delete;
     Application &operator=(Application &&) = delete;
 
-    ~Application();
+    ~Application() = default;
 
     // Drains the GPU on both normal and exceptional exits, before any member dies.
     void run(std::function<bool()> const &stop_requested);
@@ -58,7 +60,6 @@ class Application {
     bool prepare_swapchain();
     void load_game(std::filesystem::path const &directory);
     void save_game(std::filesystem::path const &directory);
-    void init_imgui_vulkan(std::uint32_t min_image_count);
     void run_loop(std::function<bool()> const &stop_requested);
 
     ApplicationConfig config_;
@@ -77,15 +78,12 @@ class Application {
     vk::SurfaceFormatKHR const surface_format_;
     std::optional<Swapchain> swapchain_;
     Renderer renderer_;
-    Renderer preview_renderer_;
-    std::optional<GpuImage> preview_image_;
+    CharacterPreviewRenderer preview_renderer_;
     std::uint64_t preview_texture_ = 0;
-    bool preview_initialized_ = false;
 
     struct ApplicationFrame {
         FrameResources world;
-        std::optional<FrameResources> preview;
-        std::uint32_t preview_capacity = 0;
+        CharacterPreviewRenderer::Frame preview;
     };
 
     // The frame factory sizes GPU resources from the session's current draw count.
@@ -95,7 +93,8 @@ class Application {
     std::uint32_t frame_object_capacity_;
     std::unique_ptr<FrameLoop<ApplicationFrame>> frame_loop_;
     bool recreate_requested_ = false;
-    std::uint32_t imgui_image_count_ = 0;
+    // Shut down backend descriptors before preview images and Device are destroyed.
+    ImGuiLayer imgui_;
 };
 
 } // namespace lc1::app

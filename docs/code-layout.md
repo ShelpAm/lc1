@@ -120,7 +120,7 @@ Esc 在 `game/actions.*` 中映射为 `ToggleMenu`：窗口有焦点且不在文
 占用键盘也照常生效），会话切换 `GameUi` 的菜单叠加层。叠加层打开时调试面板与菜单一起出现、
 玩法输入停止、光标在任何视角下都释放；再按一次 Esc 关闭。退出只由菜单里的 Quit 按钮发起，
 Application 统一消费该请求。
-Application 不启用 ImGui 键盘导航，并显式保留 `io.ConfigNavCaptureKeyboard = false`。导航会和角色
+ImGuiLayer 不启用 ImGui 键盘导航，并显式保留 `io.ConfigNavCaptureKeyboard = false`。导航会和角色
 争用方向键与空格；默认设置下，仅被聚焦的窗口（常驻调试面板就是一例）也会让 `WantCaptureKeyboard`
 每帧为真，使所有 `GameAction` 都解析为未按下。菜单与面板都由鼠标操作。
 
@@ -175,7 +175,12 @@ reload 创建新的 definitions；旧 snapshot 保留旧 definitions，直到最
 
 `main` 将 `argc`、`argv` 传给 `Application`。`Application` 在初始化窗口和 Vulkan 前读取并校验
 [启动配置](../BUILD.zh-cn.md#启动配置)，并持有解析后的 `ApplicationConfig`。
-Application 负责窗口/Vulkan 生命周期、原始输入接入、交换链和 ImGui 后端；
+Application 负责窗口/Vulkan 生命周期、原始输入接入和 swapchain 调度，拥有 `ImGuiLayer` 与
+`CharacterPreviewRenderer`，通过它们提交 UI 与 preview。`ImGuiLayer` 管理 context、GLFW/Vulkan
+backend、font、texture 注册及 overlay pass；`GameUi` 仍负责游戏界面内容。swapchain image count
+改变时，Application 在 GPU 空闲后让 backend 重建，并重新注册 preview texture。
+`ImGuiLayer` 最后构造、最先销毁，backend descriptors 先于 preview image 和 Device 释放。
+
 `GameSession` 持有显式绑定的本地玩家 Connection，拥有游戏动作路由器并在更新入口统一解析，借用非空且比会话长寿的 `Window`，
 查询窗口状态并直接设置标题和光标捕获。窗口由 Application 拥有，不限制会话调用其公开操作。
 Application 分别通过 `unique_ptr` 拥有 `GameSimulation` 和 `GameSession`，会话借用非空的模拟对象。
@@ -271,7 +276,11 @@ B 的关闭操作不受 ImGui 普通键盘捕获影响，但文本输入、保�
 借用原有模型、材质和装备 GPU 资产，归一化到预览原点并恢复完整头部可见性；不修改游戏场景或模拟状态。
 `item_preview()` 为武器和头盔复用原模型，货币、木材、生铁、胸甲、靴子和弓使用独立程序展示模型。
 人物和物品使用同一离屏目标，透明背景由 ImGui 合成到面板，不增加底色矩形。
-Application 在面板实际可见时用独立 Renderer 渲染 512×768 离屏图片，按人物和装备的网格范围自动取景，经 ImGui Vulkan 纹理描述符显示。
+Application 在面板实际可见时向 WorldPresentation 请求 preview scene，交给 `CharacterPreviewRenderer`
+渲染 512×768 离屏图片。WorldPresentation 按人物和装备的网格范围自动取景；
+CharacterPreviewRenderer 拥有独立 Renderer、image 和 layout 状态，输出透明背景，供 ImGui 合成。
+其 `Frame` 随 ApplicationFrame 存在于 FrameLoop 的各 slot，容量检查和资源替换只在对应 fence
+完成后的 record callback 中发生。preview 先 record，再执行 world 与 UI RenderGraph，保持现有顺序。
 帧槽分别拥有世界与预览的渲染资源；预览图片在同一队列内通过采样读取／附件写入屏障串行复用，
 不会为鼠标旋转调用 device wait-idle。关闭面板停止预览绘制；后端重建时重新注册纹理描述符。
 

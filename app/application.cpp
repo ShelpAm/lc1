@@ -6,12 +6,6 @@
 #include "lc1/vk/presentation/swapchain-policy.hpp"
 #include "lc1/vk/render/render-graph.hpp"
 
-#include <bit>
-#include <imgui.h>
-#include <imgui_freetype.h>
-#include <imgui_impl_glfw.h>
-#include <imgui_impl_vulkan.h>
-
 #include <rfl/yaml.hpp>
 #include <spdlog/spdlog.h>
 
@@ -253,22 +247,6 @@ OutputSettings output_settings(vk::Format format)
                             : OutputEncoding::Linear};
 }
 
-// The imgui Vulkan backend is compiled with IMGUI_IMPL_VULKAN_NO_PROTOTYPES (see
-// third-party/CMakeLists.txt): every vk* it calls goes through a function-pointer
-// table it asks us to fill in. Fill it from the same dlopened loader the raii
-// dispatchers come from -- the loader's trampolines answer for device-level
-// commands too, so one instance-level lookup covers the backend's whole map.
-struct ImGuiVulkanFunctions {
-    PFN_vkGetInstanceProcAddr get_instance_proc_addr;
-    VkInstance instance;
-};
-
-PFN_vkVoidFunction load_imgui_vulkan_function(char const *name, void *user_data)
-{
-    auto const *functions = static_cast<ImGuiVulkanFunctions *>(user_data);
-    return functions->get_instance_proc_addr(functions->instance, name);
-}
-
 } // namespace
 
 Application::Application(int argc, char const *const *argv)
@@ -288,7 +266,7 @@ Application::Application(int argc, char const *const *argv)
       renderer_{device_,
                 {surface_format_.format},
                 std::min(device_.max_sample_count(), vk::SampleCountFlagBits::e4)},
-      preview_renderer_{device_, {vk::Format::eR8G8B8A8Unorm}, vk::SampleCountFlagBits::e1},
+      preview_renderer_{device_, output_settings(surface_format_.format).encoding},
       simulation_{
           std::make_unique<GameSimulation>(Save{config_.game_config.initial_save_directory},
                                            config_.game_config.dialog_root / "catalog.yaml",
@@ -302,95 +280,18 @@ Application::Application(int argc, char const *const *argv)
                                         config_.game_config.ui_settings_file),
       },
       frame_object_capacity_(game_->world_presentation().object_capacity()),
-      frame_loop_(std::make_unique<FrameLoop<ApplicationFrame>>(device_, [this] {
-          return ApplicationFrame{renderer_.make_frame_resources(frame_object_capacity_), {}};
-      }))
+      frame_loop_(std::make_unique<FrameLoop<ApplicationFrame>>(
+          device_,
+          [this] {
+              return ApplicationFrame{renderer_.make_frame_resources(frame_object_capacity_), {}};
+          })),
+      imgui_(window_, loader_, instance_, device_, config_.game_config.asset_root)
 {
     renderer_.apply_settings(graphics_settings_);
     spdlog::info("[world] WASD: walk, wheel: zoom, Shift: run, Y: camera lock, Space: "
                  "recenter, M: first-person/oblique view, left click: swing weapon, Esc: quit");
     spdlog::info("[showcase] F4: lighting, "
                  "F5: pause motion, PageUp/PageDown: exposure");
-
-    IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
-    ImGuiIO &io = ImGui::GetIO();
-    io.Fonts->SetFontLoader(ImGuiFreeType::GetFontLoader());
-    auto const font_path =
-        (config_.game_config.asset_root / "fonts/SourceHanSansCN-Regular.otf").string();
-    // ImGui 1.92 loads glyphs on demand, including Chinese characters from save data.
-    if (io.Fonts->AddFontFromFileTTF(font_path.c_str(), 13.0F) == nullptr) {
-        ImGui::DestroyContext();
-        fail("cannot load ImGui font {}", font_path);
-    }
-    // The game owns the keyboard; ImGui takes it only while one of its widgets is active
-    // (WantCaptureKeyboard). Keyboard navigation is off for two reasons: it consumes the
-    // arrows and Space the character uses, and a merely focused window -- the always-open
-    // debug panel included -- then reports WantCaptureKeyboard on every frame, which the
-    // session reads as "the game gets no keys". Gamepad navigation cannot capture the
-    // keyboard and stays available; ConfigNavCaptureKeyboard stays false so re-enabling
-    // keyboard navigation later cannot mute gameplay again by focus alone.
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
-    io.ConfigNavCaptureKeyboard = false;
-    if (!ImGui_ImplGlfw_InitForVulkan(window_.handle(), true)) {
-        ImGui::DestroyContext();
-        fail("the imgui GLFW backend could not initialize");
-    }
-}
-
-void Application::init_imgui_vulkan(std::uint32_t min_image_count)
-{
-    auto const ui_format = static_cast<VkFormat>(swapchain_->format());
-    ImGuiVulkanFunctions imgui_functions{
-        .get_instance_proc_addr = loader_.raii().getDispatcher()->vkGetInstanceProcAddr,
-        .instance = instance_.handle(),
-    };
-    if (!ImGui_ImplVulkan_LoadFunctions(vk::ApiVersion14, &load_imgui_vulkan_function,
-                                        &imgui_functions))
-        fail("the imgui Vulkan backend could not load a required Vulkan function");
-    ImGui_ImplVulkan_InitInfo init_info{};
-    init_info.ApiVersion = vk::ApiVersion14;
-    init_info.Instance = instance_.handle();
-    init_info.PhysicalDevice = *device_.raii_physical();
-    init_info.Device = *device_.raii();
-    init_info.QueueFamily = device_.queue_family();
-    init_info.Queue = *device_.raii_queue();
-    // Leave DescriptorPool null: the backend owns the automatically created pool.
-    init_info.DescriptorPoolSize = IMGUI_IMPL_VULKAN_MINIMUM_SAMPLED_IMAGE_POOL_SIZE;
-    init_info.MinImageCount = min_image_count;
-    init_info.ImageCount = static_cast<std::uint32_t>(swapchain_->images().size());
-    init_info.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
-    auto &rendering = init_info.PipelineInfoMain.PipelineRenderingCreateInfo;
-    rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-    rendering.colorAttachmentCount = 1;
-    rendering.pColorAttachmentFormats = &ui_format;
-    init_info.UseDynamicRendering = true;
-    init_info.CheckVkResultFn = [](VkResult result) {
-        if (result < 0)
-            fail("imgui Vulkan operation failed: {}", static_cast<int>(result));
-    };
-    if (!ImGui_ImplVulkan_Init(&init_info))
-        fail("the imgui Vulkan backend could not initialize");
-    if (!preview_image_)
-        preview_image_.emplace(device_, vk::Format::eR8G8B8A8Unorm, vk::Extent2D{512, 768}, 1,
-                               vk::SampleCountFlagBits::e1,
-                               vk::ImageUsageFlagBits::eColorAttachment |
-                                   vk::ImageUsageFlagBits::eSampled,
-                               vk::ImageAspectFlagBits::eColor);
-    // ImGui stores an opaque Vulkan descriptor handle in its 64-bit texture identifier.
-    preview_texture_ = std::bit_cast<std::uint64_t>(ImGui_ImplVulkan_AddTexture(
-        *preview_image_->view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
-    imgui_image_count_ = static_cast<std::uint32_t>(swapchain_->images().size());
-}
-
-Application::~Application()
-{
-    // Initialization may never run (for example, while the window is minimized).
-    // Check backend ownership too, so a partially failed Init is cleaned up.
-    if (ImGui::GetIO().BackendRendererUserData)
-        ImGui_ImplVulkan_Shutdown();
-    ImGui_ImplGlfw_Shutdown();
-    ImGui::DestroyContext();
 }
 
 bool Application::prepare_swapchain()
@@ -420,22 +321,13 @@ bool Application::prepare_swapchain()
         .min_image_count = pick_image_count(caps),
         .composite_alpha = pick_composite_alpha(caps.supportedCompositeAlpha),
     };
-    if (config.min_image_count < 2)
-        fail("the imgui Vulkan backend requires at least two swapchain images");
     if (swapchain_)
         swapchain_->recreate(config, extent);
     else
         swapchain_.emplace(device_, surface_, config, extent);
-    // SetMinImageCount does not update the backend's actual ImageCount.
-    // Reinitialize when that count changes; recreation has already drained the GPU.
-    if (imgui_image_count_ != 0 && imgui_image_count_ != swapchain_->images().size()) {
-        ImGui_ImplVulkan_Shutdown();
-        imgui_image_count_ = 0;
-    }
-    if (imgui_image_count_ == 0)
-        init_imgui_vulkan(config.min_image_count);
-    else
-        ImGui_ImplVulkan_SetMinImageCount(config.min_image_count);
+    if (imgui_.prepare_swapchain(swapchain_->format(), config.min_image_count,
+                                 static_cast<std::uint32_t>(swapchain_->images().size())))
+        preview_texture_ = imgui_.register_texture(*preview_renderer_.image().view());
     recreate_requested_ = false;
     game_->set_aspect_ratio(static_cast<float>(extent.width) / static_cast<float>(extent.height));
     return true;
@@ -523,70 +415,12 @@ void Application::run_loop(std::function<bool()> const &stop_requested)
                     ? presentation.item_preview(*request->resource, request->yaw, request->zoom)
                     : presentation.character_preview(request->character, request->yaw,
                                                      request->zoom);
-            auto &scene = preview.scene;
-            auto const count = static_cast<std::uint32_t>(scene.draw_count());
-            if (!frame.preview || count > frame.preview_capacity) {
-                frame.preview.reset();
-                frame.preview.emplace(preview_renderer_.make_frame_resources(count));
-                frame.preview_capacity = count;
-            }
-            preview_image_->transition_layout(
-                command_buffer.raii(),
-                preview_initialized_ ? vk::ImageLayout::eShaderReadOnlyOptimal
-                                     : vk::ImageLayout::eUndefined,
-                vk::ImageLayout::eColorAttachmentOptimal,
-                preview_initialized_ ? vk::PipelineStageFlagBits2::eFragmentShader
-                                     : vk::PipelineStageFlagBits2::eNone,
-                preview_initialized_ ? vk::AccessFlagBits2::eShaderSampledRead
-                                     : vk::AccessFlagBits2::eNone,
-                vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-                vk::AccessFlagBits2::eColorAttachmentWrite);
-            preview_renderer_.record(command_buffer, *frame.preview,
-                                     {&preview_image_->view(), preview_image_->extent()}, scene,
-                                     preview.camera,
-                                     {.exposure = 1.2F,
-                                      .bloom_strength = 0,
-                                      .encoding = output_settings(surface_format_.format).encoding,
-                                      .transparent_background = true});
-            preview_image_->transition_layout(command_buffer.raii(),
-                                              vk::ImageLayout::eColorAttachmentOptimal,
-                                              vk::ImageLayout::eShaderReadOnlyOptimal,
-                                              vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-                                              vk::AccessFlagBits2::eColorAttachmentWrite,
-                                              vk::PipelineStageFlagBits2::eFragmentShader,
-                                              vk::AccessFlagBits2::eShaderSampledRead);
-            preview_initialized_ = true;
+            preview_renderer_.record(command_buffer, frame.preview, preview);
         }
         RenderGraph graph;
         renderer_.add_passes(graph, resources, target, presentation.scene(), camera,
                              presentation.output(), text);
-        graph.add_in_place_pass(
-            "ImGui overlay", {"output.ui_text"}, "output.ui_text", "output.ui",
-            [target](CommandBuffer &commands) {
-                // Make the UI text's writes visible to this attachment load and blending.
-                vk::MemoryBarrier2 const barrier{
-                    .srcStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-                    .srcAccessMask = vk::AccessFlagBits2::eColorAttachmentWrite,
-                    .dstStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-                    .dstAccessMask = vk::AccessFlagBits2::eColorAttachmentRead |
-                                     vk::AccessFlagBits2::eColorAttachmentWrite,
-                };
-                commands.raii().pipelineBarrier2(vk::DependencyInfo{}.setMemoryBarriers(barrier));
-                vk::RenderingAttachmentInfo const color{
-                    .imageView = **target.view,
-                    .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
-                    .loadOp = vk::AttachmentLoadOp::eLoad,
-                    .storeOp = vk::AttachmentStoreOp::eStore,
-                };
-                vk::RenderingInfo rendering{
-                    .renderArea = {.offset = {.x = 0, .y = 0}, .extent = target.extent},
-                    .layerCount = 1,
-                };
-                rendering.setColorAttachments(color);
-                commands.raii().beginRendering(rendering);
-                ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), *commands.raii());
-                commands.raii().endRendering();
-            });
+        imgui_.add_pass(graph, target);
         if (auto result = graph.compile(); !result)
             fail("Cannot compile frame render graph: {}", result.error());
         graph.execute(command_buffer);
@@ -611,9 +445,7 @@ void Application::run_loop(std::function<bool()> const &stop_requested)
             continue;
         }
 
-        ImGui_ImplVulkan_NewFrame();
-        ImGui_ImplGlfw_NewFrame();
-        ImGui::NewFrame();
+        imgui_.begin_frame();
 
         auto const delta_seconds = stopwatch.tick();
         game_->update(delta_seconds, window_.input(), preview_texture_);
@@ -641,7 +473,7 @@ void Application::run_loop(std::function<bool()> const &stop_requested)
             frame_object_capacity_ = capacity;
         }
 
-        ImGui::Render();
+        imgui_.end_frame();
 
         switch (frame_loop_->draw_frame(*swapchain_, record)) {
         case FrameResult::Ok:
