@@ -159,6 +159,16 @@ CUBICSPLINE、morph 和额外权重组（如 JOINTS_1）明确报错，不产生
 
 ### 骨骼蒙皮
 
+Scene 按 model entry 缓存最近一次 skinning 的模型空间矩阵与不可变顶点结果。GPU asset identity
+及矩阵完全一致时复用结果；世界平移/旋转不属于 skinning cache key，仍在 draw 的 model matrix 中处理。
+姿态或 asset 改变时生成新结果，旧 DrawItem 的 shared ownership 保证已提交 snapshot 不受修改。
+缓存随 scene entry 删除而释放；frame snapshot 可继续持有 CPU 顶点，GPU borrow 生命周期规则不变。
+发生变化的 mesh 在同一次 draws() 调用中批量计算；达到 32768 个顶点时使用最多四个 CPU worker，
+小型 preview 保持串行。每个 worker 只读取已提交的姿态，写入独立的顶点结果；所有任务结束后才更新 cache
+并生成 DrawItem，不跨帧保留任务，也不在 worker 上调用 Vulkan。异常经 future 传回调用线程。
+同一任务计算变形顶点的 bounds 和 tangent availability，并随不可变 snapshot 交给上传阶段；
+GPU recording 不再重复扫描顶点计算这些属性。
+
 GLB/glTF 支持一个顶点最多四个关节的线性混合蒙皮。加载器读取 `skin.joints`、可选
 `inverseBindMatrices`（缺省单位矩阵）、`JOINTS_0` 和 `WEIGHTS_0`；支持 8/16 位关节索引、
 浮点或归一化 8/16 位权重，在导入入口校验并归一化正权重总和。
@@ -170,7 +180,7 @@ GLB/glTF 支持一个顶点最多四个关节的线性混合蒙皮。加载器�
 `ModelInstance` 使用独立的节点动画姿态，在 CPU 计算
 `inverse(mesh_node) × joint_node × inverse_bind`，按权重混合顶点变换。
 每次 Scene 绘制展开只计算一次实例的模型空间累计矩阵，网格实例与所有蒙皮网格共用这份局部快照，
-不引入跨帧姿态缓存。蒙皮调色板仅保留参与顶点变换的前三行，混合时跳过零权重。
+ModelInstance 不保存矩阵 cache；Scene 按上述规则复用相同姿态的顶点结果。蒙皮调色板仅保留参与顶点变换的前三行，混合时跳过零权重。
 法线方向由混合线性变换的余因子矩阵与行列式符号计算，归一化后等价于逆转置，复用余因子避免再次求逆。
 切线重新正交化并保留镜像手性。零缩放和奇异变换继续明确失败，不降低现有可逆变换约束。
 

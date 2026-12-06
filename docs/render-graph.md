@@ -161,6 +161,11 @@ sample cap/spatial filter, DDGI rays/update budget, cloud march budgets, and Blo
 Preset values do not change scene lights, weather, collision, animation timing or simulation ticks.
 Shadow Map, independent shadow/cloud resolution controls and GPU skinning are not implemented.
 The current presets are tuning starting points, not FPS guarantees.
+`Native Performance` keeps render scale at 100%, uses MSAA 1, disables ray-query shadows and
+DDGI, and retains Bloom and clouds with 24/3 march steps. It is an explicit native-resolution
+option; it does not replace High or change existing saved settings. Individual controls remain
+editable after selecting it. Measurements and hardware limits are recorded in the
+[4K investigation](history/4k-performance-2026-12-04.md).
 
 Settings are copied into the immutable `FrameScene`. Internal HDR, depth, shadows, DDGI resolve,
 clouds and Bloom use the scaled extent. Tone mapping samples the HDR image at output resolution;

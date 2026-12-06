@@ -24,3 +24,5 @@
 - [DDGI 首版验证（2026-11-11）](ddgi-validation-2026-11-11.md)；现行说明：[光照](../lighting.md#ddgi-漫反射间接光)。
 
 - [体积云密度与光照验证（2026-11-14）](volumetric-clouds-validation-2026-11-14.md)；现行说明：[体积云](../volumetric-clouds.md)。
+
+- [4K performance investigation (2026-12-04)](4k-performance-2026-12-04.md): hidden/offscreen baseline, GPU bottlenecks and unaccepted experiments.

@@ -2,7 +2,13 @@
 #include "lc1/error.hpp"
 #include "lc1/vk/resources/gpu-mesh.hpp"
 
+#include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <functional>
+#include <future>
+#include <limits>
+#include <thread>
 
 namespace lc1::scene {
 namespace {
@@ -86,9 +92,9 @@ Model *Scene::add_model(Model model)
         fail("scene model requires a material");
     if (!model.view_hidden_nodes.empty() &&
         model.view_hidden_nodes.size() != model.pose.model().nodes().size())
-        fail("view visibility mask must match the model nodes");
-    auto owned = std::make_unique<Model>(std::move(model));
-    auto *pointer = owned.get();
+        throw Error("view visibility mask must match the model nodes");
+    auto owned = std::make_unique<ModelEntry>(ModelEntry{.model = std::move(model)});
+    auto *pointer = &owned->model;
     models_.emplace(pointer, std::move(owned));
     return pointer;
 }
@@ -103,7 +109,7 @@ void Scene::update_animations(float delta_seconds)
     if (!std::isfinite(delta_seconds) || delta_seconds < 0.0F)
         fail("scene animation delta must be finite and nonnegative");
     for (auto const &[pointer, model] : models_)
-        model->pose.update_animation(delta_seconds);
+        model->model.pose.update_animation(delta_seconds);
 }
 
 void Scene::set_particles(std::vector<Particle> particles)
@@ -138,15 +144,90 @@ std::vector<Light> Scene::lights() const
 
 std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection) const
 {
+    struct PreparedModel {
+        ModelEntry *entry;
+        std::vector<glm::mat4> matrices;
+        std::vector<SkinResult> vertices;
+    };
+
+    struct SkinWork {
+        PreparedModel *model;
+        std::size_t index;
+    };
+
+    std::vector<PreparedModel> prepared;
+    prepared.reserve(models_.size());
+    std::vector<SkinWork> work;
+    std::size_t vertex_count = 0;
+    for (auto const &[pointer, entry] : models_) {
+        auto const &model = entry->model;
+        if (!model.visible)
+            continue;
+        if (!model.model || &model.pose.model() != &model.model->definition() ||
+            (!model.material && !model.model->has_embedded_materials()))
+            throw Error("scene model has invalid resource bindings");
+        auto &item =
+            prepared.emplace_back(PreparedModel{entry.get(), model.pose.model_matrices(), {}});
+        auto const skins = model.model->skins();
+        if (!skins.empty() &&
+            (entry->skin_source != model.model || entry->skin_matrices != item.matrices)) {
+            item.vertices.resize(skins.size());
+            for (std::size_t i = 0; i < skins.size(); ++i) {
+                work.push_back({&item, i});
+                vertex_count += skins[i].vertices.size();
+            }
+        }
+    }
+    // Start the largest meshes first so a late heavy mesh does not delay the whole batch.
+    std::ranges::sort(work, std::greater{}, [](SkinWork const &item) {
+        return item.model->entry->model.model->skins()[item.index].vertices.size();
+    });
+    std::atomic_size_t next{0};
+    auto deform = [&] {
+        for (auto i = next.fetch_add(1, std::memory_order_relaxed); i < work.size();
+             i = next.fetch_add(1, std::memory_order_relaxed)) {
+            auto &item = *work[i].model;
+            auto const &model = item.entry->model;
+            auto vertices = std::make_shared<std::vector<Vertex> const>(
+                model.pose.skin_vertices(model.model->skins()[work[i].index], item.matrices));
+            std::array bounds{glm::vec3{std::numeric_limits<float>::max()},
+                              glm::vec3{std::numeric_limits<float>::lowest()}};
+            bool has_tangents = true;
+            for (auto const &vertex : *vertices) {
+                bounds[0] = glm::min(bounds[0], vertex.position);
+                bounds[1] = glm::max(bounds[1], vertex.position);
+                has_tangents = has_tangents && valid_tangent_frame(vertex);
+            }
+            item.vertices[work[i].index] = {std::move(vertices), bounds, has_tangents};
+        }
+    };
+    // Small previews stay serial; independent meshes share a bounded batch of workers.
+    auto const workers = vertex_count >= 32768
+                             ? std::min({4U, std::max(1U, std::thread::hardware_concurrency()),
+                                         static_cast<unsigned>(work.size())})
+                             : 1U;
+    std::vector<std::future<void>> futures;
+    for (unsigned i = 1; i < workers; ++i)
+        futures.push_back(std::async(std::launch::async, deform));
+    deform();
+    for (auto &future : futures)
+        future.get();
+
     std::vector<DrawItem> result;
     result.reserve(draw_count());
-    for (auto const &[pointer, model] : models_)
+    for (auto &item : prepared) {
+        auto *entry = item.entry;
+        auto const *model = &entry->model;
         if (model->visible) {
-            if (!model->model || &model->pose.model() != &model->model->definition() ||
-                (!model->material && !model->model->has_embedded_materials()))
-                fail("scene model has invalid resource bindings");
-            auto const matrices = model->pose.model_matrices();
+            auto const &matrices = item.matrices;
             auto const instances = model->pose.mesh_instances(model->world_transform, matrices);
+            auto const skins = model->model->skins();
+            if (!item.vertices.empty()) {
+                // Old draw snapshots retain their immutable results after the pose changes.
+                entry->skinned_vertices = std::move(item.vertices);
+                entry->skin_matrices = matrices;
+                entry->skin_source = model->model;
+            }
             bool outside_view = false;
             if (view_projection && model->local_bounds) {
                 auto const &[lower, upper] = *model->local_bounds;
@@ -185,18 +266,22 @@ std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection) con
                                           ? std::optional<std::uint32_t>{0}
                                           : std::nullopt,
                                   .outside_view = outside_view});
-                for (auto const &skin : model->model->skins())
+                for (std::size_t skin_index = 0; skin_index < skins.size(); ++skin_index) {
+                    auto const &skin = skins[skin_index];
                     if (skin.node == node) {
-                        result.back().skinned_vertices =
-                            std::make_shared<std::vector<Vertex> const>(
-                                model->pose.skin_vertices(skin, matrices));
+                        auto const &skin_result = entry->skinned_vertices[skin_index];
+                        result.back().skinned_vertices = skin_result.vertices;
+                        result.back().skinned_bounds = skin_result.bounds;
+                        result.back().skinned_has_tangents = skin_result.has_tangents;
                         result.back().skin_indices = skin.indices;
                         if (model->use_view_indices && !result.back().view_index_count)
                             result.back().view_index_count = skin.view_index_count;
                         break;
                     }
+                }
             }
         }
+    }
     return result;
 }
 
@@ -204,7 +289,7 @@ std::size_t Scene::draw_count() const
 {
     std::size_t count = 0;
     for (auto const &[pointer, model] : models_)
-        count += model->pose.model().draw_count();
+        count += model->model.pose.model().draw_count();
     return count;
 }
 

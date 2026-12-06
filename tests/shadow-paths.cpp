@@ -110,7 +110,7 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
     camera.set_zfar(50.0F);
     camera.set_position({0, 4, 5});
     camera.look_at({0, 0, 0});
-    auto normal_frame = renderer.make_frame_resources(1);
+    auto normal_frame = renderer.make_frame_resources(2);
     auto second_frame = renderer.make_frame_resources(1);
 
     auto const first_lit = render(device, renderer, normal_frame, camera, lights, draws);
@@ -245,6 +245,69 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
                                          .material = &material,
                                          .use_view_indices = true,
                                          .view_hidden_nodes = {false, true, false, true, false}}};
+    // Scene snapshots must survive pose changes and entry removal even when deformation
+    // results are reused. A world transform must not enter local-space skinning.
+    lc1::scene::Scene cached_scene;
+    auto *cached_model = cached_scene.add_model(skinned.front());
+    auto const original_draws = cached_scene.draws();
+    auto const original_vertices = *original_draws[1].skinned_vertices;
+    cached_model->world_transform = glm::translate(glm::mat4{1}, glm::vec3{3, 0, 0});
+    auto translated_draws = cached_scene.draws();
+    check(*translated_draws[1].skinned_vertices == original_vertices &&
+              translated_draws[1].model_matrix != original_draws[1].model_matrix,
+          "world translation must preserve local skinned vertices and update draw transforms");
+    cached_model->pose.set_local_transform(2, {.translation = {6, 0, 0}});
+    auto const changed_draws = cached_scene.draws();
+    check(*changed_draws[1].skinned_vertices != original_vertices &&
+              *original_draws[1].skinned_vertices == original_vertices,
+          "changing a joint must update new geometry without modifying old snapshots");
+    cached_model->pose.reset_pose();
+    check(*cached_scene.draws()[1].skinned_vertices == original_vertices,
+          "reset pose must restore skinning after an animated pose");
+    cached_scene.remove_model(cached_model);
+    check(*original_draws[1].skinned_vertices == original_vertices,
+          "removing the scene model must preserve an existing CPU vertex snapshot");
+
+    // A multi-mesh batch must produce the same vertices as direct serial deformation.
+    auto dense_patch = patch;
+    dense_patch.resize(8192, patch.front());
+    std::vector<lc1::scene::SkinnedMesh> dense_skins;
+    for (std::size_t i = 0; i < 4; ++i)
+        dense_skins.push_back(
+            {.node = i,
+             .skin = {.joints = {4}, .inverse_bind_matrices = {glm::mat4{1}}},
+             .vertices = dense_patch,
+             .indices = face,
+             .influences = std::vector<lc1::scene::VertexInfluences>(
+                 dense_patch.size(), {.joints = {0, 0, 0, 0}, .weights = {1, 0, 0, 0}})});
+    lc1::scene::GpuModel dense_model{
+        device,
+        lc1::scene::ModelData{
+            {{dense_patch, face}},
+            {{.mesh_index = 0}, {.mesh_index = 0}, {.mesh_index = 0}, {.mesh_index = 0}, {}},
+            {},
+            std::move(dense_skins)}};
+    lc1::scene::Scene batch_scene;
+    auto *batch_model = batch_scene.add_model({.model = &dense_model, .material = &material});
+    batch_model->pose.set_local_transform(4, {.translation = {2, 3, 4}});
+    auto const batch_draws = batch_scene.draws();
+    for (std::size_t i = 0; i < dense_model.skins().size(); ++i) {
+        check(*batch_draws[i].skinned_vertices ==
+                  batch_model->pose.skin_vertices(dense_model.skins()[i]),
+              "batched skinning must match serial vertex output exactly");
+        auto const &draw = batch_draws[i];
+        auto lower = draw.skinned_vertices->front().position;
+        auto upper = lower;
+        for (auto const &vertex : *draw.skinned_vertices) {
+            lower = glm::min(lower, vertex.position);
+            upper = glm::max(upper, vertex.position);
+        }
+        check(draw.skinned_bounds == std::array{lower, upper} &&
+                  draw.skinned_has_tangents ==
+                      std::ranges::all_of(*draw.skinned_vertices, lc1::valid_tangent_frame),
+              "deformation metadata must describe the same snapshot as its vertices");
+    }
+
     auto skin_frame = renderer.make_frame_resources(3);
     skinned.front().pose.set_local_transform(2, {.translation = {6, 0, 0}});
     skinned.front().pose.set_local_transform(4, {.translation = {-6, 0, 0}});
@@ -347,6 +410,11 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
         vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled |
             vk::ImageUsageFlagBits::eTransferSrc,
         vk::ImageAspectFlagBits::eColor);
+    normal_frame.scene_surface.emplace(
+        device, vk::Format::eR32G32B32A32Sfloat, extent, 1, vk::SampleCountFlagBits::e1,
+        vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled |
+            vk::ImageUsageFlagBits::eTransferSrc,
+        vk::ImageAspectFlagBits::eColor);
     lc1::GpuImage target{device,
                          vk::Format::eR8G8B8A8Unorm,
                          extent,
@@ -357,19 +425,21 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
     lc1::scene::Scene receiver_scene;
     receiver_scene.add_light(lights.front());
     auto *receiver = receiver_scene.add_model(draws.front());
-    std::array<glm::uvec4, 2> pixels{};
+    std::array<glm::uvec4, 3> pixels{};
     auto readback = device.allocator().createBuffer(
         {.size = sizeof(pixels), .usage = vk::BufferUsageFlagBits::eTransferDst},
         {.flags = vma::AllocationCreateFlagBits::eHostAccessRandom,
          .usage = vma::MemoryUsage::eAuto});
-    auto check_receiver = [&](float x, std::uint32_t moving, std::uint32_t expected_length) {
+    auto check_receiver = [&](float x, std::uint32_t moving, std::uint32_t expected_length,
+                              std::uint32_t expected_id = 1) {
         receiver->world_transform = glm::translate(glm::mat4{1}, glm::vec3{x, 0, 0});
         lc1::RenderGraph graph;
         renderer.add_passes(graph, normal_frame, {&target.view(), extent}, receiver_scene, camera);
         auto read_pixel = [&](std::size_t index) {
             return [&, index](lc1::CommandBuffer &wrapped) {
                 auto const &commands = wrapped.raii();
-                auto const &visibility = *normal_frame.shadow.visibility;
+                auto const &visibility =
+                    index == 2 ? *normal_frame.scene_surface : *normal_frame.shadow.visibility;
                 visibility.transition_layout(commands, vk::ImageLayout::eShaderReadOnlyOptimal,
                                              vk::ImageLayout::eTransferSrcOptimal,
                                              vk::PipelineStageFlagBits2::eFragmentShader |
@@ -396,6 +466,7 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
         // Both readers are registered after the spatial filter that overwrites the raw pixels.
         graph.add_pass("Read filtered pixel", {"shadow.filtered_visibility"}, {}, read_pixel(1));
         graph.add_pass("Read raw pixel", {"shadow.raw_visibility"}, {}, read_pixel(0));
+        graph.add_pass("Read receiver surface", {"scene.surface"}, {}, read_pixel(2));
         if (auto compiled = graph.compile(); !compiled)
             throw std::runtime_error(compiled.error());
         lc1::one_time_submit(device, [&](lc1::CommandBuffer &wrapped) {
@@ -413,8 +484,8 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
             commands.pipelineBarrier2(vk::DependencyInfo{}.setMemoryBarriers(barrier));
         });
         readback.getAllocation().copyToMemory(0, pixels.data(), sizeof(pixels));
-        check((pixels[0].z >> 16) == 1 && (pixels[1].z >> 16) == 1,
-              "first visible receiver must carry draw ID 1 in both versions");
+        check((pixels[0].z >> 16) == expected_id && (pixels[1].z >> 16) == expected_id,
+              "raw and filtered visibility must identify the first nearest receiver");
         if (pixels[0].w != moving || pixels[1].w != expected_length)
             throw std::runtime_error(std::format(
                 "receiver at x={} expected raw motion {} and filtered length {}, read {} and {}", x,
@@ -428,6 +499,49 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
     renderer.reset_history();
     check_receiver(0.25F, 1, 1);
     check_receiver(0.25F, 0, 2);
+
+    auto const first_normal = pixels[2].w;
+
+    // Equal-depth receivers keep the first draw's ID, including after history resets.
+    auto *coplanar = receiver_scene.add_model(*receiver);
+    renderer.reset_history();
+    check_receiver(0.25F, 1, 1);
+    check_receiver(0.25F, 0, 2);
+    receiver_scene.remove_model(coplanar);
+
+    // Coplanar primitives within one mesh must also retain the first normal.
+    std::vector<lc1::Vertex> overlapping_vertices{vertices.begin(), vertices.end()};
+    overlapping_vertices.insert(overlapping_vertices.end(), vertices.begin(), vertices.end());
+    for (std::size_t i = vertices.size(); i < overlapping_vertices.size(); ++i)
+        overlapping_vertices[i].normal = {0.6F, 0.8F, 0};
+    std::vector<std::uint32_t> overlapping_indices{indices.begin(), indices.end()};
+    for (auto index : indices)
+        overlapping_indices.push_back(index + vertices.size());
+    lc1::scene::GpuModel overlapping_mesh{
+        lc1::GpuMesh{device, std::span<lc1::Vertex const>{overlapping_vertices},
+                     std::span<std::uint32_t const>{overlapping_indices}}};
+    receiver->model = &overlapping_mesh;
+    receiver->pose = lc1::scene::ModelInstance{overlapping_mesh.definition()};
+    renderer.reset_history();
+    check_receiver(0.25F, 1, 1);
+    check(pixels[2].w == first_normal,
+          "coplanar triangles must retain the first primitive's surface normal");
+
+    // The far plane equals the clear depth and must not become a visible receiver.
+    std::array const far_vertices{
+        lc1::Vertex{.position = {-2, -2, -2}, .normal = {0, 0, 1}, .uv = {0, 0}},
+        lc1::Vertex{.position = {2, -2, -2}, .normal = {0, 0, 1}, .uv = {1, 0}},
+        lc1::Vertex{.position = {2, 2, -2}, .normal = {0, 0, 1}, .uv = {1, 1}},
+        lc1::Vertex{.position = {-2, 2, -2}, .normal = {0, 0, 1}, .uv = {0, 1}}};
+    lc1::scene::GpuModel far_mesh{lc1::GpuMesh{device, std::span<lc1::Vertex const>{far_vertices},
+                                               std::span<std::uint32_t const>{indices}}};
+    receiver->model = &far_mesh;
+    receiver->pose = lc1::scene::ModelInstance{far_mesh.definition()};
+    camera = lc1::scene::FpsCamera{};
+    camera.set_znear(1);
+    camera.set_zfar(2);
+    renderer.reset_history();
+    check_receiver(0, 0, 1, 0);
     device.wait_idle();
 }
 

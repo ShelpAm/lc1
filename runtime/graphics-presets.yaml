@@ -28,6 +28,21 @@ Medium:
   bloom: true
   vsync: false
   fps_limit: 0
+Native Performance:
+  render_scale: 1.0
+  msaa: 1
+  shadows: false
+  shadow_samples: 32
+  shadow_filter: true
+  ddgi: false
+  gi_rays: 64
+  gi_update_divisor: 1
+  clouds: true
+  cloud_view_steps: 24
+  cloud_light_steps: 3
+  bloom: true
+  vsync: false
+  fps_limit: 0
 High:
   render_scale: 1.0
   msaa: 4

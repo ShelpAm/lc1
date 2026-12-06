@@ -55,8 +55,18 @@ GraphicsShaders make_shadow_temporal_shaders(Device const &device)
 } // namespace
 
 RayQueryShadows::RayQueryShadows(Device const &device, vk::Format depth_format)
-    : device_{&device}, depth_format_{depth_format},
+    : device_{&device},
+      // Preserve D32 depth precision; devices without the matching stencil format retain
+      // the original single-pass path.
+      depth_format_{depth_format == vk::Format::eD32Sfloat &&
+                            bool(device.raii_physical()
+                                     .getFormatProperties(vk::Format::eD32SfloatS8Uint)
+                                     .optimalTilingFeatures &
+                                 vk::FormatFeatureFlagBits::eDepthStencilAttachment)
+                        ? vk::Format::eD32SfloatS8Uint
+                        : depth_format},
       visibility_shaders_{make_shadow_visibility_shaders(device)},
+      depth_shaders_{device, "shaders/visibility.spv", "vertMain", ""},
       surface_shaders_{device, "shaders/visibility.spv", "vertMain", "surfaceMain"},
       temporal_shaders_{make_shadow_temporal_shaders(device)},
       spatial_shaders_{device, "shaders/spatial-shadows.spv", "spatialVert", "spatialFrag"}
@@ -163,6 +173,9 @@ void RayQueryShadows::record_visibility(CommandBuffer &cmd, FrameResources &reso
     auto const &visibility = *resources.shadow.visibility;
     auto const &depth = *resources.shadow.depth;
     auto const &surface = *resources.scene_surface;
+    bool const has_stencil = depth_format_ == vk::Format::eD32SfloatS8Uint ||
+                             depth_format_ == vk::Format::eD24UnormS8Uint;
+    bool const prepass = shadows && has_stencil;
     constexpr auto depth_stages = vk::PipelineStageFlagBits2::eEarlyFragmentTests |
                                   vk::PipelineStageFlagBits2::eLateFragmentTests;
     visibility.transition_layout(
@@ -204,6 +217,7 @@ void RayQueryShadows::record_visibility(CommandBuffer &cmd, FrameResources &reso
         .renderArea = {.offset = {0, 0}, .extent = extent},
         .layerCount = 1,
         .pDepthAttachment = &depth_attachment,
+        .pStencilAttachment = has_stencil ? &depth_attachment : nullptr,
     };
     vk::RenderingAttachmentInfo const surface_attachment{
         .imageView = *surface.view(),
@@ -215,7 +229,6 @@ void RayQueryShadows::record_visibility(CommandBuffer &cmd, FrameResources &reso
     std::array const attachments{color_attachment, surface_attachment};
     rendering.setColorAttachments(attachments);
     commands.beginRendering(rendering);
-    (shadows ? visibility_shaders_ : surface_shaders_).bind_to_command_buffer(cmd);
     set_graphics_state(commands, visibility_state_);
     commands.setViewportWithCount(vk::Viewport{
         .y = static_cast<float>(extent.height),
@@ -225,27 +238,57 @@ void RayQueryShadows::record_visibility(CommandBuffer &cmd, FrameResources &reso
         .maxDepth = 1.0F,
     });
     commands.setScissorWithCount(vk::Rect2D{.offset = {0, 0}, .extent = extent});
-    for (std::size_t i = 0; i < draws.size(); ++i) {
-        auto const &item = draws[i];
-        if (item.outside_view || item.view_index_count == 0)
-            continue;
-        commands.setFrontFace(glm::determinant(glm::mat3{item.model_matrix}) < 0.0F
-                                  ? vk::FrontFace::eClockwise
-                                  : vk::FrontFace::eCounterClockwise);
-        bool const moving = item.skinned_vertices || i >= previous_draws_.size() ||
-                            previous_draws_[i].geometry != item.geometry_identity() ||
-                            previous_draws_[i].model_matrix != item.model_matrix;
-        VisibilityPushData const pass{
-            .camera = resources.camera_index,
-            .lights = resources.lights_index,
-            .object = resources.object_indices[i],
-            .temporal = resources.pass_data.temporal,
-            .scene = shadows ? resources.ray_scene.address() : 0,
-            .surface_id = static_cast<std::uint32_t>(i + 1),
-            .moving = moving ? 1U : 0U,
-        };
-        cmd.push_data(std::span{&pass, 1});
-        item.mesh->draw(commands, item.view_index_count);
+    if (prepass) {
+        commands.setStencilTestEnable(true);
+        commands.setStencilCompareMask(vk::StencilFaceFlagBits::eFrontAndBack, 0xff);
+        commands.setStencilWriteMask(vk::StencilFaceFlagBits::eFrontAndBack, 0xff);
+        commands.setStencilReference(vk::StencilFaceFlagBits::eFrontAndBack, 1);
+    }
+    for (unsigned phase = prepass ? 0U : 1U; phase < 2; ++phase) {
+        bool const depth_only = phase == 0;
+        (depth_only ? depth_shaders_
+         : shadows  ? visibility_shaders_
+                    : surface_shaders_)
+            .bind_to_command_buffer(cmd);
+        commands.setDepthCompareOp(prepass && !depth_only ? vk::CompareOp::eEqual
+                                                          : vk::CompareOp::eLess);
+        commands.setDepthWriteEnable(depth_only || !prepass);
+        if (prepass) {
+            // Prepass marks covered pixels. The first nearest fragment consumes the
+            // mark, preserving LESS tie-breaking even within one mesh and at far depth.
+            commands.setStencilOp(vk::StencilFaceFlagBits::eFrontAndBack, vk::StencilOp::eKeep,
+                                  depth_only ? vk::StencilOp::eReplace : vk::StencilOp::eZero,
+                                  vk::StencilOp::eKeep,
+                                  depth_only ? vk::CompareOp::eAlways : vk::CompareOp::eEqual);
+        }
+        auto const mask = depth_only
+                              ? vk::ColorComponentFlags{}
+                              : vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
+                                    vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA;
+        commands.setColorWriteMaskEXT(0, mask);
+        commands.setColorWriteMaskEXT(1, mask);
+        for (std::size_t i = 0; i < draws.size(); ++i) {
+            auto const &item = draws[i];
+            if (item.outside_view || item.view_index_count == 0)
+                continue;
+            commands.setFrontFace(glm::determinant(glm::mat3{item.model_matrix}) < 0.0F
+                                      ? vk::FrontFace::eClockwise
+                                      : vk::FrontFace::eCounterClockwise);
+            bool const moving = item.skinned_vertices || i >= previous_draws_.size() ||
+                                previous_draws_[i].geometry != item.geometry_identity() ||
+                                previous_draws_[i].model_matrix != item.model_matrix;
+            VisibilityPushData const pass{
+                .camera = resources.camera_index,
+                .lights = resources.lights_index,
+                .object = resources.object_indices[i],
+                .temporal = resources.pass_data.temporal,
+                .scene = shadows ? resources.ray_scene.address() : 0,
+                .surface_id = static_cast<std::uint32_t>(i + 1),
+                .moving = moving ? 1U : 0U,
+            };
+            cmd.push_data(std::span{&pass, 1});
+            item.mesh->draw(commands, item.view_index_count);
+        }
     }
     commands.endRendering();
 }
