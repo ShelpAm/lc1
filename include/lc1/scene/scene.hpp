@@ -57,6 +57,10 @@ struct SceneLight {
 // preserve them; removing the object or destroying the scene invalidates its pointer.
 class Scene {
   public:
+    Scene();
+    ~Scene();
+    Scene(Scene &&) noexcept;
+    Scene &operator=(Scene &&) noexcept;
     void set_diffuse_gi(std::optional<DiffuseGi> settings);
     std::optional<DiffuseGi> const &diffuse_gi() const;
 
@@ -103,6 +107,8 @@ class Scene {
     };
 
     std::unordered_map<Model const *, std::unique_ptr<ModelEntry>> models_;
+    struct SkinningWorkers;
+    mutable std::unique_ptr<SkinningWorkers> skinning_workers_;
 };
 
 } // namespace lc1::scene

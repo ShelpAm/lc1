@@ -23,6 +23,13 @@ int main()
             ("lc1-graphics-test-" +
              std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".yaml");
         GraphicsSettings custom = presets.at("High");
+        auto const defaults = presets.at(default_graphics_preset);
+        check(read_graphics_settings(path, defaults) == defaults && defaults.render_scale == 1.0F,
+              "first launch must use the native-resolution default preset");
+        save_graphics_settings(path, custom);
+        check(read_graphics_settings(path, defaults) == custom,
+              "the default preset must not replace explicitly saved High settings");
+        std::filesystem::remove(path);
         custom.render_scale = 0.63F;
         custom.msaa = 2;
         custom.shadows = false;

@@ -40,6 +40,8 @@ draw 时覆盖前一次 draw 的数据。camera/lights 在同一帧槽内共享�
 resize 不持续消耗新槽位，也不修改其他在途帧的描述符。buffer 的重复查询通过每个帧槽自己的 `DescriptorHeapCache`；会原位重写的 image 槽位
 直接持有索引，不与缓存的资源身份混用。帧容量仍由 `make_frame_resources` 指定，
 超限在上传前明确失败，不自动扩容。
+主材质在一次 command recording 内按 texture/sampler 身份复用描述符；不同 draw 仍各自上传参数。
+该查找表不跨帧保留，下一帧重新读取绑定，换纹理、换 sampler 或重排 draw 后不会沿用旧绑定。
 
 阴影、时间累积、空间滤波和 tone mapping 也都使用 native descriptor heap。
 Frame uniforms 在当前 frame slot 上传一次 camera、lights 和 object transforms，供 HDR、DDGI 和 shadow pass 读取。
