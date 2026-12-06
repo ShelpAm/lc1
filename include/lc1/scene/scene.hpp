@@ -88,7 +88,21 @@ class Scene {
     std::optional<Sky> sky_;
     std::optional<DistanceFog> fog_;
     std::unordered_map<SceneLight const *, std::unique_ptr<SceneLight>> lights_;
-    std::unordered_map<Model const *, std::unique_ptr<Model>> models_;
+
+    struct SkinResult {
+        std::shared_ptr<std::vector<Vertex> const> vertices;
+        std::array<glm::vec3, 2> bounds;
+        bool has_tangents;
+    };
+
+    struct ModelEntry {
+        Model model;
+        GpuModel const *skin_source = nullptr;
+        std::vector<glm::mat4> skin_matrices{};
+        std::vector<SkinResult> skinned_vertices{};
+    };
+
+    std::unordered_map<Model const *, std::unique_ptr<ModelEntry>> models_;
 };
 
 } // namespace lc1::scene

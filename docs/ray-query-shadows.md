@@ -39,7 +39,10 @@ visibility = 未被遮挡的射线数 / shadow_sample_count
    通过像素坐标读取过滤后的可见度，不在每个 MSAA 采样点重复追踪。
 
 通道之间使用显式附件写入到片元读取屏障。单采样阴影和主光照入口启用提前深度测试；
-阴影通道仍可能因绘制顺序产生过度绘制，并非严格每像素只调用一次着色器。
+支持对应 stencil 格式时，阴影通道先执行 vertex-only depth prepass，再按 EQUAL depth 和
+stencil coverage 执行 ray query；首个最近 fragment 消耗 stencil 标记，每个 pixel 最多追踪一次。
+这保留了 LESS depth test 对 coplanar primitives 的先到优先规则；far-plane 上未通过 prepass
+的 fragment 不会获得标记。D32 depth 不降为 D24；没有对应 stencil 格式时保留原来的单通道路径。
 
 几何边缘的 MSAA 采样点可能属于不同表面，共享像素中心的阴影是近似，会出现细小的漏光或
 阴影错配；像素中心没有几何覆盖时默认受光。该版本未实现按采样点/表面分类的边缘修复。

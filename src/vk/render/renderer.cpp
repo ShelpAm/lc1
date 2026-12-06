@@ -268,8 +268,9 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
                        std::vector<MeshDeformation> updates;
                        for (std::size_t i = 0; i < scene->draws.size(); ++i)
                            if (auto const &vertices = scene->draws[i].skinned_vertices)
-                               updates.push_back(
-                                   {resources.skinned_geometry[i].mesh.get(), *vertices});
+                               updates.push_back({resources.skinned_geometry[i].mesh.get(),
+                                                  *vertices, scene->draws[i].skinned_bounds,
+                                                  scene->draws[i].skinned_has_tangents});
                        GpuMesh::update_vertices(*device_, cmd.raii(), updates, ray_queries);
                    });
     if (ray_queries)

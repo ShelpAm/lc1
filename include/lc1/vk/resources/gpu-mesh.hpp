@@ -26,6 +26,9 @@ struct MeshDeformation {
     // Non-null borrow; mesh and vertices must survive this call, GPU resources survive submission.
     GpuMesh *mesh;
     std::span<Vertex const> vertices;
+    // Computed from the same immutable vertices before GPU recording.
+    std::array<glm::vec3, 2> bounds;
+    bool has_tangents;
 };
 
 struct MeshUploadBatch {

@@ -25,7 +25,7 @@
 仅保留指针文件。运行 CPU 测试的 Linux Clang、GCC 和 Windows MSVC 任务随后通过
 `git lfs pull --include=... --exclude=""` 下载 `LiberationSans-Regular.ttf`、
 `SourceHanSansCN-Regular.otf`，供 `font_layout` 测试使用，并下载 `villager.glb` 与
-`villager.motion.yaml`，供 `villager_activity` 检查真实模型的动画与巡逻。MinGW 不运行测试，不下载
+`villager.motion.yaml`，供 `villager_activity` 检查真实模型的动画与巡逻。`audio_playback` 还需要 `runtime/assets/audio/village/*.wav`，供 OpenAL null backend 验证真实音频解码、播放和生命周期。MinGW 不运行测试，不下载
 LFS 对象。Linux 下载命令通过单次 `safe.directory` 配置信任当前工作目录，
 因为 checkout 的临时 HOME 配置不会传递给后续容器步骤。Fedora 安装 `git-lfs`，Windows 使用预装版本；其他模型、纹理和文档图片不下载。
 资源版本管理规则见[资源管理](resources.md#资源版本管理git-lfs)。

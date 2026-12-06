@@ -70,6 +70,7 @@ class RayQueryShadows {
     GraphicsState visibility_state_{
         .vertex_input = VertexInput::Mesh, .color_attachment_count = 2, .depth_test = true};
     GraphicsShaders visibility_shaders_;
+    GraphicsShaders depth_shaders_;
     GraphicsShaders surface_shaders_;
     GraphicsState temporal_state_{.color_attachment_count = 2};
     GraphicsShaders temporal_shaders_;

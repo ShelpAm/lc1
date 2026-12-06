@@ -76,13 +76,13 @@ void GpuMesh::update_vertices(Device const &device, vk::raii::CommandBuffer cons
         auto &mesh = *updates[i].mesh;
         auto const vertices = updates[i].vertices;
         if (vertices.size() != mesh.vertex_count_)
-            fail("deformation cannot change mesh vertex count");
-        mesh.update_bounds(vertices);
+            throw Error("deformation cannot change mesh vertex count");
+        mesh.bounds_ = updates[i].bounds;
         if (!mesh.vertex_staging_)
             mesh.vertex_staging_.emplace(device, vertices.size_bytes(),
                                          vk::BufferUsageFlagBits2::eTransferSrc,
                                          vma::AllocationCreateFlagBits::eHostAccessSequentialWrite);
-        mesh.has_tangents_ = std::ranges::all_of(vertices, valid_tangent_frame);
+        mesh.has_tangents_ = updates[i].has_tangents;
         mesh.vertex_staging_->upload(std::as_bytes(vertices));
         if (!mesh.deformation_initialized_) {
             commands.copyBuffer(*mesh.index_staging_->raii(), *mesh.indices_.raii(),
