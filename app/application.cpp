@@ -254,8 +254,8 @@ Application::Application(int argc, char const *const *argv)
       graphics_settings_file_(config_.game_config.ui_settings_file.parent_path() /
                               "graphics-settings.yaml"),
       graphics_presets_(read_graphics_presets("runtime/graphics-presets.yaml")),
-      graphics_settings_(
-          read_graphics_settings(graphics_settings_file_, graphics_presets_.at("High"))),
+      graphics_settings_(read_graphics_settings(graphics_settings_file_,
+                                                graphics_presets_.at(default_graphics_preset))),
       graphics_draft_(graphics_settings_), window_{1280, 720, "lc1"},
       instance_{make_instance(loader_, window_, config_.enable_validation)},
       surface_{instance_, window_},
@@ -288,6 +288,12 @@ Application::Application(int argc, char const *const *argv)
       imgui_(window_, loader_, instance_, device_, config_.game_config.asset_root)
 {
     renderer_.apply_settings(graphics_settings_);
+    spdlog::info("[graphics] settings_file={} render_scale={} msaa={} shadows={} ddgi={} "
+                 "clouds={} bloom={} vsync={} fps_limit={}",
+                 graphics_settings_file_.string(), graphics_settings_.render_scale,
+                 graphics_settings_.msaa, graphics_settings_.shadows, graphics_settings_.ddgi,
+                 graphics_settings_.clouds, graphics_settings_.bloom, graphics_settings_.vsync,
+                 graphics_settings_.fps_limit);
     spdlog::info("[world] WASD: walk, wheel: zoom, Shift: run, Y: camera lock, Space: "
                  "recenter, M: first-person/oblique view, left click: swing weapon, Esc: quit");
     spdlog::info("[showcase] F4: lighting, "

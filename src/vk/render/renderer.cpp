@@ -12,6 +12,7 @@
 #include <array>
 #include <cmath>
 #include <memory>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -110,7 +111,8 @@ FrameResources Renderer::make_frame_resources(std::uint32_t object_capacity) con
         return GpuBuffer{*device_, size,
                          vk::BufferUsageFlagBits2::eUniformBuffer |
                              vk::BufferUsageFlagBits2::eShaderDeviceAddress,
-                         vma::AllocationCreateFlagBits::eHostAccessSequentialWrite};
+                         vma::AllocationCreateFlagBits::eHostAccessSequentialWrite |
+                             vma::AllocationCreateFlagBits::eMapped};
     };
     // Samplers: five material slots per draw plus the texture cache's default and
     // the text pass's clamped font sampler, DDGI and Bloom filters, and the cloud
@@ -334,6 +336,9 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
 void Renderer::prepare_materials(FrameResources &resources, std::span<DrawItem const> draws)
 {
     auto &heap = *resources.descriptor_heap;
+    // Reuse descriptors within this recording; resource bindings may change next frame.
+    std::unordered_map<GpuTexture const *, HeapIndex> frame_images;
+    std::unordered_map<Sampler const *, HeapIndex> frame_samplers;
     for (std::size_t i = 0; i < draws.size(); ++i) {
         auto const &info = *draws[i].material;
         auto const &p = info.parameters;
@@ -346,19 +351,28 @@ void Renderer::prepare_materials(FrameResources &resources, std::span<DrawItem c
         for (std::size_t slot = 0; slot < textures.size(); ++slot) {
             auto const &texture =
                 textures[slot].texture ? *textures[slot].texture : *fallbacks[slot];
-            auto const sampler_info = textures[slot].sampler ? textures[slot].sampler->create_info()
-                                                             : default_sampler_info_;
             auto &indices = resources.material_textures[i][slot];
-            if (indices.image)
-                heap.write_image(*indices.image, texture.image());
-            else
-                indices.image = heap.allocate_image(texture.image());
-            if (indices.sampler)
-                heap.write_sampler(*indices.sampler, sampler_info);
-            else
-                indices.sampler = heap.allocate_sampler(sampler_info);
-            images[slot] = *indices.image;
-            samplers[slot] = *indices.sampler;
+            auto const [image, new_image] = frame_images.try_emplace(&texture);
+            if (new_image) {
+                if (indices.image)
+                    heap.write_image(*indices.image, texture.image());
+                else
+                    indices.image = heap.allocate_image(texture.image());
+                image->second = *indices.image;
+            }
+            auto const [sampler, new_sampler] = frame_samplers.try_emplace(textures[slot].sampler);
+            if (new_sampler) {
+                auto const &sampler_info = textures[slot].sampler
+                                               ? textures[slot].sampler->create_info()
+                                               : default_sampler_info_;
+                if (indices.sampler)
+                    heap.write_sampler(*indices.sampler, sampler_info);
+                else
+                    indices.sampler = heap.allocate_sampler(sampler_info);
+                sampler->second = *indices.sampler;
+            }
+            images[slot] = image->second;
+            samplers[slot] = sampler->second;
         }
         FrameResources::MaterialBufferObject const material_bo{
             .base_color_factor = p.base_color_factor,

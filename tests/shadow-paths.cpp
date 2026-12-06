@@ -119,6 +119,36 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
     check(render(device, renderer, second_frame, camera, lights, draws) == first_lit,
           "fresh frame slot changed a static hard-lit scene");
 
+    {
+        lc1::Renderer material_renderer{device, {vk::Format::eR8G8B8A8Unorm}, samples};
+        lc1::GraphicsSettings settings;
+        settings.shadows = false;
+        settings.ddgi = false;
+        material_renderer.apply_settings(settings);
+        auto frame = material_renderer.make_frame_resources(2);
+        std::array<std::uint8_t, 4> const red{255, 0, 0, 255};
+        lc1::GpuTexture red_texture{device, {1, 1}, red};
+        auto other_material = material;
+        std::array material_draws{lc1::scene::Model{.model = &mesh, .material = &material},
+                                  lc1::scene::Model{.model = &mesh, .material = &other_material}};
+        for (std::size_t i = 0; i < material_draws.size(); ++i)
+            material_draws[i].world_transform =
+                glm::translate(glm::mat4{1}, glm::vec3{i == 0 ? -1.1F : 1.1F, 0, 0}) *
+                glm::scale(glm::mat4{1}, glm::vec3{0.5F});
+        auto const shared =
+            render(device, material_renderer, frame, camera, lights, material_draws);
+        other_material.base_color.texture = &red_texture;
+        auto const changed =
+            render(device, material_renderer, frame, camera, lights, material_draws);
+        check(changed != shared, "changing one shared material texture did not change pixels");
+        std::swap(material_draws[0], material_draws[1]);
+        check(render(device, material_renderer, frame, camera, lights, material_draws) == changed,
+              "draw reordering changed material texture bindings");
+        other_material.base_color.texture = &texture;
+        check(render(device, material_renderer, frame, camera, lights, material_draws) == shared,
+              "restoring shared texture bindings retained stale material descriptors");
+    }
+
     // Rebuild the frame with empty input spans, then restore them on both slots.
     // Stale callbacks must not retain the previous draws or skip clearing/tone mapping.
     auto const empty = render(device, renderer, normal_frame, camera, {}, {});
@@ -275,16 +305,16 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
     for (std::size_t i = 0; i < 4; ++i)
         dense_skins.push_back(
             {.node = i,
-             .skin = {.joints = {4}, .inverse_bind_matrices = {glm::mat4{1}}},
+             .skin = {.joints = {4, 5}, .inverse_bind_matrices = {glm::mat4{1}, glm::mat4{1}}},
              .vertices = dense_patch,
              .indices = face,
              .influences = std::vector<lc1::scene::VertexInfluences>(
-                 dense_patch.size(), {.joints = {0, 0, 0, 0}, .weights = {1, 0, 0, 0}})});
+                 dense_patch.size(), {.joints = {0, 1, 0, 0}, .weights = {0.5F, 0.5F, 0, 0}})});
     lc1::scene::GpuModel dense_model{
         device,
         lc1::scene::ModelData{
             {{dense_patch, face}},
-            {{.mesh_index = 0}, {.mesh_index = 0}, {.mesh_index = 0}, {.mesh_index = 0}, {}},
+            {{.mesh_index = 0}, {.mesh_index = 0}, {.mesh_index = 0}, {.mesh_index = 0}, {}, {}},
             {},
             std::move(dense_skins)}};
     lc1::scene::Scene batch_scene;
@@ -307,6 +337,28 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
                       std::ranges::all_of(*draw.skinned_vertices, lc1::valid_tangent_frame),
               "deformation metadata must describe the same snapshot as its vertices");
     }
+
+    batch_model->pose.set_local_transform(4, {.translation = {3, 4, 5}});
+    auto const repeated_draws = batch_scene.draws();
+    check(*repeated_draws[0].skinned_vertices ==
+                  batch_model->pose.skin_vertices(dense_model.skins()[0]) &&
+              *batch_draws[0].skinned_vertices != *repeated_draws[0].skinned_vertices,
+          "reused workers must produce a new pose without modifying earlier snapshots");
+    batch_model->pose.set_local_transform(4, {});
+    batch_model->pose.set_local_transform(5, {.scale = {-1, -1, -1}});
+    bool singular_rejected = false;
+    try {
+        static_cast<void>(batch_scene.draws());
+    }
+    catch (lc1::Error const &) {
+        singular_rejected = true;
+    }
+    check(singular_rejected, "a singular blended pose must propagate its worker exception");
+    batch_model->pose.reset_pose();
+    auto moved_scene = std::move(batch_scene);
+    check(*moved_scene.draws()[0].skinned_vertices ==
+              batch_model->pose.skin_vertices(dense_model.skins()[0]),
+          "workers must remain usable after a rejected batch and scene move");
 
     auto skin_frame = renderer.make_frame_resources(3);
     skinned.front().pose.set_local_transform(2, {.translation = {6, 0, 0}});

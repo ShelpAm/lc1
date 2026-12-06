@@ -5,6 +5,7 @@
 #include <string>
 
 namespace lc1::app {
+inline constexpr auto default_graphics_preset = "Native Performance";
 using GraphicsPresets = std::map<std::string, GraphicsSettings>;
 GraphicsPresets read_graphics_presets(std::filesystem::path const &path);
 GraphicsSettings read_graphics_settings(std::filesystem::path const &path,

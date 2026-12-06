@@ -154,7 +154,9 @@ is shown as Custom. The Graphics window appears with the Settings menu. Apply sa
 beside the configured UI settings file as `graphics-settings.yaml`, waits for outstanding GPU work,
 and passes it to `Renderer::apply_settings()`. Loading a world leaves the active settings intact.
 MSAA is resolved against the HDR/depth formats supported by the device; the UI shows the active value.
-The initial choice is High when no user settings file exists. Parsing validates external values once.
+The initial choice is Native Performance when no user settings file exists. An existing user
+settings file takes precedence, including an explicitly saved High configuration. Startup logs
+record the settings path and effective rendering options. Parsing validates external values once.
 
 The first implementation exposes render scale, MSAA, VSync, FPS limit, ray-query shadows and their
 sample cap/spatial filter, DDGI rays/update budget, cloud march budgets, and Bloom enablement.
@@ -162,10 +164,10 @@ Preset values do not change scene lights, weather, collision, animation timing o
 Shadow Map, independent shadow/cloud resolution controls and GPU skinning are not implemented.
 The current presets are tuning starting points, not FPS guarantees.
 `Native Performance` keeps render scale at 100%, uses MSAA 1, disables ray-query shadows and
-DDGI, and retains Bloom and clouds with 24/3 march steps. It is an explicit native-resolution
-option; it does not replace High or change existing saved settings. Individual controls remain
+DDGI, and retains Bloom and clouds with 16/2 march steps. It is an explicit native-resolution
+option; High remains selectable and existing saved settings are preserved. Individual controls remain
 editable after selecting it. Measurements and hardware limits are recorded in the
-[4K investigation](history/4k-performance-2026-12-04.md).
+[default-startup 4K investigation](history/4k-default-startup-2026-12-06.md).
 
 Settings are copied into the immutable `FrameScene`. Internal HDR, depth, shadows, DDGI resolve,
 clouds and Bloom use the scaled extent. Tone mapping samples the HDR image at output resolution;

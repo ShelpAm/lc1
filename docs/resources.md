@@ -11,6 +11,8 @@
 - `scene::Scene` 中的实例、`DrawItem`、`scene::Object`、`RenderTarget` 借用资源；资源在成员声明顺序中先于使用者。
   材质所有者保持纹理存活到 GPU 使用结束，Device 比所有 GPU 资源长寿。
 - `GpuBuffer::upload` 必须执行所需 VMA flush；描述符使用前完整初始化，绘制容量溢出显式失败。
+- 每帧改写的 frame uniform buffer 与动态 vertex staging 使用 persistent mapping；
+  上传仍通过 VMA copy/flush，映射随 allocation 释放。写入仍须等待对应 frame slot 的 fence。
 
 坐标采用右手系、Y 向上；glTF 无需轴转换，Z-up 数据需要导入校正（教程房间绕 X 轴 −90°）。
 校正通过模型根节点变换表达，CPU 几何保持导入坐标；法线、镜像与绕序见[角色与模型校正](character.md#模型校正)，
@@ -164,8 +166,11 @@ Scene 按 model entry 缓存最近一次 skinning 的模型空间矩阵与不可
 姿态或 asset 改变时生成新结果，旧 DrawItem 的 shared ownership 保证已提交 snapshot 不受修改。
 缓存随 scene entry 删除而释放；frame snapshot 可继续持有 CPU 顶点，GPU borrow 生命周期规则不变。
 发生变化的 mesh 在同一次 draws() 调用中批量计算；达到 32768 个顶点时使用最多四个 CPU worker，
-小型 preview 保持串行。每个 worker 只读取已提交的姿态，写入独立的顶点结果；所有任务结束后才更新 cache
+其中调用线程也参与计算，Scene 按需创建并复用最多三个后台 worker；小型 preview 保持串行。
+worker 由 Scene 独占拥有，Scene 销毁时停止并 join；Scene 移动不改变 worker 对象的地址。
+每个 worker 只读取已提交的姿态，写入独立的顶点结果；所有任务结束后才更新 cache
 并生成 DrawItem，不跨帧保留任务，也不在 worker 上调用 Vulkan。异常经 future 传回调用线程。
+每批任务先全部完成，再传播其中的异常，确保失败也不会留下借用本次局部数据的后台任务。
 同一任务计算变形顶点的 bounds 和 tangent availability，并随不可变 snapshot 交给上传阶段；
 GPU recording 不再重复扫描顶点计算这些属性。
 

@@ -26,8 +26,8 @@ GraphicsPresets read_graphics_presets(std::filesystem::path const &path)
     auto values = rfl::yaml::read<GraphicsPresets, rfl::NoExtraFields>(stream);
     if (!values)
         fail("invalid graphics presets: {}", values.error().what());
-    if (!values->contains("High"))
-        fail("graphics presets must include High");
+    if (!values->contains(default_graphics_preset))
+        throw Error("graphics presets must include Native Performance");
     for (auto const &[name, settings] : *values)
         validate_graphics_settings(settings);
     return *values;

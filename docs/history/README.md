@@ -5,6 +5,7 @@
 
 | 记录 | 用途 | 现行说明 |
 |---|---|---|
+| [原生 4K 默认启动复测（2026-12-06）](4k-default-startup-2026-12-06.md) | 复现默认 High 的约 10 FPS，并验证未保存设置时的初始画质选择 | [RenderGraph](../render-graph.md#graphics-settings) |
 | [Graphics settings 与 Release 测量（2026-12-03）](graphics-settings-2026-12-03.md) | 画质配置、按需 ray-query 和测量边界 | [RenderGraph](../render-graph.md#graphics-settings) |
 | [PBR 实施计划](pbr.md) | 了解早期材质、descriptor set 与分阶段实施方案 | [光照](../lighting.md)、[shader object](../shader-objects.md) |
 | [引擎语义审查](engine-semantics-review.md) | 了解当时发现的问题、建议和后续批注；不是当前待办列表 | [代码边界](../code-layout.md)、相关源码 |

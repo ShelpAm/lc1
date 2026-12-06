@@ -81,7 +81,8 @@ void GpuMesh::update_vertices(Device const &device, vk::raii::CommandBuffer cons
         if (!mesh.vertex_staging_)
             mesh.vertex_staging_.emplace(device, vertices.size_bytes(),
                                          vk::BufferUsageFlagBits2::eTransferSrc,
-                                         vma::AllocationCreateFlagBits::eHostAccessSequentialWrite);
+                                         vma::AllocationCreateFlagBits::eHostAccessSequentialWrite |
+                                             vma::AllocationCreateFlagBits::eMapped);
         mesh.has_tangents_ = updates[i].has_tangents;
         mesh.vertex_staging_->upload(std::as_bytes(vertices));
         if (!mesh.deformation_initialized_) {
