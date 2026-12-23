@@ -12,10 +12,28 @@ class DialogSystem;
 class WorldCollision;
 enum class CombatResponse { Fight, Flee, Arrest, Support };
 
+struct MeleeContext {
+    float training{};
+    // Direction from the first attacker to the target and number already committed.
+    glm::vec3 approach{};
+    unsigned attackers{};
+    bool hold_position{};
+    bool nearby_ally{};
+};
+
 // Common dialog and party-order handling; subclasses supply autonomous NPC decisions.
 class AiCharacterController : public CharacterController {
   public:
     explicit AiCharacterController(DialogSystem const &dialogs, CharacterLookup characters);
+
+    CharacterIntent const *stationary_strike() const
+    {
+        return combat_intent_ && !goal_ && combat_intent_->swing_weapon &&
+                       combat_intent_->attack_direction == AttackDirection::Thrust &&
+                       combat_intent_->move == glm::vec2{}
+                   ? &*combat_intent_
+                   : nullptr;
+    }
 
     bool engaged() const { return combat_intent_.has_value(); }
 
@@ -23,7 +41,10 @@ class AiCharacterController : public CharacterController {
     {
         combat_intent_.reset();
         goal_.reset();
+        unformed_step_.reset();
     }
+
+    void follow_unformed(glm::vec2 step) { unformed_step_ = step; }
 
     void position_in_formation(FormationGoal goal)
     {
@@ -44,7 +65,20 @@ class AiCharacterController : public CharacterController {
 
     void draw_bow(glm::vec3 aim, float lob_fraction, glm::vec2 retreat);
     std::uint32_t stowed_bow = 0;
-    void engage(Character const &target, CombatResponse response, WorldCollision const &collision);
+    void engage(Character const &target, CombatResponse response, WorldCollision const &collision,
+                Gait pursuit = Gait::Run, MeleeContext context = {});
+
+    CharacterId preferred_target(double now) const
+    {
+        return now < focus_until_ ? focus_ : CharacterId{};
+    }
+
+    void remember_target(CharacterId id, double now)
+    {
+        focus_ = id;
+        focus_until_ = now + .8;
+    }
+
     void steer_follow(CharacterIntent &intent, WorldCollision const &collision);
     void set_order(CompanionOrder order);
 
@@ -67,7 +101,10 @@ class AiCharacterController : public CharacterController {
     std::optional<CompanionOrder> order_;
     std::optional<CharacterIntent> combat_intent_;
     std::optional<FormationGoal> goal_;
+    double focus_until_{};
+    CharacterId focus_{};
     float passing_side_ = 0;
+    std::optional<glm::vec2> unformed_step_;
     float follow_gap_ = 0;
 };
 } // namespace lc1

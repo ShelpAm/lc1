@@ -10,6 +10,7 @@
 #include "lc1/vk/render/volumetric-clouds.hpp"
 #include "lc1/vk/resources/gpu-font.hpp"
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <optional>
 #include <span>
@@ -88,7 +89,9 @@ class GameUi {
     enum class Page { Character, Relations, Factions, Guide };
     void toggle_player_info(Page page = Page::Character);
 
-    bool commanding() const { return commanding_; }
+    bool commanding() const { return quick_ || details_; }
+
+    bool command_overlay() const { return commanding() || orders_open_; }
 
     InputModes input_modes() const
     {
@@ -96,19 +99,23 @@ class GameUi {
                 .menu = state_ != State::InGame,
                 .inventory = player_info_opened_,
                 .orders = orders_open_,
-                .command = commanding_};
+                .command = details_};
     }
 
-    bool command_details() const { return commanding_ && details_; }
+    bool command_details() const { return details_; }
 
     unsigned command_group() const { return group_; }
 
     void command_keys(GameInputRouter const &router, std::span<Formation const> groups,
-                      glm::vec3 position, glm::vec3 heading, PlayerControls &controls);
+                      glm::vec3 position, glm::vec3 heading, PlayerControls &controls,
+                      std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
 
     void set_commanding(bool enabled)
     {
-        commanding_ = enabled;
+        hold_start_.reset();
+        picking_point_ = false;
+        quick_ = false;
+        pointer_.reset();
         details_ = enabled;
         orders_open_ = false;
         selection_start_.reset();
@@ -119,7 +126,7 @@ class GameUi {
 
     void command_panel(GameUiContext const &info, Continent const &continent,
                        GameInputRouter const &router, glm::vec2 cursor, PlayerControls &controls,
-                       bool mouse);
+                       bool mouse, glm::vec2 delta = {});
 
     // Esc: opens the debug panel and menu over the running game, and closes them again.
     // While they are open gameplay input stops and the cursor is released in every view
@@ -141,10 +148,13 @@ class GameUi {
                                               FrameExtent extent) const;
 
   private:
-    bool commanding_ = false;
+    bool quick_ = false;
+    std::optional<glm::vec2> pointer_;
     unsigned group_ = 0;
     std::vector<std::uint32_t> selected_soldiers_;
     std::optional<glm::vec2> selection_start_, line_start_;
+    std::optional<std::chrono::steady_clock::time_point> hold_start_;
+    bool picking_point_ = false;
     int command_page_ = 0;
     bool details_ = false, orders_open_ = false;
 

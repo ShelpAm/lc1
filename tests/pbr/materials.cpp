@@ -145,6 +145,26 @@ void material_tests(lc1::Device const &device, vk::SampleCountFlagBits samples)
         }
         check_tone_map(result, 1, false);
     }
+    {
+        // An empty field selects the full shader but cannot affect the plane.
+        lc1::scene::Scene scene;
+        scene.add_light(sun);
+        scene.add_model({.asset = &mesh, .material = &info});
+        for (bool sample_shading : {true, false}) {
+            renderer.apply_settings(
+                {.msaa = static_cast<std::uint32_t>(samples), .sample_shading = sample_shading});
+            check(renderer.sample_count() == samples,
+                  "changing shading frequency keeps MSAA coverage");
+            scene.set_water_field(nullptr);
+            auto const dry = capture(device, renderer, frame, camera, scene);
+            auto field = std::make_shared<lc1::WaterField>();
+            field->cells.resize(2);
+            scene.set_water_field(field);
+            auto const full = capture(device, renderer, frame, camera, scene);
+            check(dry.hdr == full.hdr && dry.output == full.output,
+                  "empty water field preserves the dry material after resolve");
+        }
+    }
     auto const dark = render_material(info, {});
     near(dark.center().r, 0, "unlit metal has no fixed ambient");
     info.parameters.emissive_factor = {4, 2, 0.5F};

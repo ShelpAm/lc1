@@ -2,6 +2,7 @@
 
 #include "lc1/game/world/game-world.hpp"
 
+#include "../../batch-workers.hpp"
 #include "lc1/error.hpp"
 
 #include <algorithm>
@@ -17,11 +18,27 @@ CharacterSnapshot const &WorldSnapshot::character(CharacterId id) const
     if (found != characters.end() && found->keyid == id.value)
         return *found;
     if (remote) {
-        auto const it = std::ranges::lower_bound(*remote, id.value, {}, &Remote::keyid);
-        if (it != remote->end() && it->keyid == id.value)
-            return *it->state;
+        auto const &ids = *remote->ids;
+        auto const it = std::ranges::lower_bound(ids, id.value);
+        if (it != ids.end() && *it == id.value) {
+            auto index = static_cast<std::size_t>(it - ids.begin());
+            auto const &page = remote->pages[index / Remote::page_size];
+            if (page && (*page)[index % Remote::page_size])
+                return *(*page)[index % Remote::page_size];
+        }
     }
     throw Error("unknown snapshot character {}", id.value);
+}
+
+CharacterSnapshot const &WorldSnapshot::character_at(std::size_t index) const
+{
+    if (!remote)
+        return characters.at(index);
+    auto const id = remote->ids->at(index);
+    auto const &page = remote->pages[index / Remote::page_size];
+    if (page && (*page)[index % Remote::page_size])
+        return *(*page)[index % Remote::page_size];
+    return character(CharacterId{id});
 }
 
 CharacterSnapshot const &WorldSnapshot::player(PlayerId id) const
@@ -133,98 +150,173 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate, WorldSnapsh
     snapshot.arrows.assign(world.arrows().begin(), world.arrows().end());
     snapshot.dropped_items.assign(world.dropped_items().begin(), world.dropped_items().end());
     auto const roster = world.characters();
-    snapshot.characters.reserve(previous ? previous->characters.size() : roster.size());
     using Remote = WorldSnapshot::Remote;
-    std::shared_ptr<std::vector<Remote>> remote;
-    auto prior = previous && previous->definitions == world.definitions() && previous->remote
-                     ? std::span<Remote const>(*previous->remote)
-                     : std::span<Remote const>{};
-    for (std::size_t index = 0; index < roster.size(); ++index) {
-        auto const *character = roster[index];
-        auto const id = character->id().value;
-        bool const deferred = previous && world.deferred(index);
-        if (deferred) {
-            if (!remote) {
-                remote = std::make_shared<std::vector<Remote>>();
-                remote->reserve(roster.size());
-            }
-            while (!prior.empty() && prior.front().keyid < id)
-                prior = prior.subspan(1);
-            if (!prior.empty() && prior.front().keyid == id &&
-                prior.front().state->health == character->health() &&
-                prior.front().state->hit_sequence == character->hit_sequence() &&
-                prior.front().state->pose.position() == character->position()) {
-                remote->push_back(prior.front());
-                continue;
-            }
-        }
-        std::optional<DialogLine> speech;
-        auto const *dialog = world.dialogs().find(*character);
-        if (dialog && dialog->speaker() == character)
-            speech = dialog->line(world.dialogs().dialog_id(*character));
-        snapshot.characters.push_back(
-            {.keyid = character->id().value,
-             .name = character->name(),
-             .faction = world.faction(character->faction()).name(),
-             .pose = *character,
-             .model = character->shared_model_config(),
-             .attack_sequence = character->attack_sequence(),
-             .nod_sequence = character->nod_sequence(),
-             .hit_sequence = character->hit_sequence(),
-             .health = character->health(),
-             .max_health = character->max_health(),
-             .dead = character->dead(),
-             .attack_progress = character->attack_progress(),
-             .attack_direction = character->attack_direction(),
-             .attack_phase = character->attack_phase(),
-             .preparing_attack = character->preparing_attack(),
-             .bow_draw = character->bow_draw(),
-             .bow_aim = character->bow_aim(),
-             .draw_stamina = character->draw_stamina(),
-             .bow_release = character->bow_release(),
-             .archery = character->archery(),
-             .ammo = character->ammunition(),
-             .ranged = character->main_hand() &&
-                       character->main_hand()->definition().kind() == WeaponKind::Ranged,
-             .pointing = character->pointing(),
-             .point_direction = character->point_direction(),
-             .running = character->running(),
-             .moving = character->moving(),
-             .horizontal_speed = character->horizontal_speed(),
-             .crouch_amount = character->crouch_amount(),
-             .prone_amount = character->prone_amount(),
-             .reaction_time = character->reaction_time(),
-             .timed_animation = character->timed_animation(),
-             .speech = std::move(speech),
-             .dialog_partner =
-                 dialog ? std::optional{(dialog->talker() == character ? dialog->target()
-                                                                       : dialog->talker())
-                                            ->id()
-                                            .value}
-                        : std::nullopt,
-             .age = character->age(),
-             .level = character->level().value(),
-             .party_id = character->party()->keyid(),
-             .companion_order = character->companion_order(),
-             .equipment = {},
-             .main_hand = character->main_hand()
-                              ? std::optional{character->main_hand()->definition().keyid()}
-                              : std::nullopt,
-             .bag = character->bag(),
-             .flashlight_on = character->flashlight_on(),
-             .proportions = character->proportions()});
-        auto &view = snapshot.characters.back();
-        for (auto const &[slot, equipment] : character->equipment())
-            view.equipment.emplace(slot, equipment->keyid());
-        if (deferred) {
-            remote->push_back({id, std::make_shared<CharacterSnapshot const>(std::move(view))});
-            snapshot.characters.pop_back();
-        }
+    constexpr auto width = Remote::page_size;
+    // Never apply a delta across a reload, a roster edit or a skipped tick.
+    auto remote = previous && world.roster_ids_ ? std::make_shared<Remote>() : nullptr;
+    bool const incremental = remote && previous->remote &&
+                             previous->remote->ids == world.roster_ids_ &&
+                             previous->remote->generation + 1 == world.schedule_generation_;
+    if (remote) {
+        remote->ids = world.roster_ids_;
+        remote->generation = world.schedule_generation_;
+        if (incremental)
+            remote->pages = previous->remote->pages;
+        else
+            remote->pages.resize((roster.size() + width - 1) / width);
     }
+    // Wounds and transfers can arrive after scheduling, e.g. from a projectile.
+    auto const &scheduled = world.scheduled_;
+    std::vector<std::size_t> merged;
+    if (incremental && !world.wake_queue_.empty()) {
+        merged = scheduled;
+        merged.insert(merged.end(), world.wake_queue_.begin(), world.wake_queue_.end());
+        std::ranges::sort(merged);
+        merged.erase(std::unique(merged.begin(), merged.end()), merged.end());
+    }
+    auto const &work = merged.empty() ? scheduled : merged;
+    auto size = incremental ? work.size() : roster.size();
+    auto slot = [&](std::size_t n) { return incremental ? work[n] : n; };
+    auto distant = [&](std::size_t index) {
+        auto const &entry = world.schedule_[index];
+        // Neighbours keep full simulation contacts, but a distant conversation
+        // does not put the entire crowd on the render interpolation path.
+        return remote && !entry.local;
+    };
+
+    // Split on page boundaries. Each output page and hot slice has one writer.
+    struct Batch {
+        std::size_t first, hot;
+    };
+
+    std::vector<Batch> batches;
+    std::size_t detailed = 0;
+    for (std::size_t n = 0; n < size; ++n) {
+        auto i = slot(n);
+        if (!n || (n - batches.back().first >= 128 && i / width != slot(n - 1) / width))
+            batches.push_back({n, detailed});
+        detailed += !distant(i);
+    }
+    snapshot.characters.resize(detailed);
+    distribute(world.workers_.get(), batches.size(), 1, [&](std::size_t block) {
+        auto [first, hot] = batches[block];
+        auto const end = block + 1 < batches.size() ? batches[block + 1].first : size;
+        std::shared_ptr<Remote::Page> writable;
+        std::size_t current = roster.size();
+        for (auto n = first; n < end; ++n) {
+            auto index = slot(n);
+            auto const *character = roster[index];
+            auto const id = remote ? (*remote->ids)[index] : character->id().value;
+            bool const deferred = distant(index);
+            if (remote) {
+                auto const page = index / width, offset = index % width;
+                if (page != current) {
+                    current = page;
+                    writable.reset();
+                }
+                auto &output = remote->pages[page];
+                auto const *old = output ? (*output)[offset].get() : nullptr;
+                if (deferred && old && !world.schedule_[index].dormant &&
+                    !world.schedule_[index].marching && !old->dialog_partner &&
+                    (world.schedule_[index].asleep || world.schedule_[index].pending > 0) &&
+                    !world.dialogs().find(*character) && old->health == character->health() &&
+                    old->party_id == character->party()->keyid() &&
+                    old->bag.quantities() == character->bag().quantities() &&
+                    old->hit_sequence == character->hit_sequence() &&
+                    old->pose.position() == character->position())
+                    continue;
+                if ((deferred || old) && !writable) {
+                    writable = output ? std::make_shared<Remote::Page>(*output)
+                                      : std::make_shared<Remote::Page>();
+                    output = writable;
+                }
+                if (!deferred && old)
+                    (*writable)[offset].reset();
+            }
+            std::optional<DialogLine> speech;
+            auto const *dialog = world.dialogs().find(*character);
+            if (dialog && dialog->speaker() == character)
+                speech = dialog->line(world.dialogs().dialog_id(*character));
+            CharacterSnapshot view{
+                .keyid = id,
+                .name = character->name(),
+                .faction = world.faction(character->faction()).name(),
+                .pose = *character,
+                .model = character->shared_model_config(),
+                .attack_sequence = character->attack_sequence(),
+                .nod_sequence = character->nod_sequence(),
+                .hit_sequence = character->hit_sequence(),
+                .health = character->health(),
+                .max_health = character->max_health(),
+                .dead = character->dead(),
+                .attack_progress = character->attack_progress(),
+                .attack_direction = character->attack_direction(),
+                .attack_phase = character->attack_phase(),
+                .preparing_attack = character->preparing_attack(),
+                .bow_draw = character->bow_draw(),
+                .bow_aim = character->bow_aim(),
+                .stamina = character->stamina(),
+                .bow_release = character->bow_release(),
+                .archery = character->archery(),
+                .ammo = character->ammunition(),
+                .ranged = character->main_hand() &&
+                          character->main_hand()->definition().kind() == WeaponKind::Ranged,
+                .pointing = character->pointing(),
+                .point_direction = character->point_direction(),
+                .running = character->running(),
+                .moving = character->moving(),
+                .horizontal_speed = character->horizontal_speed(),
+                .crouch_amount = character->crouch_amount(),
+                .prone_amount = character->prone_amount(),
+                .reaction_time = character->reaction_time(),
+                .timed_animation = character->timed_animation(),
+                .speech = std::move(speech),
+                .dialog_partner =
+                    dialog ? std::optional{(dialog->talker() == character ? dialog->target()
+                                                                          : dialog->talker())
+                                               ->id()
+                                               .value}
+                           : std::nullopt,
+                .age = character->age(),
+                .level = character->level().value(),
+                .party_id = character->party()->keyid(),
+                .companion_order = character->companion_order(),
+                .equipment = {},
+                .main_hand = character->main_hand()
+                                 ? std::optional{character->main_hand()->definition().keyid()}
+                                 : std::nullopt,
+                .bag = character->bag(),
+                .flashlight_on = character->flashlight_on(),
+                .proportions = character->proportions()};
+            for (auto const &[slot, equipment] : character->equipment())
+                view.equipment.emplace(slot, equipment->keyid());
+            if (deferred)
+                (*writable)[index % width] =
+                    std::make_shared<CharacterSnapshot const>(std::move(view));
+            else
+                snapshot.characters[hot++] = std::move(view);
+        }
+    });
     snapshot.remote = std::move(remote);
     snapshot.parties.reserve(world.parties().size());
-    for (auto const &[id, party] : world.parties())
+    std::vector<WorldSnapshot::PartyMarker> markers;
+    markers.reserve(world.parties().size());
+    for (auto const &[id, party] : world.parties()) {
         snapshot.parties.push_back(party);
+        if (auto leader = party.leader()) {
+            auto const &actor = world.character(*leader);
+            if (actor.dead())
+                continue;
+            auto p = actor.position();
+            markers.push_back(
+                {id, party.faction(), *leader, {p.x, p.z}, party.members().size() + 1});
+        }
+    }
+    if (previous && previous->party_markers && *previous->party_markers == markers)
+        snapshot.party_markers = previous->party_markers;
+    else
+        snapshot.party_markers =
+            std::make_shared<std::vector<WorldSnapshot::PartyMarker> const>(std::move(markers));
     for (auto const &[id, player] : world.players()) {
         auto const &actor = *player.character;
         auto &view =

@@ -1,0 +1,35 @@
+hello:
+  text: "Come in and warm up. Only one bed upstairs, so ask early."
+  choices:
+    food: "What’s cooking?"
+    room: "About the room…"
+    news: "Any news?"
+    bye: "Farewell."
+food:
+  text: "I buy grain from Rosa at noon. One sack makes two meals."
+  choices:
+    meal: "Pack me a meal."
+    treat: "A meal for Alo, on me."
+    back: "One more thing."
+room:
+  text: "Stairs to the north. Check out by eight. No refund for leaving early."
+  choices:
+    rent: "Reserve the bed."
+    checkout: "Check out."
+    back: "One more thing."
+news:
+  text: "Alo asked for scissors last night. I expected bandages. He pulled out blue twine."
+  choices:
+    job: "Anyone need a hand?"
+    hire: "I need hired swords."
+    back: "One more thing."
+job:
+  text: "Rosa needs grain. Sell her a sack, or ask Alo about the road to the bay."
+  choices:
+    back: "One more thing."
+    bye: "Farewell."
+hire:
+  text: "Herman and Claire wait by the windows for work. If they’re still here, ask their terms."
+  choices:
+    back: "One more thing."
+    bye: "Farewell."

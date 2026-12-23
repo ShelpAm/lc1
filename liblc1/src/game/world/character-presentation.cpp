@@ -176,6 +176,7 @@ scene::Model const *CharacterPresentation::weapon_model(std::uint32_t keyid) con
 void CharacterPresentation::prepare_animation()
 {
     for (auto &models : character_models_) {
+        models.sprint_weight = 0;
         for (auto const &[node, transform] : models.proportion_pose)
             models.character->state.set_local_transform(node, transform);
         models.proportion_pose.clear();
@@ -254,11 +255,35 @@ void CharacterPresentation::prepare_animation()
         auto locomotion = models.animation(CharacterAnimation::Idle);
         float rate = 1;
         if (state.moving) {
-            if (auto run = models.animation(CharacterAnimation::Sprint); state.running && run) {
+            auto const walk = models.animation(CharacterAnimation::Walk);
+            auto const run = models.animation(CharacterAnimation::Sprint);
+            auto const &path = state.model->path.value();
+            bool const knight = path == "models/characters/runtime/knight.glb";
+            if (walk && run && (knight || path == "models/characters/runtime/bandit.glb")) {
+                // Both clips start at left foot contact. Stance foot travel gives the
+                // unscaled ground speeds of the shared rig and its shorter retarget.
+                float const speed = state.horizontal_speed /
+                                    (state.proportions.scale * state.proportions.leg_height_scale);
+                float const slow = knight ? .62F : .58F;
+                float const fast = knight ? 4.2F : 3.9F;
+                auto const clips = pose.definition().animations();
+                float const walk_time = clips[*walk].duration();
+                float const run_time = clips[*run].duration();
+                // Interpolate cadence. The pose weight is the fraction of a stride
+                // contributed by running cycles at this cadence.
+                float const blend = std::clamp((speed - slow) / (fast - slow), 0.F, 1.F);
+                float const cadence = std::lerp(1.F / walk_time, 1.F / run_time, blend);
+                models.sprint_weight = blend / (run_time * cadence);
+                float const stride =
+                    std::lerp(slow * walk_time, fast * run_time, models.sprint_weight);
+                locomotion = walk;
+                rate = speed * walk_time / stride;
+            }
+            else if (state.running && run) {
                 locomotion = run;
                 rate = state.horizontal_speed / 2.8F;
             }
-            else if (auto walk = models.animation(CharacterAnimation::Walk)) {
+            else if (walk) {
                 locomotion = walk;
                 rate = state.horizontal_speed / 1.75F;
             }
@@ -294,6 +319,9 @@ void CharacterPresentation::finish_animation(float delta_seconds)
                     pose.definition().animations()[*models.crouch_animation].duration());
             continue;
         }
+        if (models.sprint_weight > 0)
+            models.character->state.blend_animation(*models.animation(CharacterAnimation::Sprint),
+                                                    models.sprint_weight);
         bool sampled_timed_animation = false;
         if (auto const animation = state.timed_animation) {
             if (auto const index = models.animation(animation->clip)) {

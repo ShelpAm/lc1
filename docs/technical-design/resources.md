@@ -21,7 +21,7 @@
   材质所有者保持纹理存活到 GPU 使用结束，Device 比所有 GPU 资源长寿。
 - `GpuBuffer::upload` 必须执行所需 VMA flush；描述符使用前完整初始化，绘制容量溢出显式失败。
 - 每帧改写的 frame uniform buffer 与动态 vertex staging 使用 persistent mapping；
-  上传仍通过 VMA copy/flush，映射随 allocation 释放。写入仍须等待对应 frame slot 的 fence。
+  直接写入映射后通过 VMA flush，映射随 allocation 释放。写入仍须等待对应 frame slot 的 fence。
 
 坐标采用右手系、Y 向上；glTF 无需轴转换，Z-up 数据需要导入校正（教程房间绕 X 轴 −90°）。
 校正通过模型根节点变换表达，CPU 几何保持导入坐标；法线、镜像与绕序见[角色与模型校正](character.md#模型校正)，
@@ -268,9 +268,16 @@ GLB/glTF 支持一个顶点最多四个关节的线性混合蒙皮。加载器�
 利用非负归一化权重覆盖混合位置。按绑定去重的权重组合仍在 CPU 检查奇异变换。
 `DrawItem` 共享不可变的分组变换表，借用的静态 GPU 数据由资产持有直至 GPU 完成。
 
-Renderer 在每个 FrameResources 内独立拥有参数缓冲、动态顶点/索引缓冲和 BLAS，仅在对应帧槽 fence 完成后复用。
+单关节刚性部件可直接使用原网格。要求绑定顶点和索引与源网格一致，全部顶点以相同的单位权重跟随同一关节，
+且局部变换保持朝向、没有剪切或非均匀缩放。此时 mesh 节点矩阵与 palette 中的逆矩阵抵消，
+光栅与 TLAS 均使用 `world × joint × inverse_bind`，保留原索引前缀与完整的静态 BLAS。
+其余部件根据当前帧的射线查询需求选择蒙皮路径。CPU 顶点快照始终保留原有局部空间语义。
+
+每个 skin binding 在 GpuModel 上传一次只读 index buffer，所有实例和帧槽借用到 GPU 使用结束。
+Renderer 在每个 FrameResources 内独立拥有参数缓冲、动态顶点缓冲和 BLAS，仅在对应帧槽 fence 完成后复用。
+同一槽再次使用同一不可变 palette 时可以复用变形结果。纯光栅帧释放动态几何，恢复 ray query 时重新构建 BLAS。
 地形加载或实例增减改变 draw 顺序时，当前帧槽按相同 skin binding 重新分配已有资源，保留对应的索引拓扑。
-同一帧内，同一个 SkinnedMesh 绑定、mesh 节点及其关节的模型空间矩阵逐位相同时，共用一次变形和一个 BLAS。
+同一帧内，同一个 SkinnedMesh 绑定、mesh 节点及参与非零权重的关节的模型空间矩阵逐位相同时，共用一次变形和一个 BLAS。
 实例的 world transform、材质、draw ID 和 TLAS instance 保持独立。姿态分离后各自更新，原有快照保持有效。
 `Skinned geometry` 集中上传分组变换。纯光栅帧由顶点着色器直接变形，跳过视锥外及相机隐藏的绘制。
 阴影、DDGI 或可见水面需要射线查询时，Compute 通过同一变换函数写入帧槽顶点缓冲，
@@ -279,7 +286,6 @@ Renderer 在每个 FrameResources 内独立拥有参数缓冲、动态顶点/索
 vertex/index format、顶点数、triangle 数和 index buffer 保持不变，rasterization 与 ray query 使用完整原始几何。
 任务表与 palette 的参数缓冲请求 VMA 的顺序 host write 和持久映射。可映射时在 frame slot fence 完成后直接写入，
 通过 VMA flush 非 coherent 内存，由队列提交建立 host write 的可见性。VMA 选择不可映射的内存时使用 staging copy。
-index buffer 仅在首次使用时复制；其 staging 在该槽下一次 fence 完成后释放。
 每个 mesh 拥有独立 BLAS storage。帧槽内的并行构建从 scratch 缓冲取得互不重叠的对齐区间，
 后续批次经过读写屏障后可复用这些区间。扩容时旧缓冲保留到该槽 fence 完成。
 光栅、ray-query 阴影和 DDGI 读取相同的变形几何，不使用绑定姿态阴影，也不逐帧等待队列空闲。

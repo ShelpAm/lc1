@@ -82,6 +82,8 @@ void TextPass::draw_screen(CommandBuffer &commands, FrameResources &resources, v
                               .origin = {item.position.x, origin_y, 0.0F},
                               .line_height = item.line_height,
                               .color = item.color,
+                              .center_x = item.center_x,
+                              .max_width = item.max_width,
                           });
     }
     // Pixels with the origin at the bottom-left corner to clip space. The negative

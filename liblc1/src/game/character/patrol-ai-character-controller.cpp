@@ -26,6 +26,14 @@ PatrolAiCharacterController::PatrolAiCharacterController(DialogSystem const &dia
         current_target_ = path_.size() > 1 ? 1 : 0;
 }
 
+void PatrolAiCharacterController::resume_at(std::size_t target, float wait)
+{
+    if (target >= path_.size() || !(wait >= 0 && wait <= path_[target].wait_seconds))
+        throw Error("invalid patrol progress at waypoint {}", target);
+    current_target_ = target;
+    wait_remaining_ = wait;
+}
+
 bool PatrolAiCharacterController::patrolling() const
 {
     return autonomous();
@@ -43,27 +51,38 @@ CharacterIntent PatrolAiCharacterController::decide_behavior(float delta_seconds
         return intent;
     }
 
-    if (wait_remaining_ > 0.0F) {
-        wait_remaining_ = std::max(0.0F, wait_remaining_ - delta_seconds);
-        if (wait_remaining_ == 0.0F)
+    auto const &stop = path_[current_target_];
+    float remaining = delta_seconds;
+    if (wait_remaining_ == 0 && glm::distance(character.position(), stop.position) <=
+                                    (stop.sprint ? 2.1F : arrival_radius_)) {
+        if (stop.market)
+            visit_ = stop;
+        wait_remaining_ = stop.wait_seconds;
+        if (wait_remaining_ == 0) {
             current_target_ = (current_target_ + 1) % path_.size();
-        return intent;
+            return intent;
+        }
     }
-
+    if (wait_remaining_ > 0) {
+        remaining -= wait_remaining_;
+        wait_remaining_ = std::max(0.F, -remaining);
+        if (remaining < 0)
+            return intent;
+        current_target_ = (current_target_ + 1) % path_.size();
+        if (remaining == 0)
+            return intent;
+    }
     auto const &target = path_[current_target_];
-    float const arrival = target.sprint ? 2.1F : arrival_radius_;
-    if (glm::distance(character.position(), target.position) <= arrival) {
-        wait_remaining_ = target.wait_seconds;
-        if (wait_remaining_ == 0.0F)
-            current_target_ = (current_target_ + 1) % path_.size();
-        return intent;
-    }
-
     auto const to_target = target.position - character.position();
     if (glm::length(to_target) > 1e-12F) {
         auto const direction = glm::normalize(to_target);
         // Character owns speed, collision and body turning; the patrol only asks to move.
-        intent.move = glm::vec2{direction.x, direction.z};
+        // A low-frequency step must not overshoot a short leg and oscillate.
+        float const stride = character.walk_speed() * delta_seconds;
+        float scale = delta_seconds > 0 ? remaining / delta_seconds : 1.F;
+        if (!target.sprint && stride > 0)
+            scale = std::min(scale, glm::length(to_target) / stride);
+        intent.move = glm::vec2{direction.x, direction.z} * scale;
         intent.face_movement = true;
         intent.gait = target.sprint ? Gait::Sprint : Gait::Walk;
     }

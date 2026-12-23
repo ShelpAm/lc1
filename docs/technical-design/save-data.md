@@ -89,7 +89,7 @@ relations:
 - `grudges` 从 holder 指向 target。`duels` 中 first 和 second 为角色编号，每名角色最多参加一场。
 - `crimes` 按角色与执法势力保存累计伤人、杀人次数、未缴罚金及剩余拘留秒数。fine 大于零代表通缉中。
 - `guards` 为守卫角色编号列表，按角色当前队伍所属势力执法。`raids` 记录劫掠者角色与目标势力。
-- 临时队伍冲突、队长遇袭产生的临时敌对、误伤宽容倒计时、当前 AI 目标不存档。移除 NPC 时清理所有引用该角色的关系。
+- 临时队伍冲突、任一成员遇袭产生的临时敌对、误伤宽容倒计时、当前 AI 目标不存档。移除 NPC 时清理所有引用该角色的关系。
 
 ### 弓箭状态
 
@@ -138,7 +138,7 @@ instance 保存 `position`、`cuts`、`fall_time` 和 `log_offset`。位置和�
 | `captives` | 俘虏角色编号列表 |
 | `contracts` | 可选，按签约顺序保存的服役合同，默认空列表 |
 | `raid_zone` | 可选的队伍劫掠区，字段为世界坐标 `x`、`z` 和正半径 `radius`，单位米。缺省不主动拦路。见[野外匪帮](continent.md#野外匪帮)。 |
-| `formations` | 可选，默认为空。每队编号 1–9，按队保存 [阵型约束](../game-design/party.md#阵型约束) `adherence`（`Strict` 或 `Flexible`，旧存档缺省为 `Flexible`）。保存成员顺序、指挥官、阵型、命令、锚点、朝向、目标、间距、列数、可选的排数或层数 `depth`（0 自动）、楔形夹角 `wedge_angle`（默认 90°）、射击和蹲姿、士气、训练、溃退和齐射计时。成员必须是本队非玩家普通成员且命令为 Follow，不能重复编队。见[编队操作](../game-design/party.md#编队操作)。 |
+| `formations` | 可选，默认为空。每队编号 1–9，按队保存 [阵型约束](../game-design/party.md#阵型约束) `adherence`（`Strict` 或 `Flexible`，旧存档缺省为 `Flexible`）。保存成员顺序、指挥官、阵型（含无阵型 `Unformed`）、命令、锚点、朝向、目标、间距、列数、可选的排数或层数 `depth`（0 自动）、楔形夹角 `wedge_angle`（默认 90°）、射击和蹲姿、士气、训练、溃退和齐射计时。成员必须是本队非玩家普通成员且命令为 Follow，不能重复编队。见[编队操作](../game-design/party.md#编队操作)。 |
 
 一份合同记录普通成员 `member`、离队后返回的其他队伍 `home_party`、签约时的 `type` 和 `weekly_wage`、距发薪剩余的游戏小时 `hours_remaining`（大于 0 且不超过 168）与连续欠薪周数 `missed_weeks`（0 至 2）。一个成员最多一份合同。读档不重新签约或扣签约金。
 
@@ -146,7 +146,7 @@ instance 保存 `position`、`cuts`、`fall_time` 和 `log_offset`。位置和�
 队长单独放在 `leader` 中，不得同时出现在 `members` 或 `captives`。
 两个列表各自无重复且互不重叠，列表内角色及队长的 `party` 必须指回本队。
 每个角色必须且只能作为所属队伍的队长、普通成员或俘虏出现；不再允许未部署状态，也不会推断或自动补齐成员。
-默认存档 01 的队伍 1 包含普通成员 3 和六名开局即 Follow 的士兵（1301–1306，盾兵、长矛兵、弓手各两名）。六人没有雇佣合同，默认按盾兵、长矛兵、弓手编为三队，可直接用于[编队测试](../game-design/party.md#编队操作)。已有自定义种子／旧进度若存在未列出的角色，需显式修正其队伍记录。
+默认存档 01 的队伍 1 包含普通成员 3 和 6 名开局即 Follow 的士兵（1301–1306，盾兵、长矛兵、弓手各两名）。这些士兵没有雇佣合同，默认按盾兵、长矛兵、弓手编为三队，可直接用于[编队测试](../game-design/party.md#编队操作)。已有自定义种子／旧进度若存在未列出的角色，需显式修正其队伍记录。
 运行期通过一次性的 `Party::restore_roster()` 整体链接，先校验所属队伍、队长重叠、空指针和重复成员，
 成功才提交；失败不提交部分名单，成功后不能再次装配覆盖。运行期变更见[角色](character.md#身份与队伍关系)。
 
@@ -158,7 +158,9 @@ instance 保存 `position`、`cuts`、`fall_time` 和 `log_offset`。位置和�
 | `name`、`age` | 基础信息 |
 | `gender` | `male` 或 `female` |
 | `party` | 所属队伍编号 |
-| `combat_behavior` | 可选，默认 `Passive`，另支持 `Defensive` 和 `Aggressive`。见[战斗 AI](character.md#势力关系与战斗-ai) |
+| `courage` | 勇气，范围 0–1，默认 0.5 |
+| `morale`、`routing` | 个人士气（0–1）和溃退状态。默认满士气、未溃退。编队士气在模拟时由存活成员重新计算。 |
+| `combat_behavior` | 可选，默认 `Defensive`，另支持 `Aggressive`。见[战斗 AI](character.md#势力关系与战斗-ai) |
 | `renown` | 角色声望，默认 0 |
 | `recruitment` | 可选，省略时为 Companion，外队 NPC 默认不可招募。只有显式配置 Volunteer 或 Mercenary 才开放普通 NPC 招募。示例 `{type: Mercenary, signing_bonus: 4, weekly_wage: 3, minimum_renown: 0}`。类型为 Companion、Volunteer 或 Mercenary。详见[士兵服役](dialog.md#士兵服役) |
 | `level` | 整数等级，最小为 1；`CharacterLevel` 默认值为 1，读取或赋值小于 1 的值会报错 |
@@ -172,7 +174,11 @@ instance 保存 `position`、`cuts`、`fall_time` 和 `log_offset`。位置和�
 玩家可绑定任意已有角色；种子绑定玩家 1 → 角色 1，并指定角色 2 为 AI 示例。
 角色 1、2 都不是引擎特殊编号。
 
-自主巡逻的 assignment 保存在对应角色的 `characters.yaml` 记录中：`patrol_route` 引用当前 scenario 的命名路线，空字符串或省略表示未绑定。路线的 waypoint 定义继续归 map/scenario 所有。命中 [地图 routines](map/README.md) 的居民由日程控制器驱动。存档保留位置与路线名，读档后从当前位置走到当前时段的目的地。
+自主巡逻的 assignment 保存在对应角色的 `characters.yaml` 记录中：`patrol_route` 引用当前 scenario 的命名路线，空字符串或省略表示未绑定。路线的 waypoint 定义继续归 map/scenario 所有。命中 [地图 routines](map/README.md) 的居民由日程控制器驱动。日程居民读档后从当前位置走到当前时段的目的地。
+普通 waypoint 巡逻可选保存 `journey`。其中 `target` 是从 0 开始的目标站序号，`wait_remaining` 是当前站剩余秒数，`arrival_radius` 是到达半径。命名路线的 `stops` 为空，未命名路线保存各站 x、y、z、wait_seconds、sprint、market 和 sell_grain。market 为交易对象 CharacterId，0 表示无交易。旧档无进度时沿用原路线初始化逻辑。停站计时扣除上次低频更新后已过的时间。路线事件队列、碰撞缓存和队伍包围范围在读档时重建。
+
+NPC 的 `attack_recovery` 保存剩余攻击冷却。受击中的 `hit_reaction` 记录反应计时器距其上限的秒数。普通 AI 已出手的近战攻击沿用 `thrust` 字段，保存方向 `direction`、归一化时间轴上的秒数、是否空手和已命中的角色编号。缺少方向的旧记录按 Thrust 恢复。伤害和射程从角色及武器定义恢复。旧档缺省为无冷却、无受击、无待结算攻击。玩家动作和带位移动画不使用该字段。
+
 `patrol` 表示角色是否仍执行巡逻。对话暂停巡逻时保持 true；队员命令取代巡逻后为 false。路线引用保留，清除命令再读档仍保持待机。
 
 ### 角色与武器的 `model`

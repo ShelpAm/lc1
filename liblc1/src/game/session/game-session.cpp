@@ -76,7 +76,7 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
     bool const can_command = !actor.dead && party.leader() == player.character_id;
     bool const changed = previous_character != player.character_id;
     auto &imgui_io = ImGui::GetIO();
-    if (ui_.commanding() && (!window_->focused() || changed || !can_command || player.dialog))
+    if (!window_->focused() || changed || !can_command || player.dialog)
         ui_.set_commanding(false);
     auto modes = ui_.input_modes();
     modes.focused = window_->focused() && !changed;
@@ -84,8 +84,7 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
     modes.dialog = player.dialog.has_value();
     modes.service = player.service.has_value();
     modes.oblique = player_view_.oblique() && !actor.pose.debug_flying;
-    auto layers = active_input_contexts(modes);
-    input_router_.update(input_state, layers.view(), imgui_io.WantCaptureMouse);
+    input_router_.update_game(input_state, modes, can_command, imgui_io.WantCaptureMouse);
     bool const was_playing = ui_.gameplay_enabled();
     if (input_router_.pressed(GameAction::ToggleGuide))
         ui_.toggle_player_info(GameUi::Page::Guide);
@@ -118,8 +117,7 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
     if (keyboard_enabled && input_router_.pressed(GameAction::ToggleWalk))
         walking_ = !walking_;
     player_view_.prepare_input(input_state.cursor_delta(), keyboard_enabled,
-                               mouse_enabled && !ui_.command_details() &&
-                                   !(ui_.commanding() && !modes.command),
+                               mouse_enabled && !ui_.commanding() && !modes.command,
                                input_router_.held(GameAction::FreeLook));
     auto controls = PlayerCharacterController::read_input(input_router_,
                                                           player_view_.character_input(), walking_);
@@ -217,9 +215,9 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
     controls.debug_flight_speed = debug_flight_speed_;
     controls.proportions = ui_actions.proportions;
     controls.social = ui_actions.social;
-    if (ui_.commanding() && controls_enabled && ui_.gameplay_enabled())
+    if (ui_.command_overlay() && controls_enabled && ui_.gameplay_enabled())
         ui_.command_panel(context, simulation_->continent(), input_router_, input_state.cursor(),
-                          controls, mouse_enabled);
+                          controls, mouse_enabled, input_state.cursor_delta());
     if (input_debug_) {
         ImGui::SetNextWindowPos({ImGui::GetIO().DisplaySize.x - 12, 92}, ImGuiCond_Always, {1, 0});
         ImGui::Begin("Input   F11", nullptr,

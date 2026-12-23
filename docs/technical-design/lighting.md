@@ -3,7 +3,7 @@
 当前使用 metallic-roughness PBR 直接光照：GGX 法线分布、Smith-GGX 遮蔽项、Schlick Fresnel
 及 Lambert 漫反射。底色为 sRGB 贴图解码后的线性颜色乘材质 factor、顶点颜色；顶点颜色只表达材质色。
 
-每个 MSAA 采样点计算材质与直接光，阴影可见度仍按像素计算：
+不透明物体默认按像素计算材质与直接光。开启 Sample Shading 后按 MSAA 采样点计算，阴影可见度始终按像素计算。
 
 ```text
 L = 从表面指向光源的单位向量
@@ -34,16 +34,16 @@ color = emissive
 roughness = 0.8。
 
 `Renderer` 在注册渲染图时校验绘制输入，阴影和光照共用该帧快照。记录命令时将材质参数及 heap 索引复制到当前 `FrameResources`。
-每个 draw 各有 object、material、frame UBO，后者保存该 draw 的资源索引；不会在录制下一次
-draw 时覆盖前一次 draw 的数据。camera/lights 在同一帧槽内共享。CPU 参数只需活到 record
+每个 draw 独立使用 object 和 frame UBO。frame UBO 保存该 draw 的资源索引。
+同一帧内引用同一份 `MaterialInfo` 的 draw 共用一次 material UBO 上传，光栅和 ray hit 使用同一份索引。camera/lights 在同一帧槽内共享。CPU 参数只需活到 record
 返回，mesh、纹理和采样器则必须活到对应 GPU 工作完成。
 
 主材质通道使用原生 descriptor heap。每个帧槽持有自己的 heap；buffer 描述符在创建时分配，
 纹理/采样器槽位首次使用时分配，后续在等待该槽 fence 后原位写入。因此改变参数、换纹理或
 resize 不持续消耗新槽位，也不修改其他在途帧的描述符。buffer 的重复查询通过每个帧槽自己的 `DescriptorHeapCache`；会原位重写的 image 槽位
 直接持有索引，不与缓存的资源身份混用。
-主材质在一次 command recording 内按 texture 身份复用 image descriptors。下一帧重新读取纹理绑定，
-每个 draw 仍独立上传材质参数。
+主材质在一次 command recording 内按 texture 身份复用 image descriptors。下一帧重新读取参数和纹理绑定，
+重新建立材质映射，以反映共享材质的修改与替换。
 
 `make_frame_resources` 的 object capacity 决定 frame 所需的最少 image/buffer slot 数量。
 每类 heap descriptor 的初始目标为 65,536 个 slot；image/buffer 的实际需求超过目标时按需求分配。
@@ -61,7 +61,7 @@ Renderer 的 sampler heap 预留量遵守 device 的 `maxSamplerHeapSize` 与 re
 Frame uniforms 在当前 frame slot 上传一次 camera、lights 和 object transforms，供 HDR、DDGI 和 shadow pass 读取。
 Shadow receivers 每个 draw 的 push data 携带该 draw 的 object 索引、receiver ID 和移动标记。各通道使用 shader object，不创建 graphics
 pipeline、pipeline layout 或 descriptor set layout/pool。ImGui 按显式约定继续使用官方 Vulkan
-后端，其内部 pipeline 和 descriptor set 是例外。主片元 shader 通过实际读取 `SV_SampleIndex`
+后端，其内部 pipeline 和 descriptor set 是例外。逐采样版本通过实际读取 `SV_SampleIndex`
 并在该采样点插值 UV 保持完整 sample shading；实现及验证见 [shader object](shader-objects.md)。
 
 已采样底色、metallic-roughness 和 emissive；MR 的 G 是粗糙度，B 是金属度，分别乘 factor。
@@ -85,6 +85,13 @@ occlusion 仍待 IBL 接入，非空贴图目前明确报未支持。
 颜色）。体积云在此基础上按层式密度积分渲染，并在色调映射前与 HDR 合成，见
 [体积云](volumetric-clouds.md)；它不参与场景几何的光照或阴影。
 程序生成的箱体各面拥有独立法线；地面和道路法线朝上。OBJ 保留自带法线，没有法线时使用三角形面法线。顶点法线通过模型矩阵的逆转置变换到世界空间，并在片元阶段重新归一化，因此支持非均匀缩放和镜像变换。零缩放等不可逆模型矩阵会在上传前报错。
+
+### 不透明物体的 shader 选择
+
+没有 `WaterField` 且 DDGI 不使用 mesh emitter 时，Renderer 为不透明物体选择 `opaque-dry.spv`。
+它与 `shader.spv` 共享源码，编译时省去岸边、水下和近场发光面查询。默认像素着色时分别使用 `opaque-dry-pixel.spv` 和 `opaque-pixel.spv`。两条路径都保留材质、直接光、
+可见度、DDGI probe 和材质自身的 emission。只要场景含有水场（包括已干涸但仍潮湿的河岸）或启用发光面 GI，
+就使用完整 shader。水面本身始终使用 `water.spv`。
 
 ## 远景距离雾
 
@@ -135,8 +142,7 @@ Ctrl 点击数值可直接输入。调整在下一渲染帧生效，关闭时保
 这是面积光阴影近似，PBR BRDF 仍以球心方向求值，不能表现光源面积对高光的完整影响。
 
 进入阴影预算的方向光、点光和聚光灯投射 ray query 硬阴影。每个像素的光源可见度先进行时间累积，再供主通道读取。默认每帧 1 条射线、最多 32 帧历史；
-材质、高光和
-光照衰减仍按 MSAA 采样点计算，但阴影射线数量不随 MSAA 倍增。
+材质、高光和光照衰减遵循 Sample Shading 设置，阴影射线数量不随 MSAA 倍增。
 采样、缓冲布局和已知限制见 [Ray query 阴影](ray-query-shadows.md)。
 
 ### Clustered Forward+
@@ -164,7 +170,7 @@ Scene 可持有超过 256 盏灯。Renderer 每帧最多上传 256 盏，方向�
 
 ## PBR 独立展示测试
 
-Linux 上执行 `make run-pbr` 构建并运行 `lc1_pbr_tests --showcase`。游戏启动和读档均不创建展区。
+启用 `BUILD_TESTING` 并构建 `lc1_pbr_tests` 后，在 build 目录运行 `lc1_pbr_tests --showcase`。游戏启动和读档均不创建展区。
 
 独立展台固定使用不含巡逻房屋的 prototype 布局，以保持 LED 遮挡与探针参考场景稳定。普通 prototype 仍加载巡逻房屋。
 展台与背板使用相同的 `ContinentBlock` 数据绘制并参与碰撞，中间保留 11 米通道。

@@ -133,6 +133,9 @@ class Renderer {
     ShaderObject skin_shader_;
     ShaderObject cluster_shader_;
     GraphicsShaders shaders_;
+    GraphicsShaders dry_shaders_;
+    GraphicsShaders pixel_shaders_;
+    GraphicsShaders dry_pixel_shaders_;
     GraphicsShaders water_shaders_;
     GraphicsState tone_map_state_{};
     GraphicsShaders tone_map_shaders_;

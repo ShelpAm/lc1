@@ -6,7 +6,7 @@ import struct
 import sys
 
 
-def check(path, sample_shading=False):
+def check(path, sample_shading=False, pixel_shading=False):
     blob = path.read_bytes()
     if len(blob) < 20 or len(blob) % 4:
         raise ValueError(f"{path}: invalid SPIR-V size")
@@ -16,6 +16,7 @@ def check(path, sample_shading=False):
     offset = 5
     heap_extension = False
     sample_ids = set()
+    centroid = False
     loaded_ids = set()
     sample_rate_capability = False
     while offset < len(words):
@@ -30,6 +31,8 @@ def check(path, sample_shading=False):
             sample_rate_capability = True
         if opcode == 71 and len(args) >= 3 and args[1:3] == (11, 18):
             sample_ids.add(args[0])  # OpDecorate BuiltIn SampleId
+        if opcode == 71 and len(args) >= 2 and args[1] == 16:  # Centroid
+            centroid = True
         if opcode == 61 and len(args) >= 3:  # OpLoad
             loaded_ids.add(args[2])
         if opcode == 10:  # OpExtension
@@ -38,6 +41,10 @@ def check(path, sample_shading=False):
         offset += count
     if not heap_extension:
         raise ValueError(f"{path}: native descriptor heap extension is missing")
+    if pixel_shading:
+        if sample_rate_capability or sample_ids or not centroid:
+            raise ValueError(f"{path}: pixel shading requires centroid interpolation without SampleRateShading")
+        print(f"PASS: {path.name} uses centroid interpolation and pixel shading")
     if sample_shading:
         if not sample_rate_capability or not sample_ids.intersection(loaded_ids):
             raise ValueError(f"{path}: full sample shading requires a static SampleId load")
@@ -49,10 +56,11 @@ if __name__ == "__main__":
     try:
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("--sample-shading", action="append", type=Path, default=[])
+        parser.add_argument("--pixel-shading", action="append", type=Path, default=[])
         parser.add_argument("shaders", nargs="+", type=Path)
         args = parser.parse_args()
         for path in args.shaders:
-            check(path, sample_shading=path in args.sample_shading)
+            check(path, sample_shading=path in args.sample_shading, pixel_shading=path in args.pixel_shading)
     except (OSError, ValueError, struct.error) as error:
         print(error, file=sys.stderr)
         sys.exit(1)

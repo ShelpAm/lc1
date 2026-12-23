@@ -51,11 +51,11 @@ viewport/scissor 由调用方用 `setViewportWithCount` / `setScissorWithCount` 
 
 | 通道 | 顶点输入 | 采样 | 颜色附件 | 深度 |
 |---|---|---|---|---|
-| PBR | 完整 Vertex | 1×/2×/4×，逐采样着色 | RGBA16F | 测试并写入 |
+| PBR | 完整 Vertex | 1×/2×/4×，不透明物体可选逐采样着色 | RGBA16F | 测试并写入 |
 | 世界文字（并入 PBR 通道） | 完整 Vertex | 同 PBR | RGBA16F，alpha 混合 | 测试并写入 |
 | 火焰/火星粒子（并入 HDR 通道） | 无，程序六顶点贴片 | 同 PBR | RGBA16F，alpha 混合 | 测试，不写入 |
 | Bloom 提取/模糊 | 无，全屏三角形 | 1× | 半分辨率 RGBA16F | 关闭 |
-| Ray-query 可见度 | 完整 Vertex | 1× | RGBA32Uint + RGBA32Sfloat | 测试并写入 |
+| Ray-query 可见度 | Vertex 的 position 和 normal | 1× | RGBA32Uint + RGBA32Sfloat | 测试并写入 |
 | 时间累积 | 无，全屏三角形 | 1× | RGBA32Uint + RGBA32Sfloat | 关闭 |
 | 空间滤波 | 无，全屏三角形 | 1× | RGBA32Uint | 关闭 |
 | 色调映射 | 无，全屏三角形 | 1× | 调用方输出格式 | 关闭 |
@@ -70,11 +70,13 @@ shader object 没有对应 `sampleShadingEnable/minSampleShading` 的动态状�
 Vulkan 规定片元入口静态使用 `SampleId` 或 `SamplePosition` 时启用完整 sample shading，
 等价于 `minSampleShading = 1.0`；仅设置多采样附件不能代替这个要求。
 
-主片元入口接受 `SV_SampleIndex`，使用 `EvaluateAttributeAtSample` 在该采样点插值 UV。
+MSAA 决定覆盖、深度测试与 resolve 的采样数。默认关闭 Sample Shading，不透明物体使用不读取 SampleId 的入口。
+`centroid` 将插值位置限制在图元覆盖范围内，同一像素内不同图元仍分别着色。水面保留逐采样插值，避免在岸边外推水深。
+开启 Sample Shading 时，不透明物体的片元入口接受 `SV_SampleIndex`，使用 `EvaluateAttributeAtSample` 在该采样点插值 UV。
 这提供实际的 SampleId 读取，避免未使用的参数在优化时被删除。阴影可见度仍单采样计算，
 没有按 MSAA 采样点重复 ray query。
 
-`descriptor_heap_shader_interfaces` CTest 除原生 heap 检查外，还检查主 shader 保留
+`descriptor_heap_shader_interfaces` CTest 除原生 heap 检查外，还检查像素版本带有 Centroid 且没有 SampleRateShading 或 SampleId。逐采样的不透明物体和水面 shader 必须保留
 `SampleRateShading` capability、`BuiltIn SampleId` 与对它的 `OpLoad`。
 `lc1_descriptor_heap_tests` 增加逐采样 GPU fixture：输出采样编号的一阶、二阶矩，
 读取 resolve 后的全部像素并比较解析均值，同时检查公共动态状态可覆盖故意留下的错误状态。

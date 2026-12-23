@@ -3,8 +3,8 @@
   environment:
     daylight:
       color: [1, 0.95, 0.9]
-      intensity: 1.2
-      sky_radiance: [0.055, 0.069, 0.09]
+      intensity: 1.32
+      sky_radiance: [0.0605, 0.0759, 0.099]
     moonlight: {color: [0.48, 0.63, 1], intensity: 0.055, sky_radiance: [0.008, 0.012, 0.022]}
     sky:
       day: [0.22, 0.34, 0.55]
@@ -17,8 +17,8 @@
       outer_radius: 130
       daylight:
         color: [0.7, 0.8, 1]
-        intensity: 0.6
-        sky_radiance: [0.038, 0.048, 0.065]
+        intensity: 0.66
+        sky_radiance: [0.0418, 0.0528, 0.0715]
       sounds:
         - {clip: audio/village/wind.wav, anchor: Listener, offset: [0, 0, 0], gain: 0.35, reference_distance: 1}
         - {clip: audio/village/hammer.wav, anchor: Hearth, offset: [0, 0, 0], gain: 0.7, reference_distance: 8}

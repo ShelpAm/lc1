@@ -8,6 +8,7 @@
 #include "lc1/game/party/party.hpp"
 #include "lc1/game/physics/world-collision.hpp"
 #include "lc1/game/resources/catalog.hpp"
+#include "lc1/game/terrain/terrain.hpp"
 #include "lc1/game/world/interactable.hpp"
 #include "lc1/game/world/tree.hpp"
 
@@ -67,7 +68,8 @@ Character::Character(Continent const &continent, scene::Transform transform, Cha
     : keyid_(config.keyid), name_(std::move(config.name)), gender_(config.gender), age_(config.age),
       party_(config.party), level_(config.level), archery_(config.archery),
       recruitment_(config.recruitment), renown_(config.renown),
-      combat_behavior_(config.combat_behavior), equipment_(std::move(config.equipment)),
+      combat_behavior_(config.combat_behavior), courage_(config.courage), morale_(config.morale),
+      routing_(config.routing), equipment_(std::move(config.equipment)),
       main_hand_(config.main_hand),
       model_(std::make_shared<ModelConfig const>(std::move(config.model))),
       animation_motion_(std::move(config.animation_motion)), control_style_(config.control_style),
@@ -104,13 +106,56 @@ Character::Character(Continent const &continent, scene::Transform transform, Cha
         !std::isfinite(run_speed_bonus_) || run_speed_bonus_ < 0)
         throw Error("character movement speeds must be finite and nonnegative");
     set_body_yaw(transform_.rotation.y);
+    weapon_attack_cooldown_ = config.attack_recovery;
     if (animation_motion_) {
         timed_motion_.emplace();
         reaction_time_ = reaction_limit();
     }
+    if (config.hit_reaction > 0)
+        reaction_time_ = std::max(0.F, reaction_limit() - config.hit_reaction);
+    if (config.thrust) {
+        attack_direction_ = config.thrust->direction.value();
+        attack_direction_locked_ = true;
+        unarmed_attack_ = config.thrust->unarmed;
+        attack_property_ = unarmed_attack_ ? WeaponProperty{.attack = settings_.unarmed_damage,
+                                                            .range = settings_.unarmed_reach}
+                                           : main_hand_->definition().property();
+        attack_duration_ = attack_property_.attack_duration;
+        if (animation_motion_)
+            attack_duration_ = std::max(attack_duration_,
+                                        (*animation_motion_)[CharacterAnimation::Attack].duration);
+        attack_elapsed_ = config.thrust->elapsed;
+        for (auto id : config.thrust->victims)
+            attack_victims_.push_back(CharacterId{id});
+    }
+}
+
+std::optional<MeleeProgress> Character::melee_progress() const
+{
+    if (attack_elapsed_ >= combat::swing_duration || preparing_attack_ || timed_motion_ ||
+        (!unarmed_attack_ && main_hand_ &&
+         main_hand_->definition().action() != WeaponAction::MeleeAttack))
+        return {};
+    MeleeProgress state{attack_elapsed_, unarmed_attack_ || !main_hand_, {}, attack_direction_};
+    for (auto id : attack_victims_)
+        state.victims.push_back(id.value);
+    return state;
+}
+
+float Character::remaining_reaction() const
+{
+    return reacting_to_hit() ? reaction_limit() - reaction_time_ : 0.F;
 }
 
 Character::~Character() = default;
+
+void Character::wake()
+{
+    if (wake_queue_) {
+        wake_queue_->push_back(sleep_slot_);
+        wake_queue_ = nullptr;
+    }
+}
 
 void Character::set_interactable(std::unique_ptr<Interactable> interactable)
 {
@@ -134,9 +179,12 @@ std::uint32_t Character::ammunition() const
 
 void Character::apply_intent(float delta_seconds, CharacterIntent const &intent)
 {
+    wake();
     if (!std::isfinite(intent.debug_flight_speed) || intent.debug_flight_speed < 0.1F ||
         intent.debug_flight_speed > 100 || !std::isfinite(intent.flight_vertical) ||
         std::abs(intent.flight_vertical) > 1 || !finite(intent.move) ||
+        (intent.remaining_distance &&
+         (!std::isfinite(*intent.remaining_distance) || *intent.remaining_distance < 0)) ||
         (intent.body_yaw && !std::isfinite(*intent.body_yaw)) ||
         (intent.body_direction && !finite(*intent.body_direction)) ||
         (intent.look && !finite(*intent.look)))
@@ -167,10 +215,8 @@ void Character::apply_intent(float delta_seconds, CharacterIntent const &intent)
         ++nod_sequence_;
 
     bow_release_ = std::max(0.F, bow_release_ - delta_seconds / .28F);
-    if (!bow_draw_) {
+    if (!bow_draw_)
         draw_seconds_ = 0;
-        draw_stamina_ = std::min(1.F, draw_stamina_ + delta_seconds * .19F);
-    }
     weapon_attack_cooldown_ = std::max(0.0F, weapon_attack_cooldown_ - delta_seconds);
     if (preparing_attack_) {
         if (!attack_direction_locked_ && intent.attack_direction) {
@@ -223,15 +269,14 @@ void Character::apply_intent(float delta_seconds, CharacterIntent const &intent)
                 *bow_draw_ = std::min(1.F, *bow_draw_ + delta_seconds * (1 + .35F * skill) /
                                                             profile.draw_time);
                 if (!crossbow || *bow_draw_ < 1)
-                    draw_stamina_ = std::max(0.F, draw_stamina_ - delta_seconds * .09F);
+                    stamina_ = std::max(0.F, stamina_ - delta_seconds * .09F);
             }
             auto const forward = glm::normalize(aim);
             auto const right = glm::cross(forward, glm::vec3{0, 1, 0});
             float const phase = draw_seconds_ * 4 + float(id().value % 17);
             float const sway =
                 (1 - .72F * skill) *
-                (.004F +
-                 (crossbow ? 0 : .084F * std::pow(std::max(0.F, .82F - draw_stamina_), 2.F)));
+                (.004F + (crossbow ? 0 : .084F * std::pow(std::max(0.F, .82F - stamina_), 2.F)));
             bow_aim_ = glm::normalize(forward +
                                       sway * (right * std::sin(phase) +
                                               glm::cross(right, forward) * std::cos(phase * 1.4F)));
@@ -288,6 +333,7 @@ void Character::begin_melee_attack(WeaponProperty property)
 
 void Character::toggle_flashlight()
 {
+    wake();
     flashlight_on_ = !flashlight_on_;
 }
 
@@ -304,14 +350,44 @@ bool Character::accepts_ambient_requests() const
 }
 
 void Character::update(float delta_seconds, Continent const &continent, std::span<Tree const> trees,
-                       std::span<OreNode const> ores, CharacterGrid const *grid, bool distant)
+                       std::span<OreNode const> ores, CharacterGrid const *grid, bool distant,
+                       std::optional<glm::vec2> march)
 {
+    wake();
     if (!std::isfinite(delta_seconds) || delta_seconds < 0)
         throw Error("invalid character update time");
     attack_sweep_.reset();
     auto const *ai = ai_controller();
+    // During fixed contact the next changes are attack, blade contact and
+    // recovery. Keep the live swing timeline, even when a player takes over.
+    if (distant && grid && ai && !dead() && !detained_ && !preparing_attack() &&
+        !reacting_to_hit() && !timed_motion_ && !debug_flying() && !moving_ && !prone_ &&
+        !prone_amount_ && !crouch_amount_ && stamina_ == 1 &&
+        motion_.resting(grid->geometry_revision(), position(), collision_body())) {
+        if (auto const *strike = ai->stationary_strike();
+            strike && strike->body_direction &&
+            glm::dot(*strike->body_direction, body_heading()) > .999999F) {
+            auto const yaw = body_yaw();
+            auto const seq = attack_sequence_;
+            reaction_time_ = std::min(reaction_limit(), reaction_time_ + delta_seconds);
+            if (weapon_attack_cooldown_ > delta_seconds &&
+                attack_elapsed_ >= combat::swing_duration &&
+                *strike->body_direction == body_heading()) {
+                weapon_attack_cooldown_ -= delta_seconds;
+                return;
+            }
+            apply_intent(delta_seconds, *strike);
+            advance_attack(delta_seconds, false, position(),
+                           seq != attack_sequence_ ? body_yaw() : yaw);
+            if (attack_sweep_ && attack_direction_ == AttackDirection::Thrust &&
+                attack_sweep_->from_yaw == body_yaw())
+                attack_sweep_->fixed_thrust = true;
+            return;
+        }
+    }
     bool const travel = distant && !dead() && !reacting_to_hit() && !preparing_attack() &&
-                        attack_progress() >= 1 && companion_order() == CompanionOrder::None &&
+                        attack_progress() >= 1 &&
+                        (march || companion_order() == CompanionOrder::None) &&
                         (!ai || (!ai->engaged() && !ai->in_formation()));
     WorldCollision const collision{continent, trees, ores, terrain_, {}, grid, travel};
     // A newly fallen trunk can occupy a character's feet. Lift the body onto its
@@ -346,11 +422,22 @@ void Character::update(float delta_seconds, Continent const &continent, std::spa
     float from_yaw = body_yaw();
     bool const blocked = detained_ || dead() || reacting_to_hit();
     reaction_time_ = std::min(reaction_limit(), reaction_time_ + delta_seconds);
-    auto intent = !blocked && controller_ ? controller_->decide(delta_seconds) : CharacterIntent{};
-    if (!debug_flying()) {
-        if (grid && intent.move != glm::vec2{} && companion_order() == CompanionOrder::Follow)
-            ai_controller()->steer_follow(intent, collision);
+    CharacterIntent intent{};
+    if (!blocked && controller_) {
+        if (march) {
+            // Already resolved by the guide this tick. Keep the body, speed
+            // limit and ground solver local so a blocked escort can fall behind.
+            intent.move = *march / (walk_speed() * delta_seconds);
+            intent.face_movement = true;
+        }
+        else {
+            intent = controller_->decide(delta_seconds);
+            if (!debug_flying() && grid && intent.move != glm::vec2{} &&
+                companion_order() == CompanionOrder::Follow)
+                ai_controller()->steer_follow(intent, collision);
+        }
     }
+    requested_move_ = intent.move;
     pointing_ = intent.point;
     if (pointing_ || (intent.swing_weapon && !intent.unarmed && main_hand_ &&
                       main_hand_->definition().action() == WeaponAction::DigTerrain)) {
@@ -360,6 +447,9 @@ void Character::update(float delta_seconds, Continent const &continent, std::spa
         point_direction_ = glm::normalize(intent.point_direction);
     }
     auto const sequence = attack_sequence_;
+    if (exhausted_ && intent.gait == Gait::Sprint && !debug_flying())
+        intent.gait = Gait::Run;
+    bool const drawing = bow_draw_.has_value();
     apply_intent(delta_seconds, intent);
     if (!blocked && controller_ && !debug_flying()) {
         auto const next = std::clamp(crouch_amount_ + (intent.crouch ? 1 : -1) * delta_seconds /
@@ -398,14 +488,50 @@ void Character::update(float delta_seconds, Continent const &continent, std::spa
             velocity *= glm::mix(glm::mix(1.0F, settings_.crouch_speed_scale, crouch_amount_),
                                  settings_.prone_speed_scale, prone_amount_);
         }
+        if (ai && !blocked && !debug_flying() && attack_elapsed_ >= combat::swing_duration &&
+            delta_seconds > 0) {
+            auto const previous = glm::vec3{velocity_.x, 0, velocity_.z};
+            if (intent.remaining_distance) {
+                float const gap = *intent.remaining_distance;
+                float const limit =
+                    std::min(gap / delta_seconds, std::sqrt(2 * settings_.ai_braking * gap));
+                float const desired = glm::length(velocity);
+                if (desired > limit)
+                    velocity *= limit / desired;
+            }
+            // Limit the vector change so a reversal must shed forward momentum first.
+            auto const change = velocity - previous;
+            float const acceleration =
+                glm::dot(change, previous) < 0 ? settings_.ai_braking : settings_.ai_acceleration;
+            float const amount = glm::length(change);
+            if (amount > acceleration * delta_seconds)
+                velocity = previous + change * (acceleration * delta_seconds / amount);
+        }
         motion_.update(delta_seconds, collision, collision_body(), transform_.position, velocity);
         auto const displacement = position() - from;
         float const distance = glm::length(glm::vec2{displacement.x, displacement.z});
         moving_ = distance > 0.0001F;
         horizontal_speed_ = delta_seconds > 0 ? distance / delta_seconds : 0;
+        if (ai && !debug_flying())
+            running_ = moving_ && horizontal_speed_ > walk_speed() + .25F;
     }
     if (delta_seconds > 0)
         velocity_ = (position() - from) / delta_seconds;
+    bool const sprinting = !debug_flying() && intent.gait == Gait::Sprint &&
+                           intent.move != glm::vec2{} && moving_ && running_;
+    if (sprinting)
+        stamina_ = std::max(0.F, stamina_ - delta_seconds / settings_.sprint_seconds);
+    else if (!drawing && !bow_draw_)
+        stamina_ = std::min(1.F, stamina_ + delta_seconds * settings_.stamina_recovery_per_second);
+    if (stamina_ == 0)
+        exhausted_ = true;
+    else if (stamina_ >= settings_.sprint_resume_fraction)
+        exhausted_ = false;
+    advance_attack(delta_seconds, blocked, from, from_yaw);
+}
+
+void Character::advance_attack(float delta_seconds, bool blocked, glm::vec3 from, float from_yaw)
+{
     float const begin = attack_elapsed_;
     auto const attack_delta = delta_seconds * combat::swing_duration / attack_duration_;
     attack_elapsed_ = std::min(preparing_attack_ ? attack_windup() : combat::swing_duration,
@@ -414,6 +540,18 @@ void Character::update(float delta_seconds, Continent const &continent, std::spa
         attack_elapsed_ > attack_windup())
         attack_sweep_ =
             AttackSweep{begin, begin + attack_delta, from, position(), from_yaw, body_yaw()};
+}
+
+void Character::advance_march(Continent const &continent, glm::vec2 displacement, float dt)
+{
+    auto const from = position();
+    auto const next = glm::vec2{from.x, from.z} + displacement;
+    transform_.position = {next.x, Terrain::relief(continent, next), next.y};
+    velocity_ = (position() - from) / dt;
+    horizontal_speed_ = glm::length(displacement) / dt;
+    moving_ = true;
+    ambient_requests_blocked_ = true;
+    turn_toward(velocity_, dt);
 }
 
 void Character::turn_toward(glm::vec3 direction, float delta_seconds)
@@ -450,6 +588,7 @@ glm::vec3 Character::walking_velocity(glm::vec3 direction, float speed, bool fac
 void Character::walk(float delta_seconds, Continent const &continent, glm::vec3 direction,
                      bool running, bool face_movement)
 {
+    wake();
     if (!std::isfinite(delta_seconds) || delta_seconds < 0.0F)
         throw Error("invalid character walking time");
     if (!finite(direction))
@@ -461,12 +600,14 @@ void Character::walk(float delta_seconds, Continent const &continent, glm::vec3 
 
 void Character::move(Continent const &continent, glm::vec3 displacement)
 {
+    wake();
     motion_.move(WorldCollision{continent, {}, {}, terrain_}, collision_body(), transform_.position,
                  displacement);
 }
 
 void Character::set_body_yaw(float degrees)
 {
+    wake();
     if (!std::isfinite(degrees))
         throw Error("character body yaw must be finite");
     transform_.rotation.y = std::remainder(degrees, 360.0F);
@@ -488,6 +629,7 @@ glm::vec3 Character::body_heading() const
 
 void Character::set_look_angles(float yaw_degrees, float pitch_degrees)
 {
+    wake();
     if (!std::isfinite(yaw_degrees) || !std::isfinite(pitch_degrees))
         throw Error("character look angles must be finite");
     look_yaw_ = std::clamp(yaw_degrees, -85.0F, 85.0F);
@@ -527,6 +669,7 @@ CharacterProportions Character::proportions() const
 
 bool Character::set_proportions(Continent const &continent, CharacterProportions proportions)
 {
+    wake();
     if (!std::isfinite(proportions.scale) || proportions.scale <= 0 ||
         !std::isfinite(proportions.leg_height_scale) || proportions.leg_height_scale <= 0)
         throw Error("invalid character proportions");
@@ -595,6 +738,7 @@ float Character::look_pitch() const
 
 void Character::request_jump()
 {
+    wake();
     if (crouch_amount_ == 0 && prone_amount_ == 0 && !prone_)
         motion_.request_jump();
 }
@@ -626,19 +770,22 @@ CharacterController const *Character::controller() const
 
 AiCharacterController *Character::ai_controller()
 {
-    return dynamic_cast<AiCharacterController *>(controller_);
+    wake();
+    return ai_controller_;
 }
 
 AiCharacterController const *Character::ai_controller() const
 {
-    return dynamic_cast<AiCharacterController const *>(controller_);
+    return ai_controller_;
 }
 
 void Character::set_controller(CharacterController *controller)
 {
+    wake();
     if (controller)
         controller->possess(*this);
     controller_ = controller;
+    ai_controller_ = dynamic_cast<AiCharacterController *>(controller);
 }
 
 Interactable *Character::interactable()
@@ -653,6 +800,7 @@ game::Bag const &Character::bag() const
 
 bool Character::equip(game::ResourceDefinition const &resource, Equipment &equipment)
 {
+    wake();
     if (resource.keyid != equipment.keyid())
         throw Error("equipment definition does not match resource {}", resource.keyid);
     if (dead())
@@ -671,6 +819,7 @@ bool Character::equip(game::ResourceDefinition const &resource, Equipment &equip
 
 bool Character::equip(game::ResourceDefinition const &resource, Weapon &weapon)
 {
+    wake();
     if (resource.keyid != weapon.definition().keyid())
         throw Error("weapon definition does not match resource {}", resource.keyid);
     if (dead())
@@ -690,6 +839,7 @@ bool Character::equip(game::ResourceDefinition const &resource, Weapon &weapon)
 
 bool Character::unequip(EquipmentType slot)
 {
+    wake();
     if (dead())
         return false;
     auto const found = equipment_.find(slot);
@@ -703,6 +853,7 @@ bool Character::unequip(EquipmentType slot)
 
 bool Character::unequip_weapon()
 {
+    wake();
     if (dead() || !main_hand_)
         return false;
     if (!bag_.exchange(nullptr, game::find_resource(main_hand_->definition().keyid())))
@@ -725,11 +876,13 @@ bool Character::flashlight_on() const
 
 void Character::set_flashlight_on(bool on)
 {
+    wake();
     flashlight_on_ = on;
 }
 
 void Character::set_detained(bool value)
 {
+    wake();
     if (value && !detained_) {
         bow_draw_.reset();
         preparing_attack_ = false;
@@ -739,14 +892,23 @@ void Character::set_detained(bool value)
     detained_ = value;
 }
 
+void Character::adjust_morale(float delta, float discipline)
+{
+    wake();
+    morale_ = std::clamp(morale_ + delta, 0.F, 1.F);
+    routing_ = combat::routing(routing_, morale_, discipline);
+}
+
 void Character::take_damage(float amount, bool stagger)
 {
+    wake();
     if (!std::isfinite(amount) || amount < 0)
         throw Error("damage must be finite and nonnegative");
     if (dead() || amount == 0)
         return;
     auto const previous_health = health();
     health_lost_ += std::min(amount, previous_health);
+    adjust_morale(-std::min(amount, previous_health) / max_health() * (1.F - .5F * courage_));
     bow_release_ = 0;
     ++hit_sequence_;
     reaction_time_ = stagger ? 0 : reaction_limit();
@@ -762,6 +924,7 @@ void Character::take_damage(float amount, bool stagger)
 
 game::Bag &Character::bag()
 {
+    wake();
     return bag_;
 }
 
@@ -868,6 +1031,15 @@ Character::resolve_attack(std::span<Character *const> targets, Continent const &
         return {};
     if (!pending || dead())
         return {};
+    // A swing has at most one damage event per victim. Once the last
+    // eligible body leaves or is hit, skip the remaining samples. Recheck
+    // each tick so a new arrival can still enter the same swing.
+    if ((!weapon || weapon->definition().action() == WeaponAction::MeleeAttack) &&
+        std::ranges::none_of(targets, [&](auto const *target) {
+            return target != this && !target->dead() &&
+                   !std::ranges::contains(attack_victims_, target->id());
+        }))
+        return {};
     auto const previous_hits = attack_victims_.size();
     auto const &sweep = *pending;
     float const windup = attack_windup();
@@ -894,7 +1066,9 @@ Character::resolve_attack(std::span<Character *const> targets, Continent const &
     float const radius = blade_radius + (travel + attack_property_.range * glm::radians(angle)) /
                                             (2.0F * static_cast<float>(steps));
     WorldCollision const collision{continent, trees, ore_nodes, terrain_};
-    for (std::size_t step = 0; step <= steps; ++step) {
+    // A stationary thrust extends monotonically from a fixed grip. Its
+    // terminal segment contains every earlier sample of this tick.
+    for (std::size_t step = sweep.fixed_thrust ? steps : 0; step <= steps; ++step) {
         float const progress = static_cast<float>(step) / static_cast<float>(steps);
         float const time = glm::mix(start, finish, progress);
         float const alpha = glm::mix(first, last, progress);

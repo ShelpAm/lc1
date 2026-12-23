@@ -7,6 +7,7 @@
 #include "lc1/game/party/companion-order.hpp"
 #include <glm/vec3.hpp>
 #include <map>
+#include <memory>
 #include <optional>
 
 #include <algorithm>
@@ -90,7 +91,10 @@ class Party {
     std::uint32_t faction_;
     std::optional<RaidZone> raid_zone_;
     std::optional<CharacterId> leader_;
-    std::vector<CharacterId> members_;
+    // Snapshots share the member list until the next roster edit.
+    std::shared_ptr<std::vector<CharacterId>> members_ =
+        std::make_shared<std::vector<CharacterId>>();
+    std::vector<CharacterId> &edit_members();
     std::vector<CharacterId> captives_;
     std::vector<Formation> formations_;
     std::vector<ServiceContract> contracts_;

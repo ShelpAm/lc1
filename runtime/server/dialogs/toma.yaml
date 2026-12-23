@@ -1,0 +1,15 @@
+version: 3
+entry: hello
+nodes:
+  - id: hello
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: rope, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: rope}
+      - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}
+  - id: rope
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
+      - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}

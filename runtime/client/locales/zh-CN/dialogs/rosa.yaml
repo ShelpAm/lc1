@@ -1,0 +1,39 @@
+hello:
+  text: "袋口扎蓝绳的是南湾粮。你要买，还是来出货？"
+  choices:
+    grain: "看看粮价。"
+    wood: "木材也收吗？"
+    road: "蓝绳有什么讲究？"
+    bye: "告辞。"
+grain:
+  text: "一袋一结。只剩最后一袋，我得多收一枚。"
+  choices:
+    buy: "买一袋。"
+    sell: "卖一袋。"
+    back: "再问件事。"
+wood:
+  text: "捆好就行，买卖都是一枚。"
+  choices:
+    buy: "买一捆。"
+    sell: "卖一捆。"
+    back: "再问件事。"
+road:
+  text: "我弟弟跑南湾，打的结我认得。昨晚艾洛捡到半截，手上还沾着血。"
+  choices:
+    report: "我有艾洛的口信。"
+    where: "艾洛在哪儿？"
+    back: "再问件事。"
+report:
+  text: "他看清车夫了吗？"
+  choices:
+    answer: "是艾洛割伤了手。车夫骑马往南去了。"
+    back: "我再去问问。"
+relief:
+  text: "那匹老马认识回家的路。谢谢你，今晚我能睡一觉了。"
+  choices:
+    bye: "愿他平安回来。"
+alo:
+  text: "往南走，路东那家酒馆。要是你顺路，替我问问血是谁的。"
+  choices:
+    back: "再问件事。"
+    bye: "告辞。"

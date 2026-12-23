@@ -50,6 +50,7 @@ enum class GameAction : std::uint8_t {
     TogglePlayerInfo,
     ToggleMenu,
     CommandMode,
+    ToggleCommandPanel,
     Group0,
     Group1,
     Group2,
@@ -72,6 +73,7 @@ enum class GameAction : std::uint8_t {
     Order5,
     Order6,
     Order7,
+    Order8,
     Count,
 };
 
@@ -126,6 +128,11 @@ using GameBinding = BasicBinding<GameAction, GameInputContext>;
 class GameInputRouter final : public BasicInputRouter<GameAction, GameInputContext> {
   public:
     GameInputRouter(std::span<GameBinding const> bindings, GameInputContext initial_context);
+    void update_game(InputState const &input, InputModes modes, bool can_command,
+                     bool capture_mouse);
+
+  private:
+    std::vector<Key> command_keys_;
 };
 
 std::vector<GameBinding> default_game_bindings();

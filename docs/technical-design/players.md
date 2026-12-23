@@ -24,7 +24,12 @@ GameSimulation 从存档确定玩家名单和初始角色绑定。人物面板�
 
 ## 快照与本地观察者
 
-`capture_world(world)` 生成完整名册。连续的 simulation 快照传入上一 tick 的结果，`characters` 保存本次详细记录，`remote` 保存低频且未到期的孤立角色，复用不可变记录。两个集合内部都按 keyid 排序。用 `character(id)` 跨集合查询，用 `character_count()` 统计人数。帧间只插值详细记录，控制权列表按 ID 合并两份名册。存档直接读取 GameWorld。
+`capture_world(world)` 保留完整名册。连续发布时，`characters` 按 keyid 保存逐 tick 角色，只有这些记录参与姿态插值。仅因同队邻居而保留碰撞和对话资格的远方角色也可进入 `remote`。控制权列表用 `character_count()` 和 `character_at(index)` 按名册顺序读取可见行。按 ID 查询仍用 `character(id)`。完整存档直接读取 GameWorld。
+
+`remote` 共享按 ID 排序的索引，每页 64 个位置。每个发布批次独占完整的页，变化时先复制对应页，再更换不可变角色记录。角色进入详细列表时清空原位置。连续 tick 只检查调度集合和调度结束后收到唤醒请求的角色。旧快照跨过一个更新、换档或增删角色时重建页。保留旧快照不会看到后续修改。
+
+`party_markers` 按 Party 编号发布存活队长的 XZ 坐标、身份、势力和名册人数（含队长，不含俘虏）。没有存活队长的 Party 不提供单一代表坐标。内容不变时共享之前的摘要。它是地图数据接口，不改变现有地图显示。
+
 `players` 按 `PlayerId` 保存受控角色的 `CharacterId`、输入确认、交互目标和对话选项。
 HUD 通过这份绑定找到角色，再从角色所属 `Party` 的名册读取队员数。
 这只是本地值交换的数据划分，不是网络广播协议，也不提供背包或对话的网络可见性策略。

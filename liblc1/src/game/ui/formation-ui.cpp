@@ -12,6 +12,8 @@
 namespace lc1 {
 void GameUi::select_group(unsigned number, std::span<Formation const> groups)
 {
+    hold_start_.reset();
+    picking_point_ = false;
     group_ = number;
     selected_soldiers_.clear();
     for (auto const &g : groups)
@@ -36,17 +38,18 @@ std::vector<GameUi::CommandOption> GameUi::command_options(std::span<Formation c
         float yaw = glm::degrees(std::atan2(-aim.x, -aim.z));
         using enum FormationOrder;
         auto add_order = [&](FormationOrder order) {
-            auto point = glm::vec2{pos.x, pos.z} +
-                         glm::vec2{aim.x, aim.z} * (order == Retreat ? -10.F : 10.F);
+            auto point = glm::vec2{pos.x, pos.z};
+            if (order != Move)
+                point += glm::vec2{aim.x, aim.z} * (order == Retreat ? -10.F : 10.F);
             add(t.orders[std::to_underlying(order)],
                 {.action = Order, .order = order, .point = point, .yaw = yaw});
         };
         if (command_page_ == 0) {
-            for (auto order : {Regroup, Follow, Charge, Hold, Retreat})
+            for (auto order : {Move, Follow, Charge, Hold, Retreat})
                 add_order(order);
         }
         else {
-            for (auto order : {Advance, Move, Engage, Drill})
+            for (auto order : {Advance, Regroup, Engage, Drill})
                 add_order(order);
             add(t.face, {.action = Face, .yaw = yaw});
             add(t.strict, {.action = Adherence, .adherence = FormationAdherence::Strict});
@@ -55,7 +58,7 @@ std::vector<GameUi::CommandOption> GameUi::command_options(std::span<Formation c
     }
     else if (command_page_ == 1) {
         using enum FormationShape;
-        for (auto shape : {Column, Line, Loose, ShieldWall, Wedge, Square, Circle})
+        for (auto shape : {Column, Line, Loose, ShieldWall, Wedge, Square, Circle, Unformed})
             add(t.shapes[std::to_underlying(shape)], {.action = Shape, .shape = shape});
     }
     else if (command_page_ == 3) {
@@ -78,39 +81,59 @@ std::vector<GameUi::CommandOption> GameUi::command_options(std::span<Formation c
 }
 
 void GameUi::command_keys(GameInputRouter const &router, std::span<Formation const> groups,
-                          glm::vec3 pos, glm::vec3 aim, PlayerControls &controls)
+                          glm::vec3 pos, glm::vec3 aim, PlayerControls &controls,
+                          std::chrono::steady_clock::time_point now)
 {
+    bool const quick = router.held(GameAction::CommandMode);
+    if (quick != quick_ || router.pressed(GameAction::ToggleCommandPanel) ||
+        router.pressed(GameAction::CancelCommand)) {
+        pointer_.reset();
+        selection_start_.reset();
+        line_start_.reset();
+    }
+    quick_ = quick;
+    if (hold_start_ &&
+        (router.pressed(GameAction::CancelCommand) ||
+         router.pressed(GameAction::ToggleCommandPanel) ||
+         (!router.held(GameAction::Order1) && !router.released(GameAction::Order1)))) {
+        hold_start_.reset();
+        picking_point_ = false;
+        orders_open_ = false;
+    }
     if (router.pressed(GameAction::CancelCommand)) {
-        set_commanding(false);
+        orders_open_ = false;
+        details_ = false;
         return;
     }
-    if (router.pressed(GameAction::CommandMode)) {
-        if (!commanding_)
-            set_commanding(true);
-        else if (details_)
-            set_commanding(false);
-        else
-            details_ = true;
-        return;
-    }
+    if (router.pressed(GameAction::ToggleCommandPanel))
+        details_ = !details_;
     for (unsigned i = 0; i <= 9; ++i)
         if (router.pressed(static_cast<GameAction>(int(GameAction::Group0) + i))) {
-            commanding_ = true;
             select_group(i, groups);
             orders_open_ = false;
             break;
         }
     for (int i = 0; i < 5; ++i)
         if (router.pressed(static_cast<GameAction>(int(GameAction::MovementOrders) + i))) {
-            commanding_ = true;
             command_page_ = i;
             orders_open_ = true;
             return;
         }
     if (!orders_open_)
         return;
-    for (int i = 0; i < 7; ++i)
-        if (router.pressed(static_cast<GameAction>(int(GameAction::Order1) + i))) {
+    if (command_page_ == 0 && router.pressed(GameAction::Order1))
+        hold_start_ = now;
+    bool const confirming = hold_start_.has_value();
+    if (confirming) {
+        picking_point_ = now - *hold_start_ >= std::chrono::milliseconds(300);
+        if (!router.released(GameAction::Order1) || picking_point_)
+            return;
+        hold_start_.reset();
+    }
+    for (int i = 0; i <= int(GameAction::Order8) - int(GameAction::Order1); ++i)
+        if ((i == 0 && command_page_ == 0)
+                ? confirming
+                : router.pressed(static_cast<GameAction>(int(GameAction::Order1) + i))) {
             auto current = std::ranges::find_if(
                 groups, [&](auto const &g) { return !group_ || g.number == group_; });
             if (group_ && current == groups.end())
@@ -126,7 +149,7 @@ void GameUi::command_keys(GameInputRouter const &router, std::span<Formation con
 
 void GameUi::command_panel(GameUiContext const &info, Continent const &continent,
                            GameInputRouter const &router, glm::vec2 cursor,
-                           PlayerControls &controls, bool mouse)
+                           PlayerControls &controls, bool mouse, glm::vec2 delta)
 {
     auto const &leader = info.world.player(info.player_id);
     auto const &party = info.world.party(leader.party_id);
@@ -172,11 +195,17 @@ void GameUi::command_panel(GameUiContext const &info, Continent const &continent
         ImGui::Begin("###command_shortcuts", nullptr,
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
-        std::string line = std::format("{}   ·   {}   ·   G  {}   /   Esc", text.title,
+        std::string line = std::format("{}   ·   {}   ·   Tab  {}   /   Esc", text.title,
                                        group_ ? std::to_string(group_) : text.all, text.roster);
         ImGui::TextUnformatted(line.c_str());
-        if (!info.player_view.oblique())
+        if (quick_) {
+            if (!selected_soldiers_.empty()) {
+                ImGui::SameLine();
+                ImGui::TextUnformatted(
+                    format_text(text.selected, selected_soldiers_.size()).c_str());
+            }
             ImGui::TextWrapped("%s", text.aim_attack.c_str());
+        }
         if (group_ && !group)
             ImGui::TextWrapped("%s", text.empty.c_str());
         else {
@@ -208,7 +237,7 @@ void GameUi::command_panel(GameUiContext const &info, Continent const &continent
             {std::min(485.F, viewport.x * .8F), std::min(565.F, viewport.y * .82F)},
             ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowPos({20, std::min(145.F, viewport.y * .12F)}, ImGuiCond_FirstUseEver);
-        if (!ImGui::Begin((text.title + "###army").c_str(), &commanding_,
+        if (!ImGui::Begin((text.title + "###army").c_str(), &details_,
                           ImGuiWindowFlags_NoCollapse)) {
             ImGui::End();
             return;
@@ -306,7 +335,7 @@ void GameUi::command_panel(GameUiContext const &info, Continent const &continent
             ImGui::EndDisabled();
             ImGui::PopID();
         }
-        if (command_page_ == 4 && group_ && group) {
+        if (command_page_ == 4 && group_ && group && group->shape != FormationShape::Unformed) {
             float interval = group->spacing;
             if (ImGui::SliderFloat(text.interval.c_str(), &interval, .8F, 4.F, "%.2f m",
                                    ImGuiSliderFlags_AlwaysClamp))
@@ -360,14 +389,39 @@ void GameUi::command_panel(GameUiContext const &info, Continent const &continent
             }
         }
         ImGui::EndChild();
-        ImGui::TextWrapped("%s",
-                           (info.player_view.oblique() ? text.drag : text.click_attack).c_str());
+        ImGui::TextWrapped("%s", text.drag.c_str());
         if (ImGui::Button(text.close.c_str()))
-            commanding_ = false;
+            details_ = false;
         ImGui::End();
     }
-    if (!commanding_) {
-        set_commanding(false);
+    if (picking_point_) {
+        bool const released = router.released(GameAction::Order1);
+        if (released) {
+            hold_start_.reset();
+            orders_open_ = picking_point_ = false;
+        }
+        if (!details_ && !info.player_view.oblique())
+            cursor = viewport * .5F;
+        auto const point = pick(cursor);
+        if (!point || !mouse || (group_ && !group))
+            return;
+        auto *draw = ImGui::GetForegroundDrawList();
+        ImVec2 const base{cursor.x, cursor.y};
+        ImVec2 const top{cursor.x, cursor.y - 42};
+        constexpr auto color = IM_COL32(91, 232, 203, 255);
+        draw->AddCircle(base, 7, color, 20, 2);
+        draw->AddLine(base, top, color, 3);
+        draw->AddTriangleFilled(top, {top.x + 24, top.y + 8}, {top.x, top.y + 16}, color);
+        if (released)
+            send({.action = FormationAction::Order,
+                  .order = FormationOrder::Move,
+                  .point = *point,
+                  .yaw = yaw});
+        return;
+    }
+    if (!commanding()) {
+        selection_start_.reset();
+        line_start_.reset();
         return;
     }
     bool const over_ui = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow);
@@ -376,6 +430,15 @@ void GameUi::command_panel(GameUiContext const &info, Continent const &continent
         selection_start_.reset();
         return;
     }
+    if (!details_ && !info.player_view.oblique()) {
+        if (!pointer_)
+            pointer_ = viewport * glm::vec2{.5F, info.player_view.first_person() ? .5F : .35F};
+        else
+            *pointer_ = glm::clamp(*pointer_ + delta, glm::vec2{}, viewport);
+        cursor = *pointer_;
+    }
+    else
+        pointer_.reset();
     auto attack = [&](std::uint32_t id) {
         if (!group && group_) {
             if (selected_soldiers_.empty())
@@ -388,15 +451,12 @@ void GameUi::command_panel(GameUiContext const &info, Continent const &continent
              .yaw = yaw,
              .target = id});
     };
-    if (!info.player_view.oblique()) {
-        line_start_.reset();
-        selection_start_.reset();
-        auto const pixel =
-            details_ ? cursor
-                     : viewport * glm::vec2{.5F, info.player_view.first_person() ? .5F : .35F};
+    CharacterSnapshot const *target = nullptr;
+    if (!info.player_view.oblique() || router.pressed(GameAction::SelectSoldiers) ||
+        router.released(GameAction::SelectSoldiers)) {
+        auto const pixel = cursor;
         auto const ray = info.player_view.screen_ray(pixel, viewport);
         auto const origin = camera.position();
-        CharacterSnapshot const *target = nullptr;
         float nearest = std::numeric_limits<float>::max();
         for (auto const &other : info.world.characters) {
             if (other.keyid == leader.keyid || other.dead)
@@ -416,7 +476,7 @@ void GameUi::command_panel(GameUiContext const &info, Continent const &continent
             }
         }
         if (target &&
-            (target->party_id == party.keyid() || info.world.relations.detained(target->keyid) ||
+            (info.world.relations.detained(target->keyid) ||
              WorldCollision{continent, info.world.trees, info.world.ore_nodes, &info.world.terrain}
                  .segment_blocked(origin, origin + nearest * ray, 0)))
             target = nullptr;
@@ -425,7 +485,10 @@ void GameUi::command_panel(GameUiContext const &info, Continent const &continent
         ImVec2 const center{pixel.x, pixel.y};
         constexpr auto shadow = IM_COL32(9, 12, 16, 235);
         constexpr auto amber = IM_COL32(255, 172, 48, 255);
-        auto const color = target ? amber : IM_COL32(255, 255, 255, 250);
+        bool const friendly = target && target->party_id == party.keyid();
+        auto const color = friendly ? IM_COL32(100, 239, 173, 255)
+                           : target ? amber
+                                    : IM_COL32(255, 255, 255, 250);
         auto stroke = [&](ImVec2 from, ImVec2 to) {
             draw->AddLine(from, to, shadow, 5 * scale);
             draw->AddLine(from, to, color, 2.5F * scale);
@@ -460,20 +523,22 @@ void GameUi::command_panel(GameUiContext const &info, Continent const &continent
             }
             auto const name = names.character(*target);
             auto const label = ImGui::CalcTextSize(name.c_str());
-            auto const hint = ImGui::CalcTextSize(text.click_attack.c_str());
+            auto const &action = friendly ? text.select_group : text.click_attack;
+            auto const hint = ImGui::CalcTextSize(action.c_str());
             float const width = std::max(label.x, hint.x) + 24 * scale;
             float const height = label.y + hint.y + 18 * scale;
             float const x = std::max(0.F, std::min(right, viewport.x - width));
             float const y = std::max(0.F, std::min(pixel.y - height * .5F, viewport.y - height));
             draw->AddRectFilled({x, y}, {x + width, y + height}, shadow, 5 * scale);
-            draw->AddRectFilled({x, y}, {x + 3 * scale, y + height}, amber);
+            draw->AddRectFilled({x, y}, {x + 3 * scale, y + height}, color);
             draw->AddText({x + 12 * scale, y + 7 * scale}, IM_COL32_WHITE, name.c_str());
-            draw->AddText({x + 12 * scale, y + 11 * scale + label.y}, amber,
-                          text.click_attack.c_str());
-            if (router.pressed(GameAction::DeploySoldiers))
-                attack(target->keyid);
+            draw->AddText({x + 12 * scale, y + 11 * scale + label.y}, color, action.c_str());
+            if (router.pressed(GameAction::DeploySoldiers)) {
+                if (!friendly)
+                    attack(target->keyid);
+                return;
+            }
         }
-        return;
     }
     if (!router.held(GameAction::SelectSoldiers) && !router.released(GameAction::SelectSoldiers))
         selection_start_.reset();
@@ -490,6 +555,19 @@ void GameUi::command_panel(GameUiContext const &info, Continent const &continent
         draw->AddRectFilled(screen(low), screen(high), IM_COL32(60, 172, 205, 42));
         draw->AddRect(screen(low), screen(high), cyan);
         if (router.released(GameAction::SelectSoldiers)) {
+            if (glm::length(high - low) < 5.F) {
+                selection_start_.reset();
+                if (target && target->party_id == party.keyid()) {
+                    for (auto const &unit : groups)
+                        if (std::ranges::contains(unit.members, target->keyid)) {
+                            select_group(unit.number, groups);
+                            return;
+                        }
+                    if (eligible(CharacterId{target->keyid}))
+                        selected_soldiers_ = {target->keyid};
+                }
+                return;
+            }
             selected_soldiers_.clear();
             for (auto id : party.members()) {
                 if (!eligible(id))
@@ -499,6 +577,12 @@ void GameUi::command_panel(GameUiContext const &info, Continent const &continent
                     glm::all(glm::lessThanEqual(*p, high + 5.F)))
                     selected_soldiers_.push_back(id.value);
             }
+            for (auto const &unit : groups)
+                if (!unit.members.empty() &&
+                    std::ranges::is_permutation(unit.members, selected_soldiers_)) {
+                    group_ = unit.number;
+                    break;
+                }
             selection_start_.reset();
         }
     }
@@ -568,7 +652,7 @@ void GameUi::command_panel(GameUiContext const &info, Continent const &continent
     }
     if (!released)
         return;
-    if (!drag) {
+    if (!drag && info.player_view.oblique()) {
         std::uint32_t target = 0;
         float nearest = 18;
         for (auto const &other : info.world.characters) {

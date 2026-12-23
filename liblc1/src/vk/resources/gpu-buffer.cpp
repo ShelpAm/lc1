@@ -1,6 +1,7 @@
 #include "lc1/vk/resources/gpu-buffer.hpp"
 
 #include "lc1/vk/core/device.hpp"
+#include <cstring>
 
 namespace lc1 {
 
@@ -30,7 +31,13 @@ void GpuBuffer::upload(std::span<std::byte const> data)
     if (data.size() > size_)
         throw Error("GpuBuffer::upload: data is larger than the buffer");
 
-    // Maps, copies, flushes if the memory is not coherent, and unmaps.
+    // Frame uniforms stay mapped for the lifetime of their frame slot.
+    if (auto *mapped = buffer_.getAllocation().getInfo().pMappedData) {
+        std::memcpy(mapped, data.data(), data.size());
+        buffer_.getAllocation().flush(0, data.size());
+        return;
+    }
+    // Temporary staging allocations still need a map/unmap pair.
     buffer_.getAllocation().copyFromMemory(data.data(), 0, data.size());
 }
 

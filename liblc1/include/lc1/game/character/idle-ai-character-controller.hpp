@@ -8,6 +8,8 @@ class IdleAiCharacterController final : public AiCharacterController {
     using AiCharacterController::AiCharacterController;
 
   private:
+    bool waiting_for_event() const override { return true; }
+
     bool allows_coarse_update() const override
     {
         return autonomous() && !engaged() && !in_formation();

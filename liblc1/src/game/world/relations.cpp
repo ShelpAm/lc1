@@ -77,11 +77,12 @@ bool GameWorld::raiding(Character const &actor, Character const &other) const
     return status != DiplomaticStatus::Alliance && status != DiplomaticStatus::Truce;
 }
 
-bool GameWorld::threatens_leader(Party const &party, Character const &target) const
+bool GameWorld::threatens_member(Party const &party, Character const &target) const
 {
-    auto leader = party.leader();
-    return leader && !leader_threats_.empty() &&
-           leader_threats_.contains({leader->value, target.id().value});
+    return std::ranges::any_of(member_threats_, [&](auto const &entry) {
+        return entry.first.second == target.id().value &&
+               character(CharacterId{entry.first.first}).party() == &party;
+    });
 }
 
 bool GameWorld::is_hostile(Character const &observer, Character const &target) const
@@ -94,7 +95,7 @@ bool GameWorld::is_hostile(Character const &observer, Character const &target) c
         return true;
     if (a == b)
         return false;
-    if (threatens_leader(*a, target))
+    if (threatens_member(*a, target))
         return true;
     if (conflicts_.contains(std::minmax(a->keyid(), b->keyid())) || raiding(observer, target) ||
         (b->raid_zone() && raiding(target, observer)))
@@ -175,6 +176,8 @@ ActionResult GameWorld::apply_social(Character &actor, SocialRequest request)
             auto relation = state.relation(f, g);
             if (relation.opinion <= -50 || state.wanted(x, g))
                 return ActionResult::Embargo;
+            if (southfield_ && y == southfield_->merchant && !southfield_->market_open())
+                return ActionResult::Unavailable;
             auto buyer = actor.bag(), seller = other.bag();
             if (!buyer.remove(game::moneta, 1))
                 return ActionResult::Funds;
@@ -255,8 +258,8 @@ void GameWorld::resolve_hit(Character &attacker, Character &victim, float damage
         dialogs_.interrupt(victim);
         bool const down = damage >= victim.health();
         victim.take_damage(std::min(damage, std::max(0.F, victim.health() - 1.F)), false);
-        if (!down && b->leader() == victim.id() && a != b)
-            leader_threats_[{y, x}] = 0;
+        if (!down && a != b)
+            member_threats_[{y, x}] = 0;
         if (down) {
             auto &warrant = *std::ranges::find_if(state.crimes, [&](auto const &entry) {
                 return entry.offender == y && entry.faction == f;
@@ -273,22 +276,46 @@ void GameWorld::resolve_hit(Character &attacker, Character &victim, float damage
     victim.take_damage(damage);
     if (a->has_captive(attacker.id()) || b->has_captive(victim.id()))
         return;
+    // Only surviving free members can lose morale or witness this death.
+    // Reuse the victim's party instead of scanning the continent twice.
+    std::vector<Character *> survivors;
+    if (victim.dead()) {
+        auto consider = [&](CharacterId id) {
+            auto &member = character(id);
+            if (!member.dead())
+                survivors.push_back(&member);
+        };
+        if (auto leader = b->leader())
+            consider(*leader);
+        for (auto id : b->members())
+            consider(id);
+        for (auto *member : survivors) {
+            if (b->leader() == victim.id())
+                member->adjust_morale(-.3F);
+            else if (glm::distance(member->position(), victim.position()) <= 16 &&
+                     !std::ranges::any_of(b->formations(), [&](auto const &group) {
+                         return std::ranges::contains(group.members, y) &&
+                                std::ranges::contains(group.members, member->id().value);
+                     }))
+                member->adjust_morale(-.15F);
+        }
+    }
     bool const feud = state.resents(x, y) || state.resents(y, x);
     if (a == b && !feud)
         return;
     // Resisting a guard is still assault. The intervention does not implicate the
     // guard's party, whose other members may be uninvolved civilians.
-    bool const intervention = threatens_leader(*a, victim);
+    bool const intervention = threatens_member(*a, victim);
     bool const defense = is_hostile(victim, attacker);
     bool const raid = raiding(attacker, victim);
     bool const lawful = (defense && !(raid && a->raid_zone())) ||
                         (is_hostile(attacker, victim) && !intervention && !feud && !raid);
-    // An explicit attack order is deliberate, even against a neutral leader.
+    // An explicit attack order is deliberate, even against a neutral character.
     bool const ordered = std::ranges::any_of(a->formations(), [&](auto const &group) {
         return group.target == y && std::ranges::contains(group.members, x);
     });
     if (!ordered && !lawful && !raid && !victim.dead() && !feud &&
-        ((attacker.ai_controller() && b->leader() == victim.id() && !intervention) ||
+        ((attacker.ai_controller() && !intervention) ||
          state.relation(f, g).status == DiplomaticStatus::Alliance ||
          std::ranges::any_of(conflicts_, [&](auto const &entry) {
              return entry.first.first == a->keyid() || entry.first.second == a->keyid();
@@ -298,19 +325,17 @@ void GameWorld::resolve_hit(Character &attacker, Character &victim, float damage
         warnings_.erase({x, y});
     }
     if (feud) {
-        if (b->leader() == victim.id() && a != b)
-            leader_threats_[{y, x}] = 0;
+        if (a != b)
+            member_threats_[{y, x}] = 0;
         if (!victim.dead() && !state.resents(y, x))
             state.grudges.push_back({y, x});
     }
-    else if (!intervention && !enforces(victim, attacker) &&
-             (lawful || !std::ranges::contains(state.guards, y))) {
+    else if (!intervention && std::ranges::contains(state.guards, y) &&
+             (!lawful || enforces(victim, attacker)))
+        member_threats_[{y, x}] = 0;
+    else if (!intervention) {
         auto &conflict = conflicts_[std::minmax(a->keyid(), b->keyid())];
         conflict.lost_contact = 0;
-        if (a->leader() == attacker.id())
-            conflict.engaged_leaders.insert(attacker.id());
-        if (b->leader() == victim.id())
-            conflict.engaged_leaders.insert(victim.id());
     }
     if (raid && victim.bag().quantity_of(game::moneta.keyid) && attacker.bag().add(game::moneta, 1))
         victim.bag().remove(game::moneta, 1);
@@ -332,11 +357,13 @@ void GameWorld::resolve_hit(Character &attacker, Character &victim, float damage
     }
     if (victim.dead()) {
         WorldCollision const collision{continent_, trees_, ore_nodes_, &terrain_};
-        for (auto *witness : character_roster_) {
-            if (witness == &attacker || witness->dead() || witness->party() != b ||
-                b->has_captive(witness->id()) ||
-                glm::distance(witness->position(), victim.position()) > 16 ||
-                collision.segment_blocked(witness->eye_position(), victim.eye_position(), 0))
+        std::erase_if(survivors, [&](auto *witness) {
+            return witness == &attacker ||
+                   glm::distance(witness->position(), victim.position()) > 16;
+        });
+        std::ranges::sort(survivors, {}, &Character::id);
+        for (auto *witness : survivors) {
+            if (collision.segment_blocked(witness->eye_position(), victim.eye_position(), 0))
                 continue;
             if (!state.resents(witness->id().value, x))
                 state.grudges.push_back({witness->id().value, x});

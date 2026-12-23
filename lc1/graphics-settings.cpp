@@ -102,6 +102,8 @@ bool graphics_settings_ui(GraphicsSettings &draft, GraphicsSettings const &activ
         if (ImGui::Combo("MSAA", &msaa, options, 3))
             draft.msaa = 1U << msaa;
         ImGui::Text("%s: %ux", t.active.c_str(), actual_msaa);
+        ImGui::Checkbox((t.sample_shading + "###graphics_sample_shading").c_str(),
+                        &draft.sample_shading);
         ImGui::Checkbox((t.vsync + "###graphics_vsync").c_str(), &draft.vsync);
         int limit = static_cast<int>(draft.fps_limit);
         if (ImGui::SliderInt((t.limit + "###graphics_limit").c_str(), &limit, 0, 1000,

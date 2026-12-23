@@ -81,7 +81,6 @@ ActionResult GameWorld::issue_formation(Character &leader, FormationRequest cons
             group.depth = current->depth;
             group.wedge_angle = current->wedge_angle;
             group.training = current->training;
-            group.morale = current->morale;
             group.routing = current->routing;
             if (std::ranges::contains(group.members, current->commander))
                 group.commander = current->commander;
@@ -136,6 +135,11 @@ ActionResult GameWorld::issue_formation(Character &leader, FormationRequest cons
             break;
         case Shape:
             if (g.shape != request.shape) {
+                if (g.shape == FormationShape::Unformed && g.order == FormationOrder::Follow) {
+                    g.leader_x = origin.x;
+                    g.leader_z = origin.y;
+                    g.yaw = leader.body_yaw();
+                }
                 g.shape = request.shape;
                 g.depth = 0U;
                 g.wedge_angle = 90;
@@ -243,14 +247,10 @@ void GameWorld::update_formations(float dt)
             auto const losses = initial - g.members.size();
             if (g.members.empty())
                 continue;
-            if (losses) {
-                g.morale -=
-                    float(losses) / float(g.members.size() + losses) * (1.6F - .6F * g.training);
-                if (g.commander && !std::ranges::contains(g.members, g.commander)) {
-                    g.commander = 0;
-                    g.morale -= .25F;
-                }
-            }
+            bool const commander_lost =
+                g.commander && !std::ranges::contains(g.members, g.commander);
+            if (commander_lost)
+                g.commander = 0;
             auto const n = g.members.size();
             auto const wall = g.shape == FormationShape::ShieldWall;
             if (wall || g.shape == FormationShape::Square) {
@@ -296,7 +296,7 @@ void GameWorld::update_formations(float dt)
             }
             if (!enemy) {
                 float closest = 30;
-                for (auto *other : character_roster_) {
+                for (auto *other : characters_in({center - closest, center + closest})) {
                     float const d = glm::distance(ground(other->position()), center);
                     if (d < closest && hostile(*other)) {
                         enemy = other;
@@ -305,34 +305,47 @@ void GameWorld::update_formations(float dt)
                 }
             }
             auto const danger = enemy && glm::distance(ground(enemy->position()), center) < 16;
-            if (!danger) {
-                g.morale += dt * (commanded ? .045F : .022F) * (g.order == Regroup ? 2.F : 1.F);
+            float const loss = float(losses) / float(initial) * (1.6F - .6F * g.training) +
+                               (commander_lost ? .25F : 0.F);
+            float const recovery =
+                danger ? 0.F : dt * (commanded ? .045F : .022F) * (g.order == Regroup ? 2.F : 1.F);
+            g.morale = 0;
+            for (auto id : g.members) {
+                auto &member = actor(id);
+                member.adjust_morale(recovery - loss, discipline);
+                g.morale += member.morale();
             }
-            if (leader.dead() && !commanded)
-                g.morale -= dt * .1F;
-            g.morale = std::clamp(g.morale, 0.F, 1.F);
-            if (g.morale < .24F - .1F * discipline)
-                g.routing = true;
-            if (g.routing && g.morale >= .55F) {
-                g.routing = false;
+            g.morale /= float(n);
+            bool const routing = combat::routing(g.routing, g.morale, discipline);
+            if (g.routing && !routing)
                 g.order = Regroup;
-            }
+            g.routing = routing;
+            bool const unformed = g.shape == FormationShape::Unformed;
+            bool const free_follow = unformed && g.order == Follow && !routing;
             auto const follow = g.order == Follow || g.order == Regroup;
             auto const attacking = g.order == Charge || g.order == Advance || g.order == Engage;
-            if (follow) {
-                auto const travel = leader_pos - glm::vec2{g.leader_x, g.leader_z};
-                if (glm::length(travel) > .25F) {
-                    g.yaw = bearing(travel);
-                    g.leader_x = leader_pos.x;
-                    g.leader_z = leader_pos.y;
-                }
-            }
             glm::vec2 anchor{g.x, g.z};
-            if (follow) {
-                anchor =
-                    leader_pos - heading(g.yaw) * (std::max(leader.companion_stop_distance(),
+            if (free_follow)
+                anchor = leader_pos;
+            else if (follow) {
+                // Only travel outside the slack moves the ranks and pays for a turn.
+                constexpr float slack = 1.F;
+                constexpr float degrees_per_meter = 30.F;
+                glm::vec2 march{g.leader_x, g.leader_z};
+                auto const travel = leader_pos - march;
+                auto const distance = glm::length(travel);
+                if (distance > slack) {
+                    auto const step = distance - slack;
+                    auto const limit = step * degrees_per_meter;
+                    auto const turn = std::remainder(bearing(travel) - g.yaw, 360.F);
+                    g.yaw = std::remainder(g.yaw + std::clamp(turn, -limit, limit), 360.F);
+                    march += travel * (step / distance);
+                    g.leader_x = march.x;
+                    g.leader_z = march.y;
+                }
+                anchor = march - heading(g.yaw) * (std::max(leader.companion_stop_distance(),
                                                             leader.half_width() + radius + .3F) +
-                                                   trailing);
+                                                   (unformed ? 0.F : trailing));
             }
             else if (enemy && attacking) {
                 auto const toward = ground(enemy->position()) - center;
@@ -351,7 +364,8 @@ void GameWorld::update_formations(float dt)
             // Narrow the moving ranks at a blocked cross-section, keeping authored width intact.
             g.passage = 0;
             auto slots = formation_slots(g, 2 * radius);
-            if (n > 1 && (follow || g.order == Move || g.order == Retreat || attacking)) {
+            if (!unformed && n > 1 &&
+                (follow || g.order == Move || g.order == Retreat || attacking)) {
                 auto const forward = heading(g.yaw);
                 glm::vec2 const side{-forward.y, forward.x};
                 float half = 0;
@@ -386,7 +400,7 @@ void GameWorld::update_formations(float dt)
                     rear = std::max(rear, -glm::dot(relative, heading(g.yaw)));
                     slot.position = anchor + relative;
                 }
-                if (follow) {
+                if (follow && !unformed) {
                     if (!g.passage &&
                         (g.shape == FormationShape::Circle || g.shape == FormationShape::Square)) {
                         anchor -= heading(g.yaw) * rear;
@@ -410,7 +424,7 @@ void GameWorld::update_formations(float dt)
                     slots[order[rank]] = file[rank];
             }
             // Advance a common front rather than sending fast units straight to the enemy.
-            if (g.order == Advance && !g.routing) {
+            if (!unformed && g.order == Advance && !g.routing) {
                 glm::vec2 mean{};
                 for (auto const &slot : slots)
                     mean += slot.position;
@@ -425,17 +439,71 @@ void GameWorld::update_formations(float dt)
             g.volley = std::max(0.F, g.volley - dt);
             bool fired = false, arrived = true;
             bool const strict = g.adherence.value() == FormationAdherence::Strict;
+            MeleeContext melee{
+                .training = g.training, .hold_position = strict, .nearby_ally = n > 1};
             for (std::size_t i = 0; i < n; ++i) {
                 auto &soldier = actor(g.members[i]);
                 auto *ai = soldier.ai_controller();
                 if (!ai)
                     continue;
-                auto const &slot = slots[i];
-                auto const error = glm::distance(ground(soldier.position()), slot.position);
+                auto slot = slots[unformed ? 0 : i];
+                auto const pos = ground(soldier.position());
+                if (free_follow) {
+                    // Ordinary companion movement owns following. Combat may still hold here.
+                    bool const returning =
+                        glm::distance(pos, leader_pos) > Formation::defense_radius;
+                    if (returning)
+                        ai->disengage();
+                    // Read neighbours before anyone moves. They can make room for one
+                    // another, but only the leader anchors the group.
+                    float const spacing = soldier.companion_stop_distance();
+                    float const reach = 2.F * spacing;
+                    float nearest = reach;
+                    glm::vec2 separation{};
+                    for (auto const *other : characters_in({pos - reach, pos + reach})) {
+                        if (other == &soldier || other == &leader || other->party() != &party ||
+                            other->dead() || other->companion_order() != CompanionOrder::Follow ||
+                            other->position().y >= soldier.position().y + soldier.height() ||
+                            soldier.position().y >= other->position().y + other->height())
+                            continue;
+                        auto const away = pos - ground(other->position());
+                        auto const gap = glm::length(away);
+                        nearest = std::min(nearest, gap);
+                        if (gap > 0 && gap < spacing)
+                            separation += away * (.5F * (spacing - gap) / gap);
+                    }
+                    auto const toward = leader_pos - pos;
+                    float const distance = glm::length(toward);
+                    float const slack = std::clamp(reach - nearest, 0.F, spacing);
+                    float const radius = std::max(1.75F * spacing + slack,
+                                                  soldier.half_width() + leader.half_width());
+                    // Bound the correction so even the last soldier in a crowd catches up.
+                    auto step = separation / std::max(1.F, glm::length(separation));
+                    if (distance > radius)
+                        step += toward * ((distance - radius) / distance);
+                    ai->follow_unformed(step);
+                    if (returning)
+                        continue;
+                    slot.position = pos;
+                }
+                else if (unformed && n > 1) {
+                    // Stop anywhere within the destination area, without assigning ranks.
+                    auto const offset = pos - slot.position;
+                    float const extent = radius * std::sqrt(float(n)) * 1.5F;
+                    slot.position += offset * (extent / std::max(extent, glm::length(offset)));
+                }
+                if (unformed)
+                    slot.facing = heading(g.yaw);
+                auto const error = glm::distance(pos, slot.position);
                 if (error > .5F)
                     arrived = false;
                 FormationGoal goal{slot, g.kneel && slot.front && !g.routing,
-                                   (wall || g.order == Advance) && !g.routing,
+                                   g.routing           ? Gait::Run
+                                   : g.order == Charge ? Gait::Sprint
+                                   : !wall && (follow || g.order == Move || g.order == Hold ||
+                                               g.order == Retreat || g.order == Engage)
+                                       ? Gait::Run
+                                       : Gait::Walk,
                                    wall && slot.front && !g.routing, discipline};
                 // A recalled soldier must close the gap before autonomous combat can resume.
                 if (g.returning() || g.order == Drill || (strict && error > goal.stop_distance()) ||
@@ -449,7 +517,7 @@ void GameWorld::update_formations(float dt)
                 if (enemy && !g.focus.value() && !g.target && soldier.main_hand() &&
                     soldier.main_hand()->definition().kind() == WeaponKind::Ranged) {
                     float best = glm::distance(soldier.position(), enemy->position());
-                    for (auto *other : character_roster_) {
+                    for (auto *other : characters_in({pos - best, pos + best})) {
                         float d = glm::distance(soldier.position(), other->position());
                         if (d < best && hostile(*other)) {
                             best = d;
@@ -483,7 +551,10 @@ void GameWorld::update_formations(float dt)
                     else if (!ranged && g.allows_pursuit(ground(enemy->position()), leader_pos) &&
                              ((!strict && (g.order == Charge || g.order == Engage)) ||
                               distance <= reach * .85F + enemy->half_width())) {
-                        ai->engage(*enemy, CombatResponse::Support, collision);
+                        ai->engage(*enemy, CombatResponse::Support, collision,
+                                   g.order == Charge ? Gait::Sprint : Gait::Run, melee);
+                        if (melee.attackers++ == 0 && distance > 0)
+                            melee.approach = (enemy->position() - soldier.position()) / distance;
                         if (strict)
                             ai->fight_in_place(goal);
                         continue;
@@ -496,7 +567,8 @@ void GameWorld::update_formations(float dt)
                     if (glm::length(offset) > .01F)
                         destination.facing = glm::normalize(offset);
                 }
-                ai->position_in_formation(goal);
+                if (!free_follow)
+                    ai->position_in_formation(goal);
             }
             if (fired)
                 g.volley = std::max(0.F, settings_.character.attack_cooldown_seconds -

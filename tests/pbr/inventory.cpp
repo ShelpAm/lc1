@@ -6,6 +6,7 @@
 #include "lc1/game/ui/game-ui.hpp"
 #include "lc1/game/ui/music-browser.hpp"
 #include "lc1/platform/window.hpp"
+#include "lc1/text/text-layout.hpp"
 #include "lc1/vk/core/instance.hpp"
 #include "lc1/vk/core/loader.hpp"
 #include "lc1/vk/render/render-graph.hpp"
@@ -21,6 +22,7 @@
 #include <imgui_freetype.h>
 #include <imgui_impl_vulkan.h>
 #include <optional>
+#include <ranges>
 #include <thread>
 
 namespace tests::pbr {
@@ -294,14 +296,72 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
                                                   .mine = true,
                                                   .sleeping = false,
                                                   .result = lc1::ServiceResult::None};
+                if (point == lc1::ServicePoint::Bed) {
+                    auto const prompts =
+                        ui.screen_labels(state, lc1::PlayerId{1}, presentation, {1280, 900});
+                    check(std::ranges::any_of(prompts,
+                                              [](auto const &label) {
+                                                  return label.text.contains("[1]") &&
+                                                         label.text.contains("[2]");
+                                              }),
+                          "bed exposes both service shortcuts");
+                    continue;
+                }
+                // Market and counter choices now come from the active conversation.
+                bool const market = point == lc1::ServicePoint::Market;
+                lc1::DialogLine line{};
+                line.dialog_id = market ? "rosa" : "lucy";
+                auto const &script = world.dialogs().catalog().script(line.dialog_id);
+                line.node_id = script.entry;
+                auto const &entry =
+                    *std::ranges::find(script.nodes, script.entry, &lc1::DialogNode::id);
+                auto const npc = std::ranges::find(state.characters, market ? 1201U : 1202U,
+                                                   &lc1::CharacterSnapshot::keyid);
+                check(npc != state.characters.end(), "service NPC is present");
+                auto &speaker = *npc;
+                speaker.speech = line;
+                player.dialog = lc1::DialogSnapshot{.speaker = lc1::CharacterId{speaker.keyid},
+                                                    .responses = {}};
+                for (auto const &choice : entry.choices)
+                    player.dialog->responses.push_back(choice.id);
+                auto const saved_scale = io.DisplayFramebufferScale;
+                io.DisplayFramebufferScale = {1.875F, 1.875F};
                 auto const prompts =
                     ui.screen_labels(state, lc1::PlayerId{1}, presentation, {1280, 900});
-                check(std::ranges::any_of(prompts,
-                                          [](auto const &label) {
-                                              return label.text.contains("[1]") &&
-                                                     label.text.contains("[2]");
-                                          }),
-                      "localized village services expose the available choices");
+                io.DisplayFramebufferScale = saved_scale;
+                check(entry.choices.size() >= 2, "service offers multiple choices");
+                float bottom = 0;
+                for (auto const &label : prompts) {
+                    auto const size =
+                        lc1::text::measure_text(presentation.font().atlas(), label.text,
+                                                label.line_height, label.max_width);
+                    float const x = label.position.x - (label.center_x ? size.width * .5F : 0.F);
+                    check(x >= 0 && x + size.width <= 1280 && label.position.y + size.height <= 900,
+                          "scaled HUD fits the framebuffer");
+                    if (label.center_x) {
+                        check(label.position.y >= bottom - .01F,
+                              "wrapped dialog lines do not overlap");
+                        bottom = label.position.y + size.height;
+                    }
+                }
+                for (auto const &[i, choice] : std::views::enumerate(entry.choices)) {
+                    auto const expected =
+                        std::format("{}. {}", i + 1,
+                                    presentation.dialogs(ui.language()).response(line, choice.id));
+                    check(std::ranges::any_of(
+                              prompts, [&](auto const &label) { return label.text == expected; }),
+                          "localized service choices follow dialog order");
+                }
+                if (!market) {
+                    auto const dialog =
+                        capture(device, renderer, frames[frame % 2], camera, backdrop, {1280, 900},
+                                {}, vk::Format::eR8G8B8A8Unorm,
+                                {.font = &presentation.font(), .world = {}, .screen = prompts});
+                    save_capture(dialog, frame == 11 ? "artifacts/dialog.ppm"
+                                                     : "artifacts/dialog-zh-CN.ppm");
+                }
+                player.dialog.reset();
+                speaker.speech.reset();
             }
             player.service.reset();
             player.pruning_progress = .5F;
@@ -360,9 +420,11 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
             party->can_recruit(leader, candidate) && party->can_afford(leader, candidate))
             party->recruit(leader, candidate);
     }
-    world.update(0,
-                 {{lc1::PlayerId{1},
-                   {.formation_orders = {{.action = lc1::FormationAction::Assign, .number = 1}}}}});
+    world.update(0, {{lc1::PlayerId{1},
+                      {.formation_orders = {{.action = lc1::FormationAction::Assign, .number = 1},
+                                            {.action = lc1::FormationAction::Shape,
+                                             .number = 1,
+                                             .shape = lc1::FormationShape::Line}}}}});
     auto troops = lc1::capture_world(world);
     for (int tick = 0; tick < 11; ++tick) {
         input.begin_frame();
@@ -393,7 +455,7 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
             input.on_key(lc1::Key::F6, true);
         }
         if (tick == 9)
-            input.on_key(lc1::Key::G, true);
+            input.on_key(lc1::Key::Tab, true);
         if (tick == 10)
             input.on_key(lc1::Key::F7, true);
         router.update(input, lc1::active_input_contexts(ui.input_modes()).view());
@@ -464,23 +526,26 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
     state.world_hours = 12;
     auto const viewport = window.window_size();
     for (bool first : {true, false}) {
+        // Aim down the street from above the player in third person.
+        pose.relative_look_pitch = first ? 0.F : -25.F;
         player_view.toggle(pose);
         check(!player_view.oblique() && player_view.first_person() == first,
               "command test uses the requested camera");
         for (bool details : {false, true}) {
             ui.set_commanding(false);
-            ui.set_commanding(details);
+
             lc1::GameInputRouter commands{lc1::default_game_bindings(),
                                           lc1::GameInputContext::Gameplay};
             lc1::InputState keys;
             lc1::PlayerControls request;
+            keys.on_key(details ? lc1::Key::Tab : lc1::Key::G, true);
             keys.on_key(lc1::Key::Digit1, true);
-            commands.update(keys, lc1::active_input_contexts(ui.input_modes()).view());
+            commands.update_game(keys, ui.input_modes(), true, false);
             ui.command_keys(commands, party->formations(), leader.position(),
                             player_view.camera().heading(), request);
             keys.begin_frame();
             keys.on_key(lc1::Key::MouseRight, true);
-            commands.update(keys, lc1::active_input_contexts(ui.input_modes()).view());
+            commands.update_game(keys, ui.input_modes(), true, false);
             auto const cursor = viewport * glm::vec2{.8F, .45F};
             auto const aim = details ? cursor : viewport * glm::vec2{.5F, first ? .5F : .35F};
             target.pose.world_transform.position =
@@ -494,18 +559,21 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
                 model.pose.world_transform.position = target.pose.position();
                 presentation.update(.1F, {.first_person = first});
             }
-            imgui.begin_frame();
-            io.DisplaySize = {1280, 900};
-            ui.command_panel({.world = troops,
-                              .player_id = lc1::PlayerId{1},
-                              .presentation = presentation,
-                              .player_view = player_view,
-                              .window = window,
-                              .music = music,
-                              .saves = {},
-                              .current_save = "01"},
-                             world.continent(), commands, cursor, request, true);
-            imgui.end_frame();
+            auto draw_command = [&](glm::vec2 delta = {}) {
+                imgui.begin_frame();
+                io.DisplaySize = {1280, 900};
+                ui.command_panel({.world = troops,
+                                  .player_id = lc1::PlayerId{1},
+                                  .presentation = presentation,
+                                  .player_view = player_view,
+                                  .window = window,
+                                  .music = music,
+                                  .saves = {},
+                                  .current_save = "01"},
+                                 world.continent(), commands, cursor, request, true, delta);
+                imgui.end_frame();
+            };
+            draw_command();
             if (!details) {
                 auto view = player_view.camera();
                 auto output = presentation.output();
@@ -522,6 +590,68 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
                       request.formation_orders.front().number == 1 &&
                       request.formation_orders.front().order == lc1::FormationOrder::Charge,
                   "right click attacks the aimed character in first and third person");
+            if (!details) {
+                auto step = [&](glm::vec2 delta = {}) {
+                    commands.update_game(keys, ui.input_modes(), true, false);
+                    ui.command_keys(commands, party->formations(), leader.position(),
+                                    player_view.camera().heading(), request);
+                    draw_command(delta);
+                    keys.begin_frame();
+                };
+                keys.begin_frame();
+                keys.on_key(lc1::Key::MouseRight, false);
+                keys.on_key(lc1::Key::Digit0, true);
+                step();
+                auto const member = party->formations().front().members.front();
+                auto &ally =
+                    *std::ranges::find(troops.characters, member, &lc1::CharacterSnapshot::keyid);
+                auto const previous = ally.pose;
+                ally.pose.world_transform.position = player_view.camera().position() +
+                                                     player_view.screen_ray(aim, viewport) * 3.F -
+                                                     glm::vec3{0, ally.pose.body.height * .5F, 0};
+                keys.on_key(lc1::Key::MouseLeft, true);
+                step();
+                keys.on_key(lc1::Key::MouseLeft, false);
+                step();
+                check(ui.command_group() == 1, "left-clicking a friendly selects its group");
+                ally.pose = previous;
+                keys.on_key(lc1::Key::MouseRight, true);
+                step(viewport * glm::vec2{.18F, .85F} - aim);
+                keys.on_key(lc1::Key::MouseRight, false);
+                step();
+                check(request.formation_orders.size() == 2 &&
+                          request.formation_orders.back().order == lc1::FormationOrder::Move &&
+                          request.formation_orders.back().number == 1,
+                      "quick command cursor moves to the ground and orders the selected group");
+                if (!first) {
+                    keys.on_key(lc1::Key::G, false);
+                    auto const start = std::chrono::steady_clock::now();
+                    auto press = [&](bool down, int ms) {
+                        keys.on_key(lc1::Key::F1, down);
+                        commands.update_game(keys, ui.input_modes(), true, false);
+                        ui.command_keys(commands, party->formations(), leader.position(),
+                                        player_view.camera().heading(), request,
+                                        start + std::chrono::milliseconds(ms));
+                        if (ui.command_overlay())
+                            draw_command();
+                        keys.begin_frame();
+                    };
+                    press(true, 0);
+                    press(false, 50);
+                    press(true, 100);
+                    press(true, 600);
+                    check(request.formation_orders.size() == 2, "preview does not dispatch");
+                    press(false, 700);
+                    auto hit =
+                        player_view.ground_target(viewport * .5F, viewport, leader.position().y);
+                    auto const &order = request.formation_orders.back();
+                    check(hit && request.formation_orders.size() == 3 && order.number == 1 &&
+                              order.order == lc1::FormationOrder::Move &&
+                              glm::distance(order.point, glm::vec2{hit->x, hit->z}) < .01F &&
+                              !ui.command_overlay(),
+                          "release sends the selected group to the aimed ground");
+                }
+            }
         }
     }
     device.wait_idle();

@@ -212,6 +212,7 @@ add_library(lc1_game STATIC
     src/game/world/world-snapshot.cpp
     src/game/world/tree.cpp
     src/game/world/game-world.cpp
+    src/game/world/marches.cpp
     src/game/world/relations.cpp
     src/game/world/building-models.cpp
     src/game/world/world-presentation.cpp

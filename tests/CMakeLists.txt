@@ -23,6 +23,14 @@ add_test(NAME descriptor_heap_shader_interfaces
     COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/check_heap_shaders.py"
         --sample-shading "${PROJECT_BINARY_DIR}/shaders/shader.spv"
+        --sample-shading "${PROJECT_BINARY_DIR}/shaders/opaque-dry.spv"
+        --sample-shading "${PROJECT_BINARY_DIR}/shaders/water.spv"
+        --pixel-shading "${PROJECT_BINARY_DIR}/shaders/opaque-pixel.spv"
+        --pixel-shading "${PROJECT_BINARY_DIR}/shaders/opaque-dry-pixel.spv"
+        "${PROJECT_BINARY_DIR}/shaders/opaque-pixel.spv"
+        "${PROJECT_BINARY_DIR}/shaders/opaque-dry-pixel.spv"
+        "${PROJECT_BINARY_DIR}/shaders/water.spv"
+        "${PROJECT_BINARY_DIR}/shaders/opaque-dry.spv"
         "${PROJECT_BINARY_DIR}/shaders/shader.spv"
         "${PROJECT_BINARY_DIR}/shaders/visibility.spv"
         "${PROJECT_BINARY_DIR}/shaders/shadow-trace.spv"
@@ -112,6 +120,7 @@ lc1_add_suite(world_map lc1_world_map_tests lc1_game
 
 lc1_add_test_executable(lc1_swe_benchmark lc1_game EXCLUDE_FROM_ALL swe-benchmark.cpp)
 lc1_add_test_executable(lc1_population_benchmark lc1_game EXCLUDE_FROM_ALL population-benchmark.cpp)
+target_compile_definitions(lc1_population_benchmark PRIVATE LC1_TEST_FIXTURES_DIR="${fixtures}")
 
 lc1_add_suite(terrain lc1_terrain_tests lc1_game
     SOURCES terrain.cpp
@@ -144,11 +153,12 @@ lc1_add_suite(character lc1_character_tests lc1_game
         leg_height_proportions crouching jumping long_frame_platform_motion
         ceiling_collision motion_configuration height_and_support
         pose_and_movement player_controllers bound_player_controller
-        intent_rules model_node_transforms
+        intent_rules sprint_stamina model_node_transforms
     INTEGRATION
         blacksmith_forging unavailable_processing dialog_script_validation
-        recruitment_dialog companion_orders controller_intent_boundary
+        recruitment_dialog companion_orders charge_stamina controller_intent_boundary
         patrol_round_trip patrol_swing_requests concrete_ai_behaviors
+        melee_defense melee_footwork melee_crossing
 )
 
 add_test(NAME villager_locomotion
@@ -267,8 +277,9 @@ lc1_add_suite(game_world lc1_game_world_tests lc1_game
         discard_and_pick_up shovel_terrain iron_production authored_tree_placements
         forest_logging prototype_logging tree_felling_and_processing crouch_checkpoint proportions_checkpoint
         debug_flight_input melee_damage_and_save control_physics_camera_order
-        independent_interactions player_party_membership snapshot_lifetime remote_population
-        formation_layouts formation_depth neutral_attack_order formation_recall archer_recall formation_adherence formation_commands bow_flight archery_equipment archery_damage archery_training archery_orders archery_movement formation_fire formation_march formation_passage
+        independent_interactions player_party_membership snapshot_lifetime remote_population dormant_roster caravan_events marching_contact distant_battle crossing_columns
+        combat_focus counter_checkpoint bandit_archery
+        formation_layouts companion_yields companion_at_contact companion_spacing crowd_settles unformed_follow formation_depth neutral_attack_order formation_recall archer_recall formation_adherence formation_commands bow_flight archery_equipment archery_damage archery_training archery_orders archery_movement formation_fire formation_march formation_passage
         follow_detour character_contacts movement_during_npc_dialog bandit_ambush social_rules neutral_accident party_hostility service_contracts dynamic_npc_roster world_and_save reload_world world_applies_control
         player_movement_and_save attack_animation_timing house_patrol_save
         village_residents daily_routine southfield_services scenario_inventory processing_checkpoint
@@ -346,7 +357,7 @@ lc1_add_suite(font_layout lc1_font_tests lc1_engine
     SOURCES font.cpp
     UNIT utf8_decoding
     RUNTIME
-        chinese_coverage atlas_contents measurement single_line multiple_lines
+        chinese_coverage atlas_contents measurement single_line multiple_lines wrapped_lines
         placement oriented_placement
 )
 

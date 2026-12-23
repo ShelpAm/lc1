@@ -230,7 +230,10 @@ void formation_recall()
     run(8);
     check(soldier.position().z > 52, "follow ignores a nearby enemy far from the leader");
     send({.action = Order, .number = 1, .order = Move, .point = {4, 60}});
-    run(220);
+    run(50);
+    check(std::abs(soldier.horizontal_speed() - soldier.run_speed()) < .01F,
+          "move reaches running speed on open ground");
+    run(170);
     check(group.order == Hold && std::abs(soldier.position().z - 60) < .55F &&
               !soldier.attack_sequence(),
           "move passes threats and defends the destination without chasing back");
@@ -369,10 +372,232 @@ void formation_adherence()
           "the escort strikes the guard and incurs its own fine without involving civilians");
     world.update(0, {{player, {.social = SocialRequest{SocialAction::PayFine, 2}}}});
     check(!world.is_hostile(soldier, guard), "settling the warrant ends the enforcement threat");
-    for (int i = 0; i < 120; ++i)
+    for (int i = 0; i < 145; ++i)
         world.update(.02F, {});
     check(glm::distance(soldier.position(), home) < .3F,
           "the soldier returns to the same slot after combat");
+}
+
+void companion_yields()
+{
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.example = 0;
+    for (auto &c : data.characters) {
+        if (c.keyid == 1 || c.keyid == 100025) {
+            c.x = c.keyid == 1 ? 0.F : 1.5F;
+            c.z = 48;
+        }
+    }
+    Save::write(slot.directory(), data);
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    constexpr PlayerId player{1};
+    auto &leader = world.player(player);
+    auto &soldier = world.character(CharacterId{100025});
+    leader.party()->recruit(leader, soldier);
+    using enum FormationAction;
+    world.update(
+        0,
+        {{player,
+          {.formation_orders = {{.action = Assign, .number = 1, .members = {100025}},
+                                {.action = Shape, .number = 1, .shape = FormationShape::Line},
+                                {.action = Order, .number = 1, .order = FormationOrder::Hold}}}}});
+    auto const post = soldier.position();
+    PlayerControls controls{
+        .view = {.keyboard_enabled = true}, .movement = {1, 0}, .gait = Gait::Walk};
+    bool stepped_aside = false;
+    for (int i = 0; i < 200 && leader.position().x < post.x + 1.5F; ++i) {
+        world.update(.02F, {{player, controls}});
+        if (leader.position().x < post.x &&
+            std::abs(soldier.position().z - post.z) > leader.half_width())
+            stepped_aside = true;
+    }
+    check(stepped_aside && leader.position().x > post.x + 1.F &&
+              std::abs(leader.position().z - post.z) < .1F,
+          "a soldier steps sideways so the leader can walk straight through the line");
+    for (int i = 0; i < 100; ++i)
+        world.update(.02F, {{player, {}}});
+    check(glm::distance(soldier.position(), post) < .3F,
+          "the soldier returns to the assigned post after the leader passes");
+}
+
+void companion_at_contact()
+{
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.example = 0;
+    for (auto &c : data.characters) {
+        if (c.keyid == 1 || c.keyid == 100025 || c.keyid == 100026) {
+            c.x = c.keyid == 1 ? 0.F : c.keyid == 100025 ? 1.F : -1.F;
+            c.z = 48;
+        }
+    }
+    Save::write(slot.directory(), data);
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    constexpr PlayerId player{1};
+    auto &leader = world.player(player);
+    auto &front = world.character(CharacterId{100025});
+    auto &rear = world.character(CharacterId{100026});
+    for (auto *member : {&front, &rear}) {
+        leader.party()->recruit(leader, *member);
+        auto const distance = leader.half_width() + member->half_width();
+        member->move(world.continent(), {(&front == member ? 1.F : -1.F) * (distance - 1.F), 0, 0});
+    }
+    auto const behind = rear.position();
+    auto const start = front.position();
+    PlayerControls controls{
+        .view = {.keyboard_enabled = true}, .movement = {1, 0}, .gait = Gait::Walk};
+    world.update(.02F, {{player, controls}});
+    check(front.position().z != start.z && rear.position() == behind,
+          "only the companion blocking the leader steps aside at contact");
+    for (int i = 0; i < 100; ++i)
+        world.update(.02F, {{player, controls}});
+    check(leader.position().x > start.x, "the leader can walk past a touching companion");
+}
+
+void companion_spacing()
+{
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.example = 0;
+    for (auto &c : data.characters) {
+        if (c.keyid == 1) {
+            c.x = 0;
+            c.z = 48;
+        }
+        else if (c.keyid >= 100025 && c.keyid <= 100028) {
+            c.x = c.keyid == 100025 ? -.6F : .6F;
+            c.z = 51 + 2.F * std::max(0, int(c.keyid) - 100026);
+        }
+    }
+    Save::write(slot.directory(), data);
+    SimulationSettings settings;
+    settings.character.companion_stop_distance = 2.F;
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures, {}, settings};
+    constexpr PlayerId player{1};
+    auto &leader = world.player(player);
+    auto &left = world.character(CharacterId{100025});
+    auto &right = world.character(CharacterId{100026});
+    auto &tail = world.character(CharacterId{100028});
+    for (unsigned id : {100025, 100026, 100027, 100028})
+        leader.party()->recruit(leader, world.character(CharacterId{id}));
+    using enum FormationAction;
+    world.update(
+        0,
+        {{player,
+          {.formation_orders = {{.action = Assign, .number = 1, .members = {100025, 100027}},
+                                {.action = Assign, .number = 2, .members = {100026, 100028}}}}}});
+    auto const initial = glm::distance(tail.position(), leader.position());
+    for (int i = 0; i < 150; ++i)
+        world.update(.02F, {});
+    check(left.position().x < -.8F && right.position().x > .8F,
+          "nearby followers in different groups make room for each other");
+    check(glm::distance(tail.position(), leader.position()) < initial - 1.F,
+          "a close neighbour does not keep the tail from catching the leader");
+    auto const settled = tail.position();
+    for (int i = 0; i < 100; ++i)
+        world.update(.02F, {});
+    check(glm::distance(settled, tail.position()) < .2F, "followers settle after spreading out");
+}
+
+void crowd_settles()
+{
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.example = 0;
+    auto &leader = *std::ranges::find(data.characters, 1U, &SerializedCharacter::keyid);
+    leader.x = 0;
+    leader.z = 48;
+    auto &party = *std::ranges::find(data.parties, 1U, &SerializedParty::keyid);
+    auto soldier = *std::ranges::find(data.characters, 100025U, &SerializedCharacter::keyid);
+    soldier.party = party.keyid;
+    soldier.companion_order = CompanionOrder::Follow;
+    Formation group;
+    for (unsigned i = 0; i < 30; ++i) {
+        soldier.keyid = 200000 + i;
+        soldier.x = (float(i % 6) - 2.5F) * 1.5F;
+        soldier.z = 45.F + float(i / 6) * 1.5F;
+        data.characters.push_back(soldier);
+        party.members.push_back(soldier.keyid);
+        group.members.push_back(soldier.keyid);
+    }
+    party.formations = std::vector{group};
+    Save::write(slot.directory(), data);
+    SimulationSettings settings;
+    settings.character.companion_stop_distance = 2.F;
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures, {}, settings};
+    constexpr PlayerId player{1};
+    constexpr float dt = 1.F / 15;
+    PlayerControls walk{
+        .view = {.keyboard_enabled = true}, .movement = {0, -1}, .gait = Gait::Walk};
+    for (int i = 0; i < 45; ++i)
+        world.update(dt, {{player, walk}});
+    check(world.player(player).position().z > 50, "leader walks through the crowd");
+    for (int i = 0; i < 45; ++i)
+        world.update(dt, {{player, {}}});
+    // Net displacement can hide alternating walk and idle frames.
+    for (int i = 0; i < 45; ++i) {
+        world.update(dt, {});
+        for (auto id : group.members)
+            check(!world.character(CharacterId{id}).moving(),
+                  "settled followers stay idle on every tick");
+    }
+}
+
+void unformed_follow()
+{
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.example = 0;
+    for (auto &c : data.characters) {
+        if (c.keyid == 1 || c.keyid == 100025 || c.keyid == 100026) {
+            c.x = c.keyid == 1 ? 0.F : c.keyid == 100025 ? -1.4F : 1.4F;
+            c.z = 48;
+        }
+    }
+    Save::write(slot.directory(), data);
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    constexpr PlayerId player{1};
+    auto &leader = world.player(player);
+    auto &left = world.character(CharacterId{100025});
+    auto &right = world.character(CharacterId{100026});
+    auto *party = leader.party();
+    party->recruit(leader, left);
+    party->recruit(leader, right);
+    auto send = [&](FormationRequest r) { world.update(0, {{player, {.formation_orders = {r}}}}); };
+    using enum FormationAction;
+    send({.action = Assign, .number = 1, .members = {100025, 100026}});
+    auto const &group = party->formations().front();
+    check(group.shape == FormationShape::Unformed, "new groups start without ranks");
+    leader.set_body_yaw(180);
+    leader.move(world.continent(), {0, 0, .8F});
+    for (int i = 0; i < 60; ++i)
+        world.update(.02F, {});
+    check(std::abs(left.position().x + 1.4F) < .1F && std::abs(right.position().x - 1.4F) < .1F &&
+              std::abs(left.position().z - 48) < .1F && std::abs(right.position().z - 48) < .1F,
+          "nearby companions stay on their own sides when the leader turns and steps away");
+    send({.action = Shape, .number = 1, .shape = FormationShape::Line});
+    check(left.ai_controller()->in_formation() && right.ai_controller()->in_formation(),
+          "selecting a line assigns ranks");
+    send({.action = Shape, .number = 1, .shape = FormationShape::Unformed});
+    check(group.order == FormationOrder::Follow && group.members.size() == 2 &&
+              !left.ai_controller()->in_formation() && !right.ai_controller()->in_formation(),
+          "clearing ranks keeps the roster and releases both slots");
+    leader.move(world.continent(), {0, 0, 9});
+    for (int i = 0; i < 200; ++i)
+        world.update(.02F, {});
+    check(left.position().z > 50 && right.position().z > 50, "both companions catch up");
+    auto const left_gap = glm::distance(left.position(), leader.position());
+    auto const right_gap = glm::distance(right.position(), leader.position());
+    check(std::min(left_gap, right_gap) > leader.companion_stop_distance() + 1.F &&
+              glm::distance(left.position(), right.position()) > 1.5F,
+          "unformed followers leave room around the leader and each other");
+    leader.move(world.continent(), {0, 0, -2});
+    send({.action = Order, .number = 1, .order = FormationOrder::Move, .point = {0, 58}});
+    for (int i = 0; i < 200; ++i)
+        world.update(.02F, {});
+    check(group.order == FormationOrder::Hold && left.position().z > 56 && right.position().z > 56,
+          "unformed companions share a destination and hold on arrival");
 }
 
 void formation_commands()
@@ -436,6 +661,7 @@ void formation_commands()
     check(group().effective_depth() == 2 && !group().columns,
           "simulation applies a relative depth command");
     send({.action = Spacing, .number = 1, .spacing = 1.35F});
+    send({.action = Shape, .number = 2, .shape = FormationShape::Column});
     send({.action = Spacing, .number = 2, .spacing = 2.F});
     send({.action = AdjustLayout, .adjustment = LayoutCommand::Tighten});
     check(std::abs(group().spacing - 1.15F) < .001F &&
@@ -463,15 +689,38 @@ void formation_commands()
     send({.action = Order, .order = FormationOrder::Move, .point = {0, 45}, .yaw = 0});
     check(group().x < 0 && world.player(player).party()->formations().back().x > 0,
           "all groups get their own sector at a shared destination");
-    send({.action = Order, .number = 1, .order = FormationOrder::Follow});
     auto &captain = world.player(player);
+    captain.set_body_yaw(0);
+    send({.action = Order, .number = 1, .order = FormationOrder::Follow});
     auto const yaw = group().yaw;
     captain.set_body_yaw(60);
     world.update(.02F, {});
     check(group().yaw == yaw, "turning in place leaves march orientation unchanged");
-    captain.move(world.continent(), {1, 0, 0});
+    captain.move(world.continent(), {.5F, 0, 0});
     world.update(.02F, {});
+    check(group().yaw == yaw, "a sidestep leaves the ranks facing forward");
+    captain.move(world.continent(), {-.5F, 0, 0});
+    world.update(.02F, {});
+    check(group().yaw == yaw, "stepping back does not reverse the ranks");
+    captain.move(world.continent(), {1.5F, 0, 0});
+    world.update(.02F, {});
+    check(group().yaw < 0 && group().yaw > -90, "a sustained turn starts gradually");
+    auto const partial = group().yaw;
+    world.update(.02F, {});
+    check(group().yaw == partial, "stopping halts the turn");
+    for (int i = 0; i < 10; ++i) {
+        captain.move(world.continent(), {.5F, 0, 0});
+        world.update(.02F, {});
+    }
     check(std::abs(group().yaw + 90) < .1F, "march facing follows actual leader movement");
+    auto &survivor = world.character(CharacterId{100026});
+    survivor.take_damage(survivor.health() * .25F);
+    world.update(.02F, {});
+    check(survivor.morale() < 1.F &&
+              std::abs(group().morale -
+                       (survivor.morale() + world.character(CharacterId{100025}).morale()) / 2.F) <
+                  .001F,
+          "wounds reduce personal morale and the formation displays its members' mean");
     world.character(CharacterId{100025}).take_damage(500);
     world.update(.02F, {});
     check(group().commander == 0 && group().members.size() == 1 && group().routing,
@@ -480,6 +729,15 @@ void formation_commands()
     check(captain.party()->formations().empty() &&
               world.character(CharacterId{100026}).companion_order() == CompanionOrder::Follow,
           "disband returns survivors to free follow");
+    check(survivor.routing(), "disbanding does not restore morale");
+    Save::write(slot.directory(), world.snapshot());
+    auto const morale = survivor.morale();
+    world.load(Save{slot.directory()});
+    auto &restored = world.character(CharacterId{100026});
+    check(restored.routing() && restored.morale() == morale, "personal retreat survives reload");
+    for (int i = 0; i < 40; ++i)
+        world.update(1.F, {});
+    check(!restored.routing() && restored.morale() > morale, "a safe unformed survivor rallies");
 }
 
 void formation_passage()
@@ -521,7 +779,7 @@ void formation_passage()
                    .yaw = 180}}}}});
     auto const &group = party->formations().front();
     bool narrowed = false;
-    for (int tick = 0; tick < 300; ++tick) {
+    for (int tick = 0; tick < 420; ++tick) {
         world.update(1.F / 60, {});
         narrowed |= group.passage == 1;
         for (auto id : group.members) {
@@ -585,7 +843,7 @@ void formation_march()
     send({.action = Shape, .number = 1, .shape = FormationShape::ShieldWall});
     send({.action = Kneel, .number = 1});
     send({.action = Order, .number = 1, .order = FormationOrder::Move, .point = {0, 54}, .yaw = 0});
-    advance(160);
+    advance(180);
     auto const &unit = party->formations().front();
     check(unit.order == FormationOrder::Hold && unit.members.front() == shield.id().value &&
               shield.position().z < spear.position().z && shield.crouch_amount() > .9F &&
@@ -662,6 +920,24 @@ void bow_flight()
     input(2.F, start);
     input(.01F, release);
     check(!player.bow_draw() && world.arrows().empty(), "no arrow can be fired from an empty bag");
+
+    // Cross X=0 after release. The pre-movement position is outside the
+    // arrow corridor, but the resolved position is inside it.
+    auto &crossing = *std::ranges::find(data.characters, 100025U, &SerializedCharacter::keyid);
+    crossing.x = -.9F;
+    crossing.base_walk_speed = 3.F;
+    Save::write(slot.directory(), data);
+    world.load(Save{slot.directory()});
+    auto &walker = world.character(CharacterId{100025});
+    walker.set_controller(nullptr);
+    input(1.2F, start);
+    input(.01F, release);
+    TestCharacterController east{CharacterIntent{.move = {1, 0}}};
+    RestoreCharacterController restore{walker, walker.controller()};
+    walker.set_controller(&east);
+    world.update(.32F, {});
+    check(walker.position().x > 0 && walker.health() < walker.max_health(),
+          "in-flight arrows use the current position of a target crossing the shot");
 }
 
 void archery_equipment()
@@ -789,15 +1065,15 @@ void archery_training()
         auto &p = world.player(PlayerId{1});
         update_world(world, .45F, {.player_intent = {.swing_weapon = true, .hold_attack = true}});
         auto power = p.bow_draw().value();
-        auto stamina = p.draw_stamina();
+        auto stamina = p.stamina();
         auto const error = glm::distance(p.bow_aim(), glm::vec3{0, 0, -1});
         update_world(world, 10.F, {.player_intent = {.hold_attack = true}});
-        check(p.draw_stamina() < stamina && glm::distance(p.bow_aim(), glm::vec3{0, 0, -1}) > error,
+        check(p.stamina() < stamina && glm::distance(p.bow_aim(), glm::vec3{0, 0, -1}) > error,
               "long holds tire the archer and destabilize aim");
-        auto low = p.draw_stamina();
+        auto low = p.stamina();
         update_world(world, .01F, {});
         world.update(1.F, {});
-        check(p.draw_stamina() > low, "lowering the bow recovers stamina");
+        check(p.stamina() > low, "lowering the bow recovers stamina");
         return std::pair{power, error};
     };
     auto novice = draw(0), trained = draw(100);

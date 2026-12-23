@@ -67,8 +67,9 @@ class RayQueryShadows {
 
     Device const *device_; // Non-owning, non-null; the device outlives this object.
     vk::Format depth_format_;
-    GraphicsState visibility_state_{
-        .vertex_input = VertexInput::Mesh, .color_attachment_count = 2, .depth_test = true};
+    GraphicsState visibility_state_{.vertex_input = VertexInput::PositionNormal,
+                                    .color_attachment_count = 2,
+                                    .depth_test = true};
     ShaderObject trace_shader_;
     GraphicsShaders surface_shaders_;
     GraphicsState temporal_state_{.color_attachment_count = 2};

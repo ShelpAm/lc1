@@ -279,6 +279,10 @@ void VolumetricCloudRenderer::record_march(CommandBuffer &cmd, FrameResources &r
     auto const rotation = glm::mat3{scene.camera.view_matrix()};
     auto const inverse_view_projection =
         glm::mat4{glm::transpose(rotation)} * glm::inverse(scene.camera.projection_matrix());
+    // The fade begins at half range. Above the deck, keep rays at least 30 degrees
+    // below the horizon clear of that fade until they reach the cloud top.
+    float const above = scene.camera.position().y - settings.top;
+    float const trace_distance = std::max(settings.max_trace_distance, 4.F * above);
     CloudData const data{
         .inverse_view_projection = {inverse_view_projection[0], inverse_view_projection[1],
                                     inverse_view_projection[2], inverse_view_projection[3]},
@@ -289,8 +293,7 @@ void VolumetricCloudRenderer::record_march(CommandBuffer &cmd, FrameResources &r
         .layer = {settings.bottom, settings.top, settings.coverage, settings.density},
         .wind_frequency = {settings.wind_velocity, 1.0F / settings.noise_scale},
         .detail = {settings.detail_scale, settings.detail_strength, 0.0F, 0.0F},
-        .march = {settings.max_trace_distance, settings.light_march_distance,
-                  settings.radiance_scale, 0.0F},
+        .march = {trace_distance, settings.light_march_distance, settings.radiance_scale, 0.0F},
         .steps = {settings.view_steps, settings.light_steps,
                   static_cast<std::uint32_t>(settings.debug), 0U},
         .sky_color = {scene.sky_color, 0.0F},

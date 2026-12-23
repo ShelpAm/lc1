@@ -54,11 +54,8 @@ std::u32string font_codepoints(WorldSnapshot const &world, DialogPresentation co
     auto const append = [&codepoints](std::string_view name) {
         codepoints.append(text::decode_utf8(name));
     };
-    for (auto const &character : world.characters)
-        append(character.name);
-    if (world.remote)
-        for (auto const &entry : *world.remote)
-            append(entry.state->name);
+    for (std::size_t i = 0; i < world.character_count(); ++i)
+        append(world.character_at(i).name);
     return codepoints;
 }
 

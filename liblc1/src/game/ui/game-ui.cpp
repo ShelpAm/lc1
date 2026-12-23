@@ -1219,43 +1219,59 @@ std::vector<ScreenTextItem> GameUi::screen_labels(WorldSnapshot const &world, Pl
                                                   FrameExtent extent) const
 {
     auto const [w, h] = extent;
-    auto const &font = presentation.font();
+    auto const &atlas = presentation.font().atlas();
     auto const &hud = text_.hud;
     auto const &messages = presentation.dialogs(language_);
     auto const location = presentation.location(hud);
     auto const &player = world.players.at(observer);
     auto const &character = world.character(player.character_id);
-
+    auto const &io = ImGui::GetIO();
+    // Logical sizes at the default UI setting. The text pass consumes framebuffer pixels.
+    float const scale = io.DisplayFramebufferScale.y * ui_scale_ / default_ui_scale;
+    float const margin = 14.F * scale;
+    float const width = std::max(1.F, w - 2 * margin);
+    float const hud_height = atlas.line_height_for_em(14.F * scale);
+    float const speech_height = atlas.line_height_for_em(18.F * scale);
+    float const response_height = atlas.line_height_for_em(16.F * scale);
     std::vector<ScreenTextItem> labels;
-
     auto const position = character.pose.position();
     ScreenTextItem runtime_info{
-        .text = format_text(hud.runtime, w, h, ImGui::GetIO().Framerate,
-                            presentation.lighting_name(hud), presentation.output().exposure,
-                            position.x, position.y, position.z),
-        .line_height = 22.0F * ui_scale_,
+        .text = format_text(hud.runtime, w, h, io.Framerate, presentation.lighting_name(hud),
+                            presentation.output().exposure, position.x, position.y, position.z),
+        .line_height = atlas.line_height_for_em(13.F * scale),
+        .max_width = width * .35F,
     };
-    auto const metrics =
-        text::measure_text(font.atlas(), runtime_info.text, runtime_info.line_height);
-    float const margin = 24.0F * ui_scale_;
+    auto const metrics = text::measure_text(atlas, runtime_info.text, runtime_info.line_height,
+                                            runtime_info.max_width);
     runtime_info.position = {w - metrics.width - margin, margin};
     labels.push_back(std::move(runtime_info));
 
-    labels.push_back(ScreenTextItem{
-        .text = std::format("{} | {} / {}", messages.names().character(character), location.region,
-                            location.place),
-        .position = {24.0F, 46.0F},
-        .line_height = 22.0F,
-    });
+    // Leave the top centre clear for the health bar.
+    float y = 54.F * scale;
+    auto add_hud = [&](std::string message) {
+        if (message.empty())
+            return;
+        float const available =
+            y < margin + metrics.height ? std::max(1.F, width - metrics.width - margin) : width;
+        labels.push_back({.text = std::move(message),
+                          .position = {margin, y},
+                          .line_height = hud_height,
+                          .max_width = available});
+        y += text::measure_text(atlas, labels.back().text, hud_height, available).height +
+             2.F * scale;
+    };
+    add_hud(std::format("{} | {} / {}", messages.names().character(character), location.region,
+                        location.place));
 
     auto const &party = world.party(character.party_id);
     auto roster = format_text(hud.party, party.members().size());
+    if (character.ranged || character.stamina < 1.F)
+        roster += std::format(" | {} {:.0f}%", text_.inventory.stamina, 100 * character.stamina);
     if (character.ranged) {
         auto const ammo = character.ammo ? character.ammo : game::arrow.keyid;
         roster +=
-            std::format(" | {} {} | {} {} | {} {:.0f}%", messages.item_name(ammo),
-                        character.bag.quantity_of(ammo), text_.inventory.skill, character.archery,
-                        text_.inventory.stamina, 100 * character.draw_stamina);
+            std::format(" | {} {} | {} {}", messages.item_name(ammo),
+                        character.bag.quantity_of(ammo), text_.inventory.skill, character.archery);
         if (character.bow_draw)
             roster += std::format("  {:.0f}%", *character.bow_draw * 100);
     }
@@ -1268,19 +1284,13 @@ std::vector<ScreenTextItem> GameUi::screen_labels(WorldSnapshot const &world, Pl
                             c.arrears(), c.missed_weeks == 2 ? hud.leaving : "");
             break;
         }
-    labels.push_back(ScreenTextItem{
-        .text = std::move(roster),
-        .position = {24.0F, 78.0F},
-        .line_height = 22.0F,
-    });
-    labels.push_back(
-        ScreenTextItem{.text = save_status(), .position = {24.0F, 108.0F}, .line_height = 22.0F});
-
-    if (world.player(observer).pose.debug_flying)
-        labels.push_back(
-            ScreenTextItem{.text = hud.flight, .position = {24.0F, 138.0F}, .line_height = 22.0F});
-
+    add_hud(std::move(roster));
+    add_hud(save_status());
+    if (character.pose.debug_flying)
+        add_hud(hud.flight);
     auto const *dialog = player.dialog ? &*player.dialog : nullptr;
+    if (dialog)
+        add_hud(messages.end_conversation());
     if (!player.pruning_progress &&
         (player.pickup_resource || player.ore_target || player.tree_target ||
          player.interaction_target) &&
@@ -1310,17 +1320,15 @@ std::vector<ScreenTextItem> GameUi::screen_labels(WorldSnapshot const &world, Pl
             prompt = messages.talk(
                          messages.names().character(world.character(*player.interaction_target))) +
                      "   " + text_.guide.nearby;
-        ScreenTextItem interact_text{
-            .text = std::move(prompt),
-            .line_height = font.atlas().line_height_for_em(32),
-        };
-        auto const metrics =
-            text::measure_text(font.atlas(), interact_text.text, interact_text.line_height);
-        interact_text.position = {(w - metrics.width) * 0.5F, (h - metrics.height) * 0.5F};
-        labels.push_back(interact_text);
+        auto const height = text::measure_text(atlas, prompt, speech_height, width).height;
+        labels.push_back({.text = std::move(prompt),
+                          .position = {w * .5F, (h - height) * .5F},
+                          .line_height = speech_height,
+                          .max_width = width,
+                          .center_x = true});
     }
 
-    if (!dialog && player.service) {
+    if (player.service && (dialog || player.service->point == ServicePoint::Bed)) {
         auto const &v = *player.service;
         auto const hour = static_cast<int>(world.time_of_day());
         auto const &occupancy = hud.occupancy[v.mine ? 2 : v.occupied ? 1 : 0];
@@ -1329,7 +1337,7 @@ std::vector<ScreenTextItem> GameUi::screen_labels(WorldSnapshot const &world, Pl
             message = format_text(hud.sleeping, hour);
         else if (v.point == ServicePoint::Market)
             message = v.open ? format_text(hud.market, hour, v.stock, v.grain, v.coins, v.price,
-                                           v.price - 1)
+                                           v.price - 1, v.wood_stock, v.wood_held)
                              : hud.closed;
         else if (v.point == ServicePoint::Counter)
             message =
@@ -1338,8 +1346,7 @@ std::vector<ScreenTextItem> GameUi::screen_labels(WorldSnapshot const &world, Pl
             message = format_text(hud.bed, occupancy);
         if (v.result != ServiceResult::None && !v.sleeping)
             message += "\n" + hud.service_result[static_cast<unsigned>(v.result) - 1];
-        labels.push_back(ScreenTextItem{
-            .text = std::move(message), .position = {24.F, 174.F}, .line_height = 22.F});
+        add_hud(std::move(message));
     }
     if (!dialog && player.ore_hint && !player.pickup_resource && !player.ore_target &&
         !player.tree_target && !player.interaction_target) {
@@ -1348,39 +1355,33 @@ std::vector<ScreenTextItem> GameUi::screen_labels(WorldSnapshot const &world, Pl
                        : hint.state == OreHint::State::Collect
                            ? hud.collect
                            : format_text(hud.recovery, std::ceil(hint.seconds_remaining));
-        labels.push_back(ScreenTextItem{
-            .text = std::move(message), .position = {24.0F, 170.0F}, .line_height = 22.0F});
+        add_hud(std::move(message));
     }
     if (dialog) {
         auto const &speaker = world.character(dialog->speaker);
         auto const &line = *speaker.speech;
-        ScreenTextItem item{
-            .text =
-                std::format("{}: {}", messages.names().character(speaker), messages.speech(line)),
-            .line_height = font.atlas().line_height_for_em(32),
+        auto const first = labels.size();
+        float height = 0;
+        auto add_line = [&](std::string message, float line_height) {
+            labels.push_back({.text = std::move(message),
+                              .position = {w * .5F, height},
+                              .line_height = line_height,
+                              .max_width = width,
+                              .center_x = true});
+            height += text::measure_text(atlas, labels.back().text, line_height, width).height;
         };
-        auto const metrics = text::measure_text(font.atlas(), item.text, item.line_height);
-        item.position = {(extent.width - metrics.width) * 0.5F, extent.height * 0.7};
-        labels.push_back(item);
-
-        labels.push_back(ScreenTextItem{.text = messages.end_conversation(),
-                                        .position = {24.0F, 138.0F},
-                                        .line_height = 22.0F});
+        add_line(std::format("{}: {}", messages.names().character(speaker), messages.speech(line)),
+                 speech_height);
         for (auto const &[index, response] :
              std::views::zip(std::views::iota(0), dialog->responses)) {
-            ScreenTextItem response_item{
-                .text = std::format("{}. {}", index + 1, messages.response(line, response)),
-                .line_height = font.atlas().line_height_for_em(24),
-            };
+            add_line(std::format("{}. {}", index + 1, messages.response(line, response)),
+                     response_height);
             if (!dialog->response_enabled.empty() && !dialog->response_enabled[index])
-                response_item.color = glm::vec3{0.45F};
-            auto const response_metrics =
-                font.atlas().measure(response_item.text, response_item.line_height);
-            response_item.position = {(extent.width - response_metrics.width) * 0.5F,
-                                      extent.height * 0.7 + metrics.height +
-                                          index * response_metrics.height};
-            labels.push_back(response_item);
+                labels.back().color = glm::vec3{0.45F};
         }
+        auto const top = std::max(margin, std::min(h * .7F, h - height - margin));
+        for (auto &label : std::span{labels}.subspan(first))
+            label.position.y += top;
     }
 
     return labels;
@@ -1463,10 +1464,47 @@ void GameUi::gameplay_feedback(GameUiContext const &info)
     if (player_info_opened_)
         return;
     auto const *viewport = ImGui::GetMainViewport();
+    auto const &party = world.party(actor.party_id);
+    auto const &player = world.players.at(info.player_id);
+    if (!command_overlay() && !player.dialog && !player.service && !actor.dead && !detained &&
+        party.leader() == player.character_id && !party.formations().empty()) {
+        auto const &labels = text_.formation;
+        ImGui::SetNextWindowPos({viewport->WorkPos.x + viewport->WorkSize.x * .5F,
+                                 viewport->WorkPos.y + viewport->WorkSize.y - 18 * ui_scale_},
+                                ImGuiCond_Always, {.5F, 1});
+        ImGui::SetNextWindowBgAlpha(.8F);
+        if (ImGui::Begin("##groups", nullptr,
+                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+                             ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+                             ImGuiWindowFlags_NoFocusOnAppearing)) {
+            auto group_label = [&](unsigned number, std::string const &label) {
+                auto const width = ImGui::CalcTextSize(label.c_str()).x;
+                if (number &&
+                    ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + width + 24 * ui_scale_ <
+                        viewport->WorkSize.x * .9F)
+                    ImGui::SameLine(0, 18 * ui_scale_);
+                ImGui::TextColored(group_ == number ? ImVec4{1, .76F, .32F, 1}
+                                                    : ImGui::GetStyleColorVec4(ImGuiCol_Text),
+                                   "%s", label.c_str());
+            };
+            group_label(0, "0  " + labels.all);
+            for (auto const &unit : party.formations()) {
+                group_label(unit.number,
+                            std::format("{}  {} · {}", unit.number, unit.members.size(),
+                                        unit.routing
+                                            ? labels.route
+                                            : labels.orders[std::to_underlying(unit.order)]));
+            }
+            if (group_ && std::ranges::find(party.formations(), group_, &Formation::number) ==
+                              party.formations().end())
+                group_label(group_, std::format("{}  0", group_));
+        }
+        ImGui::End();
+    }
     ImGui::SetNextWindowPos(
         {viewport->WorkPos.x + viewport->WorkSize.x * .5F, viewport->WorkPos.y + 12 * ui_scale_},
         ImGuiCond_Always, {.5F, 0});
-    auto const &feedback = world.players.at(info.player_id).feedback;
+    auto const &feedback = player.feedback;
     if (hit_seconds_ > 0 && !actor.dead && !detained) {
         auto const &camera = info.player_view.camera();
         auto const right = camera.right();
@@ -1707,26 +1745,12 @@ void GameUi::player_info(GameUiContext const &info, GameUiActions &actions)
             ImGui::SetNextItemWidth(260.0F * ui_scale());
             if (ImGui::BeginCombo((text_.character.control + "###control").c_str(),
                                   labels.messages.names().character(controlled).c_str())) {
-                // Merge by stable ID only while the control picker is open.
-                // Crossing a scheduling boundary must not move a row under the cursor.
-                std::vector<CharacterSnapshot const *> roster;
-                roster.reserve(info.world.character_count());
-                auto const &hot = info.world.characters;
-                auto current = hot.begin();
-                if (info.world.remote) {
-                    for (auto const &other : *info.world.remote) {
-                        while (current != hot.end() && current->keyid < other.keyid)
-                            roster.push_back(&*current++);
-                        roster.push_back(other.state.get());
-                    }
-                }
-                while (current != hot.end())
-                    roster.push_back(&*current++);
+                // Stable roster slots keep the row under the cursor on LOD changes.
                 ImGuiListClipper rows;
-                rows.Begin(static_cast<int>(roster.size()));
+                rows.Begin(static_cast<int>(info.world.character_count()));
                 while (rows.Step())
                     for (int i = rows.DisplayStart; i < rows.DisplayEnd; ++i) {
-                        auto const &candidate = *roster[i];
+                        auto const &candidate = info.world.character_at(i);
                         bool const occupied =
                             std::ranges::any_of(info.world.players, [&](auto const &entry) {
                                 return entry.second.character_id == CharacterId{candidate.keyid} &&

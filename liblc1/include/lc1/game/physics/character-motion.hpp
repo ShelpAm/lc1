@@ -36,6 +36,12 @@ class CharacterMotion {
     void request_jump();
     bool on_ground() const;
 
+    bool resting(std::uint64_t revision, glm::vec3 position, CharacterBody const &body) const
+    {
+        return revision && resting_revision_ == revision && position == resting_position_ &&
+               body == resting_body_ && !jump_requested_;
+    }
+
     bool jump_pending() const { return jump_requested_; }
 
     float jump_height() const { return settings_.jump_height; }

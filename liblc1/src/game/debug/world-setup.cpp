@@ -128,6 +128,8 @@ class ResidentController final : public AiCharacterController {
         return autonomous() && !engaged() && !in_formation();
     }
 
+    bool waiting_for_event() const override { return *hour_ >= rest_begin_ && *hour_ < rest_end_; }
+
     CharacterIntent decide_behavior(float delta_seconds) override
     {
         // Only autonomous routine decisions are sampled more coarsely. Character
@@ -147,6 +149,7 @@ class ResidentController final : public AiCharacterController {
         bool const home = since_dawn >= settings_.return_home;
         bool const meal = since_dawn >= settings_.meal_start && since_dawn < settings_.meal_end;
         bool const market = r.task != DailyTask::Patrol && since_dawn >= settings_.market_start;
+        rest_end_ = rest_begin_ = 0;
         auto const target = home                    ? r.home
                             : meal                  ? r.rest
                             : market || delivering_ ? r.exchange
@@ -164,6 +167,9 @@ class ResidentController final : public AiCharacterController {
             return intent;
         }
         if (home || meal) {
+            // Calendar time can advance independently while a player sleeps.
+            rest_begin_ = *hour_;
+            rest_end_ = *hour_ + (home ? 24. : settings_.meal_end) - since_dawn;
             delivering_ = false;
             intent.crouch = meal;
             return intent;
@@ -194,6 +200,7 @@ class ResidentController final : public AiCharacterController {
         return intent;
     }
 
+    double rest_begin_{}, rest_end_{};
     DailyRoutine routine_;
     double const *hour_; // Non-null, owned by GameWorld for the controller's lifetime.
     std::function<bool(glm::vec3)> near_player_;

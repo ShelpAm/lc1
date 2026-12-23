@@ -131,6 +131,21 @@ struct SerializedSession {
 
 using SerializedResourceStack = game::ResourceStack;
 
+struct RouteStop {
+    float x, y, z;
+    float wait_seconds;
+    bool sprint;
+    std::uint32_t market;
+    bool sell_grain;
+};
+
+struct Journey {
+    std::uint32_t target;
+    float wait_remaining;
+    float arrival_radius;
+    std::vector<RouteStop> stops; // Empty when patrol_route names the authored path.
+};
+
 struct SerializedCharacter {
     std::uint32_t keyid;
     std::string name;
@@ -141,7 +156,10 @@ struct SerializedCharacter {
     rfl::DefaultVal<unsigned> archery{0};
     rfl::DefaultVal<Recruitment> recruitment{};
     rfl::DefaultVal<std::uint32_t> renown{0};
-    rfl::DefaultVal<CombatBehavior> combat_behavior{CombatBehavior::Passive};
+    rfl::DefaultVal<CombatBehavior> combat_behavior{CombatBehavior::Defensive};
+    rfl::DefaultVal<float> courage{.5F};
+    rfl::DefaultVal<float> morale{1.F};
+    rfl::DefaultVal<bool> routing{false};
     // An enum cannot be a YAML mapping key, so reflect-cpp writes each map as a sequence
     // of [key, value] pairs: "- [Head, 10]".
     std::map<EquipmentType, std::uint32_t> equipment;
@@ -162,6 +180,10 @@ struct SerializedCharacter {
     float look_pitch;
     bool patrol;
     rfl::DefaultVal<std::string> patrol_route{""};
+    rfl::DefaultVal<std::optional<Journey>> journey{};
+    rfl::DefaultVal<float> attack_recovery{0};
+    rfl::DefaultVal<std::optional<MeleeProgress>> thrust{};
+    rfl::DefaultVal<float> hit_reaction{0};
     CompanionOrder companion_order = CompanionOrder::None;
     std::uint32_t bag_capacity = game::default_bag_capacity; // Grams.
     std::vector<SerializedResourceStack> bag = {};

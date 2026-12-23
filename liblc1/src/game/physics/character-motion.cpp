@@ -75,8 +75,7 @@ void CharacterMotion::update(float delta_seconds, WorldCollision const &collisio
         return;
     }
     auto const revision = collision.geometry_revision();
-    if (revision && resting_revision_ == revision && position == resting_position_ &&
-        body == resting_body_ && !jump_requested_ && desired_velocity == glm::vec3{})
+    if (desired_velocity == glm::vec3{} && resting(revision, position, body))
         return;
     resting_revision_ = 0;
     if (collision.distant() && on_ground_ && !jump_requested_ && delta_seconds > 0 &&

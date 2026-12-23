@@ -21,6 +21,7 @@
 namespace lc1 {
 
 struct WorldDefinitions;
+struct WorldSnapshot;
 struct BatchWorkers;
 
 struct TreePruning {
@@ -88,16 +89,13 @@ class GameWorld {
     std::map<std::uint32_t, Party> const &parties() const;
 
     // Keyid-ordered roster views; invalidated by roster changes.
+    // Number of columns that used shared motion during the last tick.
+    std::size_t marching_columns() const;
+
+    std::size_t scheduled_count() const { return scheduled_.size(); }
+
     std::span<Character *const> characters();
     std::span<Character const *const> characters() const;
-
-    // Same index as characters(). Only consecutive simulation ticks can
-    // reuse the published state of a deferred actor.
-    bool deferred(std::size_t index) const
-    {
-        auto const &entry = schedule_[index];
-        return !entry.neighbour && entry.pending > 0;
-    }
 
     DialogSystem const &dialogs() const;
 
@@ -119,6 +117,10 @@ class GameWorld {
     void set_local_hour(double hour) { local_hour_ = hour; }
 
     SerializedWorld snapshot() const;
+
+    // Establish the presentation roster before starting the fixed-step clock.
+    // This does not advance world time or execute controller actions.
+    WorldSnapshot initial_snapshot(float time_rate = 1);
 
     std::span<Tree const> trees() const;
 
@@ -146,11 +148,18 @@ class GameWorld {
     void update_arrows(float dt);
     void update_formations(float delta_seconds);
     void update_combat(float delta_seconds);
-    void schedule_characters(float delta_seconds);
+    friend WorldSnapshot capture_world(GameWorld const &, float, WorldSnapshot const *);
+    void schedule_characters(float delta_seconds, bool initial = false);
+    void schedule_marches(float dt);
+    void index_characters(bool rebuild);
+    std::size_t bucket(int x, int z) const;
+    std::vector<Character *> characters_in(GroundBounds area) const;
     Character *character_by_id(std::uint32_t keyid, std::string_view what) const;
     Character *find_interaction_target(Character &actor, std::span<Character *const> nearby) const;
 
     void advance_southfield();
+    void settle_market_visits();
+    std::vector<CharacterId> traders_;
     void visit_southfield(WorldPlayer &player, float delta_seconds);
     std::optional<Southfield> southfield_;
     double local_hour_;
@@ -174,9 +183,9 @@ class GameWorld {
     using Relation = std::pair<std::uint32_t, std::uint32_t>;
     Relations relations_;
     std::map<Relation, float> warnings_;
-    // Directed (leader, attacker) contacts that do not implicate the attacker's party.
-    std::map<Relation, float> leader_threats_;
-    bool threatens_leader(Party const &party, Character const &target) const;
+    // Directed (victim, attacker) contacts that do not implicate the attacker's party.
+    std::map<Relation, float> member_threats_;
+    bool threatens_member(Party const &party, Character const &target) const;
     ActionResult apply_social(Character &actor, SocialRequest request);
     void resolve_hit(Character &attacker, Character &victim, float damage);
     bool enforces(Character const &actor, Character const &other) const;
@@ -185,10 +194,17 @@ class GameWorld {
 
     struct PartyConflict {
         float lost_contact = 0;
-        std::set<CharacterId> engaged_leaders;
     };
 
     std::map<Relation, PartyConflict> conflicts_;
+
+    struct Retaliation {
+        CharacterId shooter;
+        double until;
+    };
+
+    // Only the wounded raider can pursue this shooter beyond the camp.
+    std::map<std::uint32_t, Retaliation> retaliations_;
     std::unordered_map<std::uint32_t, std::unique_ptr<Equipment>> equipments_;
     std::unordered_map<std::uint32_t, std::unique_ptr<Weapon>> weapons_;
     // Interactions borrow dialogs_; clear active sessions before destroying characters.
@@ -202,17 +218,45 @@ class GameWorld {
     struct Schedule {
         glm::vec2 position{};
         float pending{};
+        float half_width{};
         bool local{}, immediate{}, neighbour{};
         std::uint32_t id{};
         Party const *party{};
-        std::size_t next{};
+        std::size_t next{}, bucket{};
+        bool dormant{}, isolated{};
+        std::size_t guide{};
+        bool separated{};
+        bool asleep{};
+        bool marching{}, outside{}, due{};
     };
 
+    struct Column {
+        std::vector<std::size_t> members;
+        glm::vec2 velocity{};
+        float radius{};
+        double deadline{};
+        bool contact{};
+        bool arriving{};
+        std::uint64_t geometry{};
+        std::size_t target{};
+        std::vector<glm::vec3> positions;
+    };
+
+    // Indexed by the leader's roster slot. Structural changes invalidate slots.
+    std::map<std::size_t, Column> columns_;
+    std::set<std::pair<double, std::size_t>> march_events_;
+    std::vector<std::size_t> escorts_;
     std::unique_ptr<BatchWorkers> workers_;
     std::vector<Schedule> schedule_;
+    std::vector<std::size_t> scheduled_, wake_queue_;
+    std::shared_ptr<std::vector<std::uint32_t> const> roster_ids_;
+    std::uint64_t schedule_generation_{};
+
     std::vector<std::size_t> buckets_;
+    float cell_size_{}, max_half_width_{};
     std::vector<Character *> active_;
     std::vector<float> movement_steps_;
+    std::vector<std::size_t> active_indices_;
 
     struct RemoteStep {
         Character *actor;

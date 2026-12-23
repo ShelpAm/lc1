@@ -1,5 +1,6 @@
 render_scale: 1.000000
 msaa: 4
+sample_shading: false
 shadows: true
 shadow_samples: 32
 shadow_filter: true

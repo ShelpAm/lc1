@@ -61,6 +61,7 @@ struct GraphicsText {
     std::string scale;
     std::string off;
     std::string active;
+    std::string sample_shading;
     std::string vsync;
     std::string limit;
     std::string unlimited;
@@ -282,12 +283,12 @@ struct MusicText {
 
 struct FormationText {
     std::string title, all, assign, disband, selected, commander, release, leader_only, drag,
-        aim_attack, click_attack, empty, stats, route, columns, interval, fire, cease, lob, focus,
-        kneel, roster, close;
+        aim_attack, click_attack, select_group, empty, stats, route, columns, interval, fire, cease,
+        lob, focus, kneel, roster, close;
     std::array<std::string, 5> tabs;
     std::array<std::string, 16> layout;
     std::string ranks, layers, angle, thickness;
-    std::array<std::string, 7> shapes;
+    std::array<std::string, 8> shapes;
     std::array<std::string, 9> orders;
     std::string face, strict, flexible;
 };

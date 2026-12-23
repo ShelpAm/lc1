@@ -195,11 +195,11 @@ lc1.exe
 
 ## 测试与可选配置
 
-`BUILD_TESTING` 默认关闭。安装依赖后，在 Linux 上开启测试目标并运行 CPU 测试。
+`BUILD_TESTING` 默认关闭，CMake 会在各自的 build 目录缓存该设置。Linux 下按以下步骤构建并运行测试。
 
 ```sh
 cmake --preset linux-x86_64-debug -DBUILD_TESTING=ON
-cmake --build --preset linux-x86_64-debug -j 8
+cmake --build --preset linux-x86_64-debug
 . ./build/linux-x86_64/Debug/generators/conanrun.sh
 ctest --test-dir build/linux-x86_64/Debug --output-on-failure --no-tests=error
 ```

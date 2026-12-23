@@ -183,6 +183,27 @@ void single_line()
     check(unknown.size() == 12, "an unknown codepoint emits no geometry");
 }
 
+void wrapped_lines()
+{
+    using namespace lc1::text;
+    GlyphAtlas const atlas{chinese_font_path, {.codepoints = ascii_codepoints() + U"队伍"}};
+    auto const height = atlas.line_height_for_em(16.F);
+    auto const width = atlas.measure("队伍", height).width + .1F;
+    auto const size = measure_text(atlas, "队伍队伍\n队", height, width);
+    check(size.lines == 3 && size.width <= width, "CJK wrapping preserves explicit breaks");
+    std::vector<lc1::Vertex> vertices;
+    append_text(vertices, atlas, "队伍队伍\n队",
+                {.line_height = height, .center_x = true, .max_width = width});
+    check(vertices.size() == 30 &&
+              std::abs(vertices[0].position.y - vertices[24].position.y - 2 * height) < .001F &&
+              vertices[24].position.x > vertices[0].position.x,
+          "each wrapped row is centered independently");
+    auto const english =
+        measure_text(atlas, "one two", height, atlas.measure("one t", height).width);
+    check(english.lines == 2 && english.width < atlas.measure("one t", height).width,
+          "wrap at spaces before splitting words");
+}
+
 void multiple_lines()
 {
     lc1::text::GlyphAtlas const atlas{font_path};

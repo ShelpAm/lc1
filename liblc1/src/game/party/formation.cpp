@@ -75,7 +75,7 @@ unsigned Formation::effective_width() const
 unsigned Formation::effective_depth() const
 {
     auto const n = unsigned(members.size());
-    if (!n)
+    if (!n || shape == FormationShape::Unformed)
         return 0;
     if (!supports_width()) {
         if (depth.value())
@@ -101,6 +101,8 @@ LayoutOptions Formation::layout_options() const
 {
     using enum FormationShape;
     using enum LayoutCommand;
+    if (shape == Unformed)
+        return {};
     auto const n = unsigned(members.size());
     auto const width = effective_width(), layers = effective_depth();
     LayoutOptions result{};
@@ -196,6 +198,8 @@ std::vector<FormationSlot> formation_slots(Formation const &group, float diamete
     std::vector<FormationSlot> result;
     if (!n)
         return result;
+    if (group.shape == FormationShape::Unformed)
+        return {{{group.x, group.z}, {0, 0}, true}};
     result.reserve(n);
     auto const angle = glm::radians(group.yaw);
     glm::vec2 const forward{-std::sin(angle), -std::cos(angle)}, right{-forward.y, forward.x};

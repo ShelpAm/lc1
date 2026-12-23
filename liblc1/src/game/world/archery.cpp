@@ -10,6 +10,12 @@ namespace lc1 {
 namespace {
 constexpr float radius = .02F;
 
+GroundBounds flight_bounds(glm::vec3 from, glm::vec3 to)
+{
+    glm::vec2 const a{from.x, from.z}, b{to.x, to.z};
+    return {glm::min(a, b) - radius, glm::max(a, b) + radius};
+}
+
 std::optional<float> intersect(Character const &actor, glm::vec3 from, glm::vec3 to)
 {
     if (actor.dead() || actor.debug_flying())
@@ -96,13 +102,15 @@ bool GameWorld::aim_bow(Character &shooter, Character const &target,
     if (lob && glm::length(launch) > speed)
         return false;
     auto start = from;
+    // Gravity changes only Y. All segments share the same XZ corridor.
+    auto const candidates = characters_in(flight_bounds(from, from + launch * flight));
     int const segments = lob ? 12 : 3;
     for (int i = 1; i <= segments; ++i) {
         float const t = flight * float(i) / float(segments);
         auto const end = from + launch * t - glm::vec3{0, .5F * g * t * t, 0};
         if (collision.segment_blocked(start, end, radius))
             return false;
-        for (auto const *other : character_roster_)
+        for (auto const *other : candidates)
             if (other != &shooter && other != &target && intersect(*other, start, end))
                 return false;
         start = end;
@@ -162,7 +170,7 @@ void GameWorld::update_arrows(float dt)
             auto end =
                 start + displacement * (length > arrow.remaining ? arrow.remaining / length : 1.F);
             Character *victim = nullptr;
-            for (auto *other : character_roster_) {
+            for (auto *other : characters_in(flight_bounds(start, end))) {
                 if (other->id() == arrow.shooter)
                     continue;
                 if (auto hit = intersect(*other, start, end)) {
@@ -222,7 +230,13 @@ void GameWorld::update_arrows(float dt)
                                                 : 1.F) /
                                        (1 + protection * (broad ? .75F : .3F));
                         if (damage > 0) {
+                            auto const before = victim->hit_sequence();
                             resolve_hit(shooter, *victim, damage);
+                            if (victim->party()->raid_zone() && victim->hit_sequence() != before &&
+                                !victim->dead() && shooter.party() != victim->party() &&
+                                is_hostile(*victim, shooter))
+                                retaliations_[victim->id().value] = {shooter.id(),
+                                                                     schedule_time_ + 10};
                             if (shooter.party() != victim->party())
                                 shooter.practice_archery();
                         }

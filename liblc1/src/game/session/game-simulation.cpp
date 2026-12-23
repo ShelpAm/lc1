@@ -14,7 +14,7 @@ GameSimulation::GameSimulation(Save const &save, std::filesystem::path const &di
                                SimulationSettings settings)
     : clock_(settings.world), world_(save, dialog_catalog, server_root, {}, settings),
       time_rate_(clock_.time_scale),
-      snapshot_(std::make_shared<WorldSnapshot const>(capture_world(world_, time_rate_))),
+      snapshot_(std::make_shared<WorldSnapshot const>(world_.initial_snapshot(time_rate_))),
       previous_snapshot_(snapshot_)
 {
     for (auto const &[id, _] : world_.players())
@@ -251,7 +251,9 @@ void GameSimulation::run(std::stop_token stop)
             calendar_origin += world_.local_hour() - hour;
             equipment.clear();
             drops.clear();
+            Deadline const simulated = std::chrono::steady_clock::now();
             auto state = capture_world(world_, rate, snapshot_.get());
+            Deadline const captured = std::chrono::steady_clock::now();
             state.tick = tick;
             state.simulation_seconds = seconds;
             for (auto const &[id, slot] : inputs_) {
@@ -261,9 +263,11 @@ void GameSimulation::run(std::stop_token stop)
             }
             auto published = std::make_shared<WorldSnapshot const>(std::move(state));
             Deadline deadline;
+            std::shared_ptr<WorldSnapshot const> retired;
             std::chrono::duration<double> interval;
             {
                 std::lock_guard lock{mutex_};
+                retired = std::move(previous_snapshot_);
                 previous_snapshot_ = std::move(snapshot_);
                 snapshot_ = std::move(published);
                 // Advance from the planned deadline, never from completion time.
@@ -273,14 +277,19 @@ void GameSimulation::run(std::stop_token stop)
                 presentation_end_ = std::chrono::steady_clock::now() + interval;
                 deadline = next_tick_;
             }
+            // Destruction may release an entire roster. Never hold up a reader
+            // or stamp new input behind it.
+            retired.reset();
             Deadline const now = std::chrono::steady_clock::now();
             auto const lag = now - deadline;
             if (lag >= interval &&
                 (!last_warning || now - *last_warning >= std::chrono::seconds{1})) {
                 spdlog::warn(
-                    "[simulation] behind tick={} lag_ms={:.1f} update_ms={:.1f} budget_ms={:.1f}",
+                    "[simulation] behind tick={} lag_ms={:.1f} update_ms={:.1f} budget_ms={:.1f} "
+                    "world_ms={:.1f} capture_ms={:.1f} publish_ms={:.1f}",
                     tick, lag.count() * 1000, (now - started).count() * 1000,
-                    interval.count() * 1000);
+                    interval.count() * 1000, (simulated - started).count() * 1000,
+                    (captured - simulated).count() * 1000, (now - captured).count() * 1000);
                 last_warning = now;
             }
             else if (last_warning && now < deadline) {

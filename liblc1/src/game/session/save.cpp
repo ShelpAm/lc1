@@ -693,7 +693,9 @@ void Save::validate_references()
             throw Error("character {} refers to unknown weapon {}", character_record.keyid,
                         character_record.main_hand);
     }
-    // Keep referential diagnostics above independent of membership checks below.
+    // Index the validated roster once. Scanning each party for every actor
+    // is quadratic for a continent with one large civilian party.
+    std::unordered_set<std::uint32_t> companions, prisoners;
     for (auto const &[_, party] : parties_) {
         auto check_owner = [&](std::uint32_t id) {
             if (characters_.at(id).party != party.keyid)
@@ -742,10 +744,10 @@ void Save::validate_references()
                 throw Error("invalid service contract in party {} for character {}", party.keyid,
                             c.member);
         }
-        std::unordered_set<std::uint32_t> captives;
+        companions.insert(members.begin(), members.end());
         for (auto id : party.captives) {
             check_owner(id);
-            if (!captives.insert(id).second)
+            if (!prisoners.insert(id).second)
                 throw Error("party {} has duplicate captive {}", party.keyid, id);
             if (id == party.leader || members.contains(id))
                 throw Error("party {} character {} is both a companion and captive", party.keyid,
@@ -754,8 +756,7 @@ void Save::validate_references()
     }
     for (auto const &[id, record] : characters_) {
         auto const &party = parties_.at(record.party);
-        if (party.leader != id && !std::ranges::contains(party.members, id) &&
-            !std::ranges::contains(party.captives, id))
+        if (party.leader != id && !companions.contains(id) && !prisoners.contains(id))
             throw Error("character {} is not listed in its party {}", id, party.keyid);
         for (auto const &[slot, id] : record.equipment)
             if (equipments_.at(id).type != slot)
@@ -764,6 +765,9 @@ void Save::validate_references()
     for (auto const &[id, state] : characters_) {
         if (state.archery.value() > 100)
             throw Error("character {} has invalid archery skill", id);
+        if (!(state.courage.value() >= 0 && state.courage.value() <= 1 &&
+              state.morale.value() >= 0 && state.morale.value() <= 1))
+            throw Error("character {} has invalid courage or morale", id);
         if (!state.level.allows_health_loss(state.health_lost.value()))
             throw Error("character {} has invalid saved health", id);
         game::Bag bag{state.bag_capacity};
@@ -783,7 +787,35 @@ void Save::validate_references()
             !std::isfinite(state.look_pitch) || std::abs(state.look_yaw) > 85.0F ||
             std::abs(state.look_pitch) > 89.0F)
             throw Error("character {} has invalid saved pose", id);
-        if (state.patrol && id != session_.example && state.patrol_route.value().empty())
+        if (!std::isfinite(state.attack_recovery.value()) || state.attack_recovery.value() < 0)
+            throw Error("character {} has invalid attack recovery", id);
+        if (!std::isfinite(state.hit_reaction.value()) || state.hit_reaction.value() < 0)
+            throw Error("character {} has invalid hit reaction", id);
+        if (auto const &strike = state.thrust.value(); strike) {
+            if (!(strike->elapsed >= 0 && strike->elapsed < combat::swing_duration) ||
+                (!strike->unarmed &&
+                 (!state.main_hand ||
+                  weapons_.at(state.main_hand).action.value() != WeaponAction::MeleeAttack)) ||
+                std::ranges::any_of(strike->victims, [&](auto victim) {
+                    return id == victim || !characters_.contains(victim);
+                }))
+                throw Error("character {} has invalid thrust progress", id);
+        }
+        auto const &journey = state.journey.value();
+        if (journey) {
+            if (!state.patrol || id == session_.example ||
+                journey->stops.empty() == state.patrol_route.value().empty() ||
+                !(std::isfinite(journey->arrival_radius) && journey->arrival_radius > 0))
+                throw Error("character {} has invalid journey", id);
+            for (auto const &stop : journey->stops)
+                if (!std::isfinite(stop.x) || !std::isfinite(stop.y) || !std::isfinite(stop.z) ||
+                    !std::isfinite(stop.wait_seconds) || stop.wait_seconds < 0 ||
+                    (stop.market && (journey->stops.size() < 2 ||
+                                     !characters_.contains(stop.market) || stop.market == id)))
+                    throw Error("character {} has invalid route stop", id);
+        }
+        if (state.patrol && id != session_.example && state.patrol_route.value().empty() &&
+            !journey)
             throw Error("character {} has no assigned patrol route", id);
         if (state.patrol && controlled_characters.contains(id))
             throw Error("player character {} cannot patrol", id);
@@ -794,7 +826,7 @@ void Save::validate_references()
         if (state.companion_order != CompanionOrder::None) {
             auto const &party = parties_.at(characters_.at(id).party);
             if (controlled_characters.contains(id) || state.patrol || party.leader == 0 ||
-                !std::ranges::contains(party.members, id))
+                !companions.contains(id))
                 throw Error("character {} has an ineligible companion order", id);
         }
     }

@@ -53,7 +53,7 @@ void follow_detour()
             }
         }
     };
-    advance(105);
+    advance(135);
     check(first.position().z < start.z && glm::distance(first.position(), leader.position()) < 2.1F,
           "a follower sidesteps a stationary character and reaches the leader");
     for (unsigned id : {100026, 100027, 100028})

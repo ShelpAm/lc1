@@ -66,7 +66,9 @@ struct CharacterInit {
     unsigned archery = 0;
     Recruitment recruitment{};
     std::uint32_t renown = 0;
-    CombatBehavior combat_behavior = CombatBehavior::Passive;
+    CombatBehavior combat_behavior = CombatBehavior::Defensive;
+    float courage = .5F, morale = 1.F;
+    bool routing = false;
 
     std::map<EquipmentType, Equipment *> equipment{};
     Weapon *main_hand = nullptr;
@@ -78,6 +80,9 @@ struct CharacterInit {
     float base_walk_speed = 1.4F;
     float run_speed_bonus = 1.4F;
     CharacterSettings settings{};
+    float attack_recovery{};
+    std::optional<MeleeProgress> thrust{};
+    float hit_reaction{};
 };
 
 class Terrain;
@@ -105,6 +110,14 @@ class Character {
     Party *party() const;
 
     CombatBehavior combat_behavior() const { return combat_behavior_; }
+
+    float courage() const { return courage_; }
+
+    float morale() const { return morale_; }
+
+    bool routing() const { return routing_; }
+
+    void adjust_morale(float delta, float discipline = 0);
 
     float unarmed_reach() const { return settings_.unarmed_reach; }
 
@@ -151,13 +164,16 @@ class Character {
 
     void practice_archery()
     {
+        wake();
         if (archery_ < 100)
             ++archery_;
     }
 
-    float draw_stamina() const { return draw_stamina_; }
+    float stamina() const { return stamina_; }
 
     float bow_release() const { return bow_release_; }
+
+    glm::vec2 requested_move() const { return requested_move_; }
 
     glm::vec3 velocity() const { return velocity_; }
 
@@ -224,6 +240,14 @@ class Character {
     float jump_height() const;
     bool debug_flying() const;
 
+    // Only for a pre-cleared march corridor without external contacts.
+    void advance_march(Continent const &continent, glm::vec2 displacement, float dt);
+
+    std::optional<MeleeProgress> melee_progress() const;
+    float remaining_reaction() const;
+
+    float attack_recovery() const { return weapon_attack_cooldown_; }
+
     float attack_progress() const { return attack_elapsed_ / combat::swing_duration; }
 
     bool running() const { return running_; }
@@ -238,7 +262,7 @@ class Character {
     // A character without a controller receives an empty intent.
     void update(float delta_seconds, Continent const &continent, std::span<Tree const> trees = {},
                 std::span<OreNode const> ores = {}, CharacterGrid const *grid = nullptr,
-                bool distant = false);
+                bool distant = false, std::optional<glm::vec2> march = {});
 
     // Ambient dialog requests are accepted only while standing still, grounded and not
     // asking to jump or sprint. This rule belongs to the character, so a player and an AI
@@ -298,6 +322,7 @@ class Character {
     void turn_toward(glm::vec3 direction, float delta_seconds);
     glm::vec3 walking_velocity(glm::vec3 direction, float speed, bool face_movement,
                                float delta_seconds);
+    void advance_attack(float delta_seconds, bool blocked, glm::vec3 from, float from_yaw);
     float reaction_limit() const;
 
     float attack_windup() const
@@ -324,6 +349,12 @@ class Character {
 
     // Party updates both sides of membership together during recruitment.
     friend class Party;
+    friend class GameWorld;
+    // Only isolated idle actors are registered. The non-moving GameWorld owns
+    // this queue and drains it before dispatching any simulation workers.
+    std::vector<std::size_t> *wake_queue_{};
+    std::size_t sleep_slot_{};
+    void wake();
 
     bool detained_ = false;
 
@@ -332,7 +363,9 @@ class Character {
     bool attack_direction_locked_ = false;
     bool preparing_attack_ = false;
     std::optional<float> bow_draw_;
-    float draw_stamina_ = 1, draw_seconds_ = 0, bow_release_ = 0;
+    bool exhausted_ = false;
+    float stamina_ = 1, draw_seconds_ = 0, bow_release_ = 0;
+    glm::vec2 requested_move_{};
     glm::vec3 velocity_{};
     std::uint32_t preferred_ammo_ = 12;
 
@@ -352,6 +385,8 @@ class Character {
     Recruitment recruitment_;
     std::uint32_t renown_;
     CombatBehavior combat_behavior_;
+    float courage_, morale_;
+    bool routing_;
     std::map<EquipmentType, Equipment *> equipment_;
     Weapon *main_hand_;
     std::shared_ptr<ModelConfig const> model_;
@@ -375,6 +410,8 @@ class Character {
     Terrain const *terrain_; // Optional; the world owns it and outlives the character.
     CharacterMotion motion_;
     CharacterController *controller_ = nullptr;
+    // Optional AI view of the same controller, borrowed until the next binding.
+    AiCharacterController *ai_controller_ = nullptr;
     std::unique_ptr<Interactable> interactable_;
 
     bool ambient_requests_blocked_ = false;
@@ -402,6 +439,7 @@ class Character {
         glm::vec3 to;
         float from_yaw;
         float to_yaw;
+        bool fixed_thrust{};
     };
 
     std::optional<AttackSweep> attack_sweep_;

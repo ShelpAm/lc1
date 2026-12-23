@@ -50,6 +50,8 @@ class ModelState {
     void play_animation(std::size_t animation, bool looping, float start_seconds = 0);
     void set_playback_rate(float rate);
     void update_animation(float delta_seconds);
+    // Blend a second clip into the sampled pose at the same normalized phase.
+    void blend_animation(std::size_t animation, float weight);
     std::optional<AnimationPlayback> playback() const;
     // Binding must belong to this instance's shared model, which has validated its indices.
     std::vector<Vertex> skin_vertices(SkinnedMesh const &mesh) const;

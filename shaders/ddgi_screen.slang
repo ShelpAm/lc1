@@ -4,7 +4,7 @@ import octahedral;
 
 // Evaluate the low-frequency irradiance once at half resolution. Reject taps
 // across depth/normal discontinuities; thin edges fall back to a probe query.
-float3 ddgi_screen_irradiance(uint data_index, float2 pixel, float3 position, float3 normal)
+float3 ddgi_screen_irradiance<let mesh_emitters : bool>(uint data_index, float2 pixel, float3 position, float3 normal)
 {
     ConstantBuffer<DdgiData> data = ResourceDescriptorHeap[data_index];
     Texture2D<float4> values = ResourceDescriptorHeap[data.outputs.w];
@@ -37,6 +37,8 @@ float3 ddgi_screen_irradiance(uint data_index, float2 pixel, float3 position, fl
     [branch]
     if (weight_sum > 1e-5)
         return sum / weight_sum;
-    return ddgi_irradiance(data_index, position, normal, normal) +
-           ddgi_cached_near_emission(data_index, position, normal);
+    float3 result = ddgi_irradiance(data_index, position, normal, normal);
+    if (mesh_emitters)
+        result += ddgi_cached_near_emission(data_index, position, normal);
+    return result;
 }

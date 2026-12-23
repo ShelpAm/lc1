@@ -13,15 +13,49 @@
 namespace lc1::text {
 namespace {
 
-std::vector<std::u32string> split_lines(std::u32string const &code_points)
+std::vector<std::u32string> split_lines(GlyphAtlas const &atlas, std::u32string_view text,
+                                        float limit)
 {
-    std::vector<std::u32string> lines(1);
-    for (auto const code_point : code_points) {
-        if (code_point == U'\n')
-            lines.emplace_back();
-        else
-            lines.back().push_back(code_point);
+    std::vector<std::u32string> lines;
+    std::size_t start = 0, word = 0;
+    float pen = 0;
+    char32_t previous = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        auto const c = text[i];
+        if (c == U'\n') {
+            lines.emplace_back(text.substr(start, i - start));
+            start = i + 1;
+        }
+        else {
+            if (limit <= 0)
+                continue;
+            auto const *glyph = atlas.glyph(c);
+            if (!glyph)
+                continue;
+            pen += glyph->advance + (previous ? atlas.kerning(previous, c) : 0.F);
+            previous = c;
+            if (c == U' ')
+                word = i + 1;
+            else if (c >= 0x2e80)
+                word = i;
+            if (pen <= limit || i == start)
+                continue;
+            // Prefer whole words. Break long tokens and CJK runs at glyph boundaries.
+            auto const end = word > start ? word : i;
+            auto line = text.substr(start, end - start);
+            while (line.ends_with(U' '))
+                line.remove_suffix(1);
+            if (!line.empty())
+                lines.emplace_back(line);
+            start = end;
+            i = start - 1;
+        }
+        word = start;
+        previous = 0;
+        pen = 0;
     }
+    if (start < text.size() || text.empty() || text.back() == U'\n')
+        lines.emplace_back(text.substr(start));
     return lines;
 }
 
@@ -59,9 +93,9 @@ float layout_scale(GlyphAtlas const &atlas, float line_height)
     return line_height / atlas.line_height();
 }
 
-TextMetrics measure_text_atlas_pixels(GlyphAtlas const &atlas, std::string_view text)
+TextMetrics measure_text_atlas_pixels(GlyphAtlas const &atlas, std::string_view text, float limit)
 {
-    auto const lines = split_lines(decode_utf8(text));
+    auto const lines = split_lines(atlas, decode_utf8(text), limit);
     TextMetrics metrics{.lines = lines.size()};
     for (auto const &line : lines)
         metrics.width = std::max(metrics.width, line_width(atlas, line));
@@ -87,10 +121,11 @@ PlaneBasis plane_basis(glm::vec3 normal)
     return {right, up, glm::cross(right, up)};
 }
 
-TextMetrics measure_text(GlyphAtlas const &atlas, std::string_view text, float line_height)
+TextMetrics measure_text(GlyphAtlas const &atlas, std::string_view text, float line_height,
+                         float max_width)
 {
     auto const scale = layout_scale(atlas, line_height);
-    auto metrics = measure_text_atlas_pixels(atlas, text);
+    auto metrics = measure_text_atlas_pixels(atlas, text, max_width / scale);
     metrics.width *= scale;
     metrics.height *= scale;
     return metrics;
@@ -99,9 +134,9 @@ TextMetrics measure_text(GlyphAtlas const &atlas, std::string_view text, float l
 void append_text(std::vector<Vertex> &vertices, GlyphAtlas const &atlas, std::string_view text,
                  TextPlacement const &placement)
 {
-    auto const lines = split_lines(decode_utf8(text));
     auto const baseline_step = atlas.line_height();
     auto const scale = layout_scale(atlas, placement.line_height);
+    auto const lines = split_lines(atlas, decode_utf8(text), placement.max_width / scale);
     // The quad's front must agree with the rest of the project: the same vertex
     // order as Geometry::quad, whose normal is cross(right, up).
     auto const basis = plane_basis(placement.normal);

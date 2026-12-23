@@ -1,6 +1,7 @@
 #include "lc1/game/world/world-save.hpp"
 
 #include "lc1/game/character/ai-character-controller.hpp"
+#include "lc1/game/character/patrol-ai-character-controller.hpp"
 #include "lc1/game/world/game-world.hpp"
 
 #include <algorithm>
@@ -22,6 +23,9 @@ SerializedCharacter serialize_character(Character const &character)
         .recruitment = character.recruitment(),
         .renown = character.renown(),
         .combat_behavior = character.combat_behavior(),
+        .courage = character.courage(),
+        .morale = character.morale(),
+        .routing = character.routing(),
         .equipment = {},
         .main_hand = character.main_hand() ? character.main_hand()->definition().keyid() : 0,
         .model = character.model_config(),
@@ -40,6 +44,9 @@ SerializedCharacter serialize_character(Character const &character)
         .look_yaw = character.look_yaw(),
         .look_pitch = character.look_pitch(),
         .patrol = ai && ai->patrolling(),
+        .attack_recovery = ai ? character.attack_recovery() : 0.F,
+        .thrust = ai ? character.melee_progress() : std::nullopt,
+        .hit_reaction = ai ? character.remaining_reaction() : 0.F,
         .companion_order = character.companion_order(),
         .bag_capacity = character.bag().max_weight(),
         .bag = {},
@@ -106,11 +113,39 @@ SerializedWorld GameWorld::snapshot() const
                                  .action = weapon->definition().action()});
     for (auto const &[_, party] : parties_)
         world.parties.push_back(serialize_party(party));
-    for (auto const *character : character_roster_) {
+    for (std::size_t index = 0; index < character_roster_.size(); ++index) {
+        auto const *character = character_roster_[index];
         auto &record = world.characters.emplace_back(serialize_character(*character));
         if (auto found = ambient_patrols_.find(character->id().value);
             found != ambient_patrols_.end())
             record.patrol_route = found->second;
+        if (auto &strike = record.thrust.value(); strike)
+            std::erase_if(strike->victims, [&](auto id) { return !characters_.contains(id); });
+        if (record.patrol && character != example_) {
+            if (auto const *patrol =
+                    dynamic_cast<PatrolAiCharacterController const *>(character->controller())) {
+                Journey state{static_cast<std::uint32_t>(patrol->target()),
+                              patrol->wait_remaining(),
+                              patrol->arrival_radius(),
+                              {}};
+                // Time spent waiting between coarse decisions has already
+                // passed. Never reload a completed visit as a fresh arrival.
+                if (state.wait_remaining > 0) {
+                    state.wait_remaining =
+                        std::max(0.F, state.wait_remaining - schedule_[index].pending);
+                    if (state.wait_remaining == 0)
+                        state.target =
+                            static_cast<std::uint32_t>((state.target + 1) % patrol->path().size());
+                }
+                if (record.patrol_route.value().empty())
+                    for (auto const &stop : patrol->path())
+                        state.stops.push_back({stop.position.x, stop.position.y, stop.position.z,
+                                               stop.wait_seconds, stop.sprint,
+                                               characters_.contains(stop.market) ? stop.market : 0,
+                                               stop.sell_grain});
+                record.journey = std::move(state);
+            }
+        }
     }
     return world;
 }

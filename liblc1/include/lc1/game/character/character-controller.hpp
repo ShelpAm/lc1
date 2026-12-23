@@ -25,6 +25,9 @@ class CharacterController {
     // mutate only their own actor/controller and read immutable world data.
     virtual bool allows_coarse_update() const { return false; }
 
+    // Independent idle routines may sleep until their next calendar event.
+    virtual bool waiting_for_event() const { return false; }
+
     virtual CharacterIntent decide(float delta_seconds) = 0;
 
   protected:

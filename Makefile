@@ -60,7 +60,7 @@ CONAN_BUILD_PROFILE := $(or $(CONAN_HOME),$(HOME)/.conan2)/profiles/default
 WINE_PREFIX ?= $(CURDIR)/build/wine-prefix
 WINE_ENV    := WINEPREFIX=$(WINE_PREFIX) WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml="
 
-.PHONY: all deps configure build run run-gdb run-pbr clean \
+.PHONY: all deps configure build run run-gdb clean \
         build-debug run-debug install-debug-deps install-debug-deps-windows
 
 all: build
@@ -119,11 +119,6 @@ run-gdb: build
 	*) \
 		echo "run-gdb: cannot debug PLATFORM=$(PLATFORM); only linux-x86_64 runs natively"; exit 1 ;; \
 	esac
-
-run-pbr: $(BUILD_DIR)/CMakeCache.txt
-	cmake --preset $(PRESET) -DBUILD_TESTING=ON
-	cmake --build --preset $(PRESET) -j $(JOBS) --target lc1_pbr_tests
-	cd $(BUILD_DIR) && . ./generators/conanrun.sh && ./lc1_pbr_tests --showcase
 
 clean:
 	rm -rf build/

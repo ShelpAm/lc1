@@ -26,7 +26,7 @@
 | `continent/` | 大陆数据与地理查询、布局/原型/生成数据、地形绘制 |
 | `party/` | 队伍、阵营、命令和[阵型几何](../game-design/party.md#编队操作)。GameWorld 在移动前根据命令与敌情设置 AI 目标，GameUi 使用同一套几何计算预览。 |
 | `dialog/` | 对话脚本、单场会话、入口规则与冷却 |
-| `world/` | `GameWorld` 管理[首次砍伐后的地图树](../game-design/resources/wood.md#斧头砍伐与倒木)、装配与更新、从运行对象生成存档记录、`WorldPresentation`、可交互对象 |
+| `world/` | `GameWorld` 通过 [marches.cpp](../../liblc1/src/game/world/marches.cpp) 调度远行队伍，管理[首次砍伐后的地图树](../game-design/resources/wood.md#斧头砍伐与倒木)、装配与更新、从运行对象生成存档记录、`WorldPresentation`、可交互对象 |
 | `session/` | `GameSession` 主线程协调、`GameSimulation` 固定步长线程、`Save` 的 YAML 读写、版本迁移和记录校验 |
 | `ui/` | 会话内 ImGui 界面与音乐浏览器 |
 | `debug/` | GPU 测试用 PBR 展示及 demo AI |
@@ -209,6 +209,8 @@ Client 持有模型、音频、字体、表现配置、画质和本地偏好。S
 
 ## 固定步长模拟与线程交换
 
+启动时先用 `GameWorld::initial_snapshot()` 建立角色索引、休眠集合和第一份分页快照。此时不推进时间、不消费输入、不执行 AI。固定步长从初始化完成后开始计时。
+
 `GameSimulation` 拥有一个 `std::jthread` 和世界，使用 `steady_clock` 的绝对截止时间，
 每个 tick 调用一次 `GameWorld::update(1.F / tick_rate, controls)`。世界使用统一模拟时钟，独立的远处 NPC 由[人口调度](simulation/simulation-lod.md#当前调度)分批推进。角色名单按 keyid 排序，非跟随者先更新、跟随者后更新。GameWorld 持有 Relations 并将值复制到 WorldSnapshot，移动前消费 SocialRequest、更新战斗感知和临时敌对，所有角色移动完成后结算近战命中并记录队伍冲突，再推进交互与对话；战斗规则见[角色文档](character.md#近战命中受击与死亡)。
 `Game speed` 改变两次 tick 之间的现实时间，目标间隔为 `1 / (tick_rate × rate)` 秒。切换倍率时唤醒线程，保留正在等待的步内进度。若旧倍率下已过期，下一步立即执行，从切换时刻重新排期，避免退出快进后继续追赶旧进度。
@@ -277,7 +279,7 @@ AudioPresentation 是 WorldPresentation 的成员；MusicBrowser 先销毁，随
 `CharacterId`，这样待处理的命令和相邻 tick 的 snapshot 始终指向同一个角色。
 `remove_npc()` 可移除未被玩家控制且不是队长的角色，并清除队伍成员关系、活动对话与临时借用。
 `load()` 在销毁角色前清空活动对话，从所选存档重建角色名册并重新开始记录已移除的 ID，旧对象借用全部失效。
-角色模型数量超过现有帧槽容量时，Application 在提交前等待设备空闲并扩大帧资源。
+Application 以 Scene 的 `draw_count()` 判断帧槽是否已满，包含隐藏模型。只有实际需求超过容量时，才在提交前等待设备空闲并扩大帧资源。新分配时计入草地预留量，后续 streaming 可以消耗这些空位。
 游戏内读档在 GPU 空闲后构造候选模拟、会话和帧资源。候选对象准备好后，
 Application 调用 `Renderer::reset_history()`，再替换帧资源、会话和模拟，
 确保旧会话在旧模拟之前销毁；构造失败保留原有对象。
@@ -382,7 +384,7 @@ Debug 记录 GPU 未通过筛选的原因、Swapchain 创建和重建、窗口�
 Debug 提供存档逐对象明细、controller/route 绑定、model cache miss 的加载路径与耗时、伤害、
 被拒绝的控制权转移原因，以及 save snapshot 对应的 tick。
 命令重复且未改变状态时不输出新的 AI order 日志；普通 tick、pose 和输入更新不增加日志。
-发布快照时，若已超过下一 tick 的计划时间至少一个 tick 周期，模拟线程以 Warn 记录 tick、积压时间、当步更新耗时和当前倍率下的预算。持续落后时每秒最多一次，重新赶上时以 Info 记录恢复。
+发布快照时，若已超过下一 tick 的计划时间至少一个 tick 周期，模拟线程以 Warn 记录 tick、积压时间、当步更新耗时和当前倍率下的预算。另记 `world_ms`（控制权、地形与世界推进）、`capture_ms`（生成快照）和 `publish_ms`（输入确认、发布和释放旧快照）。`lag_ms` 按绝对截止时间计算，因此当步已低于预算时仍可能有积压。持续落后时每秒最多一次，重新赶上时以 Info 记录恢复。
 GLFW 错误使用 Error。Vulkan validation 的 warning 和 error 分别使用 Warn 和 Error。
 如果日志级别过滤了 validation 消息，callback 会把消息写到 stderr。遇到 validation error 时，程序会刷新日志并立即终止。
 已有逐 draw 输出使用 Trace，避免开启 Debug 后淹没 gameplay 事件。

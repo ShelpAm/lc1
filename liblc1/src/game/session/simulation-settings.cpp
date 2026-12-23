@@ -115,7 +115,10 @@ SimulationSettings SimulationSettings::load(std::filesystem::path const &server_
                     simulation_path.string());
     if (!positive(float(physics.max_step_seconds)))
         throw Error("{}: physics requires positive max_step_seconds", simulation_path.string());
-    if (!positive(character.turn_degrees_per_second) || !positive(character.crouch_seconds) ||
+    if (!positive(character.turn_degrees_per_second) || !positive(character.ai_acceleration) ||
+        !positive(character.ai_braking) || !positive(character.sprint_seconds) ||
+        !positive(character.sprint_resume_fraction) || character.sprint_resume_fraction > 1 ||
+        !positive(character.stamina_recovery_per_second) || !positive(character.crouch_seconds) ||
         !positive(character.prone_seconds) || !fraction(character.crouch_speed_scale) ||
         !fraction(character.prone_speed_scale) || !nonnegative(character.companion_stop_distance) ||
         !nonnegative(character.attack_cooldown_seconds) ||

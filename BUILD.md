@@ -271,12 +271,11 @@ for interpreting timings.
 
 ## Tests and optional configuration
 
-`BUILD_TESTING` defaults to `OFF`. After installing dependencies, enable the test
-targets and run the CPU suite on Linux with:
+`BUILD_TESTING` defaults to `OFF`. CMake caches the setting per build tree. To build and run tests on Linux:
 
 ```sh
 cmake --preset linux-x86_64-debug -DBUILD_TESTING=ON
-cmake --build --preset linux-x86_64-debug -j 8
+cmake --build --preset linux-x86_64-debug
 . ./build/linux-x86_64/Debug/generators/conanrun.sh
 ctest --test-dir build/linux-x86_64/Debug --output-on-failure --no-tests=error
 ```

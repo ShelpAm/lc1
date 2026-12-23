@@ -7,6 +7,10 @@ settings:
   initial_delay: 8.0
   max_duration: 90.0
 scripts:
+  - {id: toma, file: toma.yaml}
+  - {id: alo, file: alo.yaml}
+  - {id: lucy, file: lucy.yaml}
+  - {id: rosa, file: rosa.yaml}
   - {id: blacksmith, file: blacksmith.yaml}
   - {id: beggar, file: beggar.yaml}
   - {id: beggar_nearby, file: beggar-nearby.yaml}
@@ -18,6 +22,10 @@ scripts:
   - {id: small_talk, file: small-talk.yaml}
 # Rules are tested in order. Zero participant IDs match any character.
 rules:
+  - {trigger: Interaction, talker: 0, target: 1204, conditions: [Always], dialog: toma}
+  - {trigger: Interaction, talker: 0, target: 1203, conditions: [Always], dialog: alo}
+  - {trigger: Interaction, talker: 0, target: 1202, conditions: [Always], dialog: lucy}
+  - {trigger: Interaction, talker: 0, target: 1201, conditions: [Always], dialog: rosa}
   - {trigger: Interaction, talker: 0, target: 4, conditions: [Always], dialog: blacksmith}
   - {trigger: Interaction, talker: 0, target: 5, conditions: [Always], dialog: beggar}
   - {trigger: Interaction, talker: 0, target: 0, conditions: [CanRecruit], dialog: recruit}

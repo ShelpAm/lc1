@@ -311,14 +311,17 @@ Application::Application(int argc, char const *const *argv)
           })),
       imgui_(window_, loader_, instance_, device_, config_.client.asset_root)
 {
+    if (std::filesystem::is_regular_file(config_.server.initial_save_directory / "population-demo"))
+        game_->resume_loaded();
     renderer_.apply_settings(graphics_settings_);
-    spdlog::info("[graphics] gpu={} settings_file={} render_scale={} msaa={} shadows={} ddgi={} "
+    spdlog::info("[graphics] gpu={} settings_file={} render_scale={} msaa={} sample_shading={} "
+                 "shadows={} ddgi={} "
                  "clouds={} bloom={} vsync={} fps_limit={}",
                  device_.raii_physical().getProperties().deviceName.data(),
                  graphics_settings_file_.string(), graphics_settings_.render_scale,
-                 graphics_settings_.msaa, graphics_settings_.shadows, graphics_settings_.ddgi,
-                 graphics_settings_.clouds, graphics_settings_.bloom, graphics_settings_.vsync,
-                 graphics_settings_.fps_limit);
+                 graphics_settings_.msaa, graphics_settings_.sample_shading,
+                 graphics_settings_.shadows, graphics_settings_.ddgi, graphics_settings_.clouds,
+                 graphics_settings_.bloom, graphics_settings_.vsync, graphics_settings_.fps_limit);
 }
 
 bool Application::prepare_swapchain()
@@ -425,12 +428,13 @@ void Application::run_loop(std::function<bool()> const &stop_requested)
     bool preview_was_open = false;
     auto log_settings = [&] {
         auto const &s = graphics_settings_;
-        spdlog::debug("[graphics] scale={} msaa={} shadows={} shadow_samples={} shadow_filter={} "
+        spdlog::debug("[graphics] scale={} msaa={} sample_shading={} shadows={} shadow_samples={} "
+                      "shadow_filter={} "
                       "ddgi={} gi_rays={} gi_update_divisor={} clouds={} cloud_view_steps={} "
                       "cloud_light_steps={} bloom={} vsync={} fps_limit={}",
-                      s.render_scale, s.msaa, s.shadows, s.shadow_samples, s.shadow_filter, s.ddgi,
-                      s.gi_rays, s.gi_update_divisor, s.clouds, s.cloud_view_steps,
-                      s.cloud_light_steps, s.bloom, s.vsync, s.fps_limit);
+                      s.render_scale, s.msaa, s.sample_shading, s.shadows, s.shadow_samples,
+                      s.shadow_filter, s.ddgi, s.gi_rays, s.gi_update_divisor, s.clouds,
+                      s.cloud_view_steps, s.cloud_light_steps, s.bloom, s.vsync, s.fps_limit);
     };
     if (config_.performance)
         log_settings();
@@ -522,12 +526,14 @@ void Application::run_loop(std::function<bool()> const &stop_requested)
             }
             stopwatch.tick();
         }
-        auto const required_capacity = game_->world_presentation().object_capacity();
-        if (required_capacity > frame_object_capacity_) {
+        // Streaming may consume the reserved grass slots without requiring a larger frame.
+        auto const &presentation = game_->world_presentation();
+        if (presentation.scene().draw_count() > frame_object_capacity_) {
             device_.wait_idle();
-            auto const capacity = std::max(
-                required_capacity, std::min(Renderer::max_object_capacity,
-                                            frame_object_capacity_ + frame_object_capacity_ / 4));
+            auto const capacity =
+                std::max(presentation.object_capacity(),
+                         std::min(Renderer::max_object_capacity,
+                                  frame_object_capacity_ + frame_object_capacity_ / 4));
             frame_loop_ =
                 std::make_unique<FrameLoop<ApplicationFrame>>(device_, config_.performance, [&] {
                     return ApplicationFrame{renderer_.make_frame_resources(capacity), {}};

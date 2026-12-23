@@ -4,6 +4,7 @@ Low:
   water_foam: 0
   render_scale: 0.75
   msaa: 1
+  sample_shading: false
   shadows: false
   shadow_samples: 32
   shadow_filter: true
@@ -22,6 +23,7 @@ Medium:
   water_foam: 0
   render_scale: 1.0
   msaa: 2
+  sample_shading: false
   shadows: true
   shadow_samples: 4
   shadow_filter: true
@@ -39,7 +41,8 @@ Native Performance:
   water_steps: 1
   water_foam: 0
   render_scale: 1.0
-  msaa: 1
+  msaa: 4
+  sample_shading: false
   shadows: false
   shadow_samples: 32
   shadow_filter: true
@@ -58,6 +61,7 @@ High:
   water_foam: 0
   render_scale: 1.0
   msaa: 4
+  sample_shading: false
   shadows: true
   shadow_samples: 32
   shadow_filter: true
@@ -76,6 +80,7 @@ Ultra:
   water_foam: 0
   render_scale: 1.0
   msaa: 4
+  sample_shading: false
   shadows: true
   shadow_samples: 32
   shadow_filter: true

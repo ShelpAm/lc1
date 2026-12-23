@@ -24,13 +24,14 @@ GameInputLayers active_input_contexts(InputModes m)
     else {
         if (m.dialog)
             add(Dialog);
-        else if (m.command) {
+        else {
             if (m.orders)
                 add(FormationOrders);
-            add(Command);
+            if (m.command)
+                add(Command);
+            else if (m.service)
+                add(Service);
         }
-        else if (m.service)
-            add(Service);
         if (m.oblique)
             add(Oblique);
         add(Gameplay);
@@ -43,6 +44,10 @@ GameInputRouter::GameInputRouter(std::span<GameBinding const> bindings,
                                  GameInputContext initial_context)
     : BasicInputRouter(bindings, initial_context)
 {
+    for (auto const &binding : bindings)
+        if (binding.context == GameInputContext::Gameplay &&
+            binding.action == GameAction::CommandMode)
+            command_keys_.push_back(binding.key);
     // Enumerate reachable overlay combinations using the same priorities as gameplay.
     for (bool dialog : {false, true})
         for (bool command : {false, true}) {
@@ -64,6 +69,17 @@ GameInputRouter::GameInputRouter(std::span<GameBinding const> bindings,
                     prior = &b;
                 }
         }
+}
+
+void GameInputRouter::update_game(InputState const &input, InputModes modes, bool can_command,
+                                  bool capture_mouse)
+{
+    // A mouse press in the same poll as G already belongs to the command layer.
+    if (can_command && std::ranges::any_of(command_keys_, [&](Key key) {
+            return input.down(key) && (input.pressed(key) || held(GameAction::CommandMode));
+        }))
+        modes.command = true;
+    update(input, active_input_contexts(modes).view(), capture_mouse);
 }
 
 std::vector<GameBinding> default_game_bindings()
@@ -108,6 +124,8 @@ std::vector<GameBinding> default_game_bindings()
         // NOLINTEND
     };
     bindings.push_back({Gameplay, GameAction::CommandMode, Key::G});
+    bindings.push_back({Gameplay, GameAction::ToggleCommandPanel, Key::Tab});
+    bindings.push_back({FormationOrders, GameAction::CancelCommand, Key::Escape, true});
     bindings.push_back({Global, GameAction::ToggleInputDebug, Key::F11});
     bindings.push_back({Menu, GameAction::ToggleMenu, Key::Escape});
     bindings.push_back({Modal, GameAction::ToggleMenu, Key::Escape});
@@ -118,7 +136,7 @@ std::vector<GameBinding> default_game_bindings()
     bindings.push_back({Command, GameAction::DeploySoldiers, Key::MouseRight, true});
     bindings.push_back({Command, GameAction::Block, Key::F, true});
     bindings.push_back({Dialog, GameAction::Interact, Key::Escape, true});
-    for (auto key : {Key::MouseLeft, Key::MouseRight, Key::G})
+    for (auto key : {Key::MouseLeft, Key::MouseRight, Key::G, Key::Tab})
         bindings.push_back({Dialog, GameAction::Block, key, true});
     for (int i = 0; i < 10; ++i) {
         auto key = static_cast<Key>(int(Key::Digit0) + i);
@@ -130,7 +148,7 @@ std::vector<GameBinding> default_game_bindings()
         if (choice != GameAction::Block)
             bindings.push_back({Service, choice, key, true});
     }
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i <= int(GameAction::Order8) - int(GameAction::Order1); ++i) {
         auto key = static_cast<Key>(int(Key::F1) + i);
         if (i < 4 || key == Key::F6) {
             auto page = key == Key::F6

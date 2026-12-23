@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <functional>
@@ -62,4 +63,20 @@ struct BatchWorkers {
     }
 };
 
+void distribute(BatchWorkers *workers, std::size_t count, std::size_t stride, auto const &process)
+{
+    if (!workers || count <= stride) {
+        for (std::size_t i = 0; i < count; ++i)
+            process(i);
+        return;
+    }
+    std::atomic_size_t cursor{};
+    workers->run([&] {
+        for (auto begin = cursor.fetch_add(stride, std::memory_order_relaxed); begin < count;
+             begin = cursor.fetch_add(stride, std::memory_order_relaxed)) {
+            for (auto i = begin; i < std::min(begin + stride, count); ++i)
+                process(i);
+        }
+    });
+}
 } // namespace lc1

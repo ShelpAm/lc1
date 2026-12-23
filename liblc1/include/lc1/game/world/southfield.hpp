@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <optional>
 
@@ -11,6 +12,12 @@ struct Southfield {
     double hour;
     std::uint32_t guest = 0;
     double checkout = 0;
+
+    bool market_open() const
+    {
+        auto const time = std::fmod(hour, 24.);
+        return time >= 8 && time < 18;
+    }
 };
 
 inline constexpr unsigned bed_price = 2;
@@ -29,6 +36,8 @@ struct ServiceView {
     bool mine;
     bool sleeping;
     ServiceResult result;
+    unsigned wood_stock = 0;
+    unsigned wood_held = 0;
 };
 
 } // namespace lc1

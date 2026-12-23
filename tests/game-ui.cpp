@@ -223,9 +223,47 @@ void keyboard_orders()
         r.update(i, active_input_contexts(ui.input_modes()).view());
         ui.command_keys(r, groups, {1, 0, 3}, {0, 0, -1}, controls);
     };
+    InputState input;
+    auto route = [&] {
+        r.update_game(input, ui.input_modes(), true, false);
+        ui.command_keys(r, groups, {1, 0, 3}, {0, 0, -1}, controls);
+        input.begin_frame();
+    };
+    input.on_key(Key::Digit2, true);
+    input.on_key(Key::MouseLeft, true);
+    route();
+    check(ui.command_group() == 2 && !ui.commanding() && r.pressed(GameAction::SwingWeapon),
+          "selecting a group leaves combat active");
+    input.on_key(Key::G, true);
+    input.on_key(Key::MouseRight, true);
+    route();
+    check(ui.commanding() && !ui.command_details() && r.pressed(GameAction::DeploySoldiers) &&
+              !r.pressed(GameAction::FillSoil) && r.cancelled(GameAction::SwingWeapon),
+          "G takes mouse ownership on the press frame and cancels combat");
+    input.on_key(Key::MouseLeft, false);
+    route();
+    check(!r.released(GameAction::SwingWeapon), "a cancelled draw cannot release an arrow");
+    input.on_key(Key::MouseLeft, true);
+    route();
+    check(r.pressed(GameAction::SelectSoldiers), "quick selection owns the left button");
+    input.on_key(Key::G, false);
+    route();
+    check(!ui.commanding() && ui.command_group() == 2 && !r.held(GameAction::SwingWeapon) &&
+              !r.held(GameAction::FillSoil) && r.cancelled(GameAction::DeploySoldiers),
+          "release cancels drags without changing group or attacking");
+    input.on_key(Key::MouseLeft, false);
+    input.on_key(Key::MouseRight, false);
+    route();
+    input.on_key(Key::MouseLeft, true);
+    route();
+    check(r.pressed(GameAction::SwingWeapon), "a new click after G attacks normally");
+    tap(Key::Tab);
+    tap(Key::Tab);
+    check(!ui.commanding() && ui.command_group() == 2,
+          "Tab closes the panel and preserves selection");
     tap(Key::Digit3);
     tap(Key::F4);
-    check(ui.commanding() && !ui.command_details() && ui.input_modes().orders &&
+    check(!ui.commanding() && !ui.command_details() && ui.input_modes().orders &&
               controls.formation_orders.empty(),
           "3 F4 opens fire orders without sending a command");
     tap(Key::F2);
@@ -257,12 +295,39 @@ void keyboard_orders()
                   !ui.input_modes().orders,
               "each command issues the selected order once for all formations");
     };
-    check_order(Key::F1, Key::F1, FormationOrder::Regroup);
+    check_order(Key::F1, Key::F1, FormationOrder::Move);
+    check(orders.back().point == glm::vec2{1, 3}, "tap holds at the leader's position");
+    auto const before_hold = orders.size();
+    InputState hold;
+    auto const start = std::chrono::steady_clock::now();
+    auto step_hold = [&](int ms) {
+        r.update_game(hold, ui.input_modes(), true, false);
+        ui.command_keys(r, groups, {1, 0, 3}, {0, 0, -1}, controls,
+                        start + std::chrono::milliseconds(ms));
+        hold.begin_frame();
+    };
+    hold.on_key(Key::F1, true);
+    step_hold(0);
+    hold.on_key(Key::F1, false);
+    step_hold(50);
+    check(ui.input_modes().orders && orders.size() == before_hold,
+          "first release only opens orders");
+    hold.on_key(Key::F1, true);
+    step_hold(100);
+    step_hold(600);
+    check(ui.input_modes().orders && orders.size() == before_hold,
+          "holding waits for a ground point");
+    hold.on_key(Key::Escape, true);
+    step_hold(650);
+    hold.on_key(Key::F1, false);
+    step_hold(700);
+    check(!ui.input_modes().orders && orders.size() == before_hold,
+          "escape cancels point selection");
     check_order(Key::F1, Key::F2, FormationOrder::Follow);
     check_order(Key::F1, Key::F3, FormationOrder::Charge);
     check_order(Key::F1, Key::F4, FormationOrder::Hold);
     check_order(Key::F1, Key::F5, FormationOrder::Retreat);
-    check_order(Key::F3, Key::F2, FormationOrder::Move);
+    check_order(Key::F3, Key::F2, FormationOrder::Regroup);
     check_order(Key::F3, Key::F3, FormationOrder::Engage);
     check_order(Key::F3, Key::F4, FormationOrder::Drill);
     tap(Key::F3);
@@ -280,7 +345,13 @@ void keyboard_orders()
               orders.back().adherence == FormationAdherence::Flexible && orders.back().number == 1,
           "F3 F7 sets flexible adherence for the selected group");
     tap(Key::Digit0);
+    tap(Key::F2);
+    tap(Key::F8);
+    check(orders.back().action == FormationAction::Shape && !orders.back().number &&
+              orders.back().shape == FormationShape::Unformed,
+          "F2 F8 clears ranks for all groups");
     auto const previous_count = orders.size();
+    groups[0].shape = groups[2].shape = FormationShape::Column;
     groups[0].members = {1, 2, 3, 4, 5, 6};
     groups[1].shape = FormationShape::Circle;
     groups[1].members = {7, 8, 9, 10};
@@ -315,8 +386,9 @@ void keyboard_orders()
     tap(Key::F7);
     check(orders.back().number == 2 && orders.back().adjustment == LayoutCommand::Automatic,
           "F7 keeps its position after disabled controls");
-    tap(Key::G);
-    check(ui.command_details(), "G expands the command panel");
+    tap(Key::Tab);
+    check(ui.command_details() && ui.command_group() == 2,
+          "Tab expands the command panel without losing the group");
     tap(Key::Escape);
     check(!ui.commanding() && !r.pressed(GameAction::ToggleMenu),
           "escape consumes one command exit");

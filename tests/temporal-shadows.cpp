@@ -26,6 +26,7 @@ struct Case {
     bool normal_edge = false;
     bool depth_edge = false;
     bool hard_light = false;
+    bool mixed_lights = false;
     bool background = false;
     bool valid = true;
     bool moving = false;
@@ -73,6 +74,14 @@ glm::uvec4 run_case(lc1::Device const &device, lc1::GraphicsShaders const &shade
             }
         }
         raw[5].x = 0;
+        if (test.mixed_lights) {
+            // Slots 0 and 9 have the same contrast. Slot 1 is hard, slot 4 is constant.
+            for (auto &pixel : raw) {
+                pixel.y = 73U;
+                pixel.z |= pixel.x << 8;
+                pixel.x |= pixel.x << 8;
+            }
+        }
         if (test.background)
             raw[5].z = 0;
     }
@@ -125,6 +134,11 @@ glm::uvec4 run_case(lc1::Device const &device, lc1::GraphicsShaders const &shade
     lights.count = lights.shadow_count = 1;
     lights.lights[0].type = test.hard_light ? 0 : 3;
     lights.lights[0].radius = 1.0F;
+    if (test.mixed_lights) {
+        lights.count = lights.shadow_count = 10;
+        lights.lights[1].type = 0;
+        lights.lights[4] = lights.lights[9] = lights.lights[0];
+    }
     lc1::GpuBuffer light_uniform{device, sizeof(lights),
                                  vk::BufferUsageFlagBits2::eUniformBuffer |
                                      vk::BufferUsageFlagBits2::eShaderDeviceAddress,
@@ -252,6 +266,12 @@ int main()
             std::cout << name << " passed\n";
         };
         spatial_check("spatial noise reduction", {.spatial = true, .history_length = 1}, 120, 240);
+        auto const mixed = run_case(device, spatial_shaders,
+                                    {.spatial = true, .mixed_lights = true, .history_length = 1});
+        if (mixed.x < 120 || mixed.x > 240 || mixed.y != 73U ||
+            mixed.z != ((1U << 16) | (mixed.x << 8)) || mixed.w != 1)
+            throw std::runtime_error(
+                "spatial filtering must isolate packed light channels and preserve metadata");
         spatial_check("spatial identity edge", {.spatial = true, .isolated = true}, 0, 0);
         spatial_check("spatial normal edge", {.spatial = true, .normal_edge = true}, 0, 0);
         spatial_check("spatial depth edge", {.spatial = true, .depth_edge = true}, 0, 0);

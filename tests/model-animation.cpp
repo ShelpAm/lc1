@@ -108,6 +108,24 @@ void linear_and_independent_playback()
     second.update_animation(std::numeric_limits<float>::max());
     check(std::isfinite(second.playback()->time) && second.playback()->time < 3,
           "large finite deltas wrap without overflow");
+    auto stride = translation();
+    stride.times = {0, 1};
+    stride.values = std::vector<glm::vec3>{{0, 0, 0}, {8, 0, 0}};
+    ModelDefinition const legs{
+        0,
+        {ModelNode{}},
+        {{.name = "Walk", .channels = {translation()}}, {.name = "Run", .channels = {stride}}}};
+    ModelState gait{legs};
+    gait.play_animation(0, true);
+    gait.update_animation(.5F);
+    gait.blend_animation(1, .5F);
+    check(near(gait.local_transforms()[0].translation, {1.5F, 0, 0}) &&
+              gait.playback()->time == .5 && gait.playback()->animation == 0,
+          "different stride durations blend at the same phase without resetting playback");
+    gait.update_animation(.5F);
+    gait.blend_animation(1, 1);
+    check(near(gait.local_transforms()[0].translation, {4, 0, 0}),
+          "increasing the running weight lengthens the stride at mid-cycle");
     first.reset_pose();
     check(!first.playback() && near(first.local_transforms()[0].translation, {7, 0, 0}),
           "reset stops playback and restores the shared default pose");

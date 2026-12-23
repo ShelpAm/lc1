@@ -1,4 +1,5 @@
 #pragma once
+#include "lc1/game/character/character-intent.hpp"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -8,7 +9,7 @@
 #include <vector>
 
 namespace lc1 {
-enum class FormationShape { Column, Line, Loose, Wedge, ShieldWall, Square, Circle };
+enum class FormationShape { Column, Line, Loose, Wedge, ShieldWall, Square, Circle, Unformed };
 enum class FormationAdherence { Flexible, Strict };
 enum class FormationOrder { Follow, Move, Hold, Advance, Charge, Engage, Retreat, Regroup, Drill };
 
@@ -40,7 +41,7 @@ using LayoutOptions = std::array<LayoutOption, 7>;
 
 struct Formation {
     unsigned number = 1;
-    FormationShape shape = FormationShape::Column;
+    FormationShape shape = FormationShape::Unformed;
     FormationOrder order = FormationOrder::Follow;
     std::vector<std::uint32_t> members{};
     std::uint32_t commander = 0;
@@ -94,7 +95,7 @@ struct FormationRequest {
     FormationAction action = FormationAction::Order;
     unsigned number = 0;
     std::vector<std::uint32_t> members{};
-    FormationShape shape = FormationShape::Column;
+    FormationShape shape = FormationShape::Unformed;
     FormationOrder order = FormationOrder::Follow;
     glm::vec2 point{};
     float yaw = 0;
@@ -115,7 +116,7 @@ struct FormationSlot {
 struct FormationGoal {
     FormationSlot slot;
     bool kneel;
-    bool march;
+    Gait gait;
     bool guard;
     float discipline;
 

@@ -1,0 +1,44 @@
+version: 3
+entry: hello
+nodes:
+  - id: hello
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: food, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: food}
+      - {id: room, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: room}
+      - {id: news, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: news}
+      - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}
+  - id: food
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: meal, condition: Always, action: BuyMeal, recruiter: Talker, npc_priority: 0, next: food}
+      - {id: treat, condition: Always, action: TreatTraveller, recruiter: Talker, npc_priority: 0, next: food}
+      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
+  - id: room
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: rent, condition: Always, action: RentBed, recruiter: Talker, npc_priority: 0, next: room}
+      - {id: checkout, condition: Always, action: CheckOut, recruiter: Talker, npc_priority: 0, next: room}
+      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
+  - id: news
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: job, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: job}
+      - {id: hire, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: hire}
+      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
+  - id: job
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
+      - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}
+  - id: hire
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
+      - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}

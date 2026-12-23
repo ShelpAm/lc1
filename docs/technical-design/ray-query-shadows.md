@@ -31,7 +31,7 @@ visibility = 未被遮挡的射线数 / 实际采样数
 半径只控制阴影半影，不代表可见的发光球网格。方向光启用时仍使用硬阴影。
 增加每帧采样数可加快收敛，但开销相应增加；默认通过下述时间累积减少低采样噪点。
 
-## 保留 sample shading
+## 阴影与着色频率
 
 1. Shadow receivers 用独立单采样深度附件和 LESS 保留最近的不透明表面。共面时先到的 primitive 胜出。
    `scene.surface` 保存世界位置和 packed normal，供 DDGI 和历史过滤读取。
@@ -42,7 +42,7 @@ visibility = 未被遮挡的射线数 / 实际采样数
    阴影 ray bias 使用完整法线。每盏灯的可见度量化为 8 位，十盏灯和表面元数据原地写回同一张图。
    Ray Query 每个接收像素只执行一组，和 MSAA sample count、fragment helper、overdraw 无关。
 3. Temporal resolve 重投影、拒绝无效历史并限制历史值。可选 Spatial filter 在所有 raw visibility 读取完成后复用原图。
-4. HDR 主通道仍按 MSAA sample 计算材质、法线、衰减和高光，按像素读取阴影。
+4. HDR 主通道按像素读取阴影。材质、法线、衰减和高光的着色频率由 [Sample Shading](shader-objects.md#完整逐采样着色) 控制。
 
 几何边缘的 MSAA 采样点可能属于不同表面，共享像素中心的阴影是近似，会出现细小的漏光或
 阴影错配；像素中心没有几何覆盖时默认受光。该版本未实现按采样点/表面分类的边缘修复。
@@ -149,6 +149,8 @@ cd build/linux-x86_64/Debug
 ## 空间降噪
 
 `shaders/spatial-shadows.slang` 使用 5×5 联合双边滤波，仅处理半径大于零的球形光。
+先比较 5×5 内同一表面 ID 的像素与中心值，按灯标记可见度变化的通道。常量通道的归一化加权结果不变，保留中心值。
+仅对有变化的球形光逐灯累积权重与可见度，保留原有 8 位通道布局、表面 ID 和历史长度。
 权重综合屏幕距离、法线夹角和双向切平面距离；表面 ID 不同、法线差异大或位置不连续的
 邻居直接拒绝，背景不参与混合。采用切平面距离避免把倾斜平面上的正常深度变化视为边缘。
 
@@ -180,6 +182,7 @@ cd build/linux-x86_64/Debug
 
 迁移与地址读取修复的实机结果见[历史验证记录](../history/ray-query-validation.md)。
 
-需要射线查询时，蒙皮模型先在 `Skinned geometry` pass 执行 Compute 蒙皮并构建或更新帧槽独立 BLAS，
+单关节刚性部件复用静态 BLAS，关节运动反映在 TLAS instance 变换中。
+需要变形的部件在 `Skinned geometry` pass 执行 Compute 蒙皮并构建或更新帧槽独立 BLAS，
 随后即使实例矩阵与 BLAS 地址未变，也重建 TLAS 以更新边界。
 光栅可见性和 ray query 使用同一网格；变形接收面不复用历史。蒙皮数据与资源归属见[资源管理](resources.md#骨骼蒙皮)。

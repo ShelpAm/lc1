@@ -30,7 +30,15 @@ enum class DialogAction {
     SalvageMore,
     SalvageLess,
     SalvageReview,
-    Salvage
+    Salvage,
+    BuyGrain,
+    SellGrain,
+    BuyWood,
+    SellWood,
+    BuyMeal,
+    RentBed,
+    CheckOut,
+    TreatTraveller
 };
 enum class DialogTrigger { Interaction, Nearby };
 
@@ -135,6 +143,7 @@ class Dialog {
 
     std::string_view current_node_id() const;
     std::string_view response_id(std::size_t index) const;
+    DialogAction response_action(std::size_t index) const;
     bool response_available(std::size_t index) const;
     void clear();
 
@@ -189,8 +198,10 @@ class DialogSystem {
     void reset() noexcept;
     // Non-null, unique participants; human-controlled characters never answer automatically.
     // Request acceptance is independently gated for each player.
+    // With a post-movement X index, characters must be in ID order and
+    // by_x must cover the same roster. Both spans are borrowed for this call.
     void update(float delta_seconds, std::span<Character *const> characters,
-                std::span<DialogPlayer const> players);
+                std::span<DialogPlayer const> players, std::span<Character *const> by_x = {});
 
   private:
     struct Session {

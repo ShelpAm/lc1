@@ -3,6 +3,7 @@
 #include <chrono>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <limits>
 
 namespace tests {
@@ -42,6 +43,7 @@ void settings_round_trip()
     GraphicsSettings const defaults{.render_scale = 1.0F, .msaa = 1};
     GraphicsSettings custom{.render_scale = 0.63F,
                             .msaa = 2,
+                            .sample_shading = true,
                             .shadows = false,
                             .ddgi = true,
                             .gi_rays = 17,
@@ -56,9 +58,14 @@ void settings_round_trip()
     check(read_graphics_settings(path, defaults) == defaults,
           "first launch uses supplied defaults");
     check(read_graphics_settings(path, custom) == custom, "missing file keeps custom defaults");
+    std::ofstream{path} << "msaa: 2\n";
+    auto const legacy = read_graphics_settings(path, custom);
+    check(legacy.msaa == 2 && !legacy.sample_shading,
+          "legacy settings preserve MSAA and default to pixel shading");
     save_graphics_settings(path, custom);
     check(read_graphics_settings(path, defaults) == custom, "saved settings override defaults");
     custom.clouds = false;
+    custom.sample_shading = false;
     save_graphics_settings(path, custom);
     check(read_graphics_settings(path, defaults) == custom, "saving replaces existing settings");
 }

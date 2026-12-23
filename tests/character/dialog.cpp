@@ -153,6 +153,10 @@ void companion_orders()
         character.update(delta_seconds, world);
     };
     step(member, 0.1F);
+    check(member.moving() && member.horizontal_speed() < member.run_speed(),
+          "a follower accelerates from rest");
+    for (int i = 0; i < 4; ++i)
+        step(member, .1F);
     check(member.running() && member.position().x > -8.0F + member.walk_speed() * .1F,
           "distant followers run faster than walking");
     step(member, (-member.position().x - 4.F) / member.run_speed());
@@ -160,7 +164,7 @@ void companion_orders()
           "a running follower keeps pace through the transition band");
     step(member, 1.2F / member.run_speed());
     check(member.running(), "a follower does not immediately switch back to walking");
-    step(member, .01F);
+    step(member, .1F);
     check(!member.running() && member.moving(), "a nearby follower walks the last stretch");
     for (int i = 0; i < 100; ++i)
         step(member, 0.1F);

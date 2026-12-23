@@ -199,9 +199,17 @@ void Character::update_animation_motion(float delta_seconds, WorldCollision cons
                                        animation.seconds < clip.duration * 0.5F
                                    ? clip.duration * 0.5F
                                    : clip.duration;
-        float const step = std::min(delta_seconds, boundary - animation.seconds);
+        float const sprint_speed = profile[CharacterAnimation::Sprint].speed_to;
+        float const rate = sprint && intent.gait == Gait::Run && sprint_speed > run_speed() &&
+                                   (animation.clip == CharacterAnimation::Sprint ||
+                                    animation.clip == CharacterAnimation::SprintStart ||
+                                    animation.clip == CharacterAnimation::WalkToSprint)
+                               ? run_speed() / sprint_speed
+                               : 1.F;
+        float const step = rate > 0 ? std::min(delta_seconds, (boundary - animation.seconds) / rate)
+                                    : delta_seconds;
         float const previous = animation.seconds / clip.duration;
-        animation.seconds = std::min(boundary, animation.seconds + step);
+        animation.seconds = std::min(boundary, animation.seconds + step * rate);
         float const progress = animation.seconds / clip.duration;
         if (clip.turn != 0) {
             set_body_yaw(animation_turn_start_ +
@@ -217,8 +225,8 @@ void Character::update_animation_motion(float delta_seconds, WorldCollision cons
         }
         float const speed = std::lerp(clip.speed_from, clip.speed_to, (previous + progress) * 0.5F);
         motion_.update(step, collision, body, transform_.position,
-                       animation_move_direction_ * speed * posture_speed * preparation_speed *
-                           (wants_move && !stopping ? strength : 1));
+                       animation_move_direction_ * speed * rate * posture_speed *
+                           preparation_speed * (wants_move && !stopping ? strength : 1));
         running_ = !preparing_attack() && posture_speed == 1 &&
                    speed > profile[CharacterAnimation::Walk].speed_to;
         delta_seconds -= step;
