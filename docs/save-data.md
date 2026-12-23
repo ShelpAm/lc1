@@ -4,9 +4,10 @@
 构建目录的整个 `runtime/` 链接到源码树。同一个 checkout 的各个构建目录共用 `runtime/server/saves/`，
 其中 `01` 是随游戏提供的可编辑槽位。游戏保存时会直接写入源码树，覆盖该槽位会修改 Git 跟踪的文件。
 
-按 F6 或调试面板里的 Save game 按钮打开命名保存窗口，输入名称后点击 Save；
+游戏中按 F12 直接保存到专用槽位 `quicksave`，再次按下会覆盖上一次快速存档。快速保存不会切换当前手动存档槽位。
+调试面板里的 Save game 按钮打开命名保存窗口，输入名称后点击 Save；
 同名存档显示覆盖提示和 Overwrite save 按钮，保存成功后当前槽位切换到该名称。
-按 F9、主菜单 Load Game 或调试面板 Load game 打开存档列表，选择一项 Load 即可读档。
+通过主菜单 Load Game 或调试面板 Load game 打开存档列表，选择一项 Load 即可读档。
 窗口打开时屏蔽玩法输入并释放第一人称光标，世界仍继续模拟。HUD 和窗口显示操作结果，详细错误写入日志。
 列表包含七个基础文件齐全的槽位，按名称排序，Refresh 重新扫描。
 不符合存档命名规则的目录通过普通条件过滤，不以异常控制列表扫描；显式提交非法名称时仍报告错误。
@@ -314,8 +315,8 @@ example: 2
 `GameWorld::snapshot()` 在 `game/world/world-save.cpp` 把运行中的角色、AI 和队伍转换为 `SerializedWorld`。`Save::write()` 接收这些记录，校验后写入 YAML。
 运行中的保存由主线程提交请求，模拟线程在完整 tick 结束后生成该快照，再由主线程写盘；
 不从表现快照拼装存档，也不跨线程遍历运行对象。tick 和输入确认编号属于本次会话，不写入存档。
-`GameSession` 将 F6 转为打开命名窗口，窗口确认后向宿主 Application 提交槽位路径；Application 请求完整快照并交给 `Save::write`，
-并把成功或失败反馈给界面；只有确认按钮产生实际写入。
+`GameSession` 在按下 F12 或确认命名保存时向宿主 Application 提交槽位路径。Application 请求完整快照并交给 `Save::write`，
+并把成功或失败反馈给界面。
 会话持有存档目录的副本，不借用 `Save`。
 
 `characters.yaml` 的每条角色记录还包含以下运行状态字段：

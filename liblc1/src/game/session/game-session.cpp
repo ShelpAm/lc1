@@ -105,9 +105,6 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
             .recenter_held = keyboard_enabled && input_router_.held(GameAction::RecenterCamera),
         },
         snapshot_.player(connection_.player_id()).pose);
-    bool const keyboard_save_requested =
-        keyboard_enabled && input_router_.pressed(GameAction::SaveGame);
-
     if (keyboard_enabled && input_router_.pressed(GameAction::ToggleCrouch))
         crouch_toggled_ = !crouch_toggled_;
 
@@ -182,15 +179,6 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
     }
     world_presentation_.update_listener(player_view_.camera());
 
-    if (keyboard_save_requested) {
-        refresh_saves();
-        ui_.open_save(slot_name(save_directory_));
-    }
-    if (keyboard_enabled && input_router_.pressed(GameAction::LoadGame)) {
-        refresh_saves();
-        ui_.open_load();
-    }
-
     auto const current_save = slot_name(save_directory_);
     GameUiContext const context{
         .world = snapshot_,
@@ -239,6 +227,8 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
         refresh_saves();
     if (ui_actions.save)
         request_save(*ui_actions.save);
+    else if (keyboard_enabled && input_router_.pressed(GameAction::QuickSave))
+        request_save(GameUi::quick_save_slot);
     if (ui_actions.load) {
         try {
             load_request_ = Save::slot_directory(saves_root_, *ui_actions.load);
@@ -287,8 +277,10 @@ void GameSession::request_save(std::string_view name)
 
 void GameSession::save_completed(std::filesystem::path directory)
 {
-    save_directory_ = std::move(directory);
-    ui_.set_save_status(GameUi::SaveStatus::Saved, slot_name(save_directory_));
+    auto const name = slot_name(directory);
+    if (name != GameUi::quick_save_slot)
+        save_directory_ = std::move(directory);
+    ui_.set_save_status(GameUi::SaveStatus::Saved, name);
     ui_.saved();
     refresh_saves();
 }

@@ -37,6 +37,7 @@ struct SaveText {
     std::string open;
     std::string name;
     std::string warning;
+    std::string reserved;
     std::string overwrite;
     std::string save;
     std::string cancel;

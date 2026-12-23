@@ -74,6 +74,7 @@ class GameUi {
 
     std::optional<CharacterPreviewRequest> character_preview() const;
 
+    static constexpr std::string_view quick_save_slot = "quicksave";
     void open_save(std::string_view name);
 
     void open_load();

@@ -1172,7 +1172,8 @@ GameUiActions GameUi::update(GameUiContext const &info)
         }
         clouds(info.clouds, debug_text);
         if (ImGui::Button((text_.save.open + "###save_open").c_str()))
-            open_save(info.current_save);
+            open_save(info.current_save == quick_save_slot ? std::string_view{}
+                                                           : info.current_save);
         if (ImGui::Button((text_.save.load_title + "###save_load_title").c_str())) {
             load_open_ = true;
             save_open_ = false;
@@ -1247,9 +1248,15 @@ GameUiActions GameUi::update(GameUiContext const &info)
                          save_name_.size());
         auto const name = std::string_view{save_name_.data()};
         bool const overwrite = std::ranges::find(info.saves, name) != info.saves.end();
-        if (overwrite)
+        bool const reserved =
+            std::ranges::equal(name, quick_save_slot, [](unsigned char c, char lower) {
+                return std::tolower(c) == lower;
+            });
+        if (reserved)
+            ImGui::TextUnformatted(text_.save.reserved.c_str());
+        else if (overwrite)
             ImGui::TextUnformatted(text_.save.warning.c_str());
-        ImGui::BeginDisabled(name.empty());
+        ImGui::BeginDisabled(name.empty() || reserved);
         if (ImGui::Button(overwrite ? (text_.save.overwrite + "###save_overwrite").c_str()
                                     : (text_.save.save + "###save_save").c_str()))
             actions.save = std::string{name};

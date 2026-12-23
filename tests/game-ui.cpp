@@ -129,6 +129,30 @@ void menu_overlay()
     check(ui.gameplay_enabled(), "the overlay closes without leaving stale panels behind");
 }
 
+void quick_save_binding()
+{
+    using namespace lc1;
+    GameInputRouter router{default_game_bindings(), GameInputContext::Gameplay};
+    InputState input;
+    input.on_key(Key::F6, true);
+    input.on_key(Key::F9, true);
+    router.update(input);
+    check(!router.pressed(GameAction::QuickSave),
+          "old save and load keys cannot overwrite a quick save");
+    input.begin_frame();
+    input.on_key(Key::F12, true);
+    router.update(input);
+    check(router.pressed(GameAction::QuickSave), "F12 triggers quick save");
+    input.begin_frame();
+    router.update(input);
+    check(!router.pressed(GameAction::QuickSave), "holding F12 cannot repeat a save");
+    router.push(GameInputContext::Ui);
+    input.on_key(Key::F12, false);
+    input.on_key(Key::F12, true);
+    router.update(input);
+    check(!router.pressed(GameAction::QuickSave), "menus suppress quick saves");
+}
+
 void panel_binding()
 {
     lc1::GameInputRouter router{lc1::default_game_bindings(), lc1::GameInputContext::Gameplay};
