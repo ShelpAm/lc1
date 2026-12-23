@@ -83,7 +83,8 @@ class GameUi {
 
     void start_game();
 
-    void toggle_player_info();
+    enum class Page { Character, Relations, Factions, Guide };
+    void toggle_player_info(Page page = Page::Character);
 
     bool commanding() const { return commanding_; }
 
@@ -155,6 +156,7 @@ class GameUi {
                                                glm::vec3 position, glm::vec3 heading) const;
     void select_group(unsigned number, std::span<Formation const> groups);
 
+    void gameplay_feedback(GameUiContext const &info);
     void player_info(GameUiContext const &info, GameUiActions &actions);
     void load_language(Language language);
     void persist_settings() const;
@@ -176,6 +178,16 @@ class GameUi {
     bool save_open_ = false;
     bool load_open_ = false;
     bool player_info_opened_ = false;
+    Page page_ = Page::Character;
+    std::array<char, 96> guide_search_{};
+    unsigned topic_ = 0;
+    std::uint32_t observer_ = 0;
+    float last_health_ = 0, notice_seconds_ = 0, hit_seconds_ = 0;
+    bool detained_ = false;
+    std::string notice_;
+    std::vector<Crime> last_crimes_;
+    std::map<std::uint32_t, unsigned> last_items_;
+    std::map<std::uint32_t, int> last_opinions_;
     std::optional<std::uint32_t> selected_party_;
     std::optional<CharacterId> selected_character_;
     std::optional<std::uint32_t> selected_resource_;

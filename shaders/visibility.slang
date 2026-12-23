@@ -37,7 +37,7 @@ VSOutput vertMain(VSInput input)
     ConstantBuffer<ObjectData> object_data = ResourceDescriptorHeap[pass_data.object];
     VSOutput output;
     // Read GLM's stored columns explicitly: whole-matrix loads through heap
-    // (untyped Uniform) pointers are mishandled here; see docs/external-defects.md.
+    // (untyped Uniform) pointers are mishandled here; see docs/technical-design/external-defects.md.
     float4 world_position = object_data.model[0] * input.position.x +
         object_data.model[1] * input.position.y + object_data.model[2] * input.position.z + object_data.model[3];
     float4 view_position = camera.view[0] * world_position.x + camera.view[1] * world_position.y + camera.view[2] * world_position.z + camera.view[3] * world_position.w;

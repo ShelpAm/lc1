@@ -1,7 +1,7 @@
 # 体积云密度与光照验证（2026-11-14）
 
 版本为 `feat/volumetric-clouds`、HEAD `bd0efae` 上未提交的工作树改动，包含云底轮廓修正、
-独立 RG Worley 细节、按积分步幅滤波和长路径太阳遮挡。现行契约见[体积云](../volumetric-clouds.md)。
+独立 RG Worley 细节、按积分步幅滤波和长路径太阳遮挡。现行契约见[体积云](../technical-design/volumetric-clouds.md)。
 
 Linux、RTX 4060 Laptop、Debug shader `-O0`，Vulkan 验证开启：
 

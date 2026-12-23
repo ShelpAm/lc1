@@ -28,6 +28,7 @@ locations:
   - {id: 30, name: Pinewatch, type: Village, low: [-5793, -12440], high: [-5743, -12392], entrance: [-5768, -12416]}
   - {id: 31, name: Tidewater, type: Port, low: [12807, -2856], high: [12857, -2796], entrance: [12832, -2832]}
   - {id: 32, name: East Anchorage, type: Port, low: [12519, 424], high: [12569, 484], entrance: [12544, 448]}
+  - {id: 33, name: Blackpine Hideout, type: Camp, low: [-103, 294], high: [-53, 342], entrance: [-78, 318]}
 # prettier-ignore
 routines:
   - {name: daily_200, home: [-3807, -2205], work: [-3812, -2189], exchange: [-3802, -2194], rest: [-3801, -2200], start: 6.0, task: Gather}

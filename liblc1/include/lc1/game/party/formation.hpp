@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <glm/vec2.hpp>
 #include <rfl/DefaultVal.hpp>
@@ -8,6 +9,7 @@
 
 namespace lc1 {
 enum class FormationShape { Column, Line, Loose, Wedge, ShieldWall, Square, Circle };
+enum class FormationAdherence { Flexible, Strict };
 enum class FormationOrder { Follow, Move, Hold, Advance, Charge, Engage, Retreat, Regroup, Drill };
 
 enum class LayoutCommand : std::uint8_t {
@@ -55,6 +57,10 @@ struct Formation {
     rfl::DefaultVal<bool> lob{false}, focus{false};
     rfl::DefaultVal<unsigned> depth{0};
     rfl::DefaultVal<int> wedge_angle{90};
+    rfl::DefaultVal<FormationAdherence> adherence{FormationAdherence::Flexible};
+    static constexpr float defense_radius = 8.F;
+    bool returning() const;
+    bool allows_pursuit(glm::vec2 target, glm::vec2 leader) const;
     bool supports_width() const;
     unsigned effective_width() const;
     unsigned effective_depth() const;
@@ -80,7 +86,8 @@ enum class FormationAction {
     Fire,
     Lob,
     Focus,
-    Commander
+    Commander,
+    Adherence
 };
 
 struct FormationRequest {
@@ -96,6 +103,7 @@ struct FormationRequest {
     std::uint32_t target = 0;
     bool enabled = true;
     LayoutCommand adjustment = LayoutCommand::Unavailable;
+    FormationAdherence adherence = FormationAdherence::Flexible;
 };
 
 struct FormationSlot {
@@ -110,6 +118,8 @@ struct FormationGoal {
     bool march;
     bool guard;
     float discipline;
+
+    float stop_distance() const { return std::lerp(.24F, .09F, discipline); }
 };
 
 // Centres of adjacent units for a shared map order, in formation number order.

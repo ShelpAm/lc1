@@ -69,23 +69,23 @@ ctest --test-dir build/linux-x86_64/Debug --output-on-failure --no-tests=error
 
 | Change | Contract |
 |---|---|
-| Module boundaries, session update, application lifetime | [Code layout](docs/code-layout.md) |
-| Gameplay goals, map, shared world and views | [Core systems](docs/content.md), [world map](docs/world-map.md), [continent](docs/continent.md) |
-| Character intent, coordinates, import correction | [Character](docs/character.md) |
-| Device input, actions, focus and cursor capture | [Input](docs/input.md) |
-| CPU/GPU resource loading and borrowed lifetimes | [Resources](docs/resources.md) |
-| Vulkan layers, dispatch, device and VMA setup | [Vulkan layers](docs/vulkan-layers.md) |
-| Frame slots, swapchain, submission and synchronization | [Vulkan frame](docs/vulkan-minimal.md) |
-| Shader stages, dynamic state, descriptor heaps | [Shader objects](docs/shader-objects.md), [heap interfaces](docs/heap-struct-generator.md), [heap tests](docs/descriptor-heap-test.md) |
-| Materials, normal maps, MSAA and output encoding | [Lighting](docs/lighting.md) |
-| BLAS/TLAS, shadow sampling and temporal history | [Ray-query shadows](docs/ray-query-shadows.md) |
+| Module boundaries, session update, application lifetime | [Code layout](docs/technical-design/code-layout.md) |
+| Gameplay goals, map, shared world and views | [Core systems](docs/game-design/content.md), [continent gameplay](docs/game-design/continent.md), [world map](docs/technical-design/world-map.md), [continent](docs/technical-design/continent.md) |
+| Character intent, coordinates, import correction | [Character](docs/technical-design/character.md) |
+| Device input, actions, focus and cursor capture | [Input](docs/technical-design/input.md) |
+| CPU/GPU resource loading and borrowed lifetimes | [Resources](docs/technical-design/resources.md) |
+| Vulkan layers, dispatch, device and VMA setup | [Vulkan layers](docs/technical-design/vulkan-layers.md) |
+| Frame slots, swapchain, submission and synchronization | [Vulkan frame](docs/technical-design/vulkan-minimal.md) |
+| Shader stages, dynamic state, descriptor heaps | [Shader objects](docs/technical-design/shader-objects.md), [heap interfaces](docs/technical-design/heap-struct-generator.md), [heap tests](docs/technical-design/descriptor-heap-test.md) |
+| Materials, normal maps, MSAA and output encoding | [Lighting](docs/technical-design/lighting.md) |
+| BLAS/TLAS, shadow sampling and temporal history | [Ray-query shadows](docs/technical-design/ray-query-shadows.md) |
 | Dependencies, Conan and platform linking | [Build guide](BUILD.md) |
-| CI, Slang, XKB, Wine or driver workarounds | [CI](docs/ci.md), [environment](docs/development-environment.md), [external defects](docs/external-defects.md) |
+| CI, Slang, XKB, Wine or driver workarounds | [CI](docs/technical-design/development/ci.md), [environment](docs/technical-design/development/development-environment.md), [external defects](docs/technical-design/external-defects.md) |
 
 ## Maintaining guidance
 
 - Keep one primary document per contract; link instead of copying implementation summaries.
 - Put dated investigations and superseded plans in [history](docs/history/README.md).
-  Keep active external workarounds in [external defects](docs/external-defects.md).
+  Keep active external workarounds in [external defects](docs/technical-design/external-defects.md).
 - Distinguish implemented behavior from future plans. Do not remove a durable constraint
   merely because current code disagrees with it.

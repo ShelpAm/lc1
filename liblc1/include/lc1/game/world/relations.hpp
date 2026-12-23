@@ -19,6 +19,8 @@ struct Crime {
     std::uint32_t offender, faction;
     std::uint32_t assaults = 0, murders = 0, fine = 0;
     float sentence = 0;
+
+    float detention_duration() const { return murders ? 15.F : 5.F; }
 };
 
 struct Duel {

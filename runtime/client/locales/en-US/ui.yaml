@@ -161,7 +161,7 @@ hud:
   closed: "Market closed · Open 08:00–18:00"
   sleeping: "Resting  {0:02}:00  |  Move or press F to get up"
   occupancy: ["Vacant", "Full", "Reserved for you"]
-  service_result: ["Done", "Check stock, funds, capacity or vacancy", "Service unavailable"]
+  service_result: ["Done", "Reserve a bed and stand still", "Service unavailable", "Buyer lacks funds", "Seller is out of stock", "Insufficient bag space for the exchange", "Bed already reserved"]
   pickup: "Press F to pick up {0}"
   full: "Bag full - cannot pick up {0}"
   prune: "Press F to remove branches"
@@ -257,14 +257,16 @@ formation:
   commander: Appoint captain
   release: Relieve captain
   leader_only: Only the party leader can issue orders.
-  drag: 'Box-select with left mouse. Right-click to move or charge an enemy. Drag right to set a line.'
+  aim_attack: "Aim at a character and right-click to attack, including neutrals."
+  click_attack: "Right-click to attack"
+  drag: 'Box-select with left mouse. Right-click ground to move or a character to attack, including neutrals. Drag right to set a line.'
   empty: 'Select group 1–9 and assign soldiers from the roster.'
   stats: 'Group {} · {} troops  |  Morale {:.0f}%  Training {:.0f}%'
   route: Routing
   columns: Files
   interval: Spacing
   lob: "Lob volleys"
-  focus: "Focus fire (right-click enemy)"
+  focus: "Focus fire (right-click target)"
   fire: Fire at will
   kneel: Front rank kneels
   roster: Roster
@@ -278,4 +280,37 @@ formation:
   tabs: ['Orders F1', 'Shape F2', 'Tactics F3', 'Fire F4', 'Layout F6']
   shapes: [Column,Line,Loose,Wedge,Shield wall,Square,Circle]
   orders: [Follow me,Move,Stand ground,Advance,Charge,Engage,Retreat,Regroup,Drill]
+  strict: Strict
+  flexible: Flexible
   face: Face camera heading
+
+guide:
+  cut: "Equip an axe and left click to cut the trunk"
+  title: "Field guide [H]"
+  factions: "Factions"
+  search: "Search topics or keys"
+  hint: "No matching topics"
+  custody: "{0} · Defeated, fine unpaid · Release in {1:.1f}s"
+  released: "Released · You can move again"
+  hurt: "Hit −{0:.1f} HP"
+  empty_ammo: "Out of arrows · B to craft from wood"
+  fine: "Wanted by {0} · Fine {1} · R to pay"
+  paid: "Paid fine of {0}"
+  health: "HP {0:.0f} / {1:.0f}    B Inventory   R Relations   H Guide"
+  guard: "Guard"
+  nearby: "[R] Nearby people"
+  crime: "New fine {0}"
+  change: "{0} {1:+}"
+  opinion: "{0} opinion {1:+}"
+  result: ["Done", "Action unavailable", "Insufficient funds", "Not enough bag space", "Missing materials or stock", "Move within 4 m with a clear line of sight", "Hostile parties cannot trade or duel", "Already in a duel", "Requires party leadership", "Assign troops to a group first", "Adjustment unavailable for this formation", "Target unavailable", "Local warrant or low opinion prevents trade", "No arrows to supply"]
+  topics: ["Movement", "Combat", "Gathering", "Trade and inns", "Recruiting", "Crime", "Diplomacy", "Command", "Key bindings"]
+  pages:
+    - "Move with WASD or arrow keys. Caps Lock toggles walking. Hold Shift to sprint or Ctrl to crouch. C toggles crouch, Z toggles prone and Space jumps.\n\nIn first or third person, hold Left Alt to look around and release to recenter. M changes view, Y toggles camera lock. Space recenters the oblique view. N nods.\n\nPress F to interact. Choose replies with 1–4. F or Esc ends a conversation."
+    - "Equip a weapon in B. Left click to attack. Hold the left button to draw a bow and release to shoot. Fully load a crossbow first. Watch stamina and ammunition. Opening inventory cancels a draw.\n\nSelect wood to craft arrows, ammunition to change arrow type, or a companion to supply arrows."
+    - "Chop trees with an axe. Follow F prompts to prune and pick up wood. Use a pickaxe to mine, then F to collect pig iron. Ask a blacksmith about smelting, forging helmets and salvaging gear.\n\nB and select wood to craft ten arrows per unit. With a shovel, left click digs and right click fills. Left click toggles a flashlight. Held torches burn."
+    - "Use number keys at Southfield market from 08 to 18 to trade grain. At the tavern buy meals, rent a bed or check out. Sleep upstairs until 08. Move or press F to wake.\n\nR lets you buy wood for one Moneta from a neutral NPC with stock within 4 m and in sight."
+    - "Speak to potential recruits with F or accept a request to join. B shows party members, gear, wages and payday. Repeated missed payments can drive companions away.\n\nUse G to assign groups or disband them to restore free following."
+    - "Assault or murder can trigger a warrant. Press R to review charges and pay. You can move while guards pursue you. A defeating guard hit leaves 1 HP and collects the fine. If you cannot pay, detention lasts 5 seconds or 15 with a murder record. Release is automatic."
+    - "R lets you challenge a nearby NPC, hold a grudge or forgive. Duels end at first blood, are nonlethal and allow surrender.\n\nUnder Factions, leaders can declare war, make peace, call a truce or ally. Alliances and truces prevent raids. Local warrants or opinion at −50 or below block trade."
+    - "In first or third person, select a group with a number key. Aim until orange brackets and a name appear and right-click to attack. With G open, use the cursor instead. M switches to the overhead view for selection and deployment.\n\nG opens command. Choose 1–9, check members and assign them. 0 selects everyone. Drag with the left button to select. Right-click ground to move, drag a line or click a character to attack, including neutrals. Focus fire holds position.\n\nF1 orders, F2 formations, F3 tactics, F4 fire, F6 layout. Use the displayed function keys to confirm. G or Esc exits.\n\nThe party treats attacks on its leader as hostile. A neutral NPC’s first nonlethal hit only deals damage. A second hit by that NPC within 5 seconds provokes the party. Select a group or 0 for all. F3 then F6 sets Strict to fight from assigned positions. F3 then F7 sets Flexible (default) to allow autonomous combat and return to formation afterward.\n\n0 then F1 then F1 recalls everyone. Move, retreat and regroup finish before defending. Hold defends within 8 m of the destination, follow within 8 m of the leader. Advance engages along the way."
+    - "B inventory    R relations    H guide    Esc menu    F12 quicksave\nF interact    1–4 replies or services    N nod\nM view    Y lock    Space jump or recenter\nCaps Lock walk/run    Alt free look    Shift sprint    Ctrl / C crouch    Z prone\nLeft click attack or tool    Right click fill    G command    0–9 groups\n\nDebug: P flight, Space up, Ctrl down. F10 lighting, PageUp / PageDown exposure, F11 input."

@@ -24,18 +24,29 @@ glm::vec2 heading(float yaw)
 {
     return {-std::sin(glm::radians(yaw)), -std::cos(glm::radians(yaw))};
 }
+
+bool can_target(GameWorld const &world, Character const &leader, Character const &other)
+{
+    auto const *party = other.party();
+    auto const &relations = world.relations();
+    if (other.dead() || other.detained() || party == leader.party() ||
+        party->has_captive(other.id()) || relations.dueling(leader.id().value, other.id().value))
+        return false;
+    return world.is_hostile(leader, other) ||
+           relations.relation(leader.party()->faction(), party->faction()).status ==
+               DiplomaticStatus::Peace;
+}
 } // namespace
 
-void GameWorld::issue_formation(Character &leader, FormationRequest const &request)
+ActionResult GameWorld::issue_formation(Character &leader, FormationRequest const &request)
 {
     auto &party = *leader.party();
     if (party.leader() != leader.id() || leader.dead() || leader.detained() || request.number > 9)
-        return;
+        return ActionResult::Leader;
     if (request.target && request.action == FormationAction::Order) {
         auto it = characters_.find(request.target);
-        if (it == characters_.end() || it->second->dead() || it->second->party() == &party ||
-            !is_hostile(leader, *it->second))
-            return;
+        if (it == characters_.end() || !can_target(*this, leader, *it->second))
+            return ActionResult::Target;
     }
     auto &groups = party.formations_;
     auto const origin = ground(leader.position());
@@ -45,7 +56,7 @@ void GameWorld::issue_formation(Character &leader, FormationRequest const &reque
     using enum FormationAction;
     if (request.action == Disband) {
         std::erase_if(groups, matches);
-        return;
+        return ActionResult::Done;
     }
     if (request.action == Assign || (groups.empty() && !request.number)) {
         Formation group{.number = request.number ? request.number : 1,
@@ -60,9 +71,10 @@ void GameWorld::issue_formation(Character &leader, FormationRequest const &reque
             group.members.push_back(id.value);
         }
         if (group.members.empty())
-            return;
+            return ActionResult::Squad;
         if (auto current = std::ranges::find(groups, group.number, &Formation::number);
             current != groups.end()) {
+            group.adherence = current->adherence;
             group.shape = current->shape;
             group.spacing = current->spacing;
             group.columns = current->columns;
@@ -80,8 +92,10 @@ void GameWorld::issue_formation(Character &leader, FormationRequest const &reque
         groups.push_back(std::move(group));
         std::ranges::sort(groups, {}, &Formation::number);
         if (request.action == Assign)
-            return;
+            return ActionResult::Done;
     }
+    if (std::ranges::none_of(groups, matches))
+        return ActionResult::Squad;
     if (request.action == AdjustLayout) {
         // Re-evaluate against the simulation roster, including earlier commands in this tick.
         for (auto const &g : groups)
@@ -90,12 +104,12 @@ void GameWorld::issue_formation(Character &leader, FormationRequest const &reque
                 if (!std::ranges::any_of(options, [&](auto option) {
                         return option.enabled && option.command == request.adjustment;
                     }))
-                    return;
+                    return ActionResult::Layout;
             }
         for (auto &g : groups)
             if (matches(g))
                 g.adjust(request.adjustment);
-        return;
+        return ActionResult::Done;
     }
     std::vector<glm::vec2> destinations;
     if (!request.number && request.action == Order && groups.size() > 1) {
@@ -117,6 +131,9 @@ void GameWorld::issue_formation(Character &leader, FormationRequest const &reque
             return sum / float(g.members.size());
         };
         switch (request.action) {
+        case Adherence:
+            g.adherence = request.adherence;
+            break;
         case Shape:
             if (g.shape != request.shape) {
                 g.shape = request.shape;
@@ -185,6 +202,7 @@ void GameWorld::issue_formation(Character &leader, FormationRequest const &reque
             break;
         }
     }
+    return ActionResult::Done;
 }
 
 void GameWorld::update_formations(float dt)
@@ -262,14 +280,16 @@ void GameWorld::update_formations(float dt)
                 glm::distance(center, ground(actor(g.commander).position())) < 12;
             float const discipline = std::min(1.F, g.training + (commanded ? .25F : 0.F));
             auto hostile = [&](Character const &enemy) {
-                return !enemy.dead() && enemy.party() != &party &&
+                return !enemy.dead() && !enemy.detained() && enemy.party() != &party &&
+                       (g.order != Engage ||
+                        g.allows_pursuit(ground(enemy.position()), leader_pos)) &&
                        !relations_.dueling(leader.id().value, enemy.id().value) &&
                        is_hostile(leader, enemy);
             };
             Character *enemy = nullptr;
             if (g.target) {
                 auto it = characters_.find(g.target);
-                if (it != characters_.end() && hostile(*it->second))
+                if (it != characters_.end() && can_target(*this, leader, *it->second))
                     enemy = it->second.get();
                 else
                     g.target = 0;
@@ -314,8 +334,7 @@ void GameWorld::update_formations(float dt)
                                                             leader.half_width() + radius + .3F) +
                                                    trailing);
             }
-            else if (enemy && attacking &&
-                     (g.order != Engage || glm::distance(ground(enemy->position()), anchor) <= 8)) {
+            else if (enemy && attacking) {
                 auto const toward = ground(enemy->position()) - center;
                 if (glm::length(toward) > .1F)
                     g.yaw = bearing(toward);
@@ -405,6 +424,7 @@ void GameWorld::update_formations(float dt)
             }
             g.volley = std::max(0.F, g.volley - dt);
             bool fired = false, arrived = true;
+            bool const strict = g.adherence.value() == FormationAdherence::Strict;
             for (std::size_t i = 0; i < n; ++i) {
                 auto &soldier = actor(g.members[i]);
                 auto *ai = soldier.ai_controller();
@@ -414,6 +434,16 @@ void GameWorld::update_formations(float dt)
                 auto const error = glm::distance(ground(soldier.position()), slot.position);
                 if (error > .5F)
                     arrived = false;
+                FormationGoal goal{slot, g.kneel && slot.front && !g.routing,
+                                   (wall || g.order == Advance) && !g.routing,
+                                   wall && slot.front && !g.routing, discipline};
+                // A recalled soldier must close the gap before autonomous combat can resume.
+                if (g.returning() || g.order == Drill || (strict && error > goal.stop_distance()) ||
+                    ((g.order == Follow || g.order == Hold || g.order == Engage) &&
+                     error > Formation::defense_radius)) {
+                    ai->position_in_formation(goal);
+                    continue;
+                }
                 // Without focus fire each archer may choose the nearest enemy to their own slot.
                 auto *shot_target = enemy;
                 if (enemy && !g.focus.value() && !g.target && soldier.main_hand() &&
@@ -431,46 +461,49 @@ void GameWorld::update_formations(float dt)
                                               : 1000.F);
                 auto *weapon = soldier.main_hand();
                 auto const ranged = weapon && weapon->definition().kind() == WeaponKind::Ranged;
+                if (!strict && !g.routing && !g.target && ai->engaged())
+                    continue;
                 float const reach = weapon && weapon->definition().kind() == WeaponKind::Melee
                                         ? weapon->definition().property().range
                                         : soldier.unarmed_reach();
                 auto const distance =
                     enemy ? glm::distance(soldier.position(), enemy->position()) : 0;
-                bool const engage = g.order == Engage && enemy &&
-                                    glm::distance(anchor, ground(enemy->position())) <= 8;
-                if (!g.routing && enemy && g.order != Retreat && g.order != Regroup &&
-                    g.order != Drill && !soldier.detained() && !soldier.dead() &&
-                    (g.order != Engage || engage)) {
-                    if (ranged && g.fire && (!g.volley || soldier.bow_draw()) &&
+                if (!g.routing && enemy && !soldier.detained() && !soldier.dead()) {
+                    bool const defend_in_place =
+                        !g.allows_pursuit(ground(shot_target->position()), leader_pos);
+                    if (ranged && (!defend_in_place || error <= .5F) && g.fire &&
+                        (!g.volley || soldier.bow_draw()) &&
                         aim_bow(soldier, *shot_target, collision, g.lob.value())) {
+                        if (strict || defend_in_place)
+                            ai->fight_in_place(goal);
                         if (soldier.bow_draw().value_or(0) >= 1.F)
                             fired = true;
                         continue;
                     }
-                    else if (!ranged && (g.order == Charge || engage ||
-                                         distance <= reach * .85F + enemy->half_width())) {
+                    else if (!ranged && g.allows_pursuit(ground(enemy->position()), leader_pos) &&
+                             ((!strict && (g.order == Charge || g.order == Engage)) ||
+                              distance <= reach * .85F + enemy->half_width())) {
                         ai->engage(*enemy, CombatResponse::Support, collision);
+                        if (strict)
+                            ai->fight_in_place(goal);
                         continue;
                     }
                 }
-                auto destination = slot;
+                auto &destination = goal.slot;
                 if (enemy && ranged && g.fire && !g.routing && g.order != Retreat &&
                     distance > .01F) {
                     auto offset = ground(enemy->position()) - ground(soldier.position());
                     if (glm::length(offset) > .01F)
                         destination.facing = glm::normalize(offset);
                 }
-                ai->position_in_formation({destination, g.kneel && slot.front && !g.routing,
-                                           (wall || g.order == Advance) && !g.routing,
-                                           wall && slot.front && !g.routing, discipline});
+                ai->position_in_formation(goal);
             }
             if (fired)
                 g.volley = std::max(0.F, settings_.character.attack_cooldown_seconds -
                                              bow_profile(game::bow.keyid).draw_time);
             if (arrived && !danger && g.order == Drill)
                 g.training = std::min(1.F, g.training + dt / 120.F);
-            if (arrived && !g.routing && !g.passage &&
-                (g.order == Move || g.order == Retreat || g.order == Regroup)) {
+            if (arrived && !g.routing && !g.passage && g.returning()) {
                 g.order = Hold;
                 g.x = anchor.x;
                 g.z = anchor.y;

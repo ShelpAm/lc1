@@ -1,7 +1,74 @@
 #include "game-world/fixture.hpp"
 #include "lc1/game/resources/catalog.hpp"
+#include "lc1/game/world/world-snapshot.hpp"
 
 namespace tests {
+void bandit_ambush()
+{
+    using namespace lc1;
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.example = 0;
+    auto &gang = *std::ranges::find(data.parties, 3U, &SerializedParty::keyid);
+    gang.faction = 2;
+    gang.raid_zone = RaidZone{0, 58, 5};
+    for (auto &c : data.characters) {
+        if (c.keyid == 1)
+            c.bag = {{1, 3}};
+        if (c.keyid >= 100025) {
+            c.x = 30 + float(c.keyid - 100025) * 2;
+            c.z = 64;
+        }
+        if (c.keyid == 2)
+            c.x = 20;
+        if (c.keyid == 100024) {
+            c.x = 0;
+            c.z = 58;
+            c.body_yaw = 180;
+            c.combat_behavior = CombatBehavior::Aggressive;
+        }
+    }
+    Save::write(slot.directory(), data);
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    constexpr PlayerId id{1};
+    constexpr CharacterId robber{100024};
+    auto &player = world.player(id);
+    auto &outlaw = world.character(robber);
+    world.update(.2F, {});
+    check(!world.is_hostile(outlaw, player) && !outlaw.moving(),
+          "a visible traveller outside the ambush zone is left alone");
+    player.move(world.continent(), {0, 0, -2});
+    check(world.is_hostile(outlaw, player) && world.is_hostile(player, outlaw),
+          "the group can be identified and attacked on entering the ambush");
+    auto const initial = outlaw.position().z;
+    for (int i = 0; i < 180 && !player.hit_sequence(); ++i)
+        world.update(.02F, {});
+    check(outlaw.position().z > initial && player.hit_sequence() &&
+              player.bag().quantity_of(1) == 2 && outlaw.bag().quantity_of(1) == 1,
+          "a bandit closes on a weaker traveller and steals actual money");
+    check(world.relations().wanted(robber.value, 1),
+          "an ambush is a crime even though the victim can defend themselves");
+    Save::write(slot.directory(), world.snapshot());
+    world.load(Save{slot.directory()});
+    check(world.character(robber).party()->raid_zone() &&
+              world.character(robber).bag().quantity_of(1) == 1,
+          "outlaw territory and loot survive save/load");
+    auto &escort = *std::ranges::find(data.characters, 2U, &SerializedCharacter::keyid);
+    escort.x = 2;
+    escort.z = 61;
+    std::ranges::find(data.characters, 1U, &SerializedCharacter::keyid)->z = 62;
+    Save::write(slot.directory(), data);
+    world.load(Save{slot.directory()});
+    world.update(.15F, {});
+    check(world.character(robber).position().z < initial,
+          "a lone bandit runs from a stronger local group");
+    data.session.relations.value().diplomacy = {{1, 2, 0, DiplomaticStatus::Truce}};
+    Save::write(slot.directory(), data);
+    world.load(Save{slot.directory()});
+    check(!world.is_hostile(world.character(robber), world.player(id)),
+          "a truce suspends local raids");
+}
+
 void social_rules()
 {
     using namespace lc1;
@@ -80,6 +147,8 @@ void social_rules()
     check(!hostile(customer, seller), "explicit truce overrides allied war");
     state.diplomacy.clear();
     state.guards = {watch.value};
+    // Isolate the arrest: a nearby escort can intercept the guard and draw pursuit.
+    std::ranges::find(data.characters, 2U, &SerializedCharacter::keyid)->x = 40;
     data.session.relations = state;
     Save::write(slot.directory(), data);
     world.load(Save{slot.directory()});
@@ -87,32 +156,68 @@ void social_rules()
     reload();
     check(world.relations().wanted(1, 2) && hostile(watch, customer) && !hostile(seller, customer),
           "guard remembers a crime after local hostility expires");
-    for (int i = 0; i < 150 && !world.character(customer).detained(); ++i)
+    command(SocialAction::PayFine, 2);
+    check(capture_world(world).players.at(player).feedback.result == ActionResult::Funds,
+          "failed payment explains insufficient funds");
+    auto &wanted = world.character(customer);
+    for (int i = 0; i < 200 && !wanted.hit_sequence(); ++i)
+        world.update(.02F, {});
+    check(wanted.hit_sequence() && !wanted.detained() && !wanted.dead(),
+          "guard fights instead of arresting on contact");
+    auto const before = wanted.position();
+    update_world(world, .05F, {.player_intent = {.move = {0, 1}}});
+    check(wanted.position() != before, "a standing offender can move after a guard hit");
+    wanted.take_damage(wanted.health() - 1);
+    for (int i = 0; i < 250 && !world.character(customer).detained(); ++i)
         world.update(0.02F, {});
-    check(world.character(customer).detained() && !world.relations().wanted(1, 2),
+    check(!wanted.dead() && world.character(customer).detained() && !world.relations().wanted(1, 2),
           "guard arrests insolvent offender");
     reload();
     world.update(0.01F, {});
     check(world.character(customer).detained(), "detention survives reload");
+    auto const held = world.character(customer).position();
+    update_world(world, .1F, {.player_intent = {.move = {0, 1}}});
+    check(world.character(customer).position() == held, "detention prevents movement after defeat");
     world.update(20, {});
     check(!world.character(customer).detained() && !hostile(watch, customer),
           "release ends pursuit");
+    auto const freed = world.character(customer).position();
+    update_world(world, .1F, {.player_intent = {.move = {0, 1}}});
+    check(world.character(customer).position() != freed, "movement resumes after release");
     auto reset = [&] {
         data.session.relations = state;
         Save::write(slot.directory(), data);
         world.load(Save{slot.directory()});
     };
+    state.guards = {seller.value};
+    guard.x = 30;
+    reset();
+    auto &solvent = world.character(customer);
+    check(solvent.bag().add(game::moneta, 10), "fund suspect");
+    strike();
+    check(world.relations().wanted(customer.value, 2) && !solvent.detained(),
+          "hitting a guard does not trigger automatic contact collection");
+    for (int i = 0; i < 250 && !solvent.hit_sequence(); ++i)
+        world.update(.02F, {});
+    check(solvent.hit_sequence() && world.relations().wanted(customer.value, 2) &&
+              solvent.bag().quantity_of(1) == 10,
+          "assaulted guard fights even when the offender can pay");
+    command(SocialAction::PayFine, 2);
+    check(!world.relations().wanted(customer.value, 2) && !hostile(seller, customer),
+          "payment stops pursuit");
+    state.guards = {watch.value};
     guard.x = 2.5F;
     state.diplomacy = {{1, 2, -80, DiplomaticStatus::Peace}};
     reset();
     auto const origin = world.character(customer).position();
     update_world(world, 0.1F, {.player_intent = {.move = {1, 0}}});
-    check(world.character(customer).position().x == origin.x,
-          "guard denies approach without starting combat");
+    check(world.character(customer).position().x > origin.x,
+          "poor relations do not suppress movement");
+    auto const approached = world.character(customer).position();
     command(SocialAction::Improve, 2);
     update_world(world, 0.1F, {.player_intent = {.move = {1, 0}}});
-    check(world.character(customer).position().x > origin.x,
-          "improving relations restores passage");
+    check(world.character(customer).position().x > approached.x,
+          "improving relations preserves passage");
     state.guards.clear();
     state.diplomacy = {{1, 2, 30, DiplomaticStatus::Alliance}};
     reset();
@@ -157,6 +262,41 @@ void social_rules()
               world.relations().resents(watch.value, 1) &&
               !world.relations().resents(1, watch.value),
           "witness remembers a murder after reload");
+}
+
+void neutral_accident()
+{
+    using namespace lc1;
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.example = 0;
+    std::ranges::find(data.parties, 3U, &SerializedParty::keyid)->faction = 2;
+    auto &npc = *std::ranges::find(data.characters, 100025U, &SerializedCharacter::keyid);
+    npc.z = 65;
+    npc.main_hand = 1001;
+    Save::write(slot.directory(), data);
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    auto &attacker = world.character(CharacterId{npc.keyid});
+    auto &leader = world.player(PlayerId{1});
+    auto &escort = world.character(CharacterId{2});
+    auto strike = [&] {
+        auto const health = leader.health();
+        apply_character_intent(attacker, 0, world.continent(), {.swing_weapon = true});
+        world.update(.3F, {});
+        check(leader.health() < health, "the neutral NPC's swing hits the leader");
+    };
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (attempt)
+            world.update(6.F, {});
+        strike();
+        check(!world.is_hostile(leader, attacker) && !world.is_hostile(escort, attacker) &&
+                  world.relations().crimes.empty(),
+              "an isolated neutral hit causes damage without a party feud or crime");
+    }
+    world.update(2.5F, {});
+    strike();
+    check(world.is_hostile(escort, attacker) && world.relations().wanted(npc.keyid, 1),
+          "a repeat hit within the warning window provokes the party and incurs a fine");
 }
 
 void party_hostility()

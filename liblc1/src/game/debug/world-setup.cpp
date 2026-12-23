@@ -79,6 +79,16 @@ std::vector<Waypoint> ambient_route(Continent const &continent, std::string_view
     // Out-and-back paths follow the authored road bends; staggered stops keep
     // villagers from moving as one synchronized group.
     static std::map<std::string_view, std::vector<Waypoint>> const routes{
+        {"south_bay_caravan",
+         {{{0, 0, 212}, 35},
+          {{-5, 0, 239}, 2},
+          {{-12, 0, 269}, 2},
+          {{-23, 0, 302}, 15},
+          {{-12, 0, 269}, 0},
+          {{-5, 0, 239}, 0}}},
+        {"east_ambush", {{{34, 0, 30}, 4}, {{34, 0, 42}, 3}, {{43, 0, 42}, 1}, {{43, 0, 30}, 1}}},
+        {"south_ambush",
+         {{{-20, 0, 277}, 4}, {{-20, 0, 288}, 4}, {{-11, 0, 288}, 2}, {{-11, 0, 277}, 3}}},
         {"village_square",
          {{{-3, 0, 34}, 2}, {{-3, 0, 41}, 1.5F}, {{4, 0, 48}, 2, true}, {{4, 0, 34}, 1.5F}}},
         {"resident_6", {{{0, 0, 112}, 3}, {{5, 0, 119}, 0}, {{10, 0, 125}, 8}, {{5, 0, 119}, 0}}},
@@ -112,6 +122,11 @@ class ResidentController final : public AiCharacterController {
     bool patrolling() const override { return autonomous(); }
 
   private:
+    bool allows_coarse_update() const override
+    {
+        return autonomous() && !engaged() && !in_formation();
+    }
+
     CharacterIntent decide_behavior(float delta_seconds) override
     {
         // Only autonomous routine decisions are sampled more coarsely. Character

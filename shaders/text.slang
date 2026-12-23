@@ -6,7 +6,7 @@
 struct PushData {
     // The transform's columns, named individually: this pass uses no matrix type,
     // and every matrix multiply here is written out explicitly. The matrix-load
-    // issues behind that convention: docs/external-defects.md.
+    // issues behind that convention: docs/technical-design/external-defects.md.
     float4 transform_0;
     float4 transform_1;
     float4 transform_2;

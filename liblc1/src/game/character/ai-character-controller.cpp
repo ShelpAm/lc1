@@ -50,11 +50,23 @@ void AiCharacterController::engage(Character const &target, CombatResponse respo
     float const distance = glm::length(offset);
     auto const direction = distance > 0 ? offset / distance : actor.body_heading();
     auto const *weapon = actor.main_hand();
-    bool const arrest = response == CombatResponse::Arrest;
     bool const non_melee = weapon && weapon->definition().action() != WeaponAction::MeleeAttack;
     bool const flee =
         response == CombatResponse::Flee || (non_melee && response == CombatResponse::Fight);
     auto heading = flee ? -direction : direction;
+    // Leave the leader's collision body and the thrust path clear when closing in.
+    if (response == CombatResponse::Support && actor.party() && actor.party()->leader()) {
+        auto const &leader = characters_(*actor.party()->leader());
+        auto const relative = leader.position() - actor.position();
+        auto const ahead = glm::dot(relative, direction);
+        auto const side = glm::vec3{-direction.z, 0, direction.x};
+        auto const across = glm::dot(relative, side);
+        auto const clearance = leader.half_width() + actor.half_width();
+        if (!leader.dead() && ahead > 0 && ahead < distance && std::abs(across) < clearance) {
+            auto const step = side * (across > 0 ? -clearance : clearance);
+            heading = glm::normalize(direction * std::max(0.F, ahead - clearance) + step);
+        }
+    }
     // Test both legs of a local detour before moving around a low obstacle.
     auto const center = actor.position() + glm::vec3{0, actor.height() * 0.5F, 0};
     auto const goal = center + heading * (flee ? 3.F : distance);
@@ -82,7 +94,7 @@ void AiCharacterController::engage(Character const &target, CombatResponse respo
     intent.look = glm::vec2{};
     float const reach =
         weapon && !non_melee ? weapon->definition().property().range : actor.unarmed_reach();
-    if (arrest || blocked || flee || distance > reach * 0.85F + target.half_width()) {
+    if (blocked || flee || heading != direction || distance > reach * 0.85F + target.half_width()) {
         intent.move = {heading.x, heading.z};
         intent.gait = Gait::Sprint;
     }
@@ -182,7 +194,7 @@ CharacterIntent AiCharacterController::companion_update(float delta_seconds,
         auto const &slot = goal_->slot;
         direction = glm::vec3{slot.position.x - character.position().x, 0,
                               slot.position.y - character.position().z};
-        stop_distance = std::lerp(.24F, .09F, goal_->discipline);
+        stop_distance = goal_->stop_distance();
         intent.body_direction = glm::vec3{slot.facing.x, 0, slot.facing.y};
         intent.crouch = goal_->kneel && glm::length(direction) < stop_distance + .1F;
     }

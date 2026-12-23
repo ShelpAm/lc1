@@ -19,6 +19,14 @@ void language_settings()
     std::ofstream{file} << "ui_scale: 1.75\n";
     GameUi ui{file};
     check(ui.language() == Language::English, "legacy settings use English");
+    ui.start_game();
+    ui.toggle_player_info(GameUi::Page::Guide);
+    check(!ui.gameplay_enabled() && ui.input_modes().inventory, "guide captures gameplay input");
+    ui.toggle_player_info(GameUi::Page::Relations);
+    check(!ui.gameplay_enabled(), "switching pages keeps input captured");
+    ui.toggle_player_info(GameUi::Page::Relations);
+    check(ui.gameplay_enabled(), "closing relations returns to gameplay");
+    auto const guide = ui.text().guide.title;
     auto const menu = ui.text().menu.start;
     auto const graphics = ui.text().graphics.apply;
     auto const inventory = ui.text().inventory.title;
@@ -34,6 +42,8 @@ void language_settings()
     check(inventory != t.inventory.title && character != t.character.title &&
               location != t.hud.wilderness,
           "inventory, character and HUD switch together");
+    check(t.guide.title != guide && format_text(t.guide.custody, "Test", 3.5F).contains("3.5"),
+          "localized guide and remaining detention time");
     auto const countdown = format_text(t.hud.recovery, 37.0);
     check(countdown != recovery && countdown.contains("37"),
           "localized ore countdown preserves remaining seconds");
@@ -258,6 +268,18 @@ void keyboard_orders()
     tap(Key::F3);
     tap(Key::F5);
     check(orders.back().action == FormationAction::Face, "F3 F5 changes facing");
+    tap(Key::F3);
+    tap(Key::F6);
+    check(orders.back().action == FormationAction::Adherence &&
+              orders.back().adherence == FormationAdherence::Strict && !orders.back().number,
+          "F3 F6 sets strict adherence for all groups");
+    tap(Key::Digit1);
+    tap(Key::F3);
+    tap(Key::F7);
+    check(orders.back().action == FormationAction::Adherence &&
+              orders.back().adherence == FormationAdherence::Flexible && orders.back().number == 1,
+          "F3 F7 sets flexible adherence for the selected group");
+    tap(Key::Digit0);
     auto const previous_count = orders.size();
     groups[0].members = {1, 2, 3, 4, 5, 6};
     groups[1].shape = FormationShape::Circle;
@@ -328,6 +350,16 @@ void panel_binding()
 {
     lc1::GameInputRouter router{lc1::default_game_bindings(), lc1::GameInputContext::Gameplay};
     lc1::InputState input;
+    for (auto [key, action] : {std::pair{lc1::Key::H, lc1::GameAction::ToggleGuide},
+                               std::pair{lc1::Key::R, lc1::GameAction::ToggleRelations}}) {
+        input.on_key(key, true);
+        router.update(input, lc1::active_input_contexts({}).view());
+        check(router.pressed(action), "guide and relations have gameplay shortcuts");
+        input.begin_frame();
+        input.on_key(key, false);
+        router.update(input, lc1::active_input_contexts({}).view());
+        input.begin_frame();
+    }
     input.on_key(lc1::Key::B, true);
     router.update(input, lc1::active_input_contexts({}).view());
     check(router.pressed(lc1::GameAction::TogglePlayerInfo), "B opens the character panel");

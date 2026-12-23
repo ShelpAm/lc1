@@ -87,7 +87,11 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
     auto layers = active_input_contexts(modes);
     input_router_.update(input_state, layers.view(), imgui_io.WantCaptureMouse);
     bool const was_playing = ui_.gameplay_enabled();
-    if (input_router_.pressed(GameAction::TogglePlayerInfo))
+    if (input_router_.pressed(GameAction::ToggleGuide))
+        ui_.toggle_player_info(GameUi::Page::Guide);
+    else if (input_router_.pressed(GameAction::ToggleRelations))
+        ui_.toggle_player_info(GameUi::Page::Relations);
+    else if (input_router_.pressed(GameAction::TogglePlayerInfo))
         ui_.toggle_player_info();
     else if (input_router_.pressed(GameAction::ToggleMenu))
         ui_.toggle_menu();
@@ -111,11 +115,14 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
     if (keyboard_enabled && input_router_.pressed(GameAction::ToggleCrouch))
         crouch_toggled_ = !crouch_toggled_;
 
+    if (keyboard_enabled && input_router_.pressed(GameAction::ToggleWalk))
+        walking_ = !walking_;
     player_view_.prepare_input(input_state.cursor_delta(), keyboard_enabled,
                                mouse_enabled && !ui_.command_details() &&
-                                   !(ui_.commanding() && !modes.command));
-    auto controls =
-        PlayerCharacterController::read_input(input_router_, player_view_.character_input());
+                                   !(ui_.commanding() && !modes.command),
+                               input_router_.held(GameAction::FreeLook));
+    auto controls = PlayerCharacterController::read_input(input_router_,
+                                                          player_view_.character_input(), walking_);
     controls.crouch |= crouch_toggled_;
     controls.formation_orders = std::move(commands.formation_orders);
     controls.cancel_attack =
@@ -175,7 +182,8 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
     if (player_view_.first_person())
         player_view_.update_camera(delta_seconds, pose,
                                    world_presentation_.observer_eye_transform());
-    controls.point_direction = player_view_.camera().forward();
+    controls.point_direction =
+        player_view_.oblique() ? player_view_.camera().forward() : pose.look_direction();
     if (actor.ranged && player_view_.oblique()) {
         if (auto point = player_view_.ground_target(input_state.cursor(), window_->window_size(),
                                                     pose.position().y)) {

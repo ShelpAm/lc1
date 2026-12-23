@@ -1,4 +1,5 @@
 #pragma once
+#include "lc1/game/player/action-feedback.hpp"
 
 #include "lc1/game/character/character.hpp"
 #include "lc1/game/continent/continent.hpp"
@@ -20,6 +21,7 @@
 namespace lc1 {
 
 struct WorldDefinitions;
+struct BatchWorkers;
 
 struct TreePruning {
     std::uint32_t tree;
@@ -37,6 +39,7 @@ struct WorldPlayer {
     std::optional<std::uint32_t> pickup_resource{};
     std::optional<TreePruning> pruning{};
     std::optional<ServiceView> service{};
+    ActionFeedback feedback{};
     std::optional<std::uint64_t> sleep_hit{};
     float feedback_seconds = 0;
 };
@@ -55,7 +58,7 @@ class GameWorld {
     GameWorld(GameWorld &&) = delete;
     GameWorld &operator=(GameWorld &&) = delete;
 
-    ~GameWorld() = default;
+    ~GameWorld();
 
     Continent const &continent() const;
 
@@ -87,6 +90,14 @@ class GameWorld {
     // Keyid-ordered roster views; invalidated by roster changes.
     std::span<Character *const> characters();
     std::span<Character const *const> characters() const;
+
+    // Same index as characters(). Only consecutive simulation ticks can
+    // reuse the published state of a deferred actor.
+    bool deferred(std::size_t index) const
+    {
+        auto const &entry = schedule_[index];
+        return !entry.neighbour && entry.pending > 0;
+    }
 
     DialogSystem const &dialogs() const;
 
@@ -124,17 +135,18 @@ class GameWorld {
     auto const &weapons() const { return weapons_; }
 
   private:
-    void apply_equipment(Character &actor, EquipmentRequest const &request);
+    ActionResult apply_equipment(Character &actor, EquipmentRequest const &request);
     void build_world(Save const &save);
     void link_party_members(Save const &save);
     void refresh_character_roster();
-    void issue_formation(Character &leader, FormationRequest const &request);
+    ActionResult issue_formation(Character &leader, FormationRequest const &request);
     bool aim_bow(Character &shooter, Character const &target, WorldCollision const &collision,
                  bool lob = false);
     void archer_loadout(Character &actor, float distance);
     void update_arrows(float dt);
     void update_formations(float delta_seconds);
     void update_combat(float delta_seconds);
+    void schedule_characters(float delta_seconds);
     Character *character_by_id(std::uint32_t keyid, std::string_view what) const;
     Character *find_interaction_target(Character &actor, std::span<Character *const> nearby) const;
 
@@ -145,6 +157,9 @@ class GameWorld {
     MotionProfiles motion_profiles_;
     Continent continent_;
     Terrain terrain_;
+    Terrain motion_terrain_;
+    std::vector<glm::vec3> motion_boxes_;
+    std::uint64_t geometry_revision_ = 1;
     SimulationSettings const settings_;
     Hydrology hydrology_;
     std::vector<Tree> trees_;
@@ -159,8 +174,11 @@ class GameWorld {
     using Relation = std::pair<std::uint32_t, std::uint32_t>;
     Relations relations_;
     std::map<Relation, float> warnings_;
-    void apply_social(Character &actor, SocialRequest request);
-    void record_hit(Character &attacker, Character &victim);
+    // Directed (leader, attacker) contacts that do not implicate the attacker's party.
+    std::map<Relation, float> leader_threats_;
+    bool threatens_leader(Party const &party, Character const &target) const;
+    ActionResult apply_social(Character &actor, SocialRequest request);
+    void resolve_hit(Character &attacker, Character &victim, float damage);
     bool enforces(Character const &actor, Character const &other) const;
     bool raiding(Character const &actor, Character const &other) const;
     void change_relation(FactionRelation relation);
@@ -179,6 +197,30 @@ class GameWorld {
     std::unordered_map<std::uint32_t, std::unique_ptr<Character>> characters_;
     std::unordered_set<std::uint32_t> retired_character_ids_;
     std::vector<Character *> character_roster_;
+
+    // Entries follow the same stable keyid order as the authoritative roster.
+    struct Schedule {
+        glm::vec2 position{};
+        float pending{};
+        bool local{}, immediate{}, neighbour{};
+        std::uint32_t id{};
+        Party const *party{};
+        std::size_t next{};
+    };
+
+    std::unique_ptr<BatchWorkers> workers_;
+    std::vector<Schedule> schedule_;
+    std::vector<std::size_t> buckets_;
+    std::vector<Character *> active_;
+    std::vector<float> movement_steps_;
+
+    struct RemoteStep {
+        Character *actor;
+        float elapsed;
+    };
+
+    std::vector<RemoteStep> remote_steps_;
+    double schedule_time_{};
     // Stable map nodes own the values borrowed by player controllers.
     std::map<PlayerId, WorldPlayer> players_;
     // Destroy controllers before the characters, dialogs and player controls they borrow.

@@ -88,7 +88,7 @@ class TextPass {
 
   private:
     // Matches shaders/text.slang; the transform travels as its four columns so
-    // this pass uses no matrix type. See docs/external-defects.md.
+    // this pass uses no matrix type. See docs/technical-design/external-defects.md.
     struct PushData {
         glm::mat4 transform{1.0F};
         std::uint32_t atlas_index = 0;

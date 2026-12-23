@@ -17,6 +17,8 @@ void follow_detour()
     auto data = Save{slot.directory()}.data();
     for (auto &record : data.characters) {
         if (record.keyid == 1 || record.keyid >= 100024) {
+            record.base_walk_speed = 1.6F;
+            record.run_speed_bonus = 1.9F;
             record.x = 0;
             record.z = record.keyid == 1        ? 42.F
                        : record.keyid == 100024 ? 47.F
@@ -104,6 +106,19 @@ void character_contacts()
     auto hit = collision.move(start + glm::vec3{0, 0, 2}, {0, -5}, .3F, 1.8F);
     check(std::abs(hit.z - start.z - .8F) < .002F,
           "a single long sweep cannot tunnel through a wide character");
+    CharacterGrid grid{obstacles};
+    WorldCollision indexed{world.continent(), {}, {}, nullptr, {}, &grid};
+    for (float offset : {-.7F, 0.F, .7F}) {
+        auto const from = start + glm::vec3{offset, 0, 2};
+        check(indexed.move(from, {0, -5}, .3F, 1.8F) == collision.move(from, {0, -5}, .3F, 1.8F),
+              "grid preserves long sweeps and sliding on either side of an obstacle");
+    }
+    grid.publish(0, {start - glm::vec3{12, 0, 0}, .5F, 1.8F});
+    check(indexed.move(start + glm::vec3{0, 0, 2}, {0, -5}, .3F, 1.8F).z < start.z,
+          "a body crossing cells vacates its old position immediately");
+    grid.publish(0, {start, .5F, 1.8F});
+    check(indexed.move(start + glm::vec3{0, 0, 2}, {0, -5}, .3F, 1.8F) == hit,
+          "the next mover sees the published body");
     auto above = collision.move(start + glm::vec3{0, 2, 2}, {0, -5}, .3F, 1.8F);
     check(above.z < start.z, "disjoint vertical spans pass freely");
     auto away = collision.move(start + glm::vec3{0, 0, .2F}, {0, 1}, .3F, 1.8F);

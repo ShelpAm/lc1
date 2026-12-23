@@ -30,24 +30,31 @@ bool can_deal(GameWorld const &world, Character const &customer, Character const
 }
 
 // Stage both bags before committing a purchase, including the change in carried weight.
-bool purchase(Character &buyer, Character &seller, unsigned price, ResourceDefinition const *goods)
+ServiceResult purchase(Character &buyer, Character &seller, unsigned price,
+                       ResourceDefinition const *goods)
 {
     auto from = buyer.bag(), to = seller.bag();
-    if (!from.remove(moneta, price) || (goods && (!to.remove(*goods, 1) || !from.add(*goods, 1))) ||
-        !to.add(moneta, price))
-        return false;
+    if (!from.remove(moneta, price))
+        return ServiceResult::Funds;
+    if (goods && !to.remove(*goods, 1))
+        return ServiceResult::Stock;
+    if ((goods && !from.add(*goods, 1)) || !to.add(moneta, price))
+        return ServiceResult::Capacity;
     buyer.bag() = std::move(from);
     seller.bag() = std::move(to);
-    return true;
+    return ServiceResult::Done;
 }
 
-bool reserve(Southfield &v, Character &guest, Character &host, double now)
+ServiceResult reserve(Southfield &v, Character &guest, Character &host, double now)
 {
-    if (v.guest || !purchase(guest, host, bed_price, nullptr))
-        return false;
+    if (v.guest)
+        return ServiceResult::Occupied;
+    auto result = purchase(guest, host, bed_price, nullptr);
+    if (result != ServiceResult::Done)
+        return result;
     v.guest = guest.id().value;
     v.checkout = (std::floor((now - 8) / 24) + 1) * 24 + 8;
-    return true;
+    return ServiceResult::Done;
 }
 } // namespace
 
@@ -68,14 +75,14 @@ void GameWorld::advance_southfield()
                 purchase(merchant, farmer, grain_price(merchant) - 1, &grain);
         }
         if (due(12) && host.ai_controller() && can_deal(*this, host, merchant) &&
-            purchase(host, merchant, grain_price(merchant), &grain)) {
+            purchase(host, merchant, grain_price(merchant), &grain) == ServiceResult::Done) {
             // A 500 g sack yields two 250 g meals in the same bag.
             host.bag().remove(grain, 1);
             host.bag().add(meal, 2);
         }
         if (due(18) && traveller.ai_controller() && can_deal(*this, traveller, host)) {
             reserve(v, traveller, host, day + 18);
-            if (purchase(traveller, host, meal_price, &meal))
+            if (purchase(traveller, host, meal_price, &meal) == ServiceResult::Done)
                 traveller.bag().remove(meal, 1);
         }
     }
@@ -114,7 +121,7 @@ void GameWorld::visit_southfield(WorldPlayer &player, float delta_seconds)
     if (choice >= 0 && choice < (point == ServicePoint::Counter ? 3 : 2) &&
         !player.controls.interact) {
         result = ServiceResult::Unavailable;
-        bool success = false;
+
         bool const mine = v.guest == actor.id().value;
         bool const bed = point == ServicePoint::Bed;
         bool const checkout =
@@ -123,11 +130,11 @@ void GameWorld::visit_southfield(WorldPlayer &player, float delta_seconds)
             v.guest = 0;
             v.checkout = 0;
             player.sleep_hit.reset();
-            success = true;
+            result = ServiceResult::Done;
         }
         else if (bed && mine && choice == 0 && !actor.reacting_to_hit() && !actor.moving()) {
             player.sleep_hit = actor.hit_sequence();
-            success = true;
+            result = ServiceResult::Done;
         }
         else if (!bed && !checkout) {
             if (!open || !can_deal(*this, actor, vendor) ||
@@ -138,15 +145,13 @@ void GameWorld::visit_southfield(WorldPlayer &player, float delta_seconds)
             }
             else if (market) {
                 auto const price = grain_price(vendor);
-                success = choice == 0 ? purchase(actor, vendor, price, &grain)
-                                      : purchase(vendor, actor, price - 1, &grain);
+                result = choice == 0 ? purchase(actor, vendor, price, &grain)
+                                     : purchase(vendor, actor, price - 1, &grain);
             }
             else
-                success = choice == 0 ? purchase(actor, vendor, meal_price, &meal)
-                                      : reserve(v, actor, vendor, v.hour);
+                result = choice == 0 ? purchase(actor, vendor, meal_price, &meal)
+                                     : reserve(v, actor, vendor, v.hour);
         }
-        if (success)
-            result = ServiceResult::Done;
 
         player.feedback_seconds = 2;
     }

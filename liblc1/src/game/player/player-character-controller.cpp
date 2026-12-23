@@ -24,9 +24,9 @@ PlayerCharacterController::PlayerCharacterController(PlayerControls const &input
 {
 }
 
-CharacterIntent PlayerCharacterController::first_person(Character const &character,
-                                                        glm::vec2 movement, glm::vec2 look_delta,
-                                                        std::optional<glm::vec2> restored_angles)
+CharacterIntent PlayerCharacterController::direct(Character const &character, glm::vec2 movement,
+                                                  glm::vec2 look_delta,
+                                                  std::optional<glm::vec2> restored_angles)
 {
     if (!finite(movement) || !finite(look_delta))
         throw Error("invalid player input");
@@ -34,7 +34,6 @@ CharacterIntent PlayerCharacterController::first_person(Character const &charact
         glm::vec2{character.body_yaw() + character.look_yaw(), character.look_pitch()});
     if (restored_angles && !finite(*restored_angles))
         throw Error("invalid restored look angles");
-    constexpr float look_sensitivity = 0.05F;
     float const yaw = angles.x - look_delta.x * look_sensitivity;
     float const pitch = std::clamp(angles.y - look_delta.y * look_sensitivity, -89.0F, 89.0F);
     float const radians = glm::radians(yaw);
@@ -49,16 +48,16 @@ CharacterIntent PlayerCharacterController::first_person(Character const &charact
     };
 }
 
-CharacterIntent PlayerCharacterController::third_person(glm::vec2 movement, glm::vec3 view_heading)
+CharacterIntent PlayerCharacterController::oblique(glm::vec2 movement, glm::vec3 view_heading)
 {
     if (!finite(movement))
         throw Error("invalid player movement");
     if (!finite(view_heading))
-        throw Error("invalid third-person movement basis");
+        throw Error("invalid oblique movement basis");
     double const length =
         std::hypot(static_cast<double>(view_heading.x), static_cast<double>(view_heading.z));
     if (length == 0)
-        throw Error("third-person movement basis must have a horizontal direction");
+        throw Error("oblique movement basis must have a horizontal direction");
     view_heading = {static_cast<float>(view_heading.x / length), 0,
                     static_cast<float>(view_heading.z / length)};
     auto const right = glm::cross(view_heading, glm::vec3{0, 1, 0});
@@ -70,7 +69,8 @@ CharacterIntent PlayerCharacterController::third_person(glm::vec2 movement, glm:
 }
 
 PlayerControls PlayerCharacterController::read_input(GameInputRouter const &input,
-                                                     PlayerCharacterInput const &frame)
+                                                     PlayerCharacterInput const &frame,
+                                                     bool walking)
 {
     auto view = frame;
     if (!view.mouse_enabled)
@@ -85,7 +85,7 @@ PlayerControls PlayerCharacterController::read_input(GameInputRouter const &inpu
                     : glm::vec2{},
             .gait = !frame.keyboard_enabled          ? Gait::Walk
                     : input.held(GameAction::Sprint) ? Gait::Sprint
-                    : input.held(GameAction::Walk)   ? Gait::Walk
+                    : walking                        ? Gait::Walk
                                                      : Gait::Run,
             .crouch = frame.keyboard_enabled && input.held(GameAction::Crouch),
             .toggle_prone = frame.keyboard_enabled && input.pressed(GameAction::ToggleProne),
@@ -116,14 +116,14 @@ CharacterIntent PlayerCharacterController::decide(float)
     auto const movement = input_->movement;
     bool const enabled = keyboard_enabled || mouse_enabled;
     CharacterIntent intent;
-    if (mode == ViewMode::FirstPerson) {
+    if (mode != ViewMode::Oblique) {
         if (enabled || view_changed || look_delta != glm::vec2{})
-            intent = first_person(character, movement, look_delta,
-                                  view_changed ? restored_first_person_angles : std::nullopt);
+            intent = direct(character, movement, look_delta,
+                            view_changed ? restored_first_person_angles : std::nullopt);
     }
     else {
         if (enabled)
-            intent = third_person(movement, view_heading);
+            intent = oblique(movement, view_heading);
         if (view_changed)
             intent.look = glm::vec2{};
     }
@@ -152,9 +152,9 @@ CharacterIntent PlayerCharacterController::decide(float)
     }
     bool const aiming_bow =
         character.main_hand() && character.main_hand()->definition().kind() == WeaponKind::Ranged;
-    if ((mode == ViewMode::ThirdPerson || (mode == ViewMode::Oblique && aiming_bow)) &&
+    if (mode == ViewMode::Oblique && aiming_bow &&
         (character.preparing_attack() || intent.swing_weapon)) {
-        intent.body_direction = mode == ViewMode::Oblique ? input_->point_direction : view_heading;
+        intent.body_direction = input_->point_direction;
         intent.face_movement = false;
         intent.look = glm::vec2{};
     }

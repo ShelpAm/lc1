@@ -111,6 +111,7 @@ lc1_add_suite(world_map lc1_world_map_tests lc1_game
 )
 
 lc1_add_test_executable(lc1_swe_benchmark lc1_game EXCLUDE_FROM_ALL swe-benchmark.cpp)
+lc1_add_test_executable(lc1_population_benchmark lc1_game EXCLUDE_FROM_ALL population-benchmark.cpp)
 
 lc1_add_suite(terrain lc1_terrain_tests lc1_game
     SOURCES terrain.cpp
@@ -266,9 +267,9 @@ lc1_add_suite(game_world lc1_game_world_tests lc1_game
         discard_and_pick_up shovel_terrain iron_production authored_tree_placements
         forest_logging prototype_logging tree_felling_and_processing crouch_checkpoint proportions_checkpoint
         debug_flight_input melee_damage_and_save control_physics_camera_order
-        independent_interactions player_party_membership snapshot_lifetime
-        formation_layouts formation_depth formation_commands bow_flight archery_equipment archery_damage archery_training archery_orders archery_movement formation_fire formation_march formation_passage
-        follow_detour character_contacts movement_during_npc_dialog social_rules party_hostility service_contracts dynamic_npc_roster world_and_save reload_world world_applies_control
+        independent_interactions player_party_membership snapshot_lifetime remote_population
+        formation_layouts formation_depth neutral_attack_order formation_recall archer_recall formation_adherence formation_commands bow_flight archery_equipment archery_damage archery_training archery_orders archery_movement formation_fire formation_march formation_passage
+        follow_detour character_contacts movement_during_npc_dialog bandit_ambush social_rules neutral_accident party_hostility service_contracts dynamic_npc_roster world_and_save reload_world world_applies_control
         player_movement_and_save attack_animation_timing house_patrol_save
         village_residents daily_routine southfield_services scenario_inventory processing_checkpoint
 )

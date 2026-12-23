@@ -2,12 +2,17 @@
 #include "lc1/game/character/ai-character-controller.hpp"
 
 namespace lc1 {
-// Stays idle until a dialog or party order requires a response.
+// Idle guards return to their raid zone after a pursuit.
 class IdleAiCharacterController final : public AiCharacterController {
   public:
     using AiCharacterController::AiCharacterController;
 
   private:
+    bool allows_coarse_update() const override
+    {
+        return autonomous() && !engaged() && !in_formation();
+    }
+
     CharacterIntent decide_behavior(float delta_seconds) override;
 };
 } // namespace lc1

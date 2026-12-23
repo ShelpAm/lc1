@@ -206,6 +206,63 @@ void snapshot_lifetime()
     }
 }
 
+void remote_population()
+{
+    using namespace lc1;
+    TestSaveSlot save;
+    auto data = Save{save.directory()}.data();
+    data.session.players.clear();
+    data.session.example = 0;
+    Save::write(save.directory(), data);
+    SimulationSettings settings{};
+    settings.world.tick_rate = 20;
+    GameWorld world{Save{save.directory()}, dialog_catalog, fixtures, {}, settings};
+
+    class Walker final : public CharacterController {
+      public:
+        bool allows_coarse_update() const override { return true; }
+
+        CharacterIntent decide(float dt) override
+        {
+            elapsed += dt;
+            return {.move = {1, 0}};
+        }
+
+        float elapsed = 0;
+    } walker;
+
+    auto &actor = world.spawn_npc(3, {.keyid = 90423, .name = "Traveller", .base_walk_speed = 1.F},
+                                  {.position = {0, 0, 32}});
+    auto const id = actor.id();
+    RestoreCharacterController restore{actor, actor.controller()};
+    actor.set_controller(&walker);
+    auto const first = capture_world(world);
+    auto frame = first;
+    bool shared = false;
+    for (int i = 0; i < 40; ++i) {
+        world.update(.05F, {});
+        auto next = capture_world(world, 1, &frame);
+        check(next.character_count() == world.characters().size() &&
+                  next.character(id).pose.position() == actor.position(),
+              "every distant traveller remains addressable at its latest authoritative position");
+        shared |= &frame.character(id) == &next.character(id);
+        frame = std::move(next);
+    }
+    check(shared && walker.elapsed > 1 && walker.elapsed <= 2.001F &&
+              std::abs(actor.position().x - walker.elapsed) < .01F,
+          "remote walking consumes elapsed time and shares unchanged snapshots");
+    check(first.character(id).pose.position().x == 0, "earlier snapshots remain immutable");
+    actor.take_damage(1);
+    world.update(.05F, {});
+    auto const hit = capture_world(world, 1, &frame);
+    check(hit.character(id).health == actor.health() && frame.character(id).health > actor.health(),
+          "a hit immediately wakes a distant character");
+    auto const saved = world.snapshot();
+    auto const found = std::ranges::find(saved.characters, id.value, &SerializedCharacter::keyid);
+    check(found != saved.characters.end() && found->x == actor.position().x,
+          "world saves retain remote positions");
+}
+
 void dynamic_npc_roster()
 {
     using namespace lc1;

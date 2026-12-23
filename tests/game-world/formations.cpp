@@ -149,6 +149,232 @@ void formation_depth()
     }
 }
 
+void neutral_attack_order()
+{
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.example = 0;
+    for (auto &c : data.characters) {
+        if (c.keyid == 2) {
+            c.x = 4;
+            c.main_hand = 1001;
+            c.combat_behavior = CombatBehavior::Defensive;
+        }
+        if (c.keyid == 100024)
+            c.x = 8;
+    }
+    Save::write(slot.directory(), data);
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    constexpr PlayerId id{1};
+    auto &leader = world.player(id);
+    auto &soldier = world.character(CharacterId{2});
+    auto &target = world.character(CharacterId{100024});
+    target.set_controller(nullptr);
+    using enum FormationAction;
+    world.update(0, {{id,
+                      {.formation_orders = {{.action = Assign, .number = 1, .members = {2}},
+                                            {.action = Order,
+                                             .number = 1,
+                                             .order = FormationOrder::Charge,
+                                             .target = target.id().value}}}}});
+    auto const &group = leader.party()->formations().front();
+    check(group.target == target.id().value && !world.is_hostile(leader, target) &&
+              world.relations().crimes.empty(),
+          "explicit orders select a neutral without starting a fight before contact");
+    for (int i = 0; i < 160 && !target.hit_sequence(); ++i)
+        world.update(.02F, {});
+    check(target.hit_sequence() && world.is_hostile(target, leader) &&
+              world.relations().wanted(soldier.id().value, target.party()->faction()),
+          "the first ordered strike on a neutral leader is deliberate");
+    check(!leader.attack_sequence(), "the commander need not attack personally");
+}
+
+void formation_recall()
+{
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.example = 0;
+    std::ranges::find(data.parties, 3U, &SerializedParty::keyid)->faction = 2;
+    Relations relations;
+    relations.diplomacy = {{1, 2, 0, DiplomaticStatus::War}};
+    data.session.relations = relations;
+    for (auto &c : data.characters) {
+        if (c.keyid == 2) {
+            c.x = 4;
+            c.z = 52;
+            c.main_hand = 1001;
+            c.combat_behavior = CombatBehavior::Aggressive;
+        }
+        else if (c.keyid == 100024) {
+            c.x = 4;
+            c.z = 48;
+        }
+        else if (c.keyid == 100025)
+            c.z = 25;
+    }
+    Save::write(slot.directory(), data);
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    constexpr PlayerId player{1};
+    auto &soldier = world.character(CharacterId{2});
+    auto &enemy = world.character(CharacterId{100024});
+    enemy.set_controller(nullptr);
+    using enum FormationOrder;
+    using enum FormationAction;
+    auto send = [&](FormationRequest r) { world.update(0, {{player, {.formation_orders = {r}}}}); };
+    auto run = [&](int count) {
+        for (int i = 0; i < count; ++i)
+            world.update(.02F, {});
+    };
+    send({.action = Assign, .number = 1, .members = {2}});
+    auto const &group = world.player(player).party()->formations().front();
+    run(8);
+    check(soldier.position().z > 52, "follow ignores a nearby enemy far from the leader");
+    send({.action = Order, .number = 1, .order = Move, .point = {4, 60}});
+    run(220);
+    check(group.order == Hold && std::abs(soldier.position().z - 60) < .55F &&
+              !soldier.attack_sequence(),
+          "move passes threats and defends the destination without chasing back");
+    send({.action = Order, .number = 1, .order = Advance, .point = {4, 40}});
+    run(25);
+    check(soldier.position().z < 59, "advance can close with the enemy en route");
+    send({.action = Order, .number = 1, .order = Regroup});
+    run(220);
+    check(group.order == Hold &&
+              glm::distance(soldier.position(), world.player(player).position()) < 3,
+          "regroup interrupts pursuit and holds by the leader");
+    auto const home = soldier.position();
+    enemy.move(world.continent(), home + glm::vec3{5, 0, 0} - enemy.position());
+    run(12);
+    check(soldier.position().x > home.x + .2F, "a nearby threat is engaged after regroup");
+    enemy.move(world.continent(), {5, 0, 0});
+    run(100);
+    check(glm::distance(soldier.position(), home) < .5F,
+          "pursuit ends when the target leaves the defended area");
+}
+
+void archer_recall()
+{
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.example = 0;
+    std::ranges::find(data.parties, 3U, &SerializedParty::keyid)->faction = 2;
+    Relations state;
+    state.diplomacy = {{1, 2, 0, DiplomaticStatus::War}};
+    data.session.relations = state;
+    for (auto &c : data.characters) {
+        if (c.keyid == 2) {
+            c.x = 4;
+            c.z = 52;
+            c.main_hand = 1004;
+            c.bag = {{12, 10}};
+            c.combat_behavior = CombatBehavior::Aggressive;
+        }
+        else if (c.keyid == 100024) {
+            c.x = 4;
+            c.z = 43;
+        }
+        else if (c.keyid == 100025)
+            c.z = 18;
+    }
+    Save::write(slot.directory(), data);
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    constexpr PlayerId player{1};
+    auto &archer = world.character(CharacterId{2});
+    world.character(CharacterId{100024}).set_controller(nullptr);
+    using enum FormationAction;
+    using enum FormationOrder;
+    world.update(.1F, {{player,
+                        {.formation_orders = {{.action = Assign, .number = 1, .members = {2}},
+                                              {.action = Order, .number = 1, .order = Hold}}}}});
+    check(archer.bow_draw().has_value(), "stationary archer can shoot beyond the pursuit radius");
+    world.update(.02F, {{player,
+                         {.formation_orders = {
+                              {.action = Order, .number = 1, .order = Move, .point = {4, 60}}}}}});
+    auto const &group = world.player(player).party()->formations().front();
+    for (int i = 0; i < 300 && group.order == Move; ++i) {
+        check(!archer.bow_draw() && archer.bag().quantity_of(12) == 10,
+              "relocation cancels drawing without consuming arrows");
+        world.update(.02F, {});
+    }
+    check(group.order == Hold && std::abs(archer.position().z - 60) < .55F,
+          "archer reaches the ordered position");
+    for (int i = 0; i < 150 && archer.bag().quantity_of(12) == 10; ++i)
+        world.update(.02F, {});
+    check(archer.bag().quantity_of(12) < 10, "archer resumes fire at the destination");
+}
+
+void formation_adherence()
+{
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.example = 0;
+    std::ranges::find(data.parties, 3U, &SerializedParty::keyid)->faction = 2;
+    Relations state;
+    state.guards = {100024};
+    state.crimes = {{1, 2, 1, 0, 5}};
+    data.session.relations = state;
+    for (auto &c : data.characters) {
+        if (c.keyid == 1)
+            c.bag = {{1, 10}};
+        if (c.keyid == 2) {
+            c.x = -5;
+            c.z = 64;
+            c.combat_behavior = CombatBehavior::Defensive;
+            c.main_hand = 1001;
+        }
+        if (c.keyid == 100024) {
+            c.x = 1;
+            c.combat_behavior = CombatBehavior::Defensive;
+            c.main_hand = 1001;
+        }
+        if (c.keyid == 100025)
+            c.z = 40;
+    }
+    Save::write(slot.directory(), data);
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    constexpr PlayerId player{1};
+    auto &leader = world.player(player);
+    auto &soldier = world.character(CharacterId{2});
+    auto &guard = world.character(CharacterId{100024});
+    auto const home = soldier.position();
+    using enum FormationAction;
+    auto send = [&](FormationRequest request) {
+        world.update(0, {{player, {.formation_orders = {request}}}});
+    };
+    send({.action = Assign, .number = 1, .members = {2}});
+    send({.action = Order, .number = 1, .order = FormationOrder::Hold});
+    send({.action = Adherence, .number = 1, .adherence = FormationAdherence::Strict});
+    check(!world.is_hostile(soldier, guard), "a warrant alone is not a hit on the leader");
+    for (int i = 0; i < 150 && !leader.hit_sequence(); ++i)
+        world.update(.02F, {});
+    check(leader.hit_sequence() && world.is_hostile(soldier, guard) &&
+              world.is_hostile(leader, guard) &&
+              !world.is_hostile(soldier, world.character(CharacterId{100025})),
+          "a guard hitting the leader makes that guard a party enemy");
+    for (int i = 0; i < 25; ++i)
+        world.update(.02F, {});
+    check(glm::distance(soldier.position(), home) < .1F,
+          "strict hold stays at the assigned slot despite hostility");
+    send({.action = Adherence, .number = 1, .adherence = FormationAdherence::Flexible});
+    for (int i = 0; i < 60 && soldier.position().x < home.x + .8F; ++i)
+        world.update(.02F, {});
+    check(soldier.position().x > home.x + .5F &&
+              leader.party()->formations().front().order == FormationOrder::Hold,
+          "flexible defenders leave their slot without replacing hold");
+    for (int i = 0; i < 200 && !guard.hit_sequence(); ++i)
+        world.update(.02F, {});
+    check(guard.hit_sequence(), "escort reaches and hits the guard");
+    check(world.relations().wanted(soldier.id().value, 2) &&
+              !world.is_hostile(soldier, world.character(CharacterId{100025})),
+          "the escort strikes the guard and incurs its own fine without involving civilians");
+    world.update(0, {{player, {.social = SocialRequest{SocialAction::PayFine, 2}}}});
+    check(!world.is_hostile(soldier, guard), "settling the warrant ends the enforcement threat");
+    for (int i = 0; i < 120; ++i)
+        world.update(.02F, {});
+    check(glm::distance(soldier.position(), home) < .3F,
+          "the soldier returns to the same slot after combat");
+}
+
 void formation_commands()
 {
     TestSaveSlot slot;
@@ -167,12 +393,17 @@ void formation_commands()
     send({.action = Assign, .number = 1, .members = {100025, 100026, 100027, 1, 100024}});
     check(group().members.size() == 3, "only owned AI members can form ranks");
     send({.action = Shape, .number = 1, .shape = FormationShape::Wedge});
+    check(group().adherence.value() == FormationAdherence::Flexible,
+          "new groups allow autonomous combat");
+    send({.action = Adherence, .number = 1, .adherence = FormationAdherence::Strict});
     auto const initial_angle = group().wedge_angle.value();
     send({.action = AdjustLayout, .number = 1, .adjustment = LayoutCommand::OpenWedge});
     Save::write(slot.directory(), world.snapshot());
     {
         GameWorld restored{Save{slot.directory()}, dialog_catalog, fixtures};
         auto const &wedge = restored.player(player).party()->formations().front();
+        check(wedge.adherence.value() == FormationAdherence::Strict,
+              "adherence survives save/load");
         check(wedge.wedge_angle.value() > initial_angle &&
                   wedge.wedge_angle.value() == group().wedge_angle.value(),
               "manual wedge angle survives save/load");
@@ -180,6 +411,14 @@ void formation_commands()
     send({.action = Assign, .number = 2, .members = {100027}});
     check(group().members.size() == 2 && party->formations().size() == 2,
           "transferring a soldier cannot duplicate it");
+    check(group().adherence.value() == FormationAdherence::Strict &&
+              party->formations().back().adherence.value() == FormationAdherence::Flexible,
+          "groups have independent adherence");
+    send({.action = Adherence, .adherence = FormationAdherence::Flexible});
+    check(std::ranges::all_of(
+              party->formations(),
+              [](auto const &g) { return g.adherence.value() == FormationAdherence::Flexible; }),
+          "all-groups command applies to each formation");
     send({.action = Shape, .number = 1, .shape = FormationShape::Line});
     send({.action = Commander, .number = 1, .target = 100025});
     send({.action = Order,
@@ -307,6 +546,8 @@ void formation_march()
     data.equipments.push_back({9, EquipmentType::Shield, 0});
     data.weapons.push_back({.keyid = 1010, .attack = 9, .range = 2.45F, .model = {}});
     for (auto &c : data.characters) {
+        c.base_walk_speed = 1.6F;
+        c.run_speed_bonus = 1.9F;
         if (c.keyid == 1) {
             c.x = 0;
             c.z = 48;

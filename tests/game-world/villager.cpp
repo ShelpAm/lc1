@@ -115,6 +115,7 @@ void house_patrol_save()
     for (auto &state : data.characters) {
         if (state.keyid != example)
             continue;
+        state.base_walk_speed = 1.6F;
         state.x = 36;
         state.y = 7.8F;
         state.z = 23;

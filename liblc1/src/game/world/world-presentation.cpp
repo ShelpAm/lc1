@@ -19,7 +19,7 @@ namespace {
 // One font per frame, and its atlas is fixed once constructed: the face has to cover every
 // script save data can hold, because the atlas requests only the codepoints that will be
 // drawn. `runtime/client/assets/` is versioned via Git LFS; see
-// docs/text-rendering.md.
+// docs/technical-design/text-rendering.md.
 constexpr std::string_view font_file = "fonts/SourceHanSansCN-Regular.otf";
 
 DialogPresentation load_world_text(DialogCatalog const &dialogs, Continent const &continent,
@@ -56,6 +56,9 @@ std::u32string font_codepoints(WorldSnapshot const &world, DialogPresentation co
     };
     for (auto const &character : world.characters)
         append(character.name);
+    if (world.remote)
+        for (auto const &entry : *world.remote)
+            append(entry.state->name);
     return codepoints;
 }
 
@@ -87,8 +90,9 @@ WorldPresentation::WorldPresentation(Device const &device, std::filesystem::path
       particles_(ParticleEffects::load(presentation_root / "effects.yaml")),
       items_(presentation_root / "items.yaml", *world.definitions, resources_),
       trees_(tree_models_, world.trees, scene_, resources_, items_),
-      ore_(world.ore_nodes, scene_, items_), characters_(world, observer), output_(output),
-      audio_rate_(world.time_rate), audio_(environment_.definition(), asset_root, world.time_rate)
+      ore_(world.ore_nodes, scene_, items_), characters_(world, observer, resources_, items_),
+      output_(output), audio_rate_(world.time_rate),
+      audio_(environment_.definition(), asset_root, world.time_rate)
 {
     std::size_t sound = 0;
     for (auto name : {"draw.wav", "release.wav", "flight.wav", "impact.wav"})
@@ -100,7 +104,7 @@ WorldPresentation::WorldPresentation(Device const &device, std::filesystem::path
 
     output_.bloom_strength = 0.12F;
 
-    characters_.sync(scene_, resources_, items_);
+    characters_.sync(scene_);
     sun_ = scene_.add_light(to_light(scene::DirectionalLight{}));
     lights_.push_back(sun_);
     for (auto const &light : environment_.definition().lights)
@@ -128,7 +132,7 @@ WorldPresentation::WorldPresentation(Device const &device, std::filesystem::path
     update_scene(0, {});
 
     spdlog::info("[presentation] ready characters={} model_resources={} draws={}",
-                 world.characters.size(), resources_.size(), scene_.draw_count());
+                 world.character_count(), resources_.size(), scene_.draw_count());
 }
 
 scene::Model const &WorldPresentation::character_model(std::uint32_t keyid) const
@@ -399,7 +403,7 @@ float WorldPresentation::water_depth(glm::vec3 position) const
 
 bool WorldPresentation::update(float delta_seconds, WorldPresentationInput const &input)
 {
-    characters_.sync(scene_, resources_, items_);
+    characters_.sync(scene_);
     if (input.cycle_lighting)
         lighting_mode_ = (lighting_mode_ + 1) % std::tuple_size_v<decltype(HudText::lighting)>;
     output_.exposure =

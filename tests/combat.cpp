@@ -249,6 +249,9 @@ void directional_attacks()
         arena.attacker.resolve_attack(arena.characters, arena.world);
         check(!arena.attacker.preparing_attack() && arena.target.health() == health - 10,
               "releasing each direction hits a target in front exactly once");
+        arena.attacker.update(0, arena.world);
+        check(!arena.attacker.attack_bounds(),
+              "a zero-time update does not generate an empty blade sweep");
         arena.step(1);
         check(arena.target.health() == health - 10, "recovery cannot repeat a released hit");
     }

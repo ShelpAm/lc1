@@ -72,21 +72,22 @@ struct PlayerControls {
 // camera rather than the character.
 class PlayerCharacterController : public CharacterController {
   public:
+    static constexpr float look_sensitivity = 0.05F;
     // Required input borrow, owned by the simulation and updated before each tick.
     explicit PlayerCharacterController(PlayerControls const &input);
 
     static PlayerControls read_input(GameInputRouter const &input,
-                                     PlayerCharacterInput const &frame);
+                                     PlayerCharacterInput const &frame, bool walking = false);
 
     CharacterIntent decide(float delta_seconds) override;
 
-    // Pure resolution for the first-person view. `restored_angles` supplies the remembered
+    // Pure resolution for both direct views. `restored_angles` supplies the remembered
     // absolute yaw/pitch after a view switch; std::nullopt derives them from the character.
-    static CharacterIntent first_person(Character const &character, glm::vec2 movement,
-                                        glm::vec2 look_delta,
-                                        std::optional<glm::vec2> restored_angles = {});
+    static CharacterIntent direct(Character const &character, glm::vec2 movement,
+                                  glm::vec2 look_delta,
+                                  std::optional<glm::vec2> restored_angles = {});
     // WASD in the horizontal camera basis; the body turns toward the requested movement.
-    static CharacterIntent third_person(glm::vec2 movement, glm::vec3 view_heading);
+    static CharacterIntent oblique(glm::vec2 movement, glm::vec3 view_heading);
 
   private:
     PlayerControls const *input_;

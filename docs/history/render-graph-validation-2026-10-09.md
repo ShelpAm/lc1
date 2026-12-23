@@ -1,7 +1,7 @@
 # RenderGraph 验证记录（2026-10-09）
 
 本文保存当时的验证结果，不代表后续提交或其他平台通过验证。
-当前设计见 [RenderGraph](../render-graph.md)。日志路径相对于仓库根目录，构建产物不保证长期保留。
+当前设计见 [RenderGraph](../technical-design/render-graph.md)。日志路径相对于仓库根目录，构建产物不保证长期保留。
 
 
 Linux Clang Debug，RTX 4060 Laptop GPU，NVIDIA 610.57.04：

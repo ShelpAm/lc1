@@ -304,12 +304,16 @@ bool Character::accepts_ambient_requests() const
 }
 
 void Character::update(float delta_seconds, Continent const &continent, std::span<Tree const> trees,
-                       std::span<OreNode const> ores, std::span<CharacterObstacle const> characters)
+                       std::span<OreNode const> ores, CharacterGrid const *grid, bool distant)
 {
     if (!std::isfinite(delta_seconds) || delta_seconds < 0)
         throw Error("invalid character update time");
     attack_sweep_.reset();
-    WorldCollision const collision{continent, trees, ores, terrain_, characters};
+    auto const *ai = ai_controller();
+    bool const travel = distant && !dead() && !reacting_to_hit() && !preparing_attack() &&
+                        attack_progress() >= 1 && companion_order() == CompanionOrder::None &&
+                        (!ai || (!ai->engaged() && !ai->in_formation()));
+    WorldCollision const collision{continent, trees, ores, terrain_, {}, grid, travel};
     // A newly fallen trunk can occupy a character's feet. Lift the body onto its
     // support surface before motion performs its strict starting-clearance check.
     if (!debug_flying()) {
@@ -344,12 +348,8 @@ void Character::update(float delta_seconds, Continent const &continent, std::spa
     reaction_time_ = std::min(reaction_limit(), reaction_time_ + delta_seconds);
     auto intent = !blocked && controller_ ? controller_->decide(delta_seconds) : CharacterIntent{};
     if (!debug_flying()) {
-        if (!characters.empty() && intent.move != glm::vec2{} &&
-            companion_order() == CompanionOrder::Follow)
+        if (grid && intent.move != glm::vec2{} && companion_order() == CompanionOrder::Follow)
             ai_controller()->steer_follow(intent, collision);
-        auto const inward = glm::dot(intent.move, blocked_approach_);
-        if (inward > 0)
-            intent.move -= blocked_approach_ * inward;
     }
     pointing_ = intent.point;
     if (pointing_ || (intent.swing_weapon && !intent.unarmed && main_hand_ &&
@@ -410,7 +410,7 @@ void Character::update(float delta_seconds, Continent const &continent, std::spa
     auto const attack_delta = delta_seconds * combat::swing_duration / attack_duration_;
     attack_elapsed_ = std::min(preparing_attack_ ? attack_windup() : combat::swing_duration,
                                attack_elapsed_ + attack_delta);
-    if (!blocked && !preparing_attack_ && begin < attack_active_end() &&
+    if (attack_elapsed_ > begin && !blocked && !preparing_attack_ && begin < attack_active_end() &&
         attack_elapsed_ > attack_windup())
         attack_sweep_ =
             AttackSweep{begin, begin + attack_delta, from, position(), from_yaw, body_yaw()};
@@ -739,7 +739,7 @@ void Character::set_detained(bool value)
     detained_ = value;
 }
 
-void Character::take_damage(float amount)
+void Character::take_damage(float amount, bool stagger)
 {
     if (!std::isfinite(amount) || amount < 0)
         throw Error("damage must be finite and nonnegative");
@@ -749,7 +749,7 @@ void Character::take_damage(float amount)
     health_lost_ += std::min(amount, previous_health);
     bow_release_ = 0;
     ++hit_sequence_;
-    reaction_time_ = 0;
+    reaction_time_ = stagger ? 0 : reaction_limit();
     attack_elapsed_ = combat::swing_duration;
     bow_draw_.reset();
     preparing_attack_ = false;
@@ -857,11 +857,10 @@ std::optional<GroundBounds> Character::attack_bounds() const
     return GroundBounds{glm::min(from, to) - margin, glm::max(from, to) + margin};
 }
 
-std::span<CharacterId const> Character::resolve_attack(std::span<Character *const> targets,
-                                                       Continent const &continent,
-                                                       std::span<Tree> trees,
-                                                       std::span<OreNode> ore_nodes,
-                                                       std::optional<CharacterId> duel_opponent)
+std::span<CharacterId const>
+Character::resolve_attack(std::span<Character *const> targets, Continent const &continent,
+                          std::span<Tree> trees, std::span<OreNode> ore_nodes,
+                          std::function<void(Character &, float)> const &on_hit)
 {
     auto const *weapon = unarmed_attack_ ? nullptr : main_hand_;
     auto const pending = std::exchange(attack_sweep_, std::nullopt);
@@ -997,10 +996,10 @@ std::span<CharacterId const> Character::resolve_attack(std::span<Character *cons
             attack_victims_.push_back(target->id());
             if (target->blocks_with_shield(position()))
                 continue;
-            auto damage = attack_property_.attack;
-            if (duel_opponent == target->id())
-                damage = std::min(damage, std::max(0.F, target->health() - 1.F));
-            target->take_damage(damage);
+            if (on_hit)
+                on_hit(*target, attack_property_.attack);
+            else
+                target->take_damage(attack_property_.attack);
         }
     }
     return std::span{attack_victims_}.subspan(previous_hits);
@@ -1115,6 +1114,6 @@ float Character::run_speed() const
 
 float Character::sprint_speed() const
 {
-    return (walk_speed() + run_speed_bonus_ + 3.0F) * level_.pace_multiplier();
+    return (walk_speed() + run_speed_bonus_ + 2.2F) * level_.pace_multiplier();
 }
 } // namespace lc1

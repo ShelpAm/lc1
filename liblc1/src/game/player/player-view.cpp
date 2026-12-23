@@ -9,15 +9,19 @@
 #include <spdlog/spdlog.h>
 
 namespace lc1 {
+glm::vec3 PlayerView::screen_ray(glm::vec2 pixel, glm::vec2 viewport) const
+{
+    auto uv = pixel / viewport * 2.F - 1.F;
+    auto const direction = glm::inverse(camera_.projection_matrix()) * glm::vec4{uv.x, -uv.y, 1, 1};
+    return glm::normalize(glm::transpose(glm::mat3(camera_.view_matrix())) * glm::vec3(direction));
+}
+
 std::optional<glm::vec3> PlayerView::ground_target(glm::vec2 pixel, glm::vec2 viewport,
                                                    float height) const
 {
     if (viewport.x <= 0 || viewport.y <= 0)
         return {};
-    auto uv = pixel / viewport * 2.F - 1.F;
-    auto const direction = glm::inverse(camera_.projection_matrix()) * glm::vec4{uv.x, -uv.y, 1, 1};
-    auto const ray =
-        glm::normalize(glm::transpose(glm::mat3(camera_.view_matrix())) * glm::vec3(direction));
+    auto const ray = screen_ray(pixel, viewport);
     if (ray.y >= -.001F)
         return {};
     auto const origin = camera_.position();
@@ -81,11 +85,12 @@ void PlayerView::toggle(CharacterPose const &player)
         break;
     case ViewMode::FirstPerson:
         mode_ = ViewMode::ThirdPerson;
-        third_person_camera_.set_angles(first_person_camera_.remembered_angles());
+
         update_camera(0.0F, player);
         spdlog::debug("[camera] third-person");
         break;
     case ViewMode::ThirdPerson:
+        look_offset_ = {};
         mode_ = ViewMode::Oblique;
         // Recenter while preserving zoom and the Y lock state.
         oblique_camera_.recenter(player.position());
@@ -109,20 +114,23 @@ void PlayerView::update_view_mode(CameraActions actions, CharacterPose const &pl
         oblique_camera_.apply(camera_);
 }
 
-void PlayerView::prepare_input(glm::vec2 look_delta, bool keyboard_enabled, bool mouse_enabled)
+void PlayerView::prepare_input(glm::vec2 look_delta, bool keyboard_enabled, bool mouse_enabled,
+                               bool free_look)
 {
-    if (mode_ == ViewMode::ThirdPerson && mouse_enabled && !view_changed_)
-        third_person_camera_.orbit(look_delta);
+    free_look_ = !oblique() && keyboard_enabled && mouse_enabled && free_look;
+    if (free_look_ && !view_changed_) {
+        look_offset_ -= look_delta * PlayerCharacterController::look_sensitivity;
+        look_offset_.x = std::remainder(look_offset_.x, 360.F);
+    }
     character_input_ = {
-        .look_delta = view_changed_ ? glm::vec2{} : look_delta,
+        .look_delta = view_changed_ || free_look_ ? glm::vec2{} : look_delta,
         .keyboard_enabled = keyboard_enabled,
         .mouse_enabled = mouse_enabled,
         .mode = mode_,
         .view_changed = view_changed_,
         .restored_first_person_angles = first_person_camera_.remembered_angles(),
-        .view_heading = !first_person() && (keyboard_enabled || mouse_enabled)
-                            ? (oblique() ? camera_.heading() : third_person_camera_.heading())
-                            : glm::vec3{},
+        .view_heading =
+            oblique() && (keyboard_enabled || mouse_enabled) ? camera_.heading() : glm::vec3{},
     };
     view_changed_ = false;
 }
@@ -152,15 +160,25 @@ void PlayerView::update_camera(float delta_seconds, CharacterPose const &player,
                                std::optional<glm::mat4> eye_transform, std::span<Tree const> trees,
                                std::span<OreNode const> ores, Terrain const *terrain)
 {
+    if (!free_look_) {
+        look_offset_ *= std::exp(-18.F * delta_seconds);
+        if (glm::length(look_offset_) < 0.01F)
+            look_offset_ = {};
+    }
+    auto pose = player;
+    pose.relative_look_yaw += look_offset_.x;
+    pose.relative_look_pitch = std::clamp(player.look_pitch() + look_offset_.y, -89.F, 89.F);
+    if (free_look_)
+        look_offset_.y = pose.relative_look_pitch - player.look_pitch();
     switch (mode_) {
     case ViewMode::Oblique:
         oblique_camera_.update(delta_seconds, camera_, player.position());
         break;
     case ViewMode::FirstPerson:
-        first_person_camera_.update(camera_, player, eye_transform);
+        first_person_camera_.update(camera_, pose, eye_transform);
         break;
     case ViewMode::ThirdPerson:
-        third_person_camera_.update(camera_, player, *continent_, trees, ores, terrain);
+        third_person_camera_.update(camera_, pose, *continent_, trees, ores, terrain);
         break;
     }
 }

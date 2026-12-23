@@ -106,6 +106,7 @@ enum class Key : std::uint8_t {
     RightShift,
     LeftControl,
     RightControl,
+    CapsLock,
     LeftAlt,
     RightAlt,
     LeftSuper,

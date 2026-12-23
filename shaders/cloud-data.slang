@@ -2,7 +2,7 @@
 struct CloudData {
     // Camera-relative position from clip space, stored column by column: whole-matrix loads
     // through a heap ConstantBuffer are mishandled by the NVIDIA driver here, see
-    // docs/external-defects.md.
+    // docs/technical-design/external-defects.md.
     float4 inverse_view_projection_0;
     float4 inverse_view_projection_1;
     float4 inverse_view_projection_2;

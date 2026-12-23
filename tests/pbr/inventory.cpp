@@ -31,6 +31,22 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
     auto state = lc1::capture_world(world);
     auto presentation = make_presentation(device, world, state, {}, lc1::PlayerId{1});
     auto const id = state.players.at(lc1::PlayerId{1}).character_id;
+    auto const initial_wearer =
+        *std::ranges::find(state.characters, id.value, &lc1::CharacterSnapshot::keyid);
+    auto remote = initial_wearer;
+    remote.keyid = state.characters.back().keyid + 1;
+    remote.pose.world_transform.position.x += 2000.F;
+    state.characters.push_back(remote);
+    presentation.update(0, {});
+    auto const remote_id = lc1::CharacterId{remote.keyid};
+    check(!presentation.character_preview(remote_id, 0, 1).scene.draws().empty(),
+          "a distant roster member can be inspected without a world placement");
+    state.characters.back().pose.world_transform.position =
+        state.player(lc1::PlayerId{1}).pose.position();
+    presentation.update(0, {});
+    check(presentation.character_model(remote.keyid).state.visible,
+          "an arriving character gets a visible world placement");
+    state.characters.pop_back();
     auto &wearer = *std::ranges::find(state.characters, id.value, &lc1::CharacterSnapshot::keyid);
     wearer.pose.body.half_width = 0.42F;
     presentation.update(0.1F, {.first_person = true});
@@ -195,6 +211,29 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
     io.DeltaTime = 1.0F / 30.0F;
     lc1::scene::Scene backdrop;
     backdrop.set_sky(lc1::scene::Sky{.color = {0.01F, 0.015F, 0.02F}});
+    auto draw_ui = [&] {
+        ui.update({.world = state,
+                   .player_id = lc1::PlayerId{1},
+                   .presentation = presentation,
+                   .player_view = player_view,
+                   .window = window,
+                   .music = music,
+                   .saves = {},
+                   .current_save = "01",
+                   .character_preview_texture = texture});
+    };
+    auto overlay = [&](lc1::CommandBuffer &commands, lc1::GpuImage const &target) {
+        lc1::RenderGraph graph;
+        graph.import_resource("output.ui_text");
+        imgui.add_pass(graph, {&target.view(), target.extent()});
+        check(graph.compile().has_value(), "compile inventory overlay");
+        graph.execute(commands);
+    };
+    auto capture_overlay = [&](int frame) {
+        return capture(device, renderer, frames[frame % 2], camera, backdrop,
+                       {.width = 1280, .height = 900}, {}, vk::Format::eR8G8B8A8Unorm, {}, nullptr,
+                       overlay);
+    };
     for (int frame = 0; frame < 24; ++frame) {
         if (frame == 1) {
             io.AddMousePosEvent(180, 740);
@@ -217,15 +256,7 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
               "unchanged swapchain preserves texture registrations");
         imgui.begin_frame();
         io.DisplaySize = {1280, 900};
-        ui.update({.world = state,
-                   .player_id = lc1::PlayerId{1},
-                   .presentation = presentation,
-                   .player_view = player_view,
-                   .window = window,
-                   .music = music,
-                   .saves = {},
-                   .current_save = "01",
-                   .character_preview_texture = texture});
+        draw_ui();
         check(ui.character_preview().has_value(),
               "open inventory requests a real character preview");
         auto const request = *ui.character_preview();
@@ -237,16 +268,7 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
             portrait_renderer.record(commands, portrait_frames[frame % 2], current);
         });
         imgui.end_frame();
-        auto const image =
-            capture(device, renderer, frames[frame % 2], camera, backdrop,
-                    {.width = 1280, .height = 900}, {}, vk::Format::eR8G8B8A8Unorm, {}, nullptr,
-                    [&](lc1::CommandBuffer &commands, lc1::GpuImage const &target) {
-                        lc1::RenderGraph graph;
-                        graph.import_resource("output.ui_text");
-                        imgui.add_pass(graph, {&target.view(), target.extent()});
-                        check(graph.compile().has_value(), "compile inventory overlay");
-                        graph.execute(commands);
-                    });
+        auto const image = capture_overlay(frame);
         if (frame == 11 || frame == 23) {
             save_capture(image,
                          frame == 11 ? "artifacts/inventory.ppm" : "artifacts/inventory-zh-CN.ppm");
@@ -295,7 +317,35 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
             save_capture(hud, frame == 11 ? "artifacts/hud.ppm" : "artifacts/hud-zh-CN.ppm");
         }
     }
-    ui.toggle_player_info();
+    using Page = lc1::GameUi::Page;
+    state.players.at(lc1::PlayerId{1}).pruning_progress.reset();
+    state.relations.crimes = {{wearer.keyid, state.party(wearer.party_id).faction(), 1, 0, 5}};
+    auto capture_page = [&](std::string_view file) {
+        for (int frame = 0; frame < 2; ++frame) {
+            imgui.begin_frame();
+            io.DisplaySize = {1280, 900};
+            draw_ui();
+            imgui.end_frame();
+            auto picture = capture_overlay(frame);
+            if (frame)
+                save_capture(picture, std::format("artifacts/{}-zh-CN.ppm", file));
+        }
+    };
+    ui.toggle_player_info(Page::Guide);
+    capture_page("guide");
+    ui.toggle_player_info(Page::Relations);
+    capture_page("relations");
+    ui.toggle_player_info(Page::Factions);
+    capture_page("factions");
+    ui.toggle_player_info(Page::Factions);
+    capture_page("wanted");
+    auto const original_health = wearer.health;
+    wearer.health = 1;
+    state.relations.crimes.front().fine = 0;
+    state.relations.crimes.front().sentence = 3.5F;
+    capture_page("detention");
+    wearer.health = original_health;
+    state.relations.crimes.clear();
     ui.set_commanding(true);
     lc1::GameInputRouter router{lc1::default_game_bindings(), lc1::GameInputContext::Gameplay};
     lc1::InputState input;
@@ -313,7 +363,7 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
     world.update(0,
                  {{lc1::PlayerId{1},
                    {.formation_orders = {{.action = lc1::FormationAction::Assign, .number = 1}}}}});
-    auto const troops = lc1::capture_world(world);
+    auto troops = lc1::capture_world(world);
     for (int tick = 0; tick < 11; ++tick) {
         input.begin_frame();
         if (tick == 0) {
@@ -395,6 +445,85 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
               orders.formation_orders.front().order == lc1::FormationOrder::Move &&
               orders.formation_orders.front().columns > 1,
           "a strategic right drag commits one line order for the selected unit");
+    auto pose = troops.player(lc1::PlayerId{1}).pose;
+    player_view.set_aspect_ratio(1280.F / 900);
+    auto scene_frame = renderer.make_frame_resources(
+        static_cast<std::uint32_t>(presentation.scene().draw_count()));
+    auto &target = *std::ranges::find_if(troops.characters, [&](auto const &c) {
+        return !c.dead && c.party_id != party->keyid() && !troops.relations.detained(c.keyid);
+    });
+    // Keep the two sightlines clear of randomly placed bystanders.
+    for (auto &other : troops.characters) {
+        if (other.keyid == id.value || other.keyid == target.keyid ||
+            glm::distance(other.pose.position(), pose.position()) > 14)
+            continue;
+        other.pose.world_transform.position.x += 20;
+        std::ranges::find(state.characters, other.keyid, &lc1::CharacterSnapshot::keyid)->pose =
+            other.pose;
+    }
+    state.world_hours = 12;
+    auto const viewport = window.window_size();
+    for (bool first : {true, false}) {
+        player_view.toggle(pose);
+        check(!player_view.oblique() && player_view.first_person() == first,
+              "command test uses the requested camera");
+        for (bool details : {false, true}) {
+            ui.set_commanding(false);
+            ui.set_commanding(details);
+            lc1::GameInputRouter commands{lc1::default_game_bindings(),
+                                          lc1::GameInputContext::Gameplay};
+            lc1::InputState keys;
+            lc1::PlayerControls request;
+            keys.on_key(lc1::Key::Digit1, true);
+            commands.update(keys, lc1::active_input_contexts(ui.input_modes()).view());
+            ui.command_keys(commands, party->formations(), leader.position(),
+                            player_view.camera().heading(), request);
+            keys.begin_frame();
+            keys.on_key(lc1::Key::MouseRight, true);
+            commands.update(keys, lc1::active_input_contexts(ui.input_modes()).view());
+            auto const cursor = viewport * glm::vec2{.8F, .45F};
+            auto const aim = details ? cursor : viewport * glm::vec2{.5F, first ? .5F : .35F};
+            target.pose.world_transform.position =
+                player_view.camera().position() +
+                player_view.screen_ray(aim, viewport) * (first ? 5.F : 14.F) -
+                glm::vec3{0, target.pose.body.height * .5F, 0};
+            if (!details) {
+                target.pose.world_transform.position.y = pose.position().y;
+                auto &model = *std::ranges::find(state.characters, target.keyid,
+                                                 &lc1::CharacterSnapshot::keyid);
+                model.pose.world_transform.position = target.pose.position();
+                presentation.update(.1F, {.first_person = first});
+            }
+            imgui.begin_frame();
+            io.DisplaySize = {1280, 900};
+            ui.command_panel({.world = troops,
+                              .player_id = lc1::PlayerId{1},
+                              .presentation = presentation,
+                              .player_view = player_view,
+                              .window = window,
+                              .music = music,
+                              .saves = {},
+                              .current_save = "01"},
+                             world.continent(), commands, cursor, request, true);
+            imgui.end_frame();
+            if (!details) {
+                auto view = player_view.camera();
+                auto output = presentation.output();
+                output.encoding = lc1::OutputEncoding::Srgb;
+                output.exposure = 2;
+                auto image =
+                    capture(device, renderer, scene_frame, view, presentation.scene(), {1280, 900},
+                            output, vk::Format::eR8G8B8A8Unorm, {}, nullptr, overlay);
+                save_capture(image,
+                             first ? "artifacts/command-first.ppm" : "artifacts/command-third.ppm");
+            }
+            check(request.formation_orders.size() == 1 &&
+                      request.formation_orders.front().target == target.keyid &&
+                      request.formation_orders.front().number == 1 &&
+                      request.formation_orders.front().order == lc1::FormationOrder::Charge,
+                  "right click attacks the aimed character in first and third person");
+        }
+    }
     device.wait_idle();
 }
 } // namespace tests::pbr

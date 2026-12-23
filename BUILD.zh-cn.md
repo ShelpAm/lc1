@@ -25,7 +25,7 @@ MinGW-w64 交叉编译和 Windows 原生 MSVC 配置。以下命令除特别说�
 | Windows 原生构建 | 本机检测 profile + `profiles/windows` | 已安装且支持所需 C++23 功能的 MSVC，x64 开发环境 |
 
 Profile 中声明的版本必须与实际工具链一致。Windows 原生构建检测本机编译器版本，
-CI 使用[构建矩阵](docs/ci.md#构建检查)中固定的 MSVC 版本。Clang 配置使用系统 libstdc++，因此也需要
+CI 使用[构建矩阵](docs/technical-design/development/ci.md#构建检查)中固定的 MSVC 版本。Clang 配置使用系统 libstdc++，因此也需要
 提供 C++23 支持的标准库开发文件。首次构建依赖还可能需要系统开发包及 Autoconf、Automake、
 Libtool、pkg-config 等工具；具体安装列表可参考 [CI 配置](.github/workflows/ci.yml)。
 
@@ -52,7 +52,7 @@ make
 ```
 
 禁用 LFS 自动下载的工作区只有文本指针，构建或运行前需要执行 `git lfs pull`。
-具体跟踪范围见[资源版本管理](docs/resources.md#资源版本管理git-lfs)。
+具体跟踪范围见[资源版本管理](docs/technical-design/resources.md#资源版本管理git-lfs)。
 模型、贴图和字体分别放在 `models/`、`textures/`、`fonts/`。未使用的本地资源放在
 `unused/`，Git 会忽略该目录。
 
@@ -143,9 +143,9 @@ cd build/linux-x86_64/Debug
 
 - `enable_validation: auto` 在 Debug 开启 Vulkan 验证，在 Release 关闭。设置为 `true` 或 `false`
   可显式覆盖。Conan 的 `with_validation_layers` 控制验证层的安装。
-- `local_player` 选择[本地玩家绑定](docs/players.md)。`device_filter` 按名称子串筛选 GPU，空字符串匹配所有可用设备。
+- `local_player` 选择[本地玩家绑定](docs/technical-design/players.md)。`device_filter` 按名称子串筛选 GPU，空字符串匹配所有可用设备。
 - `game_config` 设置资源根目录、[表现配置目录](runtime/client/presentation)（`presentation_root`）和 UI 设置文件。
-- [Server 配置](runtime/server/config.yaml) 选择对话目录、[存档根目录和启动槽位名](docs/save-data.md)。[simulation.yaml](runtime/server/simulation.yaml) 设置模拟频率和倍速，[gameplay.yaml](runtime/server/gameplay.yaml) 设置世界规则。
+- [Server 配置](runtime/server/config.yaml) 选择对话目录、[存档根目录和启动槽位名](docs/technical-design/save-data.md)。[simulation.yaml](runtime/server/simulation.yaml) 设置模拟频率和倍速，[gameplay.yaml](runtime/server/gameplay.yaml) 设置世界规则。
 
 ## Windows 构建
 
@@ -227,7 +227,7 @@ cd build/linux-x86_64/Debug
 
 其他显式 GPU 目标包括 `lc1_temporal_shadow_tests`、`lc1_shadow_path_tests`、
 `lc1_descriptor_heap_tests` 和 `lc1_descriptor_heap_bulk_tests`。
-描述符堆测试步骤见[专门文档](docs/descriptor-heap-test.md)。GPU 检查需要满足运行条件，
+描述符堆测试步骤见[专门文档](docs/technical-design/descriptor-heap-test.md)。GPU 检查需要满足运行条件，
 并确认验证层没有错误；编译成功和 CPU 测试通过不能替代 GPU 执行。
 
 需要关闭测试构建或启用 AddressSanitizer 时，可在依赖安装后配置：
@@ -242,7 +242,7 @@ cmake --preset linux-x86_64-debug -Dlc1_enable_asan=ON
 
 ## CMake 约定
 
-通用规则见 [CMake conventions](docs/develop/cmake-conventions.md)。
+通用规则见 [CMake conventions](docs/technical-design/development/cmake-conventions.md)。
 Toolchain 检查和 compiler options 位于 [cmake/CompilerOptions.cmake](cmake/CompilerOptions.cmake)。
 
 - 根目录的 [CMakeLists.txt](CMakeLists.txt) 添加 [liblc1/](liblc1/CMakeLists.txt)
@@ -274,5 +274,5 @@ Toolchain 检查和 compiler options 位于 [cmake/CompilerOptions.cmake](cmake/
 - **需要清理**：`make clean` 删除整个 `build/`，包括所有平台产物和 Wine prefix。
   游戏当前使用的存档在源码树的 `runtime/server/saves/`。
 
-CI 的平台覆盖、依赖安装策略和执行范围见 [CI 文档](docs/ci.md)，具体命令以
+CI 的平台覆盖、依赖安装策略和执行范围见 [CI 文档](docs/technical-design/development/ci.md)，具体命令以
 [工作流](.github/workflows/ci.yml)为准。CI 构建与 CPU 测试不包含游戏启动和 GPU 渲染验证。

@@ -221,13 +221,10 @@ void GameWorld::update_arrows(float dt)
                                         : broad ? 1.3F
                                                 : 1.F) /
                                        (1 + protection * (broad ? .75F : .3F));
-                        if (relations_.dueling(arrow.shooter.value, victim->id().value))
-                            damage = std::min(damage, std::max(0.F, victim->health() - 1.F));
                         if (damage > 0) {
-                            victim->take_damage(damage);
+                            resolve_hit(shooter, *victim, damage);
                             if (shooter.party() != victim->party())
                                 shooter.practice_archery();
-                            record_hit(shooter, *victim);
                         }
                     }
                     impact.offset = {offset.x, offset.y / victim->height(), offset.z};
@@ -248,7 +245,7 @@ void GameWorld::update_arrows(float dt)
         return false;
     });
     // Shots released at this tick boundary start flying on the next step.
-    for (auto *actor : character_roster_)
+    for (auto *actor : active_)
         if (auto shot = actor->take_arrow())
             arrows_.push_back(*shot);
 }

@@ -48,7 +48,7 @@ void traceMain(uint3 id : SV_DispatchThreadID)
         uint i = firstbitlow(mask);
         mask &= mask - 1;
         // Read fields before passing the light by value: nested arrays read
-        // through a heap ConstantBuffer are mishandled; see docs/external-defects.md.
+        // through a heap ConstantBuffer are mishandled; see docs/technical-design/external-defects.md.
         Light light;
         light.position = lights.lights[i].position;
         light.type = lights.lights[i].type;

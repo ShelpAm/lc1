@@ -10,12 +10,13 @@ namespace lc1 {
 // snapshot object is stable while its contents are replaced each frame.
 class CharacterPresentation {
   public:
-    CharacterPresentation(WorldSnapshot const &world, PlayerId observer)
-        : world_(&world), observer_(observer)
+    CharacterPresentation(WorldSnapshot const &world, PlayerId observer, ModelResources &resources,
+                          ItemPresentation const &items)
+        : world_(&world), observer_(observer), resources_(&resources), items_(&items)
     {
     }
 
-    void sync(scene::Scene &scene, ModelResources &resources, ItemPresentation const &items);
+    void sync(scene::Scene &scene);
     void prepare_animation();
     void finish_animation(float delta_seconds);
     void update_instances(bool first_person);
@@ -28,6 +29,10 @@ class CharacterPresentation {
   private:
     WorldSnapshot const *world_;
     PlayerId observer_;
+    // Non-null session assets outlive all placements and inventory previews.
+    ModelResources *resources_;
+    ItemPresentation const *items_;
+    std::vector<std::size_t> active_;
 
     struct WeaponModel {
         scene::Model *model;

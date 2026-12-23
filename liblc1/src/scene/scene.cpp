@@ -2,70 +2,16 @@
 #include "lc1/error.hpp"
 #include "lc1/vk/resources/gpu-mesh.hpp"
 
+#include "../batch-workers.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
-#include <condition_variable>
 #include <cstring>
-#include <functional>
-#include <future>
 #include <limits>
 #include <map>
-#include <mutex>
 #include <thread>
 
 namespace lc1::scene {
-struct Scene::SkinningWorkers {
-    std::mutex mutex;
-    std::condition_variable_any ready;
-    std::vector<std::packaged_task<void()>> jobs;
-    // Destroy/join workers before their queue and synchronization objects.
-    std::vector<std::jthread> threads;
-
-    explicit SkinningWorkers(unsigned count) : jobs(count)
-    {
-        threads.reserve(count);
-        for (unsigned i = 0; i < count; ++i)
-            threads.emplace_back([this, i](std::stop_token stop) {
-                for (;;) {
-                    std::packaged_task<void()> job;
-                    {
-                        std::unique_lock lock{mutex};
-                        if (!ready.wait(lock, stop, [&] { return jobs[i].valid(); }))
-                            return;
-                        job = std::move(jobs[i]);
-                    }
-                    job();
-                }
-            });
-    }
-
-    void run(std::function<void()> const &deform)
-    {
-        std::vector<std::packaged_task<void()>> batch;
-        std::vector<std::future<void>> results;
-        batch.reserve(threads.size() + 1);
-        results.reserve(threads.size() + 1);
-        // Finish all potentially throwing allocations before publishing borrowed work.
-        for (std::size_t i = 0; i <= threads.size(); ++i) {
-            batch.emplace_back(deform);
-            results.push_back(batch.back().get_future());
-        }
-        {
-            std::lock_guard lock{mutex};
-            for (std::size_t i = 0; i < threads.size(); ++i)
-                jobs[i] = std::move(batch[i]);
-        }
-        ready.notify_all();
-        batch.back()();
-        // Join the whole batch before propagating any worker's exception.
-        for (auto &result : results)
-            result.wait();
-        for (auto &result : results)
-            result.get();
-    }
-};
-
 Scene::Scene() = default;
 Scene::~Scene() = default;
 Scene::Scene(Scene &&) noexcept = default;
@@ -383,7 +329,7 @@ std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection, boo
     auto const workers = std::min(4U, std::max(1U, std::thread::hardware_concurrency()));
     if (vertex_count >= 32768 && work.size() > 1 && workers > 1) {
         if (!skinning_workers_)
-            skinning_workers_ = std::make_unique<SkinningWorkers>(workers - 1);
+            skinning_workers_ = std::make_unique<BatchWorkers>(workers - 1);
         skinning_workers_->run(deform);
     }
     else

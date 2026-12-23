@@ -23,6 +23,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -37,7 +38,7 @@ class AiCharacterController;
 
 class Continent;
 struct GroundBounds;
-struct CharacterObstacle;
+class CharacterGrid;
 class Equipment;
 class Faction;
 class Interactable;
@@ -73,8 +74,8 @@ struct CharacterInit {
     std::optional<AnimationMotion> animation_motion{};
     ControlStyle control_style = ControlStyle::Combat;
     float health_lost = 0;
-    float base_walk_speed = 1.6F;
-    float run_speed_bonus = 1.9F;
+    float base_walk_speed = 1.4F;
+    float run_speed_bonus = 1.4F;
     CharacterSettings settings{};
 };
 
@@ -216,6 +217,9 @@ class Character {
     void request_jump();
 
     bool on_ground() const;
+
+    bool jump_pending() const { return motion_.jump_pending(); }
+
     float jump_height() const;
     bool debug_flying() const;
 
@@ -232,8 +236,8 @@ class Character {
     // Resolves the installed controller once, then applies character rules and physics.
     // A character without a controller receives an empty intent.
     void update(float delta_seconds, Continent const &continent, std::span<Tree const> trees = {},
-                std::span<OreNode const> ores = {},
-                std::span<CharacterObstacle const> characters = {});
+                std::span<OreNode const> ores = {}, CharacterGrid const *grid = nullptr,
+                bool distant = false);
 
     // Ambient dialog requests are accepted only while standing still, grounded and not
     // asking to jump or sprint. This rule belongs to the character, so a player and an AI
@@ -270,11 +274,9 @@ class Character {
 
     void set_detained(bool value);
 
-    void restrict_approach(glm::vec2 direction) { blocked_approach_ = direction; }
-
     bool detained() const { return detained_; }
 
-    void take_damage(float amount);
+    void take_damage(float amount, bool stagger = true);
     bool dead() const;
     bool reacting_to_hit() const;
     float reaction_time() const;
@@ -282,11 +284,10 @@ class Character {
 
     // Called once after all characters move; consumes this tick's melee sweep.
     // Newly hit IDs borrow the current swing until the next update or resolution.
-    std::span<CharacterId const> resolve_attack(std::span<Character *const> targets,
-                                                Continent const &continent,
-                                                std::span<Tree> trees = {},
-                                                std::span<OreNode> ore_nodes = {},
-                                                std::optional<CharacterId> duel_opponent = {});
+    std::span<CharacterId const>
+    resolve_attack(std::span<Character *const> targets, Continent const &continent,
+                   std::span<Tree> trees = {}, std::span<OreNode> ore_nodes = {},
+                   std::function<void(Character &, float)> const &on_hit = {});
     std::optional<GroundBounds> attack_bounds() const;
     std::optional<bool> take_shovel_stroke();
 
@@ -324,7 +325,7 @@ class Character {
     friend class Party;
 
     bool detained_ = false;
-    glm::vec2 blocked_approach_{};
+
     std::uint64_t attack_sequence_ = 0;
     AttackDirection attack_direction_ = AttackDirection::Overhead;
     bool attack_direction_locked_ = false;

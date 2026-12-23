@@ -1,5 +1,6 @@
 #pragma once
 #include "lc1/game/dialog/dialog-line.hpp"
+#include "lc1/game/player/action-feedback.hpp"
 #include "lc1/game/world/relations.hpp"
 #include "lc1/game/world/southfield.hpp"
 
@@ -99,6 +100,7 @@ struct PlayerSnapshot {
     std::optional<std::uint32_t> pickup_resource{};
     std::optional<OreHint> ore_hint{};
     std::optional<ServiceView> service{};
+    ActionFeedback feedback{};
     std::optional<float> pruning_progress{};
 };
 
@@ -122,6 +124,21 @@ struct WorldSnapshot {
     float time_rate = 1;
     double time_of_day() const;
     std::vector<CharacterSnapshot> characters{};
+
+    // Full captures store all actors above. Presentation frames share unchanged
+    // distant actors and interpolate only the active roster.
+    struct Remote {
+        std::uint32_t keyid;
+        std::shared_ptr<CharacterSnapshot const> state;
+    };
+
+    std::shared_ptr<std::vector<Remote> const> remote{};
+
+    std::size_t character_count() const
+    {
+        return characters.size() + (remote ? remote->size() : 0);
+    }
+
     std::vector<Party> parties{};
     std::vector<Tree> trees{};
     std::vector<OreNode> ore_nodes{};
@@ -141,5 +158,6 @@ struct WorldSnapshot {
 WorldSnapshot interpolate_world(WorldSnapshot const &previous, WorldSnapshot const &current,
                                 float alpha);
 
-WorldSnapshot capture_world(GameWorld const &world, float time_rate = 1);
+WorldSnapshot capture_world(GameWorld const &world, float time_rate = 1,
+                            WorldSnapshot const *previous = nullptr);
 } // namespace lc1

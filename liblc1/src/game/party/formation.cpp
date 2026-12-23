@@ -6,6 +6,23 @@
 #include <ranges>
 
 namespace lc1 {
+bool Formation::returning() const
+{
+    using enum FormationOrder;
+    return order == Move || order == Regroup || order == Retreat;
+}
+
+bool Formation::allows_pursuit(glm::vec2 position, glm::vec2 leader) const
+{
+    using enum FormationOrder;
+    if (order == Advance || order == Charge)
+        return true;
+    if (returning() || order == Drill)
+        return false;
+    auto const origin = order == Follow ? leader : glm::vec2{x, z};
+    return glm::distance(position, origin) <= defense_radius;
+}
+
 float Formation::pitch(float diameter) const
 {
     auto const multiplier = shape == FormationShape::Loose        ? 1.8F

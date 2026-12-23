@@ -62,7 +62,8 @@ SerializedParty serialize_party(Party const &party)
                            .members = {},
                            .captives = {},
                            .contracts = party.contracts(),
-                           .formations = party.formations()};
+                           .formations = party.formations(),
+                           .raid_zone = party.raid_zone()};
     for (auto member : party.members())
         record.members.push_back(member.value);
     for (auto captive : party.captives())

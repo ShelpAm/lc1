@@ -16,7 +16,7 @@ struct Southfield {
 inline constexpr unsigned bed_price = 2;
 inline constexpr unsigned meal_price = 3;
 enum class ServicePoint { Market, Counter, Bed };
-enum class ServiceResult { None, Done, Unavailable, Refused };
+enum class ServiceResult { None, Done, Unavailable, Refused, Funds, Stock, Capacity, Occupied };
 
 struct ServiceView {
     ServicePoint point;

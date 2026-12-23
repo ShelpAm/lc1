@@ -25,29 +25,29 @@ void player_controllers()
     auto apply = [&](lc1::CharacterIntent const &intent) {
         apply_character_intent(character, 0.1F, world, intent);
     };
-    apply(lc1::PlayerCharacterController::first_person(character, {0, 1}, {1800, -1200}));
+    apply(lc1::PlayerCharacterController::direct(character, {0, 1}, {1800, -1200}));
     check(near(character.position(), world.spawn() + glm::vec3{distance, 0, 0}),
           "first-person movement follows mouse yaw but stays horizontal at high pitch");
     check(near(character.body_heading(), {1, 0, 0}) && near(character.look_pitch(), 60),
           "mouse right turns right and mouse up looks up");
     auto const facing = character.body_heading();
-    apply(lc1::PlayerCharacterController::first_person(character, {0, -1}, {}));
+    apply(lc1::PlayerCharacterController::direct(character, {0, -1}, {}));
     check(near(character.position(), world.spawn()) && near(character.body_heading(), facing),
           "walking backward does not turn the character around");
-    apply(lc1::PlayerCharacterController::first_person(character, {1, 0}, {}));
+    apply(lc1::PlayerCharacterController::direct(character, {1, 0}, {}));
     check(near(character.position(), world.spawn() + glm::vec3{0, 0, distance}),
           "first-person strafe uses the horizontal right vector");
     auto const before = character.position();
-    apply(lc1::PlayerCharacterController::third_person({0, 1}, {0, -2, -4}));
+    apply(lc1::PlayerCharacterController::oblique({0, 1}, {0, -2, -4}));
     check(near(character.position(), before + glm::vec3{0, 0, -distance}) &&
               near(character.body_yaw(), -36.0F),
-          "third-person movement turns gradually while moving in the camera basis");
-    check(near(character.look_pitch(), 0), "third-person movement restores a level look target");
+          "oblique movement turns gradually while moving in the camera basis");
+    check(near(character.look_pitch(), 0), "oblique movement restores a level look target");
     for (int i = 0; i < 3; ++i)
-        apply(lc1::PlayerCharacterController::third_person({0, 1}, {0, 0, -1}));
+        apply(lc1::PlayerCharacterController::oblique({0, 1}, {0, 0, -1}));
     check(near(character.body_yaw(), 0), "turn reaches its target without overshoot");
     character.set_body_yaw(179);
-    apply(lc1::PlayerCharacterController::third_person({0, 1}, {0.017452F, 0, 0.999848F}));
+    apply(lc1::PlayerCharacterController::oblique({0, 1}, {0.017452F, 0, 0.999848F}));
     check(near(character.body_yaw(), -179), "turn crosses the yaw seam by the short arc");
     character.set_body_yaw(0);
     apply({.body_direction = glm::vec3{1, 0, 0}});
@@ -55,8 +55,8 @@ void player_controllers()
     apply_character_intent(character, 0, world, {.body_direction = glm::vec3{-1, 0, 0}});
     check(near(character.body_yaw(), -54), "zero elapsed time does not turn the body");
     auto const stopped = character.position();
-    apply(lc1::PlayerCharacterController::first_person(character, {}, {}));
-    apply(lc1::PlayerCharacterController::third_person({}, {0, 0, -1}));
+    apply(lc1::PlayerCharacterController::direct(character, {}, {}));
+    apply(lc1::PlayerCharacterController::oblique({}, {0, 0, -1}));
     check(near(character.position(), stopped),
           "neutral input from the UI/focus gate does not move");
 }
@@ -81,27 +81,33 @@ void bound_player_controller()
           "the installed player controller reads bound actions through Character update");
 
     auto const after_run = player.position();
-    devices.on_key(lc1::Key::LeftAlt, true);
+    devices.begin_frame();
+    devices.on_key(lc1::Key::CapsLock, true);
     input.update(devices);
-    controls = lc1::PlayerCharacterController::read_input(input, frame);
+    check(input.pressed(lc1::GameAction::ToggleWalk), "Caps Lock toggles walking");
+    controls = lc1::PlayerCharacterController::read_input(input, frame, true);
     player.update(0.1F, world);
     check(near(player.position(), after_run + glm::vec3{0, 0, -player.walk_speed() * 0.1F}) &&
               !player.running(),
-          "Alt walks while moving");
+          "walk mode slows movement");
 
     auto const after_walk = player.position();
+    devices.begin_frame();
+    devices.on_key(lc1::Key::CapsLock, false);
     devices.on_key(lc1::Key::LeftShift, true);
     input.update(devices);
-    controls = lc1::PlayerCharacterController::read_input(input, frame);
+    controls = lc1::PlayerCharacterController::read_input(input, frame, true);
     player.update(0.1F, world);
     check(near(player.position(), after_walk + glm::vec3{0, 0, -player.sprint_speed() * 0.1F}) &&
               near(player.horizontal_speed(), player.sprint_speed()) &&
               player.sprint_speed() > player.run_speed() &&
               player.run_speed() > player.walk_speed(),
-          "Shift takes precedence over Alt and sprints faster than the default run");
+          "Shift takes precedence over walk mode and sprints faster than the default run");
+    devices.begin_frame();
     devices.on_key(lc1::Key::LeftShift, false);
-    devices.on_key(lc1::Key::LeftAlt, false);
     input.update(devices);
+    check(lc1::PlayerCharacterController::read_input(input, frame, true).gait == lc1::Gait::Walk,
+          "releasing Shift restores walk mode");
     auto const stopped = player.position();
     frame.keyboard_enabled = false;
     controls = lc1::PlayerCharacterController::read_input(input, frame);

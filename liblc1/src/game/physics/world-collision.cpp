@@ -3,6 +3,7 @@
 #include "../terrain/surface.hpp"
 #include "lc1/error.hpp"
 #include "lc1/game/continent/landscape.hpp"
+#include "lc1/game/physics/character-motion.hpp"
 #include "lc1/game/terrain/terrain.hpp"
 
 #include <algorithm>
@@ -95,7 +96,8 @@ struct TerrainHit {
 };
 
 std::optional<TerrainHit> terrain_sweep(TerrainSurface const &surface, glm::vec3 start,
-                                        glm::vec3 delta, glm::vec3 radius, bool body = false)
+                                        glm::vec3 delta, glm::vec3 radius, bool body = false,
+                                        TerrainSweepCache *cache = nullptr)
 {
     auto const &continent = surface.continent;
     auto const &terrain = surface.terrain;
@@ -189,13 +191,23 @@ std::optional<TerrainHit> terrain_sweep(TerrainSurface const &surface, glm::vec3
     bool const vertical = radius.y == 0 && delta.x == 0 && delta.z == 0;
     bool const follow_center = vertical && delta.y < 0 && (!has_detail || radius.x == 0);
     std::optional<TerrainHit> best;
-    for (auto const &[a, b, c] : surface.cells(first, last)) {
+    TerrainSweepCache temporary;
+    auto &mesh = cache ? *cache : temporary;
+    if (first != mesh.first || last != mesh.last) {
+        mesh.first = first;
+        mesh.last = last;
+        mesh.triangles = surface.cells(first, last);
+        if (body)
+            std::erase_if(mesh.triangles, [](auto const &t) {
+                auto const normal = glm::cross(t.b - t.a, t.c - t.a);
+                return normal.y > 0.65F * glm::length(normal);
+            });
+    }
+    for (auto const &[a, b, c] : mesh.triangles) {
         auto const normal = glm::cross(b - a, c - a);
         if (!body && glm::dot(normal, delta) > 0)
             continue;
         // Walkable inclines follow the centre of the feet. Side contacts use the full box.
-        if (body && normal.y > 0.65F * glm::length(normal))
-            continue;
         if (follow_center && normal.y > 0.85F * glm::length(normal)) {
             // A vertical point sweep has a zero-width time interval. Intersect
             // the plane once rather than comparing rounded entry and exit times.
@@ -313,11 +325,67 @@ void visit_terrain_obstacles(Continent const &continent, GroundBounds query, Vis
 
 } // namespace
 
+namespace {
+glm::ivec2 cell(glm::vec2 point)
+{
+    return glm::ivec2(glm::floor(point / 4.F));
+}
+
+std::uint64_t cell_key(glm::ivec2 p)
+{
+    return (static_cast<std::uint64_t>(p.x) << 32) | static_cast<std::uint32_t>(p.y);
+}
+
+std::uint64_t body_cell(CharacterObstacle const &body)
+{
+    return cell_key(cell({body.feet.x, body.feet.z}));
+}
+} // namespace
+
+CharacterGrid::CharacterGrid(std::span<CharacterObstacle> bodies, std::uint64_t revision)
+    : bodies_(bodies), revision_(revision)
+{
+    cells_.reserve(bodies.size());
+    for (std::size_t i = 0; i < bodies.size(); ++i) {
+        cells_[body_cell(bodies[i])].push_back(i);
+        radius_ = std::max(radius_, bodies[i].radius);
+    }
+}
+
+void CharacterGrid::publish(std::size_t index, CharacterObstacle body)
+{
+    auto const old = body_cell(bodies_[index]);
+    auto const next = body_cell(body);
+    if (old != next) {
+        std::erase(cells_.at(old), index);
+        cells_[next].push_back(index);
+    }
+    bodies_[index] = body;
+    radius_ = std::max(radius_, body.radius);
+}
+
+void CharacterGrid::query(GroundBounds area, std::vector<CharacterObstacle> &result) const
+{
+    auto const low = cell(area.min - radius_);
+    auto const high = cell(area.max + radius_);
+    std::vector<std::size_t> indices;
+    for (int x = low.x; x <= high.x; ++x)
+        for (int z = low.y; z <= high.y; ++z)
+            if (auto it = cells_.find(cell_key({x, z})); it != cells_.end())
+                indices.insert(indices.end(), it->second.begin(), it->second.end());
+    std::ranges::sort(indices);
+    result.clear();
+    for (auto i : indices)
+        if (bodies_[i].height > 0)
+            result.push_back(bodies_[i]);
+}
+
 WorldCollision::WorldCollision(Continent const &continent, std::span<Tree const> trees,
                                std::span<OreNode const> ores, Terrain const *terrain,
-                               std::span<CharacterObstacle const> characters)
-    : continent_(&continent), characters_(characters), terrain_(terrain ? *terrain : Terrain{}),
-      ores_(ores), trees_(trees)
+                               std::span<CharacterObstacle const> characters,
+                               CharacterGrid const *grid, bool distant)
+    : continent_(&continent), characters_(characters), grid_(grid), distant_(distant),
+      terrain_(terrain ? *terrain : Terrain{}), ores_(ores), trees_(trees)
 {
 }
 
@@ -334,7 +402,8 @@ std::optional<GroundSample> WorldCollision::terrain_below(glm::vec3 feet, float 
         travel = std::min(distance, std::max(0.F, feet.y - bottom + 1.F));
     }
     glm::vec3 const delta{0, -travel, 0};
-    auto const hit = terrain_sweep({*continent_, terrain_}, feet, delta, {radius, 0, radius});
+    auto const hit = terrain_sweep({*continent_, terrain_}, feet, delta, {radius, 0, radius}, false,
+                                   &support_cache_);
     if (!hit || hit->normal.y <= 0)
         return std::nullopt;
     return GroundSample{hit->height, hit->normal};
@@ -441,7 +510,7 @@ bool WorldCollision::can_stand(glm::vec3 feet, float half_width, float height) c
     bool blocked = false;
     glm::vec3 const center = feet + glm::vec3(0, height * 0.5F, 0);
     glm::vec3 const radius{half_width, height * 0.5F, half_width};
-    if (terrain_sweep({*continent_, terrain_}, center, {}, radius * 0.999F, true))
+    if (terrain_sweep({*continent_, terrain_}, center, {}, radius * 0.999F, true, &body_cache_))
         return false;
     if (terrain_.sample(*continent_, glm::ivec3(glm::round(center / Terrain::spacing))).density < 0)
         return false;
@@ -467,6 +536,106 @@ bool WorldCollision::can_stand(glm::vec3 feet, float half_width, float height) c
                        overlaps(position, half_width, {{min.x, min.z}, {max.x, max.z}});
             }))
         return false;
+    return true;
+}
+
+// Distant walkers still advance each tick. Amortize terrain work over the
+// next stretch of open ground, never over an encounter with a moving body.
+bool WorldCollision::travel(TravelCorridor &corridor, glm::vec3 &feet, glm::vec2 displacement,
+                            float half_width, float height) const
+{
+    auto const revision = geometry_revision();
+    float const distance = glm::length(displacement);
+    constexpr float lookahead = 2.F;
+    if (!revision || !(distance > 0 && distance <= lookahead))
+        return false;
+    glm::vec2 const start{feet.x, feet.z};
+    auto const end = start + displacement;
+    auto const low = glm::min(start, end), high = glm::max(start, end);
+    std::vector<CharacterObstacle> others;
+    grid_->query({low - half_width, high + half_width}, others);
+    for (auto const &other : others) {
+        glm::vec2 const p{other.feet.x, other.feet.z};
+        auto const d = p - glm::clamp(p, low, high);
+        auto const radius = half_width + other.radius;
+        if (glm::dot(d, d) <= radius * radius)
+            return false;
+    }
+    if (corridor.revision != revision || corridor.half_width != half_width ||
+        glm::any(glm::lessThan(low, corridor.low)) ||
+        glm::any(glm::greaterThan(high, corridor.high))) {
+        auto const goal = start + displacement * (lookahead / distance);
+        auto const a = glm::min(start, goal) - .05F, b = glm::max(start, goal) + .05F;
+        GroundBounds const area{a - half_width, b + half_width};
+        auto const limits = continent_->bounds();
+        if (glm::any(glm::lessThan(area.min, limits.min)) ||
+            glm::any(glm::greaterThan(area.max, limits.max)) || !continent_->tunnels().empty() ||
+            terrain_.overlaps({area.min.x, feet.y - 2.F, area.min.y},
+                              {area.max.x, feet.y + height + 2.F, area.max.y}))
+            return false;
+        bool blocked = false;
+        auto overlaps_area = [&](GroundBounds box) {
+            return glm::all(glm::lessThanEqual(box.min, area.max)) &&
+                   glm::all(glm::greaterThanEqual(box.max, area.min));
+        };
+        visit_terrain_obstacles(*continent_, area,
+                                [&](GroundBounds box) { blocked |= overlaps_area(box); });
+        auto intersects = [&](glm::vec3 min, glm::vec3 max) {
+            return overlaps_area({{min.x, min.z}, {max.x, max.z}});
+        };
+        if (blocked || any_environment_box(*continent_, terrain_, trees_, ores_, area, intersects))
+            return false;
+        for (auto index : continent_->collision_candidates(start, lookahead + half_width + .1F)) {
+            auto const &box = continent_->blocks()[index];
+            if (intersects(box.min, box.max))
+                return false;
+        }
+        // Bound both horizontal derivatives on the actual collision lattice.
+        // The Freudenthal triangles interpolate neighbouring columns, so a
+        // shallow slope on each edge excludes cliffs within the corridor.
+        if (std::abs(Terrain::relief(*continent_, start) - feet.y) > .25F)
+            return false;
+        auto const first = glm::ivec2(glm::floor(area.min / Terrain::spacing));
+        auto const last = glm::ivec2(glm::ceil(area.max / Terrain::spacing));
+        // Geography is bilinear inside a tile. Its largest absolute X/Z
+        // derivatives occur on the four edges, including across tile seams.
+        constexpr float grade = .32F;
+        if (continent_->hills().empty() && continent_->rivers().empty() &&
+            continent_->pilgrim_path().empty()) {
+            auto const size = continent_->tile_size();
+            auto const lo =
+                glm::ivec2(glm::floor((glm::vec2(first) * Terrain::spacing - limits.min) / size));
+            auto const hi =
+                glm::ivec2(glm::floor((glm::vec2(last) * Terrain::spacing - limits.min) / size));
+            for (int z = lo.y; z <= hi.y; ++z)
+                for (int x = lo.x; x <= hi.x; ++x) {
+                    auto const p = limits.min + glm::vec2{x, z} * size;
+                    auto const h00 = continent_->geography(p).x;
+                    auto const h10 = continent_->geography(p + glm::vec2{size, 0}).x;
+                    auto const h01 = continent_->geography(p + glm::vec2{0, size}).x;
+                    auto const h11 = continent_->geography(p + size).x;
+                    if (std::max({std::abs(h00 - h10), std::abs(h00 - h01), std::abs(h11 - h10),
+                                  std::abs(h11 - h01)}) > grade * size)
+                        return false;
+                }
+        }
+        else {
+            std::vector<float> row(last.x - first.x + 1);
+            for (int z = first.y; z <= last.y; ++z) {
+                for (int x = first.x; x <= last.x; ++x) {
+                    auto const i = x - first.x;
+                    auto const h = Terrain::relief(*continent_, glm::vec2{x, z} * Terrain::spacing);
+                    constexpr float rise = grade * Terrain::spacing;
+                    if ((x > first.x && std::abs(row[i - 1] - h) > rise) ||
+                        (z > first.y && std::abs(row[i] - h) > rise))
+                        return false;
+                    row[i] = h;
+                }
+            }
+        }
+        corridor = {a, b, half_width, revision};
+    }
+    feet = {end.x, Terrain::relief(*continent_, end), end.y};
     return true;
 }
 
@@ -505,7 +674,8 @@ glm::vec3 WorldCollision::move(glm::vec3 feet, glm::vec2 displacement, float hal
         // when a grazing slide starts closer to a wall than the contact gap.
         glm::vec3 const radius{half_width, height * 0.5F * 0.999F, half_width};
         glm::vec3 const delta{remaining.x, 0, remaining.y};
-        if (auto hit = terrain_sweep({*continent_, terrain_}, center, delta, radius, true);
+        if (auto hit =
+                terrain_sweep({*continent_, terrain_}, center, delta, radius, true, &body_cache_);
             hit && hit->time < contact.time) {
             glm::vec2 const horizontal{hit->normal.x, hit->normal.z};
             if (glm::length(horizontal) > 0)
@@ -515,7 +685,10 @@ glm::vec3 WorldCollision::move(glm::vec3 feet, glm::vec2 displacement, float hal
                                       glm::max(position, position + remaining) + half_width};
         // Sweep the centre against the combined radii. Existing overlaps can separate
         // freely, but moving deeper into an occupied body is blocked at time zero.
-        for (auto const &other : characters_) {
+        std::vector<CharacterObstacle> nearby;
+        if (grid_)
+            grid_->query(sweep_area, nearby);
+        for (auto const &other : grid_ ? std::span<CharacterObstacle const>(nearby) : characters_) {
             if (other.feet.x + other.radius < sweep_area.min.x ||
                 other.feet.x - other.radius > sweep_area.max.x ||
                 other.feet.z + other.radius < sweep_area.min.y ||

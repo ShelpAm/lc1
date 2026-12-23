@@ -12,6 +12,10 @@
 #include <unordered_map>
 #include <vector>
 
+namespace lc1 {
+struct BatchWorkers;
+}
+
 namespace lc1::scene {
 
 // Camera-facing emissive effects. Size is the full world-space width/height.
@@ -123,8 +127,7 @@ class Scene {
     };
 
     std::unordered_map<Model const *, std::unique_ptr<ModelEntry>> models_;
-    struct SkinningWorkers;
-    mutable std::unique_ptr<SkinningWorkers> skinning_workers_;
+    mutable std::unique_ptr<BatchWorkers> skinning_workers_;
 };
 
 } // namespace lc1::scene

@@ -1,6 +1,7 @@
 #pragma once
 #include "lc1/error.hpp"
 #include "lc1/game/party/formation.hpp"
+#include "lc1/game/party/party.hpp"
 
 #include "lc1/game/world/relations.hpp"
 #include "lc1/game/world/southfield.hpp"
@@ -70,7 +71,7 @@ namespace lc1 {
 // Saves store one record kind per file, for both authored worlds and saved progress.
 // The session record stores player-to-character bindings. Records hold keyids where runtime
 // objects holds a borrowed pointer, so a file never depends on address or on load order. See
-// docs/save-data.md.
+// docs/technical-design/save-data.md.
 struct SerializedFaction {
     std::uint32_t keyid;
     std::string name;
@@ -100,6 +101,7 @@ struct SerializedParty {
     std::vector<std::uint32_t> captives;
     rfl::DefaultVal<std::vector<ServiceContract>> contracts{};
     rfl::DefaultVal<std::vector<Formation>> formations{};
+    rfl::DefaultVal<std::optional<RaidZone>> raid_zone{};
 };
 
 struct SerializedPlayer {
@@ -149,8 +151,8 @@ struct SerializedCharacter {
     rfl::DefaultVal<ControlStyle> control_style{ControlStyle::Combat};
     rfl::DefaultVal<CharacterBody> body;
     rfl::DefaultVal<CharacterProportions> proportions;
-    rfl::DefaultVal<float> base_walk_speed{1.6F};
-    rfl::DefaultVal<float> run_speed_bonus{1.9F};
+    rfl::DefaultVal<float> base_walk_speed{1.4F};
+    rfl::DefaultVal<float> run_speed_bonus{1.4F};
     rfl::DefaultVal<float> jump_height{0.5F};
     float x;
     float y;

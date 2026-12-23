@@ -710,6 +710,10 @@ void Save::validate_references()
             if (!members.insert(id).second)
                 throw Error("party {} has duplicate member {}", party.keyid, id);
         }
+        if (auto const &zone = party.raid_zone.value();
+            zone && (!std::isfinite(zone->x) || !std::isfinite(zone->z) ||
+                     !std::isfinite(zone->radius) || zone->radius <= 0))
+            throw Error("invalid raid zone in party {}", party.keyid);
         std::unordered_set<unsigned> groups, assigned;
         for (auto const &group : party.formations.value()) {
             if (!party.leader || !group.number || group.number > 9 ||

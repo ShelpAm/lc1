@@ -76,7 +76,7 @@ VSOutput vertMain(VSInput input)
                                       input.position, input.normal);
 #endif
     // Read GLM's stored columns explicitly: whole-matrix loads through heap
-    // (untyped Uniform) pointers are mishandled here; see docs/external-defects.md.
+    // (untyped Uniform) pointers are mishandled here; see docs/technical-design/external-defects.md.
     float4 world_position = object_data.model[0] * input.position.x +
                             object_data.model[1] * input.position.y +
                             object_data.model[2] * input.position.z + object_data.model[3];
@@ -258,7 +258,7 @@ float4 fragMain(VSOutput input, uint sample_index: SV_SampleIndex) : SV_TARGET
             uint i = base + firstbitlow(mask);
             mask &= mask - 1;
             // Read fields before passing the light by value: nested arrays read
-            // through a heap ConstantBuffer are mishandled; see docs/external-defects.md.
+            // through a heap ConstantBuffer are mishandled; see docs/technical-design/external-defects.md.
             Light light;
             light.position = lights.lights[i].position;
             light.type = lights.lights[i].type;

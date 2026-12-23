@@ -31,6 +31,13 @@ class AiCharacterController : public CharacterController {
         combat_intent_.reset();
     }
 
+    void fight_in_place(FormationGoal goal)
+    {
+        goal_ = goal;
+        combat_intent_->move = {};
+        combat_intent_->crouch = goal.kneel;
+    }
+
     bool in_formation() const { return goal_.has_value(); }
 
     bool guarding() const { return goal_ && goal_->guard; }

@@ -97,6 +97,7 @@ constexpr std::array glfw_key_codes{
     std::pair{Key::RightShift, GLFW_KEY_RIGHT_SHIFT},
     std::pair{Key::LeftControl, GLFW_KEY_LEFT_CONTROL},
     std::pair{Key::RightControl, GLFW_KEY_RIGHT_CONTROL},
+    std::pair{Key::CapsLock, GLFW_KEY_CAPS_LOCK},
     std::pair{Key::LeftAlt, GLFW_KEY_LEFT_ALT},
     std::pair{Key::RightAlt, GLFW_KEY_RIGHT_ALT},
     std::pair{Key::LeftSuper, GLFW_KEY_LEFT_SUPER},

@@ -14,9 +14,14 @@ CharacterSnapshot const &WorldSnapshot::character(CharacterId id) const
 {
     auto const found =
         std::ranges::lower_bound(characters, id.value, {}, &CharacterSnapshot::keyid);
-    if (found == characters.end() || found->keyid != id.value)
-        throw Error("unknown snapshot character {}", id.value);
-    return *found;
+    if (found != characters.end() && found->keyid == id.value)
+        return *found;
+    if (remote) {
+        auto const it = std::ranges::lower_bound(*remote, id.value, {}, &Remote::keyid);
+        if (it != remote->end() && it->keyid == id.value)
+            return *it->state;
+    }
+    throw Error("unknown snapshot character {}", id.value);
 }
 
 CharacterSnapshot const &WorldSnapshot::player(PlayerId id) const
@@ -113,7 +118,7 @@ double WorldSnapshot::time_of_day() const
     return std::fmod(world_hours, 24.);
 }
 
-WorldSnapshot capture_world(GameWorld const &world, float time_rate)
+WorldSnapshot capture_world(GameWorld const &world, float time_rate, WorldSnapshot const *previous)
 {
     WorldSnapshot snapshot{.terrain = world.terrain(),
                            .water = world.water(),
@@ -127,8 +132,32 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate)
     snapshot.ore_nodes.assign(world.ore_nodes().begin(), world.ore_nodes().end());
     snapshot.arrows.assign(world.arrows().begin(), world.arrows().end());
     snapshot.dropped_items.assign(world.dropped_items().begin(), world.dropped_items().end());
-    snapshot.characters.reserve(world.characters().size());
-    for (auto const *character : world.characters()) {
+    auto const roster = world.characters();
+    snapshot.characters.reserve(previous ? previous->characters.size() : roster.size());
+    using Remote = WorldSnapshot::Remote;
+    std::shared_ptr<std::vector<Remote>> remote;
+    auto prior = previous && previous->definitions == world.definitions() && previous->remote
+                     ? std::span<Remote const>(*previous->remote)
+                     : std::span<Remote const>{};
+    for (std::size_t index = 0; index < roster.size(); ++index) {
+        auto const *character = roster[index];
+        auto const id = character->id().value;
+        bool const deferred = previous && world.deferred(index);
+        if (deferred) {
+            if (!remote) {
+                remote = std::make_shared<std::vector<Remote>>();
+                remote->reserve(roster.size());
+            }
+            while (!prior.empty() && prior.front().keyid < id)
+                prior = prior.subspan(1);
+            if (!prior.empty() && prior.front().keyid == id &&
+                prior.front().state->health == character->health() &&
+                prior.front().state->hit_sequence == character->hit_sequence() &&
+                prior.front().state->pose.position() == character->position()) {
+                remote->push_back(prior.front());
+                continue;
+            }
+        }
         std::optional<DialogLine> speech;
         auto const *dialog = world.dialogs().find(*character);
         if (dialog && dialog->speaker() == character)
@@ -187,7 +216,12 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate)
         auto &view = snapshot.characters.back();
         for (auto const &[slot, equipment] : character->equipment())
             view.equipment.emplace(slot, equipment->keyid());
+        if (deferred) {
+            remote->push_back({id, std::make_shared<CharacterSnapshot const>(std::move(view))});
+            snapshot.characters.pop_back();
+        }
     }
+    snapshot.remote = std::move(remote);
     snapshot.parties.reserve(world.parties().size());
     for (auto const &[id, party] : world.parties())
         snapshot.parties.push_back(party);
@@ -196,6 +230,7 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate)
         auto &view =
             snapshot.players.emplace(id, PlayerSnapshot{.character_id = actor.id()}).first->second;
         view.service = player.service;
+        view.feedback = player.feedback;
         view.tree_target = player.tree_target;
         view.ore_target = player.ore_target;
         view.pickup_resource = player.pickup_resource;

@@ -251,7 +251,7 @@ void GameSimulation::run(std::stop_token stop)
             calendar_origin += world_.local_hour() - hour;
             equipment.clear();
             drops.clear();
-            auto state = capture_world(world_, rate);
+            auto state = capture_world(world_, rate, snapshot_.get());
             state.tick = tick;
             state.simulation_seconds = seconds;
             for (auto const &[id, slot] : inputs_) {

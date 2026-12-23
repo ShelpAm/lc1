@@ -14,6 +14,11 @@ class PatrolAiCharacterController : public AiCharacterController {
     bool patrolling() const override;
 
   protected:
+    bool allows_coarse_update() const override
+    {
+        return autonomous() && !engaged() && !in_formation() && !path_[current_target_].sprint;
+    }
+
     CharacterIntent decide_behavior(float delta_seconds) override;
 
   private:
