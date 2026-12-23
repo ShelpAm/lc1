@@ -65,6 +65,8 @@ struct CharacterPreviewRequest {
 class GameUi {
   public:
     explicit GameUi(std::filesystem::path settings_file);
+    // In-memory session with supplied UI text and no persisted settings.
+    GameUi(Language language, Translations text);
 
     GameUiActions update(GameUiContext const &context);
 

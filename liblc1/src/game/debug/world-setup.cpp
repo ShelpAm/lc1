@@ -46,9 +46,10 @@ std::vector<ContinentBlock> showcase_blocks(ContinentIdentity const &identity)
     return blocks;
 }
 
-Continent make_continent(ContinentIdentity const &identity)
+Continent make_continent(ContinentIdentity const &identity,
+                         std::filesystem::path const &server_root)
 {
-    return Continent::load(identity, showcase_blocks(identity));
+    return Continent::load(identity, server_root, showcase_blocks(identity));
 }
 
 std::unique_ptr<AiCharacterController> make_example_controller(Continent const &continent,

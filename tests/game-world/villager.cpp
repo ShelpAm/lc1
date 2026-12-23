@@ -15,7 +15,7 @@ void village_residents()
 {
     TestSaveSlot slot;
     auto data = lc1::Save{slot.directory()}.data();
-    auto const continent = lc1::demo::make_continent(data.continent);
+    auto const continent = lc1::demo::make_continent(data.continent, fixtures);
     data.parties.push_back(
         {.keyid = 4, .faction = 1, .leader = 6, .members = {7, 8, 9}, .captives = {}});
     auto const seed = data.characters.front();
@@ -68,7 +68,7 @@ void daily_routine()
 {
     TestSaveSlot slot;
     auto data = lc1::Save{slot.directory()}.data();
-    auto const map = lc1::Continent::load(data.continent);
+    auto const map = lc1::Continent::load(data.continent, fixtures);
     auto const &routine = map.routines().at("daily_200");
     auto worker = data.characters.front();
     worker.keyid = 200;
@@ -98,12 +98,12 @@ void daily_routine()
         }
         check(false, "resident reaches the scheduled stop on foot");
     };
-    visit(9, routine.work);
+    visit(routine.start + 1, routine.work);
     visit(routine.start + 4.5, routine.rest);
     lc1::Save::write(slot.directory(), world.snapshot());
     world.load(lc1::Save{slot.directory()});
     visit(routine.start + 9.5, routine.exchange);
-    visit(22, routine.home);
+    visit(routine.start + 13, routine.home);
 }
 
 void house_patrol_save()

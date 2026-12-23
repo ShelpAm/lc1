@@ -23,6 +23,7 @@ nodes:
     speaker: Target
     respondent: Talker
     choices:
+      - {id: dismiss, condition: CanCommand, action: Dismiss, recruiter: Talker, npc_priority: -1, next: end}
       - id: goodbye
         condition: Always
         action: None

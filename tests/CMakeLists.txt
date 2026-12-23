@@ -32,13 +32,11 @@ add_test(NAME descriptor_heap_shader_interfaces
         "${PROJECT_BINARY_DIR}/shaders/temporal-shadows.spv"
         "${PROJECT_BINARY_DIR}/shaders/spatial-shadows.spv"
         "${PROJECT_BINARY_DIR}/shaders/tone-map.spv"
-        "${PROJECT_BINARY_DIR}/shaders/text.spv"
-    WORKING_DIRECTORY "${PROJECT_BINARY_DIR}")
+        "${PROJECT_BINARY_DIR}/shaders/text.spv")
 add_test(NAME heap_struct_generator
     COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/test_heap_struct_generator.py"
-        --slangc "${SLANGC_EXECUTABLE}"
-    WORKING_DIRECTORY "${PROJECT_BINARY_DIR}")
+        --slangc "${SLANGC_EXECUTABLE}")
 
 add_executable(lc1_error_tests
     error.cpp
@@ -49,20 +47,17 @@ target_include_directories(lc1_error_tests PRIVATE
 )
 lc1_enable_warnings(lc1_error_tests)
 add_test(NAME error_diagnostics
-    COMMAND lc1_error_tests
-    WORKING_DIRECTORY "${PROJECT_BINARY_DIR}")
+    COMMAND lc1_error_tests)
 
 lc1_add_test_executable(lc1_descriptor_heap_capacity_tests lc1_engine
     descriptor-heap-capacity.cpp
 )
 add_test(NAME descriptor_heap_capacity
-    COMMAND lc1_descriptor_heap_capacity_tests
-    WORKING_DIRECTORY "${PROJECT_BINARY_DIR}")
+    COMMAND lc1_descriptor_heap_capacity_tests)
 
 lc1_add_test_executable(lc1_input_tests lc1_engine input.cpp)
 add_test(NAME input_routing
-    COMMAND lc1_input_tests
-    WORKING_DIRECTORY "${PROJECT_BINARY_DIR}")
+    COMMAND lc1_input_tests)
 
 
 # List each case once. CTest and the executable use the same names and order.
@@ -85,12 +80,17 @@ function(lc1_add_suite suite target library)
     set(entries "")
     foreach(kind IN ITEMS UNIT INTEGRATION RUNTIME)
         string(TOLOWER "${kind}" label)
+        # Only runtime checks run beside the application's runtime link.
+        set(work_dir "${CMAKE_CURRENT_BINARY_DIR}")
+        if(kind STREQUAL "RUNTIME")
+            set(work_dir "${PROJECT_BINARY_DIR}")
+        endif()
         foreach(name IN LISTS cases_${kind})
             string(APPEND declarations "void ${name}(${parameter});\n")
             string(APPEND entries "    {\"${name}\", ${name}},\n")
             add_test(NAME ${suite}.${name}
                 COMMAND ${target} ${cases_INPUT} --case ${name}
-                WORKING_DIRECTORY "${PROJECT_BINARY_DIR}")
+                WORKING_DIRECTORY "${work_dir}")
             set_tests_properties(${suite}.${name} PROPERTIES
                 LABELS "${suite};${label}")
         endforeach()
@@ -126,8 +126,9 @@ lc1_add_suite(continent lc1_continent_tests lc1_game
         terrain_coverage relief_across_chunks
         camera_projection perspective_camera_zoom camera_lock_and_edge_pan
     INTEGRATION
-        player_and_city forest_trunks present_relief valley_relief continental_watersheds bell_ascent mill_walk scenario_blocks showcase_platform_jump
-        switchback_stairs
+        player_and_city forest_trunks valley_relief bell_ascent mill_walk
+        scenario_blocks showcase_platform_jump switchback_stairs
+    RUNTIME present_relief continental_watersheds
 )
 
 lc1_add_suite(character lc1_character_tests lc1_game
@@ -151,8 +152,7 @@ lc1_add_suite(character lc1_character_tests lc1_game
 )
 
 add_test(NAME villager_locomotion
-    COMMAND lc1_character_tests --villager-activity
-    WORKING_DIRECTORY "${PROJECT_BINARY_DIR}")
+    COMMAND lc1_character_tests --villager-activity)
 set_tests_properties(villager_locomotion PROPERTIES LABELS "character;unit")
 
 lc1_add_suite(resources lc1_resources_tests lc1_game
@@ -272,6 +272,7 @@ lc1_add_suite(game_world lc1_game_world_tests lc1_game
         follow_detour character_contacts movement_during_npc_dialog bandit_ambush social_rules neutral_accident party_hostility service_contracts dynamic_npc_roster world_and_save reload_world world_applies_control
         player_movement_and_save attack_animation_timing house_patrol_save
         village_residents daily_routine southfield_services scenario_inventory processing_checkpoint
+    RUNTIME service_dialog_rules
 )
 
 add_test(NAME villager_activity
@@ -322,8 +323,7 @@ lc1_add_suite(runtime_data lc1_runtime_data_tests lc1_game
 
 lc1_add_test_executable(lc1_soundscape_tests lc1_game soundscape.cpp)
 add_test(NAME soundscape
-    COMMAND lc1_soundscape_tests
-    WORKING_DIRECTORY "${PROJECT_BINARY_DIR}")
+    COMMAND lc1_soundscape_tests)
 add_test(NAME audio_playback
     COMMAND lc1_soundscape_tests --backend
     "${PROJECT_BINARY_DIR}/runtime/client/assets"
@@ -351,13 +351,11 @@ lc1_add_suite(font_layout lc1_font_tests lc1_engine
 )
 
 add_test(NAME cloud_noise
-    COMMAND lc1_cloud_noise_tests
-    WORKING_DIRECTORY "${PROJECT_BINARY_DIR}")
+    COMMAND lc1_cloud_noise_tests)
 
 lc1_add_test_executable(lc1_logging_tests lc1_engine
     logging.cpp "${PROJECT_SOURCE_DIR}/lc1/logging.cpp")
-add_test(NAME logging COMMAND lc1_logging_tests
-    WORKING_DIRECTORY "${PROJECT_BINARY_DIR}")
+add_test(NAME logging COMMAND lc1_logging_tests)
 
 set_tests_properties(descriptor_heap_shader_interfaces heap_struct_generator
     logging PROPERTIES LABELS "integration")

@@ -127,6 +127,9 @@ CPU 侧的 `game/debug/world-setup.*` 装配示例内容。`game/world/world-set
 
 `DialogCatalog` 拥有 YAML 内容和状态入口规则，`Dialog` 表示一场交流，`DialogSystem` 管理
 并发会话、NPC 发起和冷却。`GameWorld` 负责对话参与者注册、按玩家处理交互、向 AI 提供对话伙伴；AI 控制器决定对话期间的行为；
+测试菜单状态和输入时，`GameUi` 可以直接接收 `Language` 和 `Translations`，无需读取或保存用户设置。
+游戏会话继续通过设置文件选择语言并加载对应的翻译。
+
 `WorldPresentation` 和 `GameUi` 通过同一份 [DialogPresentation](dialog.md#台词与翻译) 将快照中的 ID 和报价数据转换为头顶文字与 HUD 台词。
 玩家名与区域/地点 HUD 也由 `GameUi::screen_labels()` 统一生成，Application 只负责提交文本绘制。
 `GameSession` 在构造及每帧更新中直接调用借用的 `Window` 设置标题和光标捕获；`Window::set_title()` 缓存标题，

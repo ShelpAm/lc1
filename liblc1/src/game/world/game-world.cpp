@@ -50,8 +50,9 @@ void distribute(BatchWorkers *workers, std::size_t count, std::size_t stride, au
 GameWorld::GameWorld(Save const &save, std::filesystem::path const &dialog_catalog,
                      std::filesystem::path const &server_root,
                      std::span<ContinentBlock const> spawn_blocks, SimulationSettings settings)
-    : motion_profiles_(server_root), continent_(Continent::load(save.continent(), spawn_blocks)),
-      settings_(settings), dialogs_(dialog_catalog)
+    : motion_profiles_(server_root),
+      continent_(Continent::load(save.continent(), server_root, spawn_blocks)), settings_(settings),
+      dialogs_(dialog_catalog)
 {
     load(save);
 }

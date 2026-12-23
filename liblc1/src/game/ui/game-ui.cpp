@@ -810,6 +810,10 @@ void clouds(lc1::CloudSettings *settings, DebugText const &debug_text)
 
 } // namespace
 
+GameUi::GameUi(Language language, Translations text) : language_(language), text_(std::move(text))
+{
+}
+
 GameUi::GameUi(std::filesystem::path settings_file) : settings_file_(std::move(settings_file))
 {
     auto language = Language::English;

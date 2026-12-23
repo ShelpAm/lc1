@@ -33,6 +33,8 @@ Follow DRY and SOLID principles.
 
 ## Build and verification
 
+When changing behavior, fixtures or test registration, follow the [test contracts and runtime isolation rules](tests/AGENTS.md).
+
 Use [BUILD.md](BUILD.md) for prerequisites, profiles, runtime environment and GPU test commands.
 
 ```sh

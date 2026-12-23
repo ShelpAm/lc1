@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <optional>
 #include <span>
@@ -203,10 +204,12 @@ class Continent {
     explicit Continent(ContinentData data, std::span<ContinentBlock const> spawn_blocks = {});
     static Continent make_prototype(std::span<ContinentBlock const> spawn_blocks = {},
                                     bool with_patrol_house = true);
-    static Continent make_present(std::span<ContinentBlock const> spawn_blocks = {});
+    static Continent make_present(std::filesystem::path const &server_root = "runtime/server",
+                                  std::span<ContinentBlock const> spawn_blocks = {});
 
     static void validate_identity(ContinentIdentity const &identity);
     static Continent load(ContinentIdentity const &identity,
+                          std::filesystem::path const &server_root,
                           std::span<ContinentBlock const> spawn_blocks = {});
 
     ContinentIdentity const &identity() const;

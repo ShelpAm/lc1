@@ -14,7 +14,8 @@ namespace lc1::demo {
 glm::vec3 showcase_offset(ContinentIdentity const &identity);
 std::vector<ContinentBlock> showcase_blocks();
 std::vector<ContinentBlock> showcase_blocks(ContinentIdentity const &identity);
-Continent make_continent(ContinentIdentity const &identity);
+Continent make_continent(ContinentIdentity const &identity,
+                         std::filesystem::path const &server_root);
 std::unique_ptr<AiCharacterController> make_example_controller(Continent const &continent,
                                                                DialogSystem const &dialogs,
                                                                CharacterLookup characters,

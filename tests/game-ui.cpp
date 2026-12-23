@@ -104,7 +104,7 @@ void language_fallback()
 
 void panel_input_gate()
 {
-    lc1::GameUi ui{{}};
+    lc1::GameUi ui{lc1::Language::English, {}};
     ui.toggle_player_info();
     ui.start_game();
     check(ui.gameplay_enabled(), "main menu cannot open the character panel");
@@ -122,7 +122,7 @@ void panel_input_gate()
 
 void menu_overlay()
 {
-    lc1::GameUi ui{{}};
+    lc1::GameUi ui{lc1::Language::English, {}};
     // The game starts on the menu; Esc there closes the overlay instead of quitting.
     check(!ui.gameplay_enabled(), "the main menu suspends gameplay input");
     ui.open_load();
@@ -211,7 +211,7 @@ void input_contexts()
 void keyboard_orders()
 {
     using namespace lc1;
-    GameUi ui{{}};
+    GameUi ui{lc1::Language::English, {}};
     ui.start_game();
     GameInputRouter r{default_game_bindings(), GameInputContext::Gameplay};
     std::array groups{Formation{.number = 1}, Formation{.number = 2}, Formation{.number = 3}};

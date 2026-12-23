@@ -120,7 +120,7 @@ void showcase_collision()
     auto const feet = continent.spawn() + (platform.min + platform.max) * 0.5F;
     check(lc1::WorldCollision{continent}.can_stand(feet, 0.3F, 1.8F),
           "the game world has no invisible showcase platform");
-    auto const exhibit = lc1::demo::make_continent(save.continent());
+    auto const exhibit = lc1::demo::make_continent(save.continent(), fixtures);
     check(!lc1::WorldCollision{exhibit}.can_stand(feet, 0.3F, 1.8F),
           "the standalone exhibit keeps platform collision");
 }

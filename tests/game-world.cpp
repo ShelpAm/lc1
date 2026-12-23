@@ -12,7 +12,8 @@ static_assert(!std::is_convertible_v<lc1::PlayerId, lc1::CharacterId>);
 static_assert(!std::is_invocable_v<decltype(&lc1::Party::command), lc1::Party const &,
                                    lc1::Character const &, lc1::Character &, lc1::CompanionOrder>);
 
-void service_contracts()
+namespace {
+void exercise_contracts(lc1::DialogCatalog const &catalog)
 {
     using namespace lc1;
     TestSaveSlot slot;
@@ -70,7 +71,6 @@ void service_contracts()
           "first full week pays exactly once");
     world.update(2, {});
     check(party->contract(id)->arrears() == 6, "two missed weeks accumulate");
-    DialogCatalog catalog{"runtime/server/dialogs/catalog.yaml"};
     check(catalog.select(soldier, payer, DialogTrigger::Nearby) == "wages",
           "the unpaid soldier asks the leader for wages");
     check(payer.bag().add(game::moneta, 6), "fund arrears");
@@ -100,6 +100,18 @@ void service_contracts()
     world.update(0, {});
     check(!party->contract(id) && soldier.party()->keyid() == home,
           "dismissal releases a rehired soldier");
+}
+
+} // namespace
+
+void service_contracts()
+{
+    exercise_contracts(lc1::DialogCatalog{fixtures / "dialogs/service-contracts.yaml"});
+}
+
+void service_dialog_rules()
+{
+    exercise_contracts(lc1::DialogCatalog{"runtime/server/dialogs/catalog.yaml"});
 }
 
 void independent_interactions()

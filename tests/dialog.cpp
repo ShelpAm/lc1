@@ -9,6 +9,7 @@
 #include "lc1/game/debug/demo-ai-character-controller.hpp"
 #include "lc1/game/party/faction.hpp"
 #include "lc1/game/party/party.hpp"
+#include "lc1/game/resources/catalog.hpp"
 #include "lc1/game/ui/dialog-presentation.hpp"
 #include "lc1/game/ui/translations.hpp"
 #include "lc1/game/world/interactable.hpp"
@@ -564,9 +565,12 @@ resident: '{role}·{name}'
 roles: {smith: 铁匠, porter: 脚夫}
 names: {'42': 罗恩}
 )";
-    auto const english = lc1::locale_path(lc1::Language::English);
-    for (auto const *file : {"items.yaml", "dialog.yaml"})
-        std::filesystem::copy_file(english / file, root / file);
+    std::filesystem::copy_file(fixtures / "dialogs/unicode/dialog.yaml", root / "dialog.yaml");
+    {
+        std::ofstream items{root / "items.yaml"};
+        for (auto const *item : lc1::game::resources)
+            items << "'" << item->keyid << "': Item " << item->keyid << '\n';
+    }
     auto const file = root / "dialogs/greeting.yaml";
     std::filesystem::copy_file(fixtures / "dialogs/unicode/greeting-text.yaml", file);
     lc1::DialogPresentation const messages{catalog, root};

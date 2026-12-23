@@ -30,7 +30,7 @@ void terrain_benchmark(Device const &device, GpuTexture const &white)
     {
         constexpr auto version = present_continent_version;
         auto const start = Clock::now();
-        auto const continent = Continent::load({"present", version});
+        auto const continent = Continent::load({"present", version}, "runtime/server");
         auto const map_ms = ms(start);
         auto const initial = Clock::now();
         ContinentView view{device,

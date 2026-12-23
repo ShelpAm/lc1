@@ -1,0 +1,13 @@
+version: 3
+entry: wages
+nodes:
+  - id: wages
+    speaker: Talker
+    respondent: Target
+    choices:
+      - id: acknowledge
+        condition: Always
+        action: None
+        recruiter: Target
+        npc_priority: 0
+        next: end

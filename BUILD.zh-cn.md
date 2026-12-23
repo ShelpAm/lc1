@@ -256,7 +256,8 @@ Toolchain 检查和 compiler options 位于 [cmake/CompilerOptions.cmake](cmake/
   单独构建可执行文件的 target 时，也会生成它需要的文件，包括 shaders。
 - 根配置在 `BUILD_TESTING` 开启时用 `add_subdirectory(tests)` 加载
   [tests/CMakeLists.txt](tests/CMakeLists.txt)。测试可执行文件默认和应用放在同一个 build 目录。
-  CPU 测试用 `add_test` 注册，显式将 `WORKING_DIRECTORY` 设为应用的 build 目录或测试的 fixture 目录。
+  CTest 在没有 `runtime/` 链接的 tests 构建目录中运行 `unit` 和 `integration` 用例。
+  固定输入通过 `tests::fixtures` 读取。只有 `runtime` 用例使用应用的构建目录。
   GPU integration tests 用 `EXCLUDE_FROM_ALL` 声明，按需构建。
 
 ## 常见问题

@@ -383,8 +383,9 @@ rules. Toolchain checks and compiler options are in
   generated inputs, including shaders.
 - The root adds [tests/](tests/CMakeLists.txt) with `add_subdirectory(tests)`
   under `BUILD_TESTING`. Test executables go next to the application by default.
-  Register CPU tests with `add_test` and give them the application build directory
-  or their fixture directory as `WORKING_DIRECTORY`. GPU integration executables
+  Run `unit` and `integration` cases from the tests build directory, which has
+  no `runtime/` link. Use `tests::fixtures` for fixed inputs. Only `runtime`
+  cases use the application build directory. GPU integration executables
   are explicit build targets with `EXCLUDE_FROM_ALL`.
 
 ## Dependency maintenance constraints

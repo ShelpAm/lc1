@@ -145,7 +145,9 @@ WASD／方向键移动、Shift 跑步、滚轮缩放、Y 解锁镜头推屏、�
 
 `world_map` 测试覆盖稳定 ID、空间边界、折线宽度、双向邻接、无效引用、
 穿海／穿墙道路拒绝，以及原型地图的地点连通性和道路双向步行。
-原有 `continent` 测试继续覆盖城门、碰撞、玩家移动和镜头控制。
+`GameWorld` 将 `server_root` 传给 `Continent::load`。现世地图从该目录的 `maps/` 读取布局和地形。
+行为测试使用[固定地图](../../tests/fixtures/maps/present.yaml)，其中包含城门、村庄、作息和一片用于伐木的森林。
+`continent.present_relief` 和 `continent.continental_watersheds` 属于 `runtime`，检查正式地图的区域、高程和水系。
 
 ```bash
 cmake --preset linux-x86_64-debug
