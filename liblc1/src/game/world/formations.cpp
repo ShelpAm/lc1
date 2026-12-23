@@ -117,6 +117,14 @@ void GameWorld::issue_formation(Character &leader, FormationRequest const &reque
         case Kneel:
             g.kneel = request.enabled;
             break;
+        case Lob:
+            g.lob = request.enabled;
+            break;
+        case Focus:
+            g.focus = request.enabled;
+            if (!request.enabled && g.order == FormationOrder::Hold)
+                g.target = 0;
+            break;
         case Fire:
             g.fire = request.enabled;
             break;
@@ -383,6 +391,21 @@ void GameWorld::update_formations(float dt)
                 auto const error = glm::distance(ground(soldier.position()), slot.position);
                 if (error > .5F)
                     arrived = false;
+                // Without focus fire each archer may choose the nearest enemy to their own slot.
+                auto *shot_target = enemy;
+                if (enemy && !g.focus.value() && !g.target && soldier.main_hand() &&
+                    soldier.main_hand()->definition().kind() == WeaponKind::Ranged) {
+                    float best = glm::distance(soldier.position(), enemy->position());
+                    for (auto *other : character_roster_) {
+                        float d = glm::distance(soldier.position(), other->position());
+                        if (d < best && hostile(*other)) {
+                            best = d;
+                            shot_target = other;
+                        }
+                    }
+                }
+                archer_loadout(soldier, enemy ? glm::distance(soldier.position(), enemy->position())
+                                              : 1000.F);
                 auto *weapon = soldier.main_hand();
                 auto const ranged = weapon && weapon->definition().kind() == WeaponKind::Ranged;
                 float const reach = weapon && weapon->definition().kind() == WeaponKind::Melee
@@ -395,7 +418,8 @@ void GameWorld::update_formations(float dt)
                 if (!g.routing && enemy && g.order != Retreat && g.order != Regroup &&
                     g.order != Drill && !soldier.detained() && !soldier.dead() &&
                     (g.order != Engage || engage)) {
-                    if (ranged && g.fire && !g.volley && aim_bow(soldier, *enemy, collision)) {
+                    if (ranged && g.fire && (!g.volley || soldier.bow_draw()) &&
+                        aim_bow(soldier, *shot_target, collision, g.lob.value())) {
                         if (soldier.bow_draw().value_or(0) >= 1.F)
                             fired = true;
                         continue;
@@ -418,8 +442,8 @@ void GameWorld::update_formations(float dt)
                                            wall && slot.front && !g.routing, discipline});
             }
             if (fired)
-                g.volley =
-                    std::max(0.F, settings_.character.attack_cooldown_seconds - Arrow::draw_time);
+                g.volley = std::max(0.F, settings_.character.attack_cooldown_seconds -
+                                             bow_profile(game::bow.keyid).draw_time);
             if (arrived && !danger && g.order == Drill)
                 g.training = std::min(1.F, g.training + dt / 120.F);
             if (arrived && !g.routing && !g.passage &&

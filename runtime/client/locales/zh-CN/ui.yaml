@@ -138,6 +138,10 @@ inventory:
   torch: "手持时燃烧，照亮周围。"
   equip: "装备"
   unequip: "卸下"
+  fletch: "制作 10 支箭（1 木材）"
+  supply: "补给箭矢"
+  skill: "射术"
+  stamina: "体力"
   no_room: "背包装不下替换下来的装备。"
   full: "背包容量不足。"
   save: "保存预设"
@@ -285,6 +289,8 @@ formation:
   route: 溃退中
   columns: 每排人数（0 自动）
   interval: 间距
+  lob: "抛射"
+  focus: "集火（右键指定敌人）"
   fire: 自由射击
   kneel: 前排蹲下
   roster: 队员

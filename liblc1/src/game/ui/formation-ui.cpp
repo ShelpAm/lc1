@@ -167,6 +167,11 @@ void GameUi::command_panel(GameUiContext const &info, Continent const &continent
         bool fire = group ? group->fire : true, kneel = group && group->kneel;
         if (ImGui::Checkbox(text.fire.c_str(), &fire))
             send({.action = Fire, .enabled = fire});
+        bool lob = group && group->lob.value(), focus = group && group->focus.value();
+        if (ImGui::Checkbox(text.lob.c_str(), &lob))
+            send({.action = Lob, .enabled = lob});
+        if (ImGui::Checkbox(text.focus.c_str(), &focus))
+            send({.action = Focus, .enabled = focus});
         if (ImGui::Checkbox(text.kneel.c_str(), &kneel))
             send({.action = Kneel, .enabled = kneel});
     }
@@ -331,7 +336,8 @@ void GameUi::command_panel(GameUiContext const &info, Continent const &continent
             if (p && glm::distance(*p, cursor) < nearest) {
                 nearest = glm::distance(*p, cursor);
                 order.target = other.keyid;
-                order.order = FormationOrder::Charge;
+                order.order =
+                    group && group->focus.value() ? FormationOrder::Hold : FormationOrder::Charge;
             }
         }
     }

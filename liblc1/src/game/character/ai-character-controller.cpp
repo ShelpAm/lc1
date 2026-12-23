@@ -26,11 +26,14 @@ void AiCharacterController::set_order(CompanionOrder order)
     order_ = order;
 }
 
-void AiCharacterController::draw_bow(glm::vec3 aim)
+void AiCharacterController::draw_bow(glm::vec3 aim, float lob_fraction, glm::vec2 retreat)
 {
     auto &intent = combat_intent_.emplace();
     intent.body_direction = glm::vec3{aim.x, 0, aim.z};
     intent.point_direction = aim;
+    intent.lob_fraction = lob_fraction;
+    intent.move = retreat;
+    intent.face_movement = false;
     auto const draw = character().bow_draw();
     intent.swing_weapon = !draw;
     intent.release_attack = draw && *draw >= 1;

@@ -295,6 +295,271 @@ void bow_flight()
     check(!player.bow_draw() && world.arrows().empty(), "no arrow can be fired from an empty bag");
 }
 
+void archery_equipment()
+{
+    constexpr PlayerId id{1};
+    TestSaveSlot slot{1004};
+    auto data = Save{slot.directory()}.data();
+    for (auto &c : data.characters) {
+        if (c.keyid == 1)
+            c.bag = {{12, 2}, {13, 1}, {14, 1}, {2, 1}, {1014, 1}};
+        if (c.keyid == 100025) {
+            c.z = 54;
+            c.equipment.clear();
+        }
+    }
+    data.weapons.push_back({.keyid = 1014,
+                            .attack = 12,
+                            .range = 36,
+                            .model = {},
+                            .action = WeaponAction::RangedAttack});
+    Save::write(slot.directory(), data);
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    auto &p = world.player(id);
+    auto &target = world.character(CharacterId{100025});
+    target.set_controller(nullptr);
+    auto equip = [&](EquipmentRequest r) { world.update(0, {}, {{id, r}}); };
+    equip({p.id(), 2, true, EquipmentRequest::Supply::Fletch});
+    check(!p.bag().quantity_of(2) && p.bag().quantity_of(12) > 2,
+          "wood is consumed to replenish arrows");
+    equip({p.id(), 13, true});
+    auto fire = [&](float hold, glm::vec3 aim) {
+        world.update(hold, {{id,
+                             {.view = {.mouse_enabled = true},
+                              .swing_weapon = true,
+                              .hold_attack = true,
+                              .point_direction = aim}}});
+        world.update(
+            .01F,
+            {{id,
+              {.view = {.mouse_enabled = true}, .release_attack = true, .point_direction = aim}}});
+    };
+    fire(1.2F, {0, 0, -1});
+    check(world.arrows().size() == 1 && world.arrows().front().ammo == 13 &&
+              !p.bag().quantity_of(13) && p.ammunition() == 12,
+          "preferred ammunition runs out and falls back to normal arrows");
+    world.update(.5F, {});
+    check(p.archery() > 0 && world.dropped_items().size() == 1 &&
+              world.dropped_items().front().impact.value()->attached == target.id().value,
+          "successful hits train archery and attach the correct projectile");
+    auto previous = world.dropped_items().front().point();
+    target.move(world.continent(), {1, 0, 0});
+    world.update(1.F, {});
+    check(world.dropped_items().front().point().x > previous.x,
+          "embedded arrows follow the victim");
+    equip({p.id(), 1014, true});
+    fire(.3F, {0, 0, -1});
+    check(world.arrows().empty(), "an incompletely spanned crossbow cannot shoot");
+    fire(2.F, {0, -1, -.5F});
+    check(world.arrows().size() == 1, "a fully spanned crossbow releases");
+    world.update(.2F, {});
+    check(world.dropped_items().size() == 2 && world.dropped_items().back().impact.value() &&
+              !world.dropped_items().back().impact.value()->attached,
+          "a ground impact leaves a collectible arrow");
+    auto amount = p.bag().quantity_of(12);
+    world.update(.01F, {{id, {.interact = true}}});
+    check(world.dropped_items().size() == 1 && p.bag().quantity_of(12) == amount + 1,
+          "interact retrieves exactly one arrow");
+    Save::write(slot.directory(), world.snapshot());
+    GameWorld restored{Save{slot.directory()}, dialog_catalog, fixtures};
+    check(restored.player(id).archery() == p.archery() &&
+              restored.dropped_items().front().resource == 13 &&
+              restored.dropped_items().front().impact.value()->attached == target.id().value,
+          "skill and attached ammunition survive reloading");
+}
+
+void archery_damage()
+{
+    auto hit = [](float pitch, unsigned ammo, bool armored) {
+        TestSaveSlot slot{1004};
+        auto data = Save{slot.directory()}.data();
+        for (auto &c : data.characters) {
+            if (c.keyid == 1)
+                c.bag = {{ammo, 1}};
+            if (c.keyid == 100025) {
+                c.z = 56;
+                c.equipment.clear();
+                if (armored)
+                    c.equipment[EquipmentType::Body] = 5;
+            }
+        }
+        Save::write(slot.directory(), data);
+        GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+        auto &target = world.character(CharacterId{100025});
+        target.set_controller(nullptr);
+        float before = target.health();
+        update_world(world, 1.1F, {.player_intent = {.swing_weapon = true, .hold_attack = true}});
+        update_world(
+            world, .01F,
+            {.player_intent = {.release_attack = true, .point_direction = {0, pitch, -1}}});
+        world.update(.4F, {});
+        return before - target.health();
+    };
+    auto const torso = hit(-.035F, 12, false), leg = hit(-.135F, 12, false);
+    check(hit(.022F, 12, false) > torso && torso > leg && leg > 0,
+          "head, chest and leg hits deal distinct damage");
+    auto const protected_body = hit(-.035F, 12, true);
+    check(protected_body < torso && hit(-.035F, 13, true) > protected_body,
+          "armor absorbs damage and bodkins penetrate it");
+    check(hit(-.035F, 14, false) > torso && hit(-.035F, 14, true) < protected_body,
+          "broadheads favor unarmored targets");
+}
+
+void archery_training()
+{
+    auto draw = [](unsigned skill) {
+        TestSaveSlot slot{1004};
+        auto data = Save{slot.directory()}.data();
+        for (auto &c : data.characters)
+            if (c.keyid == 1) {
+                c.archery = skill;
+                c.bag = {{12, 1}};
+            }
+        Save::write(slot.directory(), data);
+        GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+        auto &p = world.player(PlayerId{1});
+        update_world(world, .45F, {.player_intent = {.swing_weapon = true, .hold_attack = true}});
+        auto power = p.bow_draw().value();
+        auto stamina = p.draw_stamina();
+        auto const error = glm::distance(p.bow_aim(), glm::vec3{0, 0, -1});
+        update_world(world, 10.F, {.player_intent = {.hold_attack = true}});
+        check(p.draw_stamina() < stamina && glm::distance(p.bow_aim(), glm::vec3{0, 0, -1}) > error,
+              "long holds tire the archer and destabilize aim");
+        auto low = p.draw_stamina();
+        update_world(world, .01F, {});
+        world.update(1.F, {});
+        check(p.draw_stamina() > low, "lowering the bow recovers stamina");
+        return std::pair{power, error};
+    };
+    auto novice = draw(0), trained = draw(100);
+    check(trained.first > novice.first && trained.second < novice.second,
+          "training improves draw and steadiness");
+}
+
+void archery_orders()
+{
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    std::ranges::find(data.parties, 3U, &SerializedParty::keyid)->faction = 2;
+    for (auto &c : data.characters) {
+        if (c.keyid == 1) {
+            c.x = 0;
+            c.z = 44;
+            c.bag = {{13, 5}};
+        }
+        if (c.keyid == 100025) {
+            c.main_hand = 1004;
+            c.bag = {{12, 4}, {1001, 1}};
+            c.x = 0;
+            c.z = 48;
+        }
+        if (c.keyid == 100024) {
+            c.x = 0;
+            c.z = 40;
+            c.equipment.clear();
+        }
+    }
+    Save::write(slot.directory(), data);
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    constexpr PlayerId id{1};
+    auto &leader = world.player(id);
+    auto &target = world.character(CharacterId{100024});
+    target.set_controller(nullptr);
+    auto &archer = world.character(CharacterId{100025});
+    leader.party()->recruit(leader, archer);
+    world.update(0, {}, {{id, {archer.id(), 13, true, EquipmentRequest::Supply::Transfer}}});
+    check(archer.ammunition() == 13 && archer.bag().quantity_of(13) == 5 &&
+              !leader.bag().quantity_of(13),
+          "resupply transfers ammunition from the leader to a soldier");
+    using enum FormationAction;
+    world.update(.01F, {{id,
+                         {.social = SocialRequest{SocialAction::War, 2},
+                          .formation_orders = {{.action = Assign, .number = 1, .members = {100025}},
+                                               {.action = Lob, .number = 1},
+                                               {.action = Focus, .number = 1},
+                                               {.action = Order,
+                                                .number = 1,
+                                                .order = FormationOrder::Hold,
+                                                .target = target.id().value}}}}});
+    auto const &group = leader.party()->formations().front();
+    check(group.target == target.id().value && group.focus.value() &&
+              group.order == FormationOrder::Hold,
+          "focus fire assigns a hostile target without charging");
+    for (int i = 0; i < 20 && world.arrows().empty(); ++i)
+        world.update(.1F, {});
+    check(world.arrows().size() == 1 && world.arrows().front().velocity.y > 0,
+          "an arcing shot clears the front rank");
+    float initial = target.health();
+    world.update(2.F, {});
+    check(leader.health() == leader.max_health() && target.health() < initial,
+          "a volley passes over a friendly and hits the designated target");
+    leader.move(world.continent(), {3, 0, 0});
+    target.move(world.continent(), {0, 0, 6});
+    world.update(.1F, {});
+    check(archer.main_hand()->definition().kind() == WeaponKind::Melee &&
+              archer.bag().quantity_of(1004) == 1,
+          "an archer draws a sidearm when rushed");
+    target.move(world.continent(), {0, 0, -6});
+    for (int i = 0; i < 12; ++i)
+        world.update(.1F, {});
+    check(archer.main_hand()->definition().kind() == WeaponKind::Ranged &&
+              archer.bag().quantity_of(1001) == 1,
+          "an archer returns to the bow after separation");
+}
+
+void archery_movement()
+{
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    std::ranges::find(data.parties, 3U, &SerializedParty::keyid)->faction = 2;
+    for (auto &c : data.characters) {
+        if (c.keyid == 1) {
+            c.x = 4;
+            c.z = 48;
+        }
+        if (c.keyid == 100025) {
+            c.main_hand = 1004;
+            c.combat_behavior = CombatBehavior::Aggressive;
+            c.bag = {{12, 5}};
+            c.x = 0;
+            c.z = 48;
+        }
+        if (c.keyid == 100024) {
+            c.x = -2;
+            c.z = 36;
+            c.equipment.clear();
+        }
+    }
+    Save::write(slot.directory(), data);
+    TestCharacterController runner{{.move = {1, 0}}};
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    constexpr PlayerId id{1};
+    auto &leader = world.player(id);
+    auto &target = world.character(CharacterId{100024});
+    target.set_controller(&runner);
+    auto &archer = world.character(CharacterId{100025});
+    leader.party()->recruit(leader, archer);
+    leader.party()->command(leader, archer, CompanionOrder::Follow);
+    world.update(.01F, {{id, {.social = SocialRequest{SocialAction::War, 2}}}});
+    for (int i = 0; i < 90 && world.arrows().empty(); ++i)
+        world.update(.02F, {});
+    check(!world.arrows().empty(), "a free archer fires at a moving enemy");
+    auto shot = world.arrows().front();
+    float intercept = (target.position().z - shot.position.z) / shot.velocity.z;
+    check(shot.position.x + shot.velocity.x * intercept > target.position().x,
+          "a shot leads lateral motion");
+    for (int i = 0; i < 25; ++i)
+        world.update(.02F, {});
+    check(target.health() < target.max_health(), "the predicted shot intercepts a moving target");
+    target.set_controller(nullptr);
+    auto const before = archer.position();
+    target.move(world.continent(), before + glm::vec3{0, 0, -4} - target.position());
+    for (int i = 0; i < 10; ++i)
+        world.update(.03F, {});
+    check(archer.position().z > before.z && archer.body_heading().z < 0,
+          "a closing enemy makes the archer back away facing the threat");
+}
+
 void formation_fire()
 {
     TestSaveSlot slot;

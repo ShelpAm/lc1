@@ -151,6 +151,12 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate)
              .preparing_attack = character->preparing_attack(),
              .bow_draw = character->bow_draw(),
              .bow_aim = character->bow_aim(),
+             .draw_stamina = character->draw_stamina(),
+             .bow_release = character->bow_release(),
+             .archery = character->archery(),
+             .ammo = character->ammunition(),
+             .ranged = character->main_hand() &&
+                       character->main_hand()->definition().kind() == WeaponKind::Ranged,
              .pointing = character->pointing(),
              .point_direction = character->point_direction(),
              .running = character->running(),

@@ -584,6 +584,13 @@ void Save::validate_references()
         validate_model_config(character.model.value());
 
     for (auto const &item : session_.dropped_items.value()) {
+        if (auto const &hit = item.impact.value()) {
+            auto finite = [](float v) { return std::isfinite(v); };
+            float norm = std::hypot(hit->direction[0], hit->direction[1], hit->direction[2]);
+            if (!game::ammunition(item.resource) || !finite(norm) || std::abs(norm - 1.F) > .01F ||
+                !std::ranges::all_of(hit->offset, finite) || !finite(hit->yaw))
+                throw Error("invalid arrow impact");
+        }
         auto const fit = item.fit_half_width.value();
         if (!game::find_resource(item.resource) ||
             !std::ranges::all_of(item.position, [](float v) { return std::isfinite(v); }) ||
@@ -748,6 +755,8 @@ void Save::validate_references()
                 throw Error("character {} equipment {} does not match its slot", record.keyid, id);
     }
     for (auto const &[id, state] : characters_) {
+        if (state.archery.value() > 100)
+            throw Error("character {} has invalid archery skill", id);
         if (!state.level.allows_health_loss(state.health_lost.value()))
             throw Error("character {} has invalid saved health", id);
         game::Bag bag{state.bag_capacity};

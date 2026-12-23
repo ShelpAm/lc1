@@ -12,6 +12,8 @@ namespace lc1 {
 struct CharacterBody;
 
 // Layer over the sampled pose. Restore the saved locals before sampling the next frame.
+void apply_archery(scene::ModelState &pose, float draw, float release, glm::vec3 aim,
+                   std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved);
 void apply_punch(scene::ModelState &pose, AttackDirection direction, float phase,
                  std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved);
 

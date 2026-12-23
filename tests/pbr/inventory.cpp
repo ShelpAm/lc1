@@ -133,6 +133,35 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
             presentation.update(0, {.first_person = true});
             check(presentation.scene().draws().size() == undropped.size(),
                   "impact hides the arrow model");
+            auto const original = wearer;
+            wearer.main_hand = lc1::game::bow.keyid;
+            wearer.ranged = true;
+            wearer.ammo = resource->keyid;
+            wearer.bow_aim = {0, 0, -1};
+            auto nock = [&](float power) {
+                wearer.bow_draw = power;
+                presentation.update(.016F, {.first_person = true});
+                auto const draws = presentation.scene().draws();
+                auto const arrow =
+                    std::ranges::find(draws, meshes.front().mesh, &lc1::DrawItem::mesh);
+                check(arrow != draws.end(), "a drawn bow displays the selected arrow");
+                return glm::vec3{arrow->model_matrix[3]};
+            };
+            auto initial = nock(.1F);
+            check(glm::distance(initial, wearer.pose.eye_position()) < 1.5F,
+                  "the first nocked frame uses the current hand mount");
+            auto drawn = nock(1.F);
+            check(glm::dot(drawn - initial, wearer.bow_aim) < 0,
+                  "drawing the string pulls the nocked arrow back");
+            wearer.bow_draw.reset();
+            wearer.bow_release = 1;
+            presentation.update(.016F, {.first_person = true});
+            check(std::ranges::none_of(
+                      presentation.scene().draws(),
+                      [&](auto const &part) { return part.mesh == meshes.front().mesh; }),
+                  "release removes the nocked arrow");
+            wearer = original;
+            presentation.update(0, {.first_person = true});
         }
         auto item_frame =
             renderer.make_frame_resources(static_cast<std::uint32_t>(item.scene.draw_count()));

@@ -53,6 +53,7 @@ struct CharacterIntent {
     bool fill_soil = false;
     bool hold_attack = false;
     bool release_attack = false;
+    float lob_fraction = 0;
     // No selection until the first deliberate mouse movement; an unselected attack uses Overhead.
     std::optional<AttackDirection> attack_direction{};
     bool point = false;

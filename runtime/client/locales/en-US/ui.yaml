@@ -138,6 +138,10 @@ inventory:
   torch: "Burns while held. Lights the surrounding area."
   equip: "Equip"
   unequip: "Unequip"
+  fletch: "Make 10 arrows (1 wood)"
+  supply: "Supply arrows"
+  skill: "Archery"
+  stamina: "Stamina"
   no_room: "Not enough backpack capacity to stow the equipped item."
   full: "Not enough backpack capacity."
   save: "Save preset"
@@ -258,6 +262,8 @@ formation:
   route: Routing
   columns: Files (0 auto)
   interval: Spacing
+  lob: "Lob volleys"
+  focus: "Focus fire (right-click enemy)"
   fire: Fire at will
   kneel: Front rank kneels
   roster: Roster

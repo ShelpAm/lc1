@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <glm/vec2.hpp>
+#include <rfl/DefaultVal.hpp>
 #include <vector>
 
 namespace lc1 {
@@ -23,6 +24,7 @@ struct Formation {
     float volley = 0;
     float leader_x = 0, leader_z = 0;
     unsigned passage = 0;
+    rfl::DefaultVal<bool> lob{false}, focus{false};
     float pitch(float diameter) const;
 };
 enum class FormationAction {
@@ -35,6 +37,8 @@ enum class FormationAction {
     Width,
     Kneel,
     Fire,
+    Lob,
+    Focus,
     Commander
 };
 

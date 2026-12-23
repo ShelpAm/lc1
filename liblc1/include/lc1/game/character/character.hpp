@@ -61,6 +61,7 @@ struct CharacterInit {
     int age{};
     Party *party{};
     CharacterLevel level{};
+    unsigned archery = 0;
     Recruitment recruitment{};
     std::uint32_t renown = 0;
     CombatBehavior combat_behavior = CombatBehavior::Passive;
@@ -143,6 +144,24 @@ class Character {
     std::optional<float> bow_draw() const { return bow_draw_; }
 
     glm::vec3 bow_aim() const { return bow_aim_; }
+
+    unsigned archery() const { return archery_; }
+
+    void practice_archery()
+    {
+        if (archery_ < 100)
+            ++archery_;
+    }
+
+    float draw_stamina() const { return draw_stamina_; }
+
+    float bow_release() const { return bow_release_; }
+
+    glm::vec3 velocity() const { return velocity_; }
+
+    std::uint32_t ammunition() const;
+
+    void prefer_ammo(std::uint32_t id) { preferred_ammo_ = id; }
 
     std::optional<Arrow> take_arrow() { return std::exchange(shot_, std::nullopt); }
 
@@ -311,6 +330,10 @@ class Character {
     bool attack_direction_locked_ = false;
     bool preparing_attack_ = false;
     std::optional<float> bow_draw_;
+    float draw_stamina_ = 1, draw_seconds_ = 0, bow_release_ = 0;
+    glm::vec3 velocity_{};
+    std::uint32_t preferred_ammo_ = 12;
+
     glm::vec3 bow_aim_{0, 0, -1};
     std::uint64_t shots_ = 0;
     std::optional<Arrow> shot_;
@@ -323,6 +346,7 @@ class Character {
     int age_;
     Party *party_;
     CharacterLevel level_;
+    unsigned archery_;
     Recruitment recruitment_;
     std::uint32_t renown_;
     CombatBehavior combat_behavior_;

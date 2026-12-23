@@ -18,6 +18,7 @@ SerializedCharacter serialize_character(Character const &character)
         .age = character.age(),
         .party = character.party()->keyid(),
         .level = character.level(),
+        .archery = character.archery(),
         .recruitment = character.recruitment(),
         .renown = character.renown(),
         .combat_behavior = character.combat_behavior(),

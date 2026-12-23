@@ -136,6 +136,7 @@ struct SerializedCharacter {
     int age;
     std::uint32_t party;
     CharacterLevel level;
+    rfl::DefaultVal<unsigned> archery{0};
     rfl::DefaultVal<Recruitment> recruitment{};
     rfl::DefaultVal<std::uint32_t> renown{0};
     rfl::DefaultVal<CombatBehavior> combat_behavior{CombatBehavior::Passive};

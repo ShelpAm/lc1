@@ -65,9 +65,10 @@ Character::Character(Continent const &continent, scene::Transform transform, Cha
                      CharacterBody body, CharacterMotionSettings motion_settings,
                      float crouch_amount, CharacterProportions proportions, Terrain const *terrain)
     : keyid_(config.keyid), name_(std::move(config.name)), gender_(config.gender), age_(config.age),
-      party_(config.party), level_(config.level), recruitment_(config.recruitment),
-      renown_(config.renown), combat_behavior_(config.combat_behavior),
-      equipment_(std::move(config.equipment)), main_hand_(config.main_hand),
+      party_(config.party), level_(config.level), archery_(config.archery),
+      recruitment_(config.recruitment), renown_(config.renown),
+      combat_behavior_(config.combat_behavior), equipment_(std::move(config.equipment)),
+      main_hand_(config.main_hand),
       model_(std::make_shared<ModelConfig const>(std::move(config.model))),
       animation_motion_(std::move(config.animation_motion)), control_style_(config.control_style),
       health_lost_(config.health_lost), settings_(config.settings),
@@ -121,6 +122,16 @@ std::uint32_t Character::faction() const
     return party_->faction();
 }
 
+std::uint32_t Character::ammunition() const
+{
+    if (bag_.quantity_of(preferred_ammo_))
+        return preferred_ammo_;
+    for (auto *type : {&game::arrow, &game::bodkin, &game::broadhead})
+        if (bag_.quantity_of(type->keyid))
+            return type->keyid;
+    return 0;
+}
+
 void Character::apply_intent(float delta_seconds, CharacterIntent const &intent)
 {
     if (!std::isfinite(intent.debug_flight_speed) || intent.debug_flight_speed < 0.1F ||
@@ -155,6 +166,11 @@ void Character::apply_intent(float delta_seconds, CharacterIntent const &intent)
     if (intent.nod)
         ++nod_sequence_;
 
+    bow_release_ = std::max(0.F, bow_release_ - delta_seconds / .28F);
+    if (!bow_draw_) {
+        draw_seconds_ = 0;
+        draw_stamina_ = std::min(1.F, draw_stamina_ + delta_seconds * .19F);
+    }
     weapon_attack_cooldown_ = std::max(0.0F, weapon_attack_cooldown_ - delta_seconds);
     if (preparing_attack_) {
         if (!attack_direction_locked_ && intent.attack_direction) {
@@ -198,22 +214,49 @@ void Character::apply_intent(float delta_seconds, CharacterIntent const &intent)
             throw Error("bow aim must be finite and nonzero");
         }
         else {
-            bow_aim_ = glm::normalize(aim);
-            if (intent.hold_attack)
-                *bow_draw_ = std::min(1.F, *bow_draw_ + delta_seconds / Arrow::draw_time);
+            auto const &weapon = main_hand_->definition();
+            auto const profile = bow_profile(weapon.keyid());
+            bool const crossbow = weapon.keyid() == game::crossbow.keyid;
+            float const skill = archery_ * .01F;
+            if (intent.hold_attack) {
+                draw_seconds_ += delta_seconds;
+                *bow_draw_ = std::min(1.F, *bow_draw_ + delta_seconds * (1 + .35F * skill) /
+                                                            profile.draw_time);
+                if (!crossbow || *bow_draw_ < 1)
+                    draw_stamina_ = std::max(0.F, draw_stamina_ - delta_seconds * .09F);
+            }
+            auto const forward = glm::normalize(aim);
+            auto const right = glm::cross(forward, glm::vec3{0, 1, 0});
+            float const phase = draw_seconds_ * 4 + float(id().value % 17);
+            float const sway =
+                (1 - .72F * skill) *
+                (.004F +
+                 (crossbow ? 0 : .084F * std::pow(std::max(0.F, .82F - draw_stamina_), 2.F)));
+            bow_aim_ = glm::normalize(forward +
+                                      sway * (right * std::sin(phase) +
+                                              glm::cross(right, forward) * std::cos(phase * 1.4F)));
             if (intent.release_attack) {
                 float const power = *bow_draw_;
                 bow_draw_.reset();
-                if (bag_.remove(game::arrow, 1)) {
-                    auto const stats = main_hand_->definition().property();
+                auto const *ammo = game::find_resource(ammunition());
+                if (ammo && (!crossbow || power >= 1) && bag_.remove(*ammo, 1)) {
+                    auto const stats = weapon.property();
+                    float const speed = intent.lob_fraction > 0
+                                            ? profile.speed * intent.lob_fraction
+                                            : std::lerp(12.F, profile.speed, power);
                     shot_ = Arrow{id(),
                                   ++shots_,
                                   eye_position(),
-                                  bow_aim_ * std::lerp(12.F, Arrow::full_speed, power),
+                                  bow_aim_ * speed,
                                   stats.attack * std::lerp(.35F, 1.F, power),
-                                  stats.range};
+                                  stats.range * (intent.lob_fraction > 0 ? 1.4F : 1.F),
+                                  ammo->keyid,
+                                  crossbow ? 2.F : 0.F};
+                    bow_release_ = 1;
                     weapon_attack_cooldown_ =
-                        std::max(0.F, settings_.attack_cooldown_seconds - Arrow::draw_time);
+                        std::max(0.F, settings_.attack_cooldown_seconds -
+                                          bow_profile(game::bow.keyid).draw_time) *
+                        profile.recovery;
                 }
             }
         }
@@ -361,6 +404,8 @@ void Character::update(float delta_seconds, Continent const &continent, std::spa
         moving_ = distance > 0.0001F;
         horizontal_speed_ = delta_seconds > 0 ? distance / delta_seconds : 0;
     }
+    if (delta_seconds > 0)
+        velocity_ = (position() - from) / delta_seconds;
     float const begin = attack_elapsed_;
     auto const attack_delta = delta_seconds * combat::swing_duration / attack_duration_;
     attack_elapsed_ = std::min(preparing_attack_ ? attack_windup() : combat::swing_duration,
@@ -633,6 +678,7 @@ bool Character::equip(game::ResourceDefinition const &resource, Weapon &weapon)
     if (!bag_.exchange(&resource, main_hand_ ? game::find_resource(main_hand_->definition().keyid())
                                              : nullptr))
         return false;
+    bow_release_ = 0;
     main_hand_ = &weapon;
     flashlight_on_ = false;
     attack_sweep_.reset();
@@ -661,6 +707,7 @@ bool Character::unequip_weapon()
         return false;
     if (!bag_.exchange(nullptr, game::find_resource(main_hand_->definition().keyid())))
         return false;
+    bow_release_ = 0;
     main_hand_ = nullptr;
     flashlight_on_ = false;
     attack_sweep_.reset();
@@ -700,6 +747,7 @@ void Character::take_damage(float amount)
         return;
     auto const previous_health = health();
     health_lost_ += std::min(amount, previous_health);
+    bow_release_ = 0;
     ++hit_sequence_;
     reaction_time_ = 0;
     attack_elapsed_ = combat::swing_duration;

@@ -704,13 +704,27 @@ void equipment_details(PanelText const &labels, CharacterSnapshot const &person,
         }
         ImGui::EndChild();
         bool const controllable = info.world.can_manage_equipment(info.player_id, person);
+        if (controllable && resource && resource->keyid == game::wood.keyid &&
+            ImGui::Button(labels.inventory.fletch.c_str()))
+            actions.equipment = EquipmentRequest{CharacterId{person.keyid}, resource->keyid, true,
+                                                 EquipmentRequest::Supply::Fletch};
+        if (controllable && person.keyid != info.world.player(info.player_id).keyid) {
+            auto const &player = info.world.player(info.player_id);
+            auto const ammo = player.ammo;
+            if (ammo &&
+                ImGui::Button(
+                    (labels.inventory.supply + " " + labels.messages.item_name(ammo)).c_str()))
+                actions.equipment = EquipmentRequest{CharacterId{person.keyid}, ammo, true,
+                                                     EquipmentRequest::Supply::Transfer};
+        }
+        bool const ammo = resource && game::ammunition(resource->keyid);
         bool const wearable = armor != info.world.definitions->equipments.end() ||
                               weapon != info.world.definitions->weapons.end();
         auto const *replaced = armor != info.world.definitions->equipments.end()
                                    ? worn_armor(armor->second.type())
                                    : main_hand;
         bool const can_equip =
-            controllable && wearable && person.bag.can_exchange(resource, replaced);
+            controllable && (ammo || (wearable && person.bag.can_exchange(resource, replaced)));
         ImGui::BeginDisabled(!can_equip);
         if (ImGui::Button((labels.inventory.equip + "###inventory_equip").c_str()))
             actions.equipment = EquipmentRequest{CharacterId{person.keyid}, resource->keyid, true};
@@ -948,12 +962,12 @@ GameUiActions GameUi::update(GameUiContext const &info)
 
     if (state_ == State::InGame) {
         auto const &archer = info.world.player(info.player_id);
-        if (archer.main_hand == game::bow.keyid && !archer.dead && !info.player_view.oblique() &&
-            !commanding()) {
+        if (archer.ranged && !archer.dead && !info.player_view.oblique() && !commanding()) {
             auto const &camera = info.player_view.camera();
             // Project the launch direction from the actual origin, including the third-person
             // offset.
-            auto const sight = archer.pose.eye_position() + camera.forward() * 12.F;
+            auto const sight = archer.pose.eye_position() +
+                               (archer.bow_draw ? archer.bow_aim : camera.forward()) * 12.F;
             auto const clip = camera.view_projection_matrix() * glm::vec4{sight, 1};
             if (clip.w > 0) {
                 auto const *viewport = ImGui::GetMainViewport();
@@ -1310,9 +1324,12 @@ std::vector<ScreenTextItem> GameUi::screen_labels(WorldSnapshot const &world, Pl
 
     auto const &party = world.party(character.party_id);
     auto roster = format_text(hud.party, party.members().size());
-    if (character.main_hand == game::bow.keyid) {
-        roster += std::format(" | {} {}", messages.item_name(game::arrow.keyid),
-                              character.bag.quantity_of(game::arrow.keyid));
+    if (character.ranged) {
+        auto const ammo = character.ammo ? character.ammo : game::arrow.keyid;
+        roster +=
+            std::format(" | {} {} | {} {} | {} {:.0f}%", messages.item_name(ammo),
+                        character.bag.quantity_of(ammo), text_.inventory.skill, character.archery,
+                        text_.inventory.stamina, 100 * character.draw_stamina);
         if (character.bow_draw)
             roster += std::format("  {:.0f}%", *character.bow_draw * 100);
     }

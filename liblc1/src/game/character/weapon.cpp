@@ -93,7 +93,7 @@ RangedWeapon::RangedWeapon(std::uint32_t keyid, WeaponProperty property, ModelCo
 void RangedWeapon::use(Character &user) const
 {
     if (!user.bow_draw_ && user.weapon_attack_cooldown_ <= 0 && user.attack_progress() >= 1 &&
-        user.bag().quantity_of(game::arrow.keyid) > 0)
+        user.ammunition() != 0 && user.draw_stamina_ > .08F)
         user.bow_draw_ = 0;
 }
 

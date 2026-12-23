@@ -166,6 +166,7 @@ struct InventoryText {
     std::string equip;
     std::string unequip;
     std::string no_room;
+    std::string fletch, supply, skill, stamina;
     std::string full;
     std::string save;
     std::string apply;
@@ -279,7 +280,7 @@ struct MusicText {
 
 struct FormationText {
     std::string title, all, assign, disband, selected, commander, release, leader_only, drag, empty,
-        stats, route, columns, interval, fire, kneel, roster, close;
+        stats, route, columns, interval, fire, lob, focus, kneel, roster, close;
     std::array<std::string, 5> tabs;
     std::array<std::string, 7> shapes;
     std::array<std::string, 9> orders;

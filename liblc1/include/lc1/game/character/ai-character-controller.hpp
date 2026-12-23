@@ -35,7 +35,8 @@ class AiCharacterController : public CharacterController {
 
     bool guarding() const { return goal_ && goal_->guard; }
 
-    void draw_bow(glm::vec3 aim);
+    void draw_bow(glm::vec3 aim, float lob_fraction, glm::vec2 retreat);
+    std::uint32_t stowed_bow = 0;
     void engage(Character const &target, CombatResponse response, WorldCollision const &collision);
     void steer_follow(CharacterIntent &intent, WorldCollision const &collision);
     void set_order(CompanionOrder order);

@@ -129,7 +129,9 @@ class GameWorld {
     void link_party_members(Save const &save);
     void refresh_character_roster();
     void issue_formation(Character &leader, FormationRequest const &request);
-    bool aim_bow(Character &shooter, Character const &target, WorldCollision const &collision);
+    bool aim_bow(Character &shooter, Character const &target, WorldCollision const &collision,
+                 bool lob = false);
+    void archer_loadout(Character &actor, float distance);
     void update_arrows(float dt);
     void update_formations(float delta_seconds);
     void update_combat(float delta_seconds);
@@ -148,6 +150,7 @@ class GameWorld {
     std::vector<Tree> trees_;
     std::vector<OreNode> ore_nodes_;
     std::vector<Arrow> arrows_;
+    std::uint64_t impact_serial_ = 0;
     std::vector<DroppedItem> dropped_items_;
     std::shared_ptr<WorldDefinitions const> definitions_;
 

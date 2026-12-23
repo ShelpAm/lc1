@@ -354,6 +354,12 @@ void CharacterPresentation::finish_animation(float delta_seconds)
                                              state.prone_amount == 0 && state.attack_progress >= 1,
                                          state.dead, state.pointing && state.prone_amount == 0,
                                          state.point_direction, state.prone_amount);
+        if (!state.dead && state.ranged && (state.bow_draw || state.bow_release > 0)) {
+            auto const aim =
+                glm::transpose(glm::mat3(state.pose.transform().rigid_matrix())) * state.bow_aim;
+            apply_archery(models.character->state, state.bow_draw.value_or(1), state.bow_release,
+                          aim, models.proportion_pose);
+        }
         if (!state.dead && !state.main_hand && state.attack_progress < 1)
             apply_punch(models.character->state, state.attack_direction, state.attack_phase,
                         models.proportion_pose);
@@ -470,7 +476,7 @@ void CharacterPresentation::update_instances(bool first_person)
                     glm::mat4_cast(yaw * glm::rotation(glm::vec3{0, 1, 0}, glm::normalize(blade)));
                 models.weapon->model->state.reset_pose();
             }
-            if (state.bow_draw) {
+            if (state.ranged && (state.bow_draw || state.bow_release > 0)) {
                 hand = state.pose.eye_position() + state.bow_aim * .22F - glm::vec3{0, .12F, 0};
                 orientation = glm::mat4_cast(glm::rotation(glm::vec3{0, 0, -1}, state.bow_aim)) *
                               glm::rotate(glm::mat4{1}, glm::half_pi<float>(), glm::vec3{0, 1, 0});

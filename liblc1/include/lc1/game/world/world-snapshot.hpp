@@ -48,6 +48,10 @@ struct CharacterSnapshot {
     bool preparing_attack = false;
     std::optional<float> bow_draw{};
     glm::vec3 bow_aim{0, 0, -1};
+    float draw_stamina = 1, bow_release = 0;
+    unsigned archery = 0;
+    std::uint32_t ammo = 0;
+    bool ranged = false;
     bool pointing = false;
     glm::vec3 point_direction{0, 0, -1};
     bool running = false;

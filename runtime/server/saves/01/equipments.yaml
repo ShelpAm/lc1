@@ -1,2 +1,4 @@
 - {"keyid":4,"name":"Iron Helmet","type":"Head","armor":1}
 - {keyid: 9, name: Shield, type: Shield, armor: 0}
+- {keyid: 5, name: Body armor, type: Body, armor: 5}
+- {keyid: 6, name: Boots, type: Foot, armor: 2}

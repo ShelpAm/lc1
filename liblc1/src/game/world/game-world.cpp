@@ -86,6 +86,9 @@ void GameWorld::load(Save const &save)
     ore_nodes_.assign(save.ore_nodes().begin(), save.ore_nodes().end());
     arrows_.clear();
     dropped_items_.assign(save.dropped_items().begin(), save.dropped_items().end());
+    for (auto const &item : dropped_items_)
+        if (auto const &hit = item.impact.value())
+            impact_serial_ = std::max(impact_serial_, hit->serial);
     build_world(save);
     auto definitions = std::make_shared<WorldDefinitions>();
     for (auto const &[id, equipment] : equipments_)
@@ -213,6 +216,7 @@ void GameWorld::build_world(Save const &save)
             .age = record.age,
             .party = &parties_.at(record.party),
             .level = record.level,
+            .archery = record.archery.value(),
             .recruitment = record.recruitment.value(),
             .renown = record.renown.value(),
             .combat_behavior = record.combat_behavior.value(),
@@ -434,6 +438,21 @@ void GameWorld::apply_equipment(Character &actor, EquipmentRequest const &reques
         players_, [&](auto const &entry) { return entry.second.character == &character; });
     if (!actor.party()->can_manage_equipment(actor.id(), character.id(), target_is_player))
         return;
+    if (request.supply == EquipmentRequest::Supply::Fletch) {
+        if (resource == &game::wood && character.bag().remove(game::wood, 1))
+            character.bag().add(game::arrow, 10);
+        return;
+    }
+    if (game::ammunition(resource->keyid)) {
+        if (request.supply == EquipmentRequest::Supply::Transfer && &actor != &character) {
+            auto count = std::min(10U, actor.bag().quantity_of(resource->keyid));
+            if (count && character.bag().add(*resource, count))
+                actor.bag().remove(*resource, count);
+        }
+        if (character.bag().quantity_of(resource->keyid))
+            character.prefer_ammo(resource->keyid);
+        return;
+    }
     if (auto const definition = equipments_.find(resource->keyid);
         definition != equipments_.end()) {
         auto &equipment = *definition->second;
@@ -445,6 +464,8 @@ void GameWorld::apply_equipment(Character &actor, EquipmentRequest const &reques
     }
     else if (auto const definition = weapons_.find(resource->keyid); definition != weapons_.end()) {
         auto &weapon = *definition->second;
+        if (auto *ai = character.ai_controller())
+            ai->stowed_bow = 0;
         if (request.equip)
             character.equip(*resource, weapon);
         else if (character.main_hand() &&
@@ -491,8 +512,11 @@ void GameWorld::update_combat(float delta_seconds)
     for (auto *actor : character_roster_) {
         actor->set_detained(relations_.detained(actor->id().value));
         actor->restrict_approach({});
-        if (auto *ai = actor->ai_controller())
+        if (auto *ai = actor->ai_controller()) {
+            if (ai->stowed_bow && !ai->engaged() && !ai->in_formation())
+                archer_loadout(*actor, 1000.F);
             ai->disengage();
+        }
     }
     if (conflicts_.empty() && relations_.duels.empty() && relations_.grudges.empty() &&
         relations_.raids.empty() &&
@@ -569,6 +593,11 @@ void GameWorld::update_combat(float delta_seconds)
                 nearest = distance;
             }
         }
+        if (ai && (ai->stowed_bow || target) &&
+            std::ranges::none_of(actor->party()->formations(), [&](auto const &g) {
+                return std::ranges::contains(g.members, actor->id().value);
+            }))
+            archer_loadout(*actor, target ? nearest : 1000.F);
         if (!target)
             continue;
         dialogs_.interrupt(*actor);
@@ -902,7 +931,15 @@ void GameWorld::update(float delta_seconds, std::map<PlayerId, PlayerControls> c
                 }
             for (auto item = dropped_items_.begin();
                  item != dropped_items_.end() && !player.pruning; ++item) {
-                auto const point = item->point() + glm::vec3{0, 0.08F, 0};
+                auto const &hit = item->impact.value();
+                if (hit && hit->attached && characters_.contains(hit->attached) &&
+                    !characters_.at(hit->attached)->dead())
+                    continue;
+                auto const point =
+                    hit ? item->point() -
+                              glm::vec3{hit->direction[0], hit->direction[1], hit->direction[2]} *
+                                  .22F
+                        : item->point() + glm::vec3{0, 0.08F, 0};
                 auto const offset = point - actor.position();
                 auto const horizontal = glm::vec3{offset.x, 0, offset.z};
                 auto const distance = glm::length(offset);
