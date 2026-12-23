@@ -1,7 +1,6 @@
 #include "lc1/game/session/game-session.hpp"
 #include "lc1/error.hpp"
 #include "lc1/game/actions.hpp"
-#include "lc1/game/resources/catalog.hpp"
 
 #include <algorithm>
 #include <array>
@@ -9,6 +8,7 @@
 #include <format>
 #include <imgui.h>
 #include <ranges>
+#include <rfl/enums.hpp>
 #include <spdlog/spdlog.h>
 
 namespace lc1 {
@@ -70,35 +70,40 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
     auto const game_delta = static_cast<float>(snapshot_.simulation_seconds - previous_seconds);
     if (snapshot_.players.at(connection_.player_id()).character_id != previous_character)
         crouch_toggled_ = snapshot_.player(connection_.player_id()).crouch_amount > 0;
-    input_router_.update(input_state);
-
+    auto const &actor = snapshot_.player(connection_.player_id());
+    auto const &player = snapshot_.players.at(connection_.player_id());
+    auto const &party = snapshot_.party(actor.party_id);
+    bool const can_command = !actor.dead && party.leader() == player.character_id;
+    bool const changed = previous_character != player.character_id;
     auto &imgui_io = ImGui::GetIO();
-    // B must also close the panel while ImGui owns keyboard focus, except in text fields.
-    if (window_->focused() && !imgui_io.WantTextInput &&
-        input_router_.active_context() == GameInputContext::Gameplay &&
-        input_router_.pressed(GameAction::TogglePlayerInfo))
+    if (!window_->focused() || changed || !can_command || player.dialog)
+        ui_.set_commanding(false);
+    auto modes = ui_.input_modes();
+    modes.focused = window_->focused() && !changed;
+    modes.text = imgui_io.WantTextInput;
+    modes.dialog = player.dialog.has_value();
+    modes.service = player.service.has_value();
+    modes.oblique = player_view_.oblique() && !actor.pose.debug_flying;
+    input_router_.update_game(input_state, modes, can_command, imgui_io.WantCaptureMouse);
+    bool const was_playing = ui_.gameplay_enabled();
+    if (input_router_.pressed(GameAction::ToggleGuide))
+        ui_.toggle_player_info(GameUi::Page::Guide);
+    else if (input_router_.pressed(GameAction::ToggleRelations))
+        ui_.toggle_player_info(GameUi::Page::Relations);
+    else if (input_router_.pressed(GameAction::TogglePlayerInfo))
         ui_.toggle_player_info();
-    // Esc opens the debug panel and menu over the game and closes them again. It works
-    // while ImGui owns the keyboard, except inside a text field, so the key that opened
-    // the overlay always closes it. Quitting is the menu's own button; nothing here
-    // ends the session.
-    if (window_->focused() && !imgui_io.WantTextInput &&
-        input_router_.active_context() == GameInputContext::Gameplay &&
-        input_router_.pressed(GameAction::ToggleMenu))
+    else if (input_router_.pressed(GameAction::ToggleMenu))
         ui_.toggle_menu();
-
-    bool const controls_enabled = ui_.gameplay_enabled() && window_->focused() &&
-                                  input_router_.active_context() == GameInputContext::Gameplay;
+    if (input_router_.pressed(GameAction::ToggleInputDebug))
+        input_debug_ = !input_debug_;
+    bool const controls_enabled =
+        modes.focused && !modes.text && was_playing && ui_.gameplay_enabled();
     bool const keyboard_enabled = controls_enabled && !imgui_io.WantCaptureKeyboard;
     bool const mouse_enabled = controls_enabled && !imgui_io.WantCaptureMouse;
-
-    if (controls_enabled && !imgui_io.WantTextInput &&
-        input_router_.pressed(GameAction::CommandMode))
-        ui_.set_commanding(!ui_.commanding());
-    if (ui_.commanding() &&
-        (!controls_enabled ||
-         previous_character != snapshot_.players.at(connection_.player_id()).character_id))
-        ui_.set_commanding(false);
+    PlayerControls commands;
+    if (can_command && controls_enabled && !modes.dialog)
+        ui_.command_keys(input_router_, party.formations(), actor.pose.position(),
+                         player_view_.camera().heading(), commands);
     player_view_.update_view_mode(
         {
             .toggle_view = keyboard_enabled && input_router_.pressed(GameAction::ToggleCameraView),
@@ -106,18 +111,21 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
             .recenter_held = keyboard_enabled && input_router_.held(GameAction::RecenterCamera),
         },
         snapshot_.player(connection_.player_id()).pose);
-    bool const keyboard_save_requested =
-        keyboard_enabled && input_router_.pressed(GameAction::SaveGame);
-
     if (keyboard_enabled && input_router_.pressed(GameAction::ToggleCrouch))
         crouch_toggled_ = !crouch_toggled_;
 
+    if (keyboard_enabled && input_router_.pressed(GameAction::ToggleWalk))
+        walking_ = !walking_;
     player_view_.prepare_input(input_state.cursor_delta(), keyboard_enabled,
-                               mouse_enabled && !ui_.commanding());
-    auto controls =
-        PlayerCharacterController::read_input(input_router_, player_view_.character_input());
+                               mouse_enabled && !ui_.commanding() && !modes.command,
+                               input_router_.held(GameAction::FreeLook));
+    auto controls = PlayerCharacterController::read_input(input_router_,
+                                                          player_view_.character_input(), walking_);
     controls.crouch |= crouch_toggled_;
-    auto const &actor = snapshot_.player(connection_.player_id());
+    controls.formation_orders = std::move(commands.formation_orders);
+    controls.cancel_attack =
+        input_router_.cancelled(GameAction::SwingWeapon) || !mouse_enabled || ui_.commanding();
+
     bool const directional_input =
         input_router_.held(GameAction::MoveLeft) != input_router_.held(GameAction::MoveRight) ||
         input_router_.held(GameAction::MoveForward) != input_router_.held(GameAction::MoveBackward);
@@ -172,8 +180,9 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
     if (player_view_.first_person())
         player_view_.update_camera(delta_seconds, pose,
                                    world_presentation_.observer_eye_transform());
-    controls.point_direction = player_view_.camera().forward();
-    if (actor.main_hand == game::bow.keyid && player_view_.oblique()) {
+    controls.point_direction =
+        player_view_.oblique() ? player_view_.camera().forward() : pose.look_direction();
+    if (actor.ranged && player_view_.oblique()) {
         if (auto point = player_view_.ground_target(input_state.cursor(), window_->window_size(),
                                                     pose.position().y)) {
             auto const delta = *point + glm::vec3{0, 1.3F, 0} - pose.eye_position();
@@ -182,15 +191,6 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
         }
     }
     world_presentation_.update_listener(player_view_.camera());
-
-    if (keyboard_save_requested) {
-        refresh_saves();
-        ui_.open_save(slot_name(save_directory_));
-    }
-    if (keyboard_enabled && input_router_.pressed(GameAction::LoadGame)) {
-        refresh_saves();
-        ui_.open_load();
-    }
 
     auto const current_save = slot_name(save_directory_);
     GameUiContext const context{
@@ -215,11 +215,34 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
     controls.debug_flight_speed = debug_flight_speed_;
     controls.proportions = ui_actions.proportions;
     controls.social = ui_actions.social;
-    if (ui_.commanding()) {
-        controls.response_index = -1;
-        controls.interact = false;
+    if (ui_.command_overlay() && controls_enabled && ui_.gameplay_enabled())
         ui_.command_panel(context, simulation_->continent(), input_router_, input_state.cursor(),
-                          controls, keyboard_enabled, mouse_enabled);
+                          controls, mouse_enabled, input_state.cursor_delta());
+    if (input_debug_) {
+        ImGui::SetNextWindowPos({ImGui::GetIO().DisplaySize.x - 12, 92}, ImGuiCond_Always, {1, 0});
+        ImGui::Begin("Input   F11", nullptr,
+                     ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
+                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse);
+        for (auto layer : input_router_.layers())
+            ImGui::Text("%s   %s", rfl::enum_to_string(layer.context).c_str(),
+                        layer.policy == InputPolicy::Exclusive ? "Exclusive" : "Overlay");
+        ImGui::Separator();
+        for (auto const &binding : input_router_.owners()) {
+            if (!binding)
+                continue;
+            auto const key = binding->key;
+            if (!input_state.down(key) && !input_state.pressed(key) && !input_state.released(key))
+                continue;
+            auto label = std::format("{}   {}   {}", rfl::enum_to_string(key),
+                                     rfl::enum_to_string(binding->action),
+                                     rfl::enum_to_string(binding->context));
+            if (input_state.pressed(key))
+                last_input_ = label;
+            ImGui::TextUnformatted(label.c_str());
+        }
+        if (!last_input_.empty())
+            ImGui::TextDisabled("Last press   %s", last_input_.c_str());
+        ImGui::End();
     }
     connection_.submit(std::move(controls), ui_actions.equipment, ui_actions.drop);
     if (ui_actions.control_target)
@@ -240,6 +263,8 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
         refresh_saves();
     if (ui_actions.save)
         request_save(*ui_actions.save);
+    else if (keyboard_enabled && input_router_.pressed(GameAction::QuickSave))
+        request_save(GameUi::quick_save_slot);
     if (ui_actions.load) {
         try {
             load_request_ = Save::slot_directory(saves_root_, *ui_actions.load);
@@ -288,8 +313,10 @@ void GameSession::request_save(std::string_view name)
 
 void GameSession::save_completed(std::filesystem::path directory)
 {
-    save_directory_ = std::move(directory);
-    ui_.set_save_status(GameUi::SaveStatus::Saved, slot_name(save_directory_));
+    auto const name = slot_name(directory);
+    if (name != GameUi::quick_save_slot)
+        save_directory_ = std::move(directory);
+    ui_.set_save_status(GameUi::SaveStatus::Saved, name);
     ui_.saved();
     refresh_saves();
 }
@@ -310,7 +337,9 @@ namespace lc1 {
 
 void GameSession::release_controls()
 {
-    connection_.submit({});
+    input_router_.update({}, active_input_contexts({.focused = false}).view());
+    ui_.set_commanding(false);
+    connection_.submit({.cancel_attack = true});
 }
 
 void GameSession::set_aspect_ratio(float aspect_ratio)
@@ -365,7 +394,7 @@ GameUi const &GameSession::ui() const
 
 bool GameSession::should_captures_cursor() const
 {
-    return ui_.gameplay_enabled() && !ui_.commanding() && !player_view_.oblique();
+    return ui_.gameplay_enabled() && !ui_.command_details() && !player_view_.oblique();
 }
 
 } // namespace lc1

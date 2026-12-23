@@ -704,13 +704,27 @@ void equipment_details(PanelText const &labels, CharacterSnapshot const &person,
         }
         ImGui::EndChild();
         bool const controllable = info.world.can_manage_equipment(info.player_id, person);
+        if (controllable && resource && resource->keyid == game::wood.keyid &&
+            ImGui::Button(labels.inventory.fletch.c_str()))
+            actions.equipment = EquipmentRequest{CharacterId{person.keyid}, resource->keyid, true,
+                                                 EquipmentRequest::Supply::Fletch};
+        if (controllable && person.keyid != info.world.player(info.player_id).keyid) {
+            auto const &player = info.world.player(info.player_id);
+            auto const ammo = player.ammo;
+            if (ammo &&
+                ImGui::Button(
+                    (labels.inventory.supply + " " + labels.messages.item_name(ammo)).c_str()))
+                actions.equipment = EquipmentRequest{CharacterId{person.keyid}, ammo, true,
+                                                     EquipmentRequest::Supply::Transfer};
+        }
+        bool const ammo = resource && game::ammunition(resource->keyid);
         bool const wearable = armor != info.world.definitions->equipments.end() ||
                               weapon != info.world.definitions->weapons.end();
         auto const *replaced = armor != info.world.definitions->equipments.end()
                                    ? worn_armor(armor->second.type())
                                    : main_hand;
         bool const can_equip =
-            controllable && wearable && person.bag.can_exchange(resource, replaced);
+            controllable && (ammo || (wearable && person.bag.can_exchange(resource, replaced)));
         ImGui::BeginDisabled(!can_equip);
         if (ImGui::Button((labels.inventory.equip + "###inventory_equip").c_str()))
             actions.equipment = EquipmentRequest{CharacterId{person.keyid}, resource->keyid, true};
@@ -796,6 +810,10 @@ void clouds(lc1::CloudSettings *settings, DebugText const &debug_text)
 
 } // namespace
 
+GameUi::GameUi(Language language, Translations text) : language_(language), text_(std::move(text))
+{
+}
+
 GameUi::GameUi(std::filesystem::path settings_file) : settings_file_(std::move(settings_file))
 {
     auto language = Language::English;
@@ -857,6 +875,7 @@ std::u32string hud_codepoints()
     for (auto language : {Language::English, Language::SimplifiedChinese}) {
         if (auto ui = read_ui(language)) {
             rfl::to_view(ui->hud).apply(append);
+            rfl::to_view(ui->guide).apply(append);
             rfl::to_view(ui->formation).apply(append);
             rfl::to_view(ui->save).apply(append);
         }
@@ -920,10 +939,12 @@ void GameUi::open_save(std::string_view name)
 
 void GameUi::toggle_menu()
 {
-    // One key both opens and closes the overlay; opening it never quits.
-    if (state_ == State::InGame) {
+    if (save_open_ || load_open_) {
         save_open_ = false;
         load_open_ = false;
+        return;
+    }
+    if (state_ == State::InGame) {
         player_info_opened_ = false;
         state_ = State::MainMenu;
     }
@@ -948,12 +969,13 @@ GameUiActions GameUi::update(GameUiContext const &info)
 
     if (state_ == State::InGame) {
         auto const &archer = info.world.player(info.player_id);
-        if (archer.main_hand == game::bow.keyid && !archer.dead && !info.player_view.oblique() &&
-            !commanding()) {
+        gameplay_feedback(info);
+        if (archer.ranged && !archer.dead && !info.player_view.oblique() && !commanding()) {
             auto const &camera = info.player_view.camera();
             // Project the launch direction from the actual origin, including the third-person
             // offset.
-            auto const sight = archer.pose.eye_position() + camera.forward() * 12.F;
+            auto const sight = archer.pose.eye_position() +
+                               (archer.bow_draw ? archer.bow_aim : camera.forward()) * 12.F;
             auto const clip = camera.view_projection_matrix() * glm::vec4{sight, 1};
             if (clip.w > 0) {
                 auto const *viewport = ImGui::GetMainViewport();
@@ -1065,103 +1087,12 @@ GameUiActions GameUi::update(GameUiContext const &info)
             }
             ImGui::EndDisabled();
         }
-        if (ImGui::CollapsingHeader((debug_text.relations + "###debug_relations").c_str())) {
-            auto const &world = info.world;
-            auto const &actor = world.player(info.player_id);
-            auto const &party = world.party(actor.party_id);
-            auto const &state = world.relations;
-            auto const button = [&](char const *label, SocialAction action, std::uint32_t target) {
-                if (ImGui::SmallButton((std::string{label} + "###social_" +
-                                        std::to_string(std::to_underlying(action)))
-                                           .c_str()))
-                    actions.social = SocialRequest{action, target};
-            };
-            using enum SocialAction;
-            for (auto crime : state.crimes)
-                if (crime.offender == actor.keyid) {
-                    ImGui::PushID(static_cast<int>(crime.faction));
-                    show_text(debug_text.crimes,
-                              text_.character.faction_name(world.factions.at(crime.faction)),
-                              crime.assaults, crime.murders);
-                    if (crime.sentence > 0)
-                        show_text(debug_text.detained, crime.sentence);
-                    if (crime.fine) {
-                        show_text(debug_text.wanted, crime.fine);
-                        ImGui::SameLine();
-                        button(debug_text.pay.c_str(), PayFine, crime.faction);
-                    }
-                    ImGui::PopID();
-                }
-            for (auto d : state.duels)
-                if (d.first == actor.keyid || d.second == actor.keyid) {
-                    show_text(debug_text.dueling,
-                              names.character(world.character(
-                                  CharacterId{d.first == actor.keyid ? d.second : d.first})));
-                    button(debug_text.yield.c_str(), Yield, 0);
-                }
-            for (auto const &[id, name] : world.factions) {
-                if (id == party.faction())
-                    continue;
-                auto const relation = state.relation(party.faction(), id);
-                auto const status =
-                    relation.status == DiplomaticStatus::War        ? debug_text.war.c_str()
-                    : relation.status == DiplomaticStatus::Alliance ? debug_text.alliance.c_str()
-                    : relation.status == DiplomaticStatus::Truce    ? debug_text.truce.c_str()
-                                                                    : debug_text.peace.c_str();
-                ImGui::PushID(static_cast<int>(id));
-                if (ImGui::TreeNode("faction", "%s | %s | %+d",
-                                    text_.character.faction_name(name).c_str(), status,
-                                    relation.opinion)) {
-                    ImGui::BeginDisabled(party.leader() != CharacterId{actor.keyid});
-                    button(debug_text.declare.c_str(), War, id);
-                    ImGui::SameLine();
-                    button(debug_text.truce.c_str(), Truce, id);
-                    button(debug_text.peace.c_str(), Peace, id);
-                    ImGui::SameLine();
-                    button(debug_text.alliance.c_str(), Alliance, id);
-                    button(debug_text.improve.c_str(), Improve, id);
-                    ImGui::SameLine();
-                    button(debug_text.insult.c_str(), Insult, id);
-                    ImGui::EndDisabled();
-                    bool const raiding = std::ranges::any_of(state.raids, [&](auto r) {
-                        return r.raider == actor.keyid && r.faction == id;
-                    });
-                    button(raiding ? debug_text.stop.c_str() : debug_text.raid.c_str(),
-                           raiding ? StopRaiding : Raid, id);
-                    ImGui::TreePop();
-                }
-                ImGui::PopID();
-            }
-            for (auto g : state.grudges)
-                if (g.target == actor.keyid)
-                    show_text(debug_text.enemy,
-                              names.character(world.character(CharacterId{g.holder})));
-            ImGui::SeparatorText(debug_text.nearby.c_str());
-            for (auto const &other : world.characters) {
-                if (other.keyid == actor.keyid || other.dead ||
-                    glm::distance(actor.pose.position(), other.pose.position()) > 4)
-                    continue;
-                ImGui::PushID(static_cast<int>(other.keyid));
-                ImGui::TextUnformatted(names.character(other).c_str());
-                button(debug_text.duel.c_str(), Duel, other.keyid);
-                ImGui::SameLine();
-                bool const grievance = state.resents(actor.keyid, other.keyid);
-                button(grievance ? debug_text.forgive.c_str() : debug_text.grudge.c_str(),
-                       grievance ? Forgive : Grudge, other.keyid);
-                if (other.bag.quantity_of(game::wood.keyid)) {
-                    ImGui::BeginDisabled(!actor.bag.quantity_of(game::moneta.keyid));
-                    button(debug_text.trade.c_str(), Trade, other.keyid);
-                    ImGui::EndDisabled();
-                }
-                ImGui::PopID();
-            }
-        }
         clouds(info.clouds, debug_text);
         if (ImGui::Button((text_.save.open + "###save_open").c_str()))
-            open_save(info.current_save);
+            open_save(info.current_save == quick_save_slot ? std::string_view{}
+                                                           : info.current_save);
         if (ImGui::Button((text_.save.load_title + "###save_load_title").c_str())) {
-            load_open_ = true;
-            save_open_ = false;
+            open_load();
             actions.refresh_saves = true;
         }
         ImGui::TextUnformatted(save_status().c_str());
@@ -1186,9 +1117,12 @@ GameUiActions GameUi::update(GameUiContext const &info)
         if (ImGui::Button((text_.menu.start + "###menu_start").c_str()))
             actions.start = true; // TODO
         if (ImGui::Button((text_.menu.load + "###menu_load").c_str())) {
-            load_open_ = true;
-            save_open_ = false;
+            open_load();
             actions.refresh_saves = true;
+        }
+        if (ImGui::Button(text_.guide.title.c_str())) {
+            state_ = State::InGame;
+            toggle_player_info(Page::Guide);
         }
         if (ImGui::Button((text_.menu.settings + "###menu_settings").c_str()))
             state_ = State::InSettings;
@@ -1233,9 +1167,15 @@ GameUiActions GameUi::update(GameUiContext const &info)
                          save_name_.size());
         auto const name = std::string_view{save_name_.data()};
         bool const overwrite = std::ranges::find(info.saves, name) != info.saves.end();
-        if (overwrite)
+        bool const reserved =
+            std::ranges::equal(name, quick_save_slot, [](unsigned char c, char lower) {
+                return std::tolower(c) == lower;
+            });
+        if (reserved)
+            ImGui::TextUnformatted(text_.save.reserved.c_str());
+        else if (overwrite)
             ImGui::TextUnformatted(text_.save.warning.c_str());
-        ImGui::BeginDisabled(name.empty());
+        ImGui::BeginDisabled(name.empty() || reserved);
         if (ImGui::Button(overwrite ? (text_.save.overwrite + "###save_overwrite").c_str()
                                     : (text_.save.save + "###save_save").c_str()))
             actions.save = std::string{name};
@@ -1279,40 +1219,59 @@ std::vector<ScreenTextItem> GameUi::screen_labels(WorldSnapshot const &world, Pl
                                                   FrameExtent extent) const
 {
     auto const [w, h] = extent;
-    auto const &font = presentation.font();
+    auto const &atlas = presentation.font().atlas();
     auto const &hud = text_.hud;
     auto const &messages = presentation.dialogs(language_);
     auto const location = presentation.location(hud);
     auto const &player = world.players.at(observer);
     auto const &character = world.character(player.character_id);
-
+    auto const &io = ImGui::GetIO();
+    // Logical sizes at the default UI setting. The text pass consumes framebuffer pixels.
+    float const scale = io.DisplayFramebufferScale.y * ui_scale_ / default_ui_scale;
+    float const margin = 14.F * scale;
+    float const width = std::max(1.F, w - 2 * margin);
+    float const hud_height = atlas.line_height_for_em(14.F * scale);
+    float const speech_height = atlas.line_height_for_em(18.F * scale);
+    float const response_height = atlas.line_height_for_em(16.F * scale);
     std::vector<ScreenTextItem> labels;
-
     auto const position = character.pose.position();
     ScreenTextItem runtime_info{
-        .text = format_text(hud.runtime, w, h, ImGui::GetIO().Framerate,
-                            presentation.lighting_name(hud), presentation.output().exposure,
-                            position.x, position.y, position.z),
-        .line_height = 22.0F * ui_scale_,
+        .text = format_text(hud.runtime, w, h, io.Framerate, presentation.lighting_name(hud),
+                            presentation.output().exposure, position.x, position.y, position.z),
+        .line_height = atlas.line_height_for_em(13.F * scale),
+        .max_width = width * .35F,
     };
-    auto const metrics =
-        text::measure_text(font.atlas(), runtime_info.text, runtime_info.line_height);
-    float const margin = 24.0F * ui_scale_;
+    auto const metrics = text::measure_text(atlas, runtime_info.text, runtime_info.line_height,
+                                            runtime_info.max_width);
     runtime_info.position = {w - metrics.width - margin, margin};
     labels.push_back(std::move(runtime_info));
 
-    labels.push_back(ScreenTextItem{
-        .text = std::format("{} | {} / {}", messages.names().character(character), location.region,
-                            location.place),
-        .position = {24.0F, 46.0F},
-        .line_height = 22.0F,
-    });
+    // Leave the top centre clear for the health bar.
+    float y = 54.F * scale;
+    auto add_hud = [&](std::string message) {
+        if (message.empty())
+            return;
+        float const available =
+            y < margin + metrics.height ? std::max(1.F, width - metrics.width - margin) : width;
+        labels.push_back({.text = std::move(message),
+                          .position = {margin, y},
+                          .line_height = hud_height,
+                          .max_width = available});
+        y += text::measure_text(atlas, labels.back().text, hud_height, available).height +
+             2.F * scale;
+    };
+    add_hud(std::format("{} | {} / {}", messages.names().character(character), location.region,
+                        location.place));
 
     auto const &party = world.party(character.party_id);
     auto roster = format_text(hud.party, party.members().size());
-    if (character.main_hand == game::bow.keyid) {
-        roster += std::format(" | {} {}", messages.item_name(game::arrow.keyid),
-                              character.bag.quantity_of(game::arrow.keyid));
+    if (character.ranged || character.stamina < 1.F)
+        roster += std::format(" | {} {:.0f}%", text_.inventory.stamina, 100 * character.stamina);
+    if (character.ranged) {
+        auto const ammo = character.ammo ? character.ammo : game::arrow.keyid;
+        roster +=
+            std::format(" | {} {} | {} {}", messages.item_name(ammo),
+                        character.bag.quantity_of(ammo), text_.inventory.skill, character.archery);
         if (character.bow_draw)
             roster += std::format("  {:.0f}%", *character.bow_draw * 100);
     }
@@ -1325,25 +1284,17 @@ std::vector<ScreenTextItem> GameUi::screen_labels(WorldSnapshot const &world, Pl
                             c.arrears(), c.missed_weeks == 2 ? hud.leaving : "");
             break;
         }
-    labels.push_back(ScreenTextItem{
-        .text = std::move(roster),
-        .position = {24.0F, 78.0F},
-        .line_height = 22.0F,
-    });
-    labels.push_back(
-        ScreenTextItem{.text = save_status(), .position = {24.0F, 108.0F}, .line_height = 22.0F});
-
-    if (world.player(observer).pose.debug_flying)
-        labels.push_back(
-            ScreenTextItem{.text = hud.flight, .position = {24.0F, 138.0F}, .line_height = 22.0F});
-
+    add_hud(std::move(roster));
+    add_hud(save_status());
+    if (character.pose.debug_flying)
+        add_hud(hud.flight);
     auto const *dialog = player.dialog ? &*player.dialog : nullptr;
+    if (dialog)
+        add_hud(messages.end_conversation());
     if (!player.pruning_progress &&
         (player.pickup_resource || player.ore_target || player.tree_target ||
          player.interaction_target) &&
-        !dialog &&
-        (player.pickup_resource || player.ore_target || !player.tree_target ||
-         player.tree_target->action != TreeInteractionAction::Cut)) {
+        !dialog && !character.dead && !world.relations.detained(character.keyid)) {
         auto const &bag = world.player(observer).bag;
         auto const pickup = [&](game::ResourceDefinition const &resource, bool room) {
             return format_text(room ? hud.pickup : hud.full, messages.item_name(resource.keyid));
@@ -1359,24 +1310,25 @@ std::vector<ScreenTextItem> GameUi::screen_labels(WorldSnapshot const &world, Pl
         else if (player.tree_target) {
             if (player.tree_target->action == TreeInteractionAction::Prune)
                 prompt = hud.prune;
+            else if (player.tree_target->action == TreeInteractionAction::Cut)
+                prompt = text_.guide.cut;
             else
                 prompt =
                     pickup(game::wood, bag.max_weight() - bag.total_weight() >= game::wood.weight);
         }
         else
             prompt = messages.talk(
-                messages.names().character(world.character(*player.interaction_target)));
-        ScreenTextItem interact_text{
-            .text = std::move(prompt),
-            .line_height = font.atlas().line_height_for_em(32),
-        };
-        auto const metrics =
-            text::measure_text(font.atlas(), interact_text.text, interact_text.line_height);
-        interact_text.position = {(w - metrics.width) * 0.5F, (h - metrics.height) * 0.5F};
-        labels.push_back(interact_text);
+                         messages.names().character(world.character(*player.interaction_target))) +
+                     "   " + text_.guide.nearby;
+        auto const height = text::measure_text(atlas, prompt, speech_height, width).height;
+        labels.push_back({.text = std::move(prompt),
+                          .position = {w * .5F, (h - height) * .5F},
+                          .line_height = speech_height,
+                          .max_width = width,
+                          .center_x = true});
     }
 
-    if (!dialog && player.service) {
+    if (player.service && (dialog || player.service->point == ServicePoint::Bed)) {
         auto const &v = *player.service;
         auto const hour = static_cast<int>(world.time_of_day());
         auto const &occupancy = hud.occupancy[v.mine ? 2 : v.occupied ? 1 : 0];
@@ -1385,7 +1337,7 @@ std::vector<ScreenTextItem> GameUi::screen_labels(WorldSnapshot const &world, Pl
             message = format_text(hud.sleeping, hour);
         else if (v.point == ServicePoint::Market)
             message = v.open ? format_text(hud.market, hour, v.stock, v.grain, v.coins, v.price,
-                                           v.price - 1)
+                                           v.price - 1, v.wood_stock, v.wood_held)
                              : hud.closed;
         else if (v.point == ServicePoint::Counter)
             message =
@@ -1394,8 +1346,7 @@ std::vector<ScreenTextItem> GameUi::screen_labels(WorldSnapshot const &world, Pl
             message = format_text(hud.bed, occupancy);
         if (v.result != ServiceResult::None && !v.sleeping)
             message += "\n" + hud.service_result[static_cast<unsigned>(v.result) - 1];
-        labels.push_back(ScreenTextItem{
-            .text = std::move(message), .position = {24.F, 174.F}, .line_height = 22.F});
+        add_hud(std::move(message));
     }
     if (!dialog && player.ore_hint && !player.pickup_resource && !player.ore_target &&
         !player.tree_target && !player.interaction_target) {
@@ -1404,49 +1355,207 @@ std::vector<ScreenTextItem> GameUi::screen_labels(WorldSnapshot const &world, Pl
                        : hint.state == OreHint::State::Collect
                            ? hud.collect
                            : format_text(hud.recovery, std::ceil(hint.seconds_remaining));
-        labels.push_back(ScreenTextItem{
-            .text = std::move(message), .position = {24.0F, 170.0F}, .line_height = 22.0F});
+        add_hud(std::move(message));
     }
     if (dialog) {
         auto const &speaker = world.character(dialog->speaker);
         auto const &line = *speaker.speech;
-        ScreenTextItem item{
-            .text =
-                std::format("{}: {}", messages.names().character(speaker), messages.speech(line)),
-            .line_height = font.atlas().line_height_for_em(32),
+        auto const first = labels.size();
+        float height = 0;
+        auto add_line = [&](std::string message, float line_height) {
+            labels.push_back({.text = std::move(message),
+                              .position = {w * .5F, height},
+                              .line_height = line_height,
+                              .max_width = width,
+                              .center_x = true});
+            height += text::measure_text(atlas, labels.back().text, line_height, width).height;
         };
-        auto const metrics = text::measure_text(font.atlas(), item.text, item.line_height);
-        item.position = {(extent.width - metrics.width) * 0.5F, extent.height * 0.7};
-        labels.push_back(item);
-
-        labels.push_back(ScreenTextItem{.text = messages.end_conversation(),
-                                        .position = {24.0F, 138.0F},
-                                        .line_height = 22.0F});
+        add_line(std::format("{}: {}", messages.names().character(speaker), messages.speech(line)),
+                 speech_height);
         for (auto const &[index, response] :
              std::views::zip(std::views::iota(0), dialog->responses)) {
-            ScreenTextItem response_item{
-                .text = std::format("{}. {}", index + 1, messages.response(line, response)),
-                .line_height = font.atlas().line_height_for_em(24),
-            };
+            add_line(std::format("{}. {}", index + 1, messages.response(line, response)),
+                     response_height);
             if (!dialog->response_enabled.empty() && !dialog->response_enabled[index])
-                response_item.color = glm::vec3{0.45F};
-            auto const response_metrics =
-                font.atlas().measure(response_item.text, response_item.line_height);
-            response_item.position = {(extent.width - response_metrics.width) * 0.5F,
-                                      extent.height * 0.7 + metrics.height +
-                                          index * response_metrics.height};
-            labels.push_back(response_item);
+                labels.back().color = glm::vec3{0.45F};
         }
+        auto const top = std::max(margin, std::min(h * .7F, h - height - margin));
+        for (auto &label : std::span{labels}.subspan(first))
+            label.position.y += top;
     }
 
     return labels;
 }
 
-void GameUi::toggle_player_info()
+void GameUi::gameplay_feedback(GameUiContext const &info)
 {
-    // A gameplay panel: the pause overlay closes it, and B opens it again in game.
-    if (state_ == State::InGame && !save_open_ && !load_open_)
-        player_info_opened_ = !player_info_opened_;
+    auto const &world = info.world;
+    auto const &actor = world.player(info.player_id);
+    auto const &guide = text_.guide;
+    auto const &relations = world.relations;
+    bool const same = observer_ == actor.keyid;
+    bool const detained = relations.detained(actor.keyid);
+    auto const &messages = info.presentation.dialogs(language_);
+    auto const &items = actor.bag.quantities();
+    std::string changes;
+    auto add = [&](std::string line) {
+        if (!changes.empty())
+            changes += '\n';
+        changes += line;
+    };
+    if (!same) {
+        notice_.clear();
+        last_items_.clear();
+        last_opinions_.clear();
+    }
+    if (detained && !detained_)
+        notice_.clear();
+    if (same && last_health_ > actor.health) {
+        add(format_text(guide.hurt, last_health_ - actor.health));
+        hit_seconds_ = .8F;
+    }
+    if (!same)
+        hit_seconds_ = 0;
+    hit_seconds_ -= ImGui::GetIO().DeltaTime;
+    if (same && detained_ && !detained)
+        add(guide.released);
+    for (auto const &[id, count] : items) {
+        auto &old = last_items_[id];
+        if (same && old != count)
+            add(format_text(guide.change, messages.item_name(id), int(count) - int(old)));
+        old = count;
+    }
+    std::erase_if(last_items_, [&](auto const &entry) {
+        if (items.contains(entry.first))
+            return false;
+        add(format_text(guide.change, messages.item_name(entry.first), -int(entry.second)));
+        return true;
+    });
+    auto const faction = world.party(actor.party_id).faction();
+    for (auto const &[id, name] : world.factions) {
+        auto const opinion = relations.relation(faction, id).opinion;
+        auto &old = last_opinions_[id];
+        if (same && old != opinion)
+            add(format_text(guide.opinion, text_.character.faction_name(name), opinion - old));
+        old = opinion;
+    }
+    for (auto const &crime : relations.crimes) {
+        if (crime.offender != actor.keyid)
+            continue;
+        auto old = std::ranges::find(last_crimes_, crime.faction, &Crime::faction);
+        auto const before = old == last_crimes_.end() ? 0U : old->fine;
+        if (same && crime.fine > before)
+            add(format_text(guide.crime, crime.fine - before));
+        if (same && before && !crime.fine && !crime.sentence)
+            add(format_text(guide.paid, before));
+    }
+    last_crimes_.clear();
+    for (auto const &crime : relations.crimes)
+        if (crime.offender == actor.keyid)
+            last_crimes_.push_back(crime);
+    last_health_ = actor.health;
+    observer_ = actor.keyid;
+    detained_ = detained;
+    if (!changes.empty()) {
+        notice_ = std::move(changes);
+        notice_seconds_ = 2.5F;
+    }
+    notice_seconds_ -= ImGui::GetIO().DeltaTime;
+    if (player_info_opened_)
+        return;
+    auto const *viewport = ImGui::GetMainViewport();
+    auto const &party = world.party(actor.party_id);
+    auto const &player = world.players.at(info.player_id);
+    if (!command_overlay() && !player.dialog && !player.service && !actor.dead && !detained &&
+        party.leader() == player.character_id && !party.formations().empty()) {
+        auto const &labels = text_.formation;
+        ImGui::SetNextWindowPos({viewport->WorkPos.x + viewport->WorkSize.x * .5F,
+                                 viewport->WorkPos.y + viewport->WorkSize.y - 18 * ui_scale_},
+                                ImGuiCond_Always, {.5F, 1});
+        ImGui::SetNextWindowBgAlpha(.8F);
+        if (ImGui::Begin("##groups", nullptr,
+                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+                             ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+                             ImGuiWindowFlags_NoFocusOnAppearing)) {
+            auto group_label = [&](unsigned number, std::string const &label) {
+                auto const width = ImGui::CalcTextSize(label.c_str()).x;
+                if (number &&
+                    ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + width + 24 * ui_scale_ <
+                        viewport->WorkSize.x * .9F)
+                    ImGui::SameLine(0, 18 * ui_scale_);
+                ImGui::TextColored(group_ == number ? ImVec4{1, .76F, .32F, 1}
+                                                    : ImGui::GetStyleColorVec4(ImGuiCol_Text),
+                                   "%s", label.c_str());
+            };
+            group_label(0, "0  " + labels.all);
+            for (auto const &unit : party.formations()) {
+                group_label(unit.number,
+                            std::format("{}  {} · {}", unit.number, unit.members.size(),
+                                        unit.routing
+                                            ? labels.route
+                                            : labels.orders[std::to_underlying(unit.order)]));
+            }
+            if (group_ && std::ranges::find(party.formations(), group_, &Formation::number) ==
+                              party.formations().end())
+                group_label(group_, std::format("{}  0", group_));
+        }
+        ImGui::End();
+    }
+    ImGui::SetNextWindowPos(
+        {viewport->WorkPos.x + viewport->WorkSize.x * .5F, viewport->WorkPos.y + 12 * ui_scale_},
+        ImGuiCond_Always, {.5F, 0});
+    auto const &feedback = player.feedback;
+    if (hit_seconds_ > 0 && !actor.dead && !detained) {
+        auto const &camera = info.player_view.camera();
+        auto const right = camera.right();
+        auto const from = feedback.hit_from;
+        auto const projected =
+            glm::vec2{glm::dot(right, from), glm::dot(glm::cross(right, glm::vec3{0, 1, 0}), from)};
+        if (glm::length(projected) > 0) {
+            auto const dir = glm::normalize(projected);
+            auto const side = glm::vec2{-dir.y, dir.x};
+            auto point = [&](float along, float across) {
+                auto const offset = (along * dir + across * side) * ui_scale_;
+                return ImVec2{viewport->Pos.x + viewport->Size.x * .5F + offset.x,
+                              viewport->Pos.y + viewport->Size.y * .5F + offset.y};
+            };
+            ImGui::GetForegroundDrawList()->AddTriangleFilled(
+                point(86, 0), point(70, -10), point(70, 10), IM_COL32(235, 79, 49, 220));
+        }
+    }
+    ImGui::SetNextWindowBgAlpha(.76F);
+    if (ImGui::Begin("##gameplay_status", nullptr,
+                     ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoDecoration |
+                         ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+                         ImGuiWindowFlags_NoFocusOnAppearing)) {
+        if (actor.dead)
+            ImGui::TextColored(accent, "%s", text_.character.dead.c_str());
+        else {
+            show_text(guide.health, actor.health, actor.max_health);
+            for (auto const &crime : last_crimes_) {
+                auto const name = text_.character.faction_name(world.factions.at(crime.faction));
+                if (crime.sentence > 0)
+                    show_text(guide.custody, name, crime.sentence);
+                else if (crime.fine)
+                    show_text(guide.fine, name, crime.fine);
+            }
+            if (actor.ranged && !actor.bag.quantity_of(actor.ammo ? actor.ammo : game::arrow.keyid))
+                ImGui::TextUnformatted(guide.empty_ammo.c_str());
+        }
+        if (!actor.dead && notice_seconds_ > 0)
+            ImGui::TextColored(accent, "%s", notice_.c_str());
+        if (feedback.remaining > 0 && !detained && !actor.dead)
+            ImGui::TextUnformatted(guide.result[std::to_underlying(feedback.result)].c_str());
+    }
+    ImGui::End();
+}
+
+void GameUi::toggle_player_info(Page page)
+{
+    if (state_ != State::InGame || save_open_ || load_open_)
+        return;
+    player_info_opened_ = !player_info_opened_ || page_ != page;
+    page_ = page;
 }
 
 void GameUi::player_info(GameUiContext const &info, GameUiActions &actions)
@@ -1471,79 +1580,245 @@ void GameUi::player_info(GameUiContext const &info, GameUiActions &actions)
     ImGui::PushStyleColor(ImGuiCol_Header, IM_COL32(104, 86, 55, 255));
     PanelText const labels{text_.character, text_.inventory, info.presentation.dialogs(language_),
                            text_.save.cancel};
-    if (ImGui::Begin((text_.character.title + "###character_inventory").c_str(),
-                     &player_info_opened_, ImGuiWindowFlags_HorizontalScrollbar)) {
-        auto const &controlled = info.world.player(info.player_id);
-        ImGui::SetNextItemWidth(260.0F * ui_scale());
-        if (ImGui::BeginCombo((text_.character.control + "###control").c_str(),
-                              labels.messages.names().character(controlled).c_str())) {
-            for (auto const &candidate : info.world.characters) {
-                bool const occupied =
-                    std::ranges::any_of(info.world.players, [&](auto const &entry) {
-                        return entry.second.character_id == CharacterId{candidate.keyid} &&
-                               candidate.keyid != controlled.keyid;
-                    });
-                ImGui::BeginDisabled(candidate.dead || occupied);
-                auto const label = std::format(
-                    "{}###{}", labels.messages.names().character(candidate), candidate.keyid);
-                if (ImGui::Selectable(label.c_str(), candidate.keyid == controlled.keyid))
-                    actions.control_target = CharacterId{candidate.keyid};
-                ImGui::EndDisabled();
+    auto const &title = page_ == Page::Guide       ? text_.guide.title
+                        : page_ == Page::Relations ? text_.debug.relations
+                        : page_ == Page::Factions  ? text_.guide.factions
+                                                   : text_.character.title;
+    if (ImGui::Begin((title + "###character_inventory").c_str(), &player_info_opened_,
+                     ImGuiWindowFlags_HorizontalScrollbar)) {
+        auto const &guide = text_.guide;
+        auto const &debug_text = text_.debug;
+        auto const &names = labels.messages.names();
+        auto tab = [&](Page page, std::string const &title) {
+            if (ImGui::RadioButton(title.c_str(), page_ == page))
+                page_ = page;
+        };
+        tab(Page::Character, text_.character.title);
+        ImGui::SameLine();
+        tab(Page::Relations, debug_text.relations);
+        ImGui::SameLine();
+        tab(Page::Factions, guide.factions);
+        ImGui::SameLine();
+        tab(Page::Guide, guide.title);
+        ImGui::Separator();
+        auto const &feedback = info.world.players.at(info.player_id).feedback;
+        if (feedback.remaining > 0)
+            ImGui::TextColored(accent, "%s",
+                               guide.result[std::to_underlying(feedback.result)].c_str());
+        auto const button = [&](char const *label, SocialAction action, std::uint32_t target) {
+            if (ImGui::SmallButton(
+                    (std::string{label} + "###social_" + std::to_string(std::to_underlying(action)))
+                        .c_str()))
+                actions.social = SocialRequest{action, target};
+        };
+        using enum SocialAction;
+
+        if (page_ == Page::Guide) {
+            ImGui::InputTextWithHint("##guide", guide.search.c_str(), guide_search_.data(),
+                                     guide_search_.size());
+            std::string_view query{guide_search_.data()};
+            auto matches = [&](unsigned i) {
+                return guide.topics[i].contains(query) || guide.pages[i].contains(query);
+            };
+            if (ImGui::BeginChild("topics", {190 * scale, 0}, ImGuiChildFlags_Borders)) {
+                for (unsigned i = 0; i < guide.topics.size(); ++i) {
+                    if (!matches(i))
+                        continue;
+                    if (!matches(topic_))
+                        topic_ = i;
+                    if (ImGui::Selectable(guide.topics[i].c_str(), i == topic_))
+                        topic_ = i;
+                }
             }
-            ImGui::EndCombo();
+            ImGui::EndChild();
+            ImGui::SameLine();
+            if (ImGui::BeginChild("article", {}, ImGuiChildFlags_Borders)) {
+                ImGui::Spacing();
+                if (!matches(topic_))
+                    ImGui::TextDisabled("%s", guide.hint.c_str());
+                else {
+                    panel_heading(guide.topics[topic_].c_str());
+                    ImGui::TextWrapped("%s", guide.pages[topic_].c_str());
+                }
+            }
+            ImGui::EndChild();
         }
-        auto available = ImGui::GetContentRegionAvail();
-        available.x = std::max(720.0F * scale, available.x);
-        float const gap = ImGui::GetStyle().ItemSpacing.x;
-        float const left = (available.x - gap * 2) * 0.34F;
-        float const middle = (available.x - gap * 2) * 0.28F;
-        float const right = available.x - gap * 2 - left - middle;
-        float const top = std::clamp(available.y * 0.29F, 150.0F * scale, 210.0F * scale);
-        float const bottom =
-            std::max(240.0F * scale, available.y - top - ImGui::GetStyle().ItemSpacing.y);
-        auto const previous_character = selected_character_;
-        auto const *person =
-            party_info(labels, info, {left, top}, selected_party_, selected_character_);
-        if (previous_character != selected_character_) {
-            selected_resource_.reset();
-            inventory_order_.clear();
-            selected_slot_ = -1;
-            slot_position_ = slot_target_ = 0;
+        else if (page_ == Page::Relations) {
+            auto const &world = info.world;
+            auto const &actor = world.player(info.player_id);
+
+            auto const &state = world.relations;
+            ImGui::TextWrapped("%s", guide.pages[5].c_str());
+            for (auto crime : state.crimes)
+                if (crime.offender == actor.keyid) {
+                    ImGui::PushID(static_cast<int>(crime.faction));
+                    show_text(debug_text.crimes,
+                              text_.character.faction_name(world.factions.at(crime.faction)),
+                              crime.assaults, crime.murders);
+                    if (crime.sentence > 0)
+                        show_text(debug_text.detained, crime.sentence);
+                    if (crime.fine) {
+                        show_text(debug_text.wanted, crime.fine);
+                        ImGui::SameLine();
+                        button(debug_text.pay.c_str(), PayFine, crime.faction);
+                    }
+                    ImGui::PopID();
+                }
+            for (auto d : state.duels)
+                if (d.first == actor.keyid || d.second == actor.keyid) {
+                    show_text(debug_text.dueling,
+                              names.character(world.character(
+                                  CharacterId{d.first == actor.keyid ? d.second : d.first})));
+                    button(debug_text.yield.c_str(), Yield, 0);
+                }
+            for (auto g : state.grudges)
+                if (g.target == actor.keyid)
+                    show_text(debug_text.enemy,
+                              names.character(world.character(CharacterId{g.holder})));
+            ImGui::SeparatorText(debug_text.nearby.c_str());
+            for (auto const &other : world.characters) {
+                if (other.keyid == actor.keyid || other.dead ||
+                    glm::distance(actor.pose.position(), other.pose.position()) > 4)
+                    continue;
+                ImGui::PushID(static_cast<int>(other.keyid));
+                ImGui::TextUnformatted(names.character(other).c_str());
+                if (std::ranges::contains(state.guards, other.keyid)) {
+                    ImGui::SameLine();
+                    ImGui::TextColored(accent, "%s", guide.guard.c_str());
+                }
+                button(debug_text.duel.c_str(), Duel, other.keyid);
+                ImGui::SameLine();
+                bool const grievance = state.resents(actor.keyid, other.keyid);
+                button(grievance ? debug_text.forgive.c_str() : debug_text.grudge.c_str(),
+                       grievance ? Forgive : Grudge, other.keyid);
+                if (other.bag.quantity_of(game::wood.keyid)) {
+                    button(debug_text.trade.c_str(), Trade, other.keyid);
+                }
+                ImGui::PopID();
+            }
         }
-        ImGui::SameLine();
-        character_details(labels, *person, {middle, top});
-        ImGui::SameLine();
-        character_stats(labels, info.world, *person, {right, top});
-        auto const previous_resource = selected_resource_;
-        auto const *resource = inventory_panel(
-            labels, *person, {left, bottom}, inventory_category_, selected_resource_,
-            inventory_order_, inventory_search_,
-            info.world.player(info.player_id).keyid == person->keyid && !person->dead,
-            pending_drop_, actions.drop);
-        if (!resource)
-            preview_item_ = false;
-        if (resource && previous_resource != selected_resource_) {
-            preview_item_ = true;
-            preview_yaw_ = -20;
-            preview_zoom_ = 1;
-            if (auto const found = info.world.definitions->equipments.find(resource->keyid);
-                found != info.world.definitions->equipments.end())
-                selected_slot_ = static_cast<int>(found->second.type());
-            else if (auto const found = info.world.definitions->weapons.find(resource->keyid);
-                     found != info.world.definitions->weapons.end())
-                selected_slot_ = 4;
-            if (selected_slot_ >= 0)
-                slot_target_ = static_cast<float>(selected_slot_);
+        else if (page_ == Page::Factions) {
+            auto const &world = info.world;
+            auto const &actor = world.player(info.player_id);
+            auto const &party = world.party(actor.party_id);
+            auto const &state = world.relations;
+            if (party.leader() != CharacterId{actor.keyid})
+                ImGui::TextDisabled("%s",
+                                    guide.result[std::to_underlying(ActionResult::Leader)].c_str());
+            for (auto const &[id, name] : world.factions) {
+                if (id == party.faction())
+                    continue;
+                auto const relation = state.relation(party.faction(), id);
+                auto const status =
+                    relation.status == DiplomaticStatus::War        ? debug_text.war.c_str()
+                    : relation.status == DiplomaticStatus::Alliance ? debug_text.alliance.c_str()
+                    : relation.status == DiplomaticStatus::Truce    ? debug_text.truce.c_str()
+                                                                    : debug_text.peace.c_str();
+                ImGui::PushID(static_cast<int>(id));
+                if (ImGui::TreeNode("faction", "%s | %s | %+d",
+                                    text_.character.faction_name(name).c_str(), status,
+                                    relation.opinion)) {
+                    ImGui::BeginDisabled(party.leader() != CharacterId{actor.keyid});
+                    button(debug_text.declare.c_str(), War, id);
+                    ImGui::SameLine();
+                    button(debug_text.truce.c_str(), Truce, id);
+                    button(debug_text.peace.c_str(), Peace, id);
+                    ImGui::SameLine();
+                    button(debug_text.alliance.c_str(), Alliance, id);
+                    button(debug_text.improve.c_str(), Improve, id);
+                    ImGui::SameLine();
+                    button(debug_text.insult.c_str(), Insult, id);
+                    ImGui::EndDisabled();
+                    bool const raiding = std::ranges::any_of(state.raids, [&](auto r) {
+                        return r.raider == actor.keyid && r.faction == id;
+                    });
+                    button(raiding ? debug_text.stop.c_str() : debug_text.raid.c_str(),
+                           raiding ? StopRaiding : Raid, id);
+                    ImGui::TreePop();
+                }
+                ImGui::PopID();
+            }
         }
-        ImGui::SameLine();
-        if (draw_character_preview(labels, *person, resource, preview_item_, {middle, bottom},
-                                   info.character_preview_texture, preview_yaw_, preview_zoom_))
-            character_preview_ = CharacterPreviewRequest{
-                CharacterId{person->keyid}, preview_yaw_, preview_zoom_,
-                preview_item_ && resource ? std::optional{resource->keyid} : std::nullopt};
-        ImGui::SameLine();
-        equipment_details(labels, *person, {right, bottom}, resource, selected_slot_,
-                          slot_position_, slot_target_, info, actions);
+
+        else {
+            auto const &controlled = info.world.player(info.player_id);
+            ImGui::SetNextItemWidth(260.0F * ui_scale());
+            if (ImGui::BeginCombo((text_.character.control + "###control").c_str(),
+                                  labels.messages.names().character(controlled).c_str())) {
+                // Stable roster slots keep the row under the cursor on LOD changes.
+                ImGuiListClipper rows;
+                rows.Begin(static_cast<int>(info.world.character_count()));
+                while (rows.Step())
+                    for (int i = rows.DisplayStart; i < rows.DisplayEnd; ++i) {
+                        auto const &candidate = info.world.character_at(i);
+                        bool const occupied =
+                            std::ranges::any_of(info.world.players, [&](auto const &entry) {
+                                return entry.second.character_id == CharacterId{candidate.keyid} &&
+                                       candidate.keyid != controlled.keyid;
+                            });
+                        ImGui::BeginDisabled(candidate.dead || occupied);
+                        auto const label =
+                            std::format("{}###{}", labels.messages.names().character(candidate),
+                                        candidate.keyid);
+                        if (ImGui::Selectable(label.c_str(), candidate.keyid == controlled.keyid))
+                            actions.control_target = CharacterId{candidate.keyid};
+                        ImGui::EndDisabled();
+                    }
+                ImGui::EndCombo();
+            }
+            auto available = ImGui::GetContentRegionAvail();
+            available.x = std::max(720.0F * scale, available.x);
+            float const gap = ImGui::GetStyle().ItemSpacing.x;
+            float const left = (available.x - gap * 2) * 0.34F;
+            float const middle = (available.x - gap * 2) * 0.28F;
+            float const right = available.x - gap * 2 - left - middle;
+            float const top = std::clamp(available.y * 0.29F, 150.0F * scale, 210.0F * scale);
+            float const bottom =
+                std::max(240.0F * scale, available.y - top - ImGui::GetStyle().ItemSpacing.y);
+            auto const previous_character = selected_character_;
+            auto const *person =
+                party_info(labels, info, {left, top}, selected_party_, selected_character_);
+            if (previous_character != selected_character_) {
+                selected_resource_.reset();
+                inventory_order_.clear();
+                selected_slot_ = -1;
+                slot_position_ = slot_target_ = 0;
+            }
+            ImGui::SameLine();
+            character_details(labels, *person, {middle, top});
+            ImGui::SameLine();
+            character_stats(labels, info.world, *person, {right, top});
+            auto const previous_resource = selected_resource_;
+            auto const *resource = inventory_panel(
+                labels, *person, {left, bottom}, inventory_category_, selected_resource_,
+                inventory_order_, inventory_search_,
+                info.world.player(info.player_id).keyid == person->keyid && !person->dead,
+                pending_drop_, actions.drop);
+            if (!resource)
+                preview_item_ = false;
+            if (resource && previous_resource != selected_resource_) {
+                preview_item_ = true;
+                preview_yaw_ = -20;
+                preview_zoom_ = 1;
+                if (auto const found = info.world.definitions->equipments.find(resource->keyid);
+                    found != info.world.definitions->equipments.end())
+                    selected_slot_ = static_cast<int>(found->second.type());
+                else if (auto const found = info.world.definitions->weapons.find(resource->keyid);
+                         found != info.world.definitions->weapons.end())
+                    selected_slot_ = 4;
+                if (selected_slot_ >= 0)
+                    slot_target_ = static_cast<float>(selected_slot_);
+            }
+            ImGui::SameLine();
+            if (draw_character_preview(labels, *person, resource, preview_item_, {middle, bottom},
+                                       info.character_preview_texture, preview_yaw_, preview_zoom_))
+                character_preview_ = CharacterPreviewRequest{
+                    CharacterId{person->keyid}, preview_yaw_, preview_zoom_,
+                    preview_item_ && resource ? std::optional{resource->keyid} : std::nullopt};
+            ImGui::SameLine();
+            equipment_details(labels, *person, {right, bottom}, resource, selected_slot_,
+                              slot_position_, slot_target_, info, actions);
+        }
     }
     ImGui::End();
     ImGui::PopStyleColor(3);

@@ -19,6 +19,14 @@ void language_settings()
     std::ofstream{file} << "ui_scale: 1.75\n";
     GameUi ui{file};
     check(ui.language() == Language::English, "legacy settings use English");
+    ui.start_game();
+    ui.toggle_player_info(GameUi::Page::Guide);
+    check(!ui.gameplay_enabled() && ui.input_modes().inventory, "guide captures gameplay input");
+    ui.toggle_player_info(GameUi::Page::Relations);
+    check(!ui.gameplay_enabled(), "switching pages keeps input captured");
+    ui.toggle_player_info(GameUi::Page::Relations);
+    check(ui.gameplay_enabled(), "closing relations returns to gameplay");
+    auto const guide = ui.text().guide.title;
     auto const menu = ui.text().menu.start;
     auto const graphics = ui.text().graphics.apply;
     auto const inventory = ui.text().inventory.title;
@@ -34,6 +42,8 @@ void language_settings()
     check(inventory != t.inventory.title && character != t.character.title &&
               location != t.hud.wilderness,
           "inventory, character and HUD switch together");
+    check(t.guide.title != guide && format_text(t.guide.custody, "Test", 3.5F).contains("3.5"),
+          "localized guide and remaining detention time");
     auto const countdown = format_text(t.hud.recovery, 37.0);
     check(countdown != recovery && countdown.contains("37"),
           "localized ore countdown preserves remaining seconds");
@@ -94,7 +104,7 @@ void language_fallback()
 
 void panel_input_gate()
 {
-    lc1::GameUi ui{{}};
+    lc1::GameUi ui{lc1::Language::English, {}};
     ui.toggle_player_info();
     ui.start_game();
     check(ui.gameplay_enabled(), "main menu cannot open the character panel");
@@ -112,9 +122,13 @@ void panel_input_gate()
 
 void menu_overlay()
 {
-    lc1::GameUi ui{{}};
+    lc1::GameUi ui{lc1::Language::English, {}};
     // The game starts on the menu; Esc there closes the overlay instead of quitting.
     check(!ui.gameplay_enabled(), "the main menu suspends gameplay input");
+    ui.open_load();
+    ui.toggle_menu();
+    check(!ui.input_modes().modal && ui.input_modes().menu,
+          "Esc only dismisses the top save/load window");
     ui.toggle_menu();
     check(ui.gameplay_enabled(), "Esc over the main menu resumes the game");
     ui.toggle_menu();
@@ -129,20 +143,305 @@ void menu_overlay()
     check(ui.gameplay_enabled(), "the overlay closes without leaving stale panels behind");
 }
 
+void input_contexts()
+{
+    using namespace lc1;
+    using enum GameAction;
+    GameInputRouter r{default_game_bindings(), GameInputContext::Gameplay};
+    auto key = [&](Key k, InputModes modes) {
+        InputState i;
+        i.on_key(k, true);
+        r.update(i, active_input_contexts(modes).view());
+    };
+    key(Key::Digit1, {.dialog = true, .command = true});
+    check(r.pressed(DialogResponse0) && !r.pressed(Group1), "dialog owns digit before command");
+    key(Key::Digit2, {.service = true});
+    check(r.pressed(DialogResponse1) && !r.pressed(Group2), "service keeps choice keys");
+    key(Key::Digit2, {.service = true, .command = true});
+    check(!r.pressed(DialogResponse1) && r.pressed(Group2), "explicit command overrides trade");
+    key(Key::Space, {.oblique = true});
+    check(!r.pressed(Jump) && r.pressed(RecenterCamera), "oblique recenter does not jump");
+    key(Key::Space, {});
+    check(r.pressed(Jump) && !r.pressed(RecenterCamera), "normal space jumps");
+    key(Key::MouseLeft, {.command = true});
+    check(r.pressed(SelectSoldiers) && !r.pressed(SwingWeapon), "box select never attacks");
+    key(Key::MouseRight, {.command = true});
+    check(r.pressed(DeploySoldiers) && !r.pressed(FillSoil), "deployment never fills soil");
+    key(Key::Escape, {.dialog = true});
+    check(r.pressed(Interact) && !r.pressed(ToggleMenu),
+          "escape dismisses a dialog without opening menu");
+    key(Key::B, {.inventory = true});
+    check(r.pressed(TogglePlayerInfo), "inventory retains its close key");
+    key(Key::B, {.text = true, .inventory = true});
+    check(!r.pressed(TogglePlayerInfo), "typing owns shortcuts");
+    key(Key::N, {});
+    check(r.pressed(Nod), "N nods");
+    key(Key::F10, {});
+    check(r.pressed(CycleLighting), "F10 switches lighting");
+    key(Key::F11, {});
+    check(r.pressed(ToggleInputDebug), "F11 toggles routing debug");
+    auto const gameplay = active_input_contexts({});
+    InputState click;
+    click.on_key(Key::MouseLeft, true);
+    r.update(click, gameplay.view());
+    click.begin_frame();
+    r.update(click, active_input_contexts({.inventory = true}).view());
+    check(r.cancelled(SwingWeapon) && !r.released(SwingWeapon),
+          "opening the backpack aborts a held draw");
+    click.begin_frame();
+    click.on_key(Key::MouseLeft, false);
+    r.update(click, gameplay.view());
+    check(!r.released(SwingWeapon), "returning to gameplay cannot release the cancelled arrow");
+    auto rejects = [](GameBinding b) {
+        auto bindings = default_game_bindings();
+        bindings.push_back(b);
+        try {
+            GameInputRouter invalid{bindings, GameInputContext::Gameplay};
+        }
+        catch (Error const &) {
+            return true;
+        }
+        return false;
+    };
+    check(rejects({GameInputContext::Gameplay, MoveForward, Key::W}), "reject duplicate rows");
+    check(rejects({GameInputContext::Gameplay, Jump, Key::W}), "reject ambiguous local bindings");
+    check(rejects({GameInputContext::Command, Jump, Key::W}), "reject unmarked overrides");
+}
+
+void keyboard_orders()
+{
+    using namespace lc1;
+    GameUi ui{lc1::Language::English, {}};
+    ui.start_game();
+    GameInputRouter r{default_game_bindings(), GameInputContext::Gameplay};
+    std::array groups{Formation{.number = 1}, Formation{.number = 2}, Formation{.number = 3}};
+    PlayerControls controls;
+    auto tap = [&](Key key) {
+        InputState i;
+        i.on_key(key, true);
+        i.on_key(key, false);
+        r.update(i, active_input_contexts(ui.input_modes()).view());
+        ui.command_keys(r, groups, {1, 0, 3}, {0, 0, -1}, controls);
+    };
+    InputState input;
+    auto route = [&] {
+        r.update_game(input, ui.input_modes(), true, false);
+        ui.command_keys(r, groups, {1, 0, 3}, {0, 0, -1}, controls);
+        input.begin_frame();
+    };
+    input.on_key(Key::Digit2, true);
+    input.on_key(Key::MouseLeft, true);
+    route();
+    check(ui.command_group() == 2 && !ui.commanding() && r.pressed(GameAction::SwingWeapon),
+          "selecting a group leaves combat active");
+    input.on_key(Key::G, true);
+    input.on_key(Key::MouseRight, true);
+    route();
+    check(ui.commanding() && !ui.command_details() && r.pressed(GameAction::DeploySoldiers) &&
+              !r.pressed(GameAction::FillSoil) && r.cancelled(GameAction::SwingWeapon),
+          "G takes mouse ownership on the press frame and cancels combat");
+    input.on_key(Key::MouseLeft, false);
+    route();
+    check(!r.released(GameAction::SwingWeapon), "a cancelled draw cannot release an arrow");
+    input.on_key(Key::MouseLeft, true);
+    route();
+    check(r.pressed(GameAction::SelectSoldiers), "quick selection owns the left button");
+    input.on_key(Key::G, false);
+    route();
+    check(!ui.commanding() && ui.command_group() == 2 && !r.held(GameAction::SwingWeapon) &&
+              !r.held(GameAction::FillSoil) && r.cancelled(GameAction::DeploySoldiers),
+          "release cancels drags without changing group or attacking");
+    input.on_key(Key::MouseLeft, false);
+    input.on_key(Key::MouseRight, false);
+    route();
+    input.on_key(Key::MouseLeft, true);
+    route();
+    check(r.pressed(GameAction::SwingWeapon), "a new click after G attacks normally");
+    tap(Key::Tab);
+    tap(Key::Tab);
+    check(!ui.commanding() && ui.command_group() == 2,
+          "Tab closes the panel and preserves selection");
+    tap(Key::Digit3);
+    tap(Key::F4);
+    check(!ui.commanding() && !ui.command_details() && ui.input_modes().orders &&
+              controls.formation_orders.empty(),
+          "3 F4 opens fire orders without sending a command");
+    tap(Key::F2);
+    auto const &orders = controls.formation_orders;
+    check(orders.size() == 1 && orders.back().action == FormationAction::Fire &&
+              !orders.back().enabled && orders.back().number == 3 && !ui.input_modes().orders &&
+              ui.command_group() == 3 && !r.pressed(GameAction::Nod),
+          "F2 orders hold fire and retains group");
+    tap(Key::Digit1);
+    tap(Key::F2);
+    tap(Key::F4);
+    check(orders.size() == 2 && orders.back().number == 1 &&
+              orders.back().shape == FormationShape::ShieldWall &&
+              !r.pressed(GameAction::CycleLighting),
+          "1 F2 F4 forms shield wall");
+    tap(Key::Digit2);
+    tap(Key::F3);
+    tap(Key::F1);
+    check(orders.size() == 3 && orders.back().number == 2 &&
+              orders.back().order == FormationOrder::Advance,
+          "2 F3 F1 orders advance");
+    tap(Key::Digit0);
+    auto check_order = [&](Key page, Key key, FormationOrder order) {
+        auto count = orders.size();
+        tap(page);
+        tap(key);
+        check(orders.size() == count + 1 && !orders.back().number &&
+                  orders.back().action == FormationAction::Order && orders.back().order == order &&
+                  !ui.input_modes().orders,
+              "each command issues the selected order once for all formations");
+    };
+    check_order(Key::F1, Key::F1, FormationOrder::Move);
+    check(orders.back().point == glm::vec2{1, 3}, "tap holds at the leader's position");
+    auto const before_hold = orders.size();
+    InputState hold;
+    auto const start = std::chrono::steady_clock::now();
+    auto step_hold = [&](int ms) {
+        r.update_game(hold, ui.input_modes(), true, false);
+        ui.command_keys(r, groups, {1, 0, 3}, {0, 0, -1}, controls,
+                        start + std::chrono::milliseconds(ms));
+        hold.begin_frame();
+    };
+    hold.on_key(Key::F1, true);
+    step_hold(0);
+    hold.on_key(Key::F1, false);
+    step_hold(50);
+    check(ui.input_modes().orders && orders.size() == before_hold,
+          "first release only opens orders");
+    hold.on_key(Key::F1, true);
+    step_hold(100);
+    step_hold(600);
+    check(ui.input_modes().orders && orders.size() == before_hold,
+          "holding waits for a ground point");
+    hold.on_key(Key::Escape, true);
+    step_hold(650);
+    hold.on_key(Key::F1, false);
+    step_hold(700);
+    check(!ui.input_modes().orders && orders.size() == before_hold,
+          "escape cancels point selection");
+    check_order(Key::F1, Key::F2, FormationOrder::Follow);
+    check_order(Key::F1, Key::F3, FormationOrder::Charge);
+    check_order(Key::F1, Key::F4, FormationOrder::Hold);
+    check_order(Key::F1, Key::F5, FormationOrder::Retreat);
+    check_order(Key::F3, Key::F2, FormationOrder::Regroup);
+    check_order(Key::F3, Key::F3, FormationOrder::Engage);
+    check_order(Key::F3, Key::F4, FormationOrder::Drill);
+    tap(Key::F3);
+    tap(Key::F5);
+    check(orders.back().action == FormationAction::Face, "F3 F5 changes facing");
+    tap(Key::F3);
+    tap(Key::F6);
+    check(orders.back().action == FormationAction::Adherence &&
+              orders.back().adherence == FormationAdherence::Strict && !orders.back().number,
+          "F3 F6 sets strict adherence for all groups");
+    tap(Key::Digit1);
+    tap(Key::F3);
+    tap(Key::F7);
+    check(orders.back().action == FormationAction::Adherence &&
+              orders.back().adherence == FormationAdherence::Flexible && orders.back().number == 1,
+          "F3 F7 sets flexible adherence for the selected group");
+    tap(Key::Digit0);
+    tap(Key::F2);
+    tap(Key::F8);
+    check(orders.back().action == FormationAction::Shape && !orders.back().number &&
+              orders.back().shape == FormationShape::Unformed,
+          "F2 F8 clears ranks for all groups");
+    auto const previous_count = orders.size();
+    groups[0].shape = groups[2].shape = FormationShape::Column;
+    groups[0].members = {1, 2, 3, 4, 5, 6};
+    groups[1].shape = FormationShape::Circle;
+    groups[1].members = {7, 8, 9, 10};
+    tap(Key::F6);
+    tap(Key::F3);
+    check(orders.size() == previous_count && ui.input_modes().orders,
+          "mixed shapes keep unsupported commands disabled without shifting the keys");
+    tap(Key::F1);
+    check(orders.size() == previous_count + 1 && !orders.back().number &&
+              orders.back().action == FormationAction::AdjustLayout &&
+              orders.back().adjustment == LayoutCommand::Tighten,
+          "F6 F1 tightens each selected unit relative to its own spacing");
+    tap(Key::Digit1);
+    tap(Key::F6);
+    tap(Key::F5);
+    check(ui.input_modes().orders && orders.size() == previous_count + 1,
+          "column does not accept more ranks");
+    tap(Key::F3);
+    check(orders.back().number == 1 && orders.back().adjustment == LayoutCommand::MoreFiles,
+          "column F3 adds a file");
+    groups[0].shape = FormationShape::Wedge;
+    tap(Key::F6);
+    tap(Key::F3);
+    check(orders.back().adjustment == LayoutCommand::OpenWedge, "wedge F3 increases angle");
+    tap(Key::F6);
+    tap(Key::F5);
+    check(orders.back().adjustment == LayoutCommand::Thicken, "wedge F5 thickens both wings");
+    tap(Key::Digit2);
+    tap(Key::F6);
+    tap(Key::F5);
+    check(ui.input_modes().orders, "a four-person circle cannot create a second ring");
+    tap(Key::F7);
+    check(orders.back().number == 2 && orders.back().adjustment == LayoutCommand::Automatic,
+          "F7 keeps its position after disabled controls");
+    tap(Key::Tab);
+    check(ui.command_details() && ui.command_group() == 2,
+          "Tab expands the command panel without losing the group");
+    tap(Key::Escape);
+    check(!ui.commanding() && !r.pressed(GameAction::ToggleMenu),
+          "escape consumes one command exit");
+}
+
+void quick_save_binding()
+{
+    using namespace lc1;
+    GameInputRouter router{default_game_bindings(), GameInputContext::Gameplay};
+    InputState input;
+    input.on_key(Key::F6, true);
+    input.on_key(Key::F9, true);
+    router.update(input, lc1::active_input_contexts({}).view());
+    check(!router.pressed(GameAction::QuickSave),
+          "old save and load keys cannot overwrite a quick save");
+    input.begin_frame();
+    input.on_key(Key::F12, true);
+    router.update(input, lc1::active_input_contexts({}).view());
+    check(router.pressed(GameAction::QuickSave), "F12 triggers quick save");
+    input.begin_frame();
+    router.update(input, lc1::active_input_contexts({}).view());
+    check(!router.pressed(GameAction::QuickSave), "holding F12 cannot repeat a save");
+
+    input.on_key(Key::F12, false);
+    input.on_key(Key::F12, true);
+    router.update(input, lc1::active_input_contexts({.menu = true}).view());
+    check(!router.pressed(GameAction::QuickSave), "menus suppress quick saves");
+}
+
 void panel_binding()
 {
     lc1::GameInputRouter router{lc1::default_game_bindings(), lc1::GameInputContext::Gameplay};
     lc1::InputState input;
+    for (auto [key, action] : {std::pair{lc1::Key::H, lc1::GameAction::ToggleGuide},
+                               std::pair{lc1::Key::R, lc1::GameAction::ToggleRelations}}) {
+        input.on_key(key, true);
+        router.update(input, lc1::active_input_contexts({}).view());
+        check(router.pressed(action), "guide and relations have gameplay shortcuts");
+        input.begin_frame();
+        input.on_key(key, false);
+        router.update(input, lc1::active_input_contexts({}).view());
+        input.begin_frame();
+    }
     input.on_key(lc1::Key::B, true);
-    router.update(input);
+    router.update(input, lc1::active_input_contexts({}).view());
     check(router.pressed(lc1::GameAction::TogglePlayerInfo), "B opens the character panel");
     input.begin_frame();
-    router.update(input);
+    router.update(input, lc1::active_input_contexts({}).view());
     check(!router.pressed(lc1::GameAction::TogglePlayerInfo), "holding B does not repeat toggles");
-    router.push(lc1::GameInputContext::Ui);
+
     input.on_key(lc1::Key::B, false);
     input.on_key(lc1::Key::B, true);
-    router.update(input);
+    router.update(input, lc1::active_input_contexts({.menu = true}).view());
     check(!router.pressed(lc1::GameAction::TogglePlayerInfo),
           "UI context suppresses gameplay bindings");
 }

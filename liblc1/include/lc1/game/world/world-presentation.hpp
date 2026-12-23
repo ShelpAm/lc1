@@ -11,6 +11,9 @@
 #include "lc1/vk/render/text-pass.hpp"
 #include "lc1/vk/resources/gpu-font.hpp"
 
+#include <map>
+#include <set>
+
 namespace lc1 {
 
 class DialogCatalog;
@@ -95,6 +98,7 @@ class WorldPresentation {
     std::uint32_t object_capacity() const;
 
   private:
+    void update_archery(glm::vec3 position);
     bool update_scene(float delta_seconds, WorldPresentationInput const &input);
     // Main-thread snapshot and immutable continent borrows; both outlive this presentation.
     WorldSnapshot const *world_;
@@ -115,7 +119,10 @@ class WorldPresentation {
     // entries.
     scene::Scene scene_;
     ItemPresentation items_;
-    std::vector<scene::Model *> arrows_; // Owned by scene_, pooled across frames.
+    // Placements belong to the scene and are reused by ammo type.
+    std::map<std::uint32_t, std::vector<scene::Model *>> arrows_;
+    std::vector<scene::Model *> strings_;
+
     TreePresentation trees_;
     OrePresentation ore_;
     CharacterPresentation characters_;
@@ -137,6 +144,11 @@ class WorldPresentation {
     scene::SceneLight *sun_ = nullptr; // Scene-owned, valid until scene_ is destroyed.
     float audio_rate_;
     AudioPresentation audio_;
+    std::array<audio::Sound, 4> archery_sounds_;
+    std::vector<audio::Source> effects_;
+    std::set<std::uint32_t> drawing_;
+    std::set<std::pair<CharacterId, std::uint64_t>> airborne_;
+    std::uint64_t last_impact_ = 0;
 };
 
 } // namespace lc1

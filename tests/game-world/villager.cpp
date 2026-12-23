@@ -3,6 +3,7 @@
 #include "lc1/game/debug/world-setup.hpp"
 #include "lc1/game/resources/catalog.hpp"
 #include "lc1/game/world/world-snapshot.hpp"
+#include "support/dialog-choice.hpp"
 #include <bitset>
 #include <cmath>
 #include <format>
@@ -15,7 +16,7 @@ void village_residents()
 {
     TestSaveSlot slot;
     auto data = lc1::Save{slot.directory()}.data();
-    auto const continent = lc1::demo::make_continent(data.continent);
+    auto const continent = lc1::demo::make_continent(data.continent, fixtures);
     data.parties.push_back(
         {.keyid = 4, .faction = 1, .leader = 6, .members = {7, 8, 9}, .captives = {}});
     auto const seed = data.characters.front();
@@ -68,7 +69,7 @@ void daily_routine()
 {
     TestSaveSlot slot;
     auto data = lc1::Save{slot.directory()}.data();
-    auto const map = lc1::Continent::load(data.continent);
+    auto const map = lc1::Continent::load(data.continent, fixtures);
     auto const &routine = map.routines().at("daily_200");
     auto worker = data.characters.front();
     worker.keyid = 200;
@@ -98,12 +99,12 @@ void daily_routine()
         }
         check(false, "resident reaches the scheduled stop on foot");
     };
-    visit(9, routine.work);
+    visit(routine.start + 1, routine.work);
     visit(routine.start + 4.5, routine.rest);
     lc1::Save::write(slot.directory(), world.snapshot());
     world.load(lc1::Save{slot.directory()});
     visit(routine.start + 9.5, routine.exchange);
-    visit(22, routine.home);
+    visit(routine.start + 13, routine.home);
 }
 
 void house_patrol_save()
@@ -115,6 +116,7 @@ void house_patrol_save()
     for (auto &state : data.characters) {
         if (state.keyid != example)
             continue;
+        state.base_walk_speed = 1.6F;
         state.x = 36;
         state.y = 7.8F;
         state.z = 23;
@@ -272,6 +274,19 @@ void villager_activity(std::filesystem::path const &runtime,
     forward.face_movement = true;
     auto sprint = forward;
     sprint.gait = lc1::Gait::Sprint;
+    auto run = forward;
+    run.gait = lc1::Gait::Run;
+    auto distance = [&](auto intent) {
+        float result{};
+        exercise([&](auto &character, auto tick) {
+            tick(1.5F, intent);
+            result = glm::distance(spawn, character.position());
+        });
+        return result;
+    };
+    auto const running = distance(run);
+    check(distance(forward) < running && running < distance(sprint),
+          "animation motion distinguishes Walk, Run and Sprint");
     exercise([&](auto &, auto tick) {
         tick(1.3F, forward);
         tick(1, {});
@@ -363,27 +378,49 @@ void southfield_services()
     place(100027, 33.9F, 144);
     place(100028, 19, 122).bag.push_back({grain.keyid, 2});
     Save::write(slot.directory(), data);
-    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    GameWorld world{Save{slot.directory()}, fixtures / "dialogs/southfield.yaml", fixtures};
     auto step = [&](int choice = -1) {
         world.update(1.F / 60, {{player, {.response_index = choice}}});
     };
     auto quantity = [&](unsigned id, ResourceDefinition const &item) {
         return world.character({id}).bag().quantity_of(item.keyid);
     };
+    auto order = [&](unsigned vendor, std::string_view id) {
+        auto &customer = world.player(player);
+        if (!world.dialogs().find(customer))
+            world.update(0, {{player, {.interact = true}}});
+        auto const *dialog = world.dialogs().find(customer);
+        check(dialog && dialog->target()->id().value == vendor, "customer addresses the vendor");
+        step(response_index(*dialog, id));
+    };
     step(0);
+    check(quantity(1, grain) == 0, "standing by a stall does not authorize a purchase");
+    order(100025, "BuyGrain");
     check(quantity(1, grain) == 1 && quantity(1, moneta) == 7 && quantity(100025, moneta) == 13 &&
               quantity(100025, grain) == 0,
           "market purchase transfers the last sack and payment");
-    step(0);
+    order(100025, "BuyGrain");
     check(quantity(1, moneta) == 7, "an empty stall cannot charge again");
     world.set_local_hour(12);
     step();
     check(quantity(100026, meal) == 0, "the kitchen cannot cook grain already sold to the player");
-    step(1);
+    order(100025, "SellGrain");
     check(quantity(1, grain) == 0 && quantity(100025, grain) == 1 && quantity(1, moneta) == 9,
           "the vendor buys back grain from the player");
 
-    place(1, 29.5F, 145.5F).base_walk_speed = 1.6F;
+    order(100025, "timber");
+    check(world.player(player).bag().add(wood, 1), "prepare timber");
+    order(100025, "SellWood");
+    check(quantity(1, wood) == 0 && quantity(100025, wood) == 1 && quantity(1, moneta) == 10,
+          "the merchant pays for delivered timber");
+    order(100025, "BuyWood");
+    check(quantity(1, wood) == 1 && quantity(100025, wood) == 0 && quantity(1, moneta) == 9,
+          "the merchant resells the delivered bundle");
+    world.set_local_hour(18);
+    order(100025, "SellWood");
+    check(quantity(1, wood) == 1 && quantity(1, moneta) == 9, "closing time stops an open trade");
+
+    place(1, 29.5F, 145.5F).body_yaw = 180;
     Save::write(slot.directory(), data);
     world.load(Save{slot.directory()});
     world.set_local_hour(12);
@@ -391,26 +428,34 @@ void southfield_services()
     check(quantity(100026, meal) == 2 && quantity(100025, grain) == 0 &&
               quantity(100026, moneta) == 7,
           "noon procurement buys one sack and prepares two meals");
-    step(0);
+    order(100026, "TreatTraveller");
+    check(quantity(1, moneta) == 7 && quantity(100026, meal) == 1 &&
+              quantity(100027, moneta) == 10 && quantity(1, meal) == 0,
+          "a round comes from the kitchen at the customer's expense");
+    world.load(Save{slot.directory()});
+    world.set_local_hour(12);
+    step();
+    order(100026, "BuyMeal");
     check(quantity(1, meal) == 1 && quantity(100026, meal) == 1,
           "tavern sells the actual prepared stock");
     world.set_local_hour(18);
-    step(1);
+    order(100026, "RentBed");
     check(world.snapshot().session.southfield->guest == 100027 && quantity(1, moneta) == 7 &&
               quantity(100026, meal) == 0,
           "traveller buys dinner and holds the only bed before the player can pay");
     Save::write(slot.directory(), world.snapshot());
     world.load(Save{slot.directory()});
-    step(1);
+    order(100026, "RentBed");
     check(world.local_hour() == 18 && quantity(1, moneta) == 7 && quantity(100027, moneta) == 5 &&
               capture_world(world).players.at(player).service->occupied,
           "reload keeps the guest without double charging");
     world.set_local_hour(32);
-    step(1);
+    order(100026, "RentBed");
     check(world.snapshot().session.southfield->guest == 1 && quantity(1, moneta) == 5 &&
               quantity(100025, grain) == 1 && quantity(100028, grain) == 1,
           "checkout and delivery at opening allow a new reservation");
 
+    world.update(0, {{player, {.interact = true}}});
     auto &actor = world.player(player);
     auto walk = [&](glm::vec3 direction, int frames) {
         for (int i = 0; i < frames; ++i)

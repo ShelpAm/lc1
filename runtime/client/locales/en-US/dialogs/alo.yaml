@@ -1,0 +1,21 @@
+hello:
+  text: "Heading south? Hear me out first."
+  choices:
+    blood: "Rosa sent me. Whose blood was on the twine?"
+    route: "Which way to the bay?"
+    bye: "Farewell."
+blood:
+  text: "Mine. I cut my palm freeing the horse. The driver rode south. I walked back for help."
+  choices:
+    where: "Where did it happen?"
+    back: "One more thing."
+road:
+  text: "South of the village where the trail bends west. They waited for the guards to pass."
+  choices:
+    camp: "Where did they come from?"
+    back: "One more thing."
+camp:
+  text: "They carried the sacks west. Blackpine Hideout lies that way."
+  choices:
+    back: "One more thing."
+    bye: "Farewell."

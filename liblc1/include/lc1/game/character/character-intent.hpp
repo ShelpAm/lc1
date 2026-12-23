@@ -21,6 +21,8 @@ struct CharacterIntent {
     // Desired horizontal direction in world space (x, z). Length <= 1 preserves analog
     // input strength; the character decides the actual speed and collision result.
     glm::vec2 move{};
+    // Remaining horizontal distance to the desired stopping point, in metres.
+    std::optional<float> remaining_distance{};
 
     // Absolute world yaw in degrees about +Y. std::nullopt keeps the current body yaw.
     std::optional<float> body_yaw{};
@@ -53,6 +55,7 @@ struct CharacterIntent {
     bool fill_soil = false;
     bool hold_attack = false;
     bool release_attack = false;
+    float lob_fraction = 0;
     // No selection until the first deliberate mouse movement; an unselected attack uses Overhead.
     std::optional<AttackDirection> attack_direction{};
     bool point = false;

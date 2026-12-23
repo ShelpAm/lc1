@@ -57,8 +57,8 @@ class GpuMesh {
     {
     }
 
-    // Allocate per-slot deformable geometry without submitting or waiting on the queue.
-    GpuMesh(Device const &device, std::size_t vertex_count, std::span<std::uint32_t const> indices);
+    // Per-slot vertices borrow immutable uint32 indices from the skin binding through GPU use.
+    GpuMesh(Device const &device, std::size_t vertex_count, GpuBuffer const &indices);
 
     // Binds the vertex buffer and draws. The pipeline must already be bound.
     void draw(vk::raii::CommandBuffer const &command_buffer,
@@ -94,15 +94,17 @@ class GpuMesh {
     vk::AccelerationStructureGeometryKHR acceleration_geometry() const;
 
     GpuBuffer vertices_;
-    std::optional<GpuBuffer> index_staging_;
     std::uint32_t vertex_count_;
-    GpuBuffer indices_;
+    std::optional<GpuBuffer> indices_;
+    GpuBuffer const *skin_indices_ = nullptr;
+
+    GpuBuffer const &index_buffer() const { return skin_indices_ ? *skin_indices_ : *indices_; }
+
     std::uint32_t index_count_;
     vk::IndexType index_type_;
     mutable std::optional<AccelerationStructure> acceleration_structure_;
     mutable bool acceleration_initialized_ = false;
     bool has_tangents_ = false;
-    bool deformation_initialized_ = false;
 };
 
 template <std::unsigned_integral T>
@@ -113,7 +115,7 @@ inline GpuMesh::GpuMesh(Device const &device, std::span<Vertex const> vertices,
                     vk::BufferUsageFlagBits2::eShaderDeviceAddress |
                     vk::BufferUsageFlagBits2::eAccelerationStructureBuildInputReadOnlyKHR},
       vertex_count_{static_cast<std::uint32_t>(vertices.size())},
-      indices_{device, (indices.size_bytes() + 3) & ~std::size_t{3},
+      indices_{std::in_place, device, (indices.size_bytes() + 3) & ~std::size_t{3},
                vk::BufferUsageFlagBits2::eIndexBuffer | vk::BufferUsageFlagBits2::eTransferDst |
                    vk::BufferUsageFlagBits2::eShaderDeviceAddress |
                    vk::BufferUsageFlagBits2::eAccelerationStructureBuildInputReadOnlyKHR},
@@ -162,7 +164,7 @@ inline GpuMesh::GpuMesh(Device const &device, std::span<Vertex const> vertices,
         dependency.setBufferMemoryBarriers(barrier);
         command_buffer.pipelineBarrier2(dependency);
 
-        command_buffer.copyBuffer(*staging_indices.raii(), *indices_.raii(),
+        command_buffer.copyBuffer(*staging_indices.raii(), *indices_->raii(),
                                   vk::BufferCopy{.size = indices.size_bytes()});
 
         vk::BufferMemoryBarrier2 barrier2{
@@ -172,7 +174,7 @@ inline GpuMesh::GpuMesh(Device const &device, std::span<Vertex const> vertices,
                             vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR |
                             vk::PipelineStageFlagBits2::eFragmentShader,
             .dstAccessMask = vk::AccessFlagBits2::eIndexRead | vk::AccessFlagBits2::eShaderRead,
-            .buffer = *indices_.raii(),
+            .buffer = *indices_->raii(),
             .offset = 0,
             .size = vk::WholeSize,
         };

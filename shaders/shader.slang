@@ -11,6 +11,12 @@ import modules.pbr;
 import modules.normal;
 import ddgi_screen;
 
+#ifdef LC1_DRY_OPAQUE
+static const bool dry_opaque = true;
+#else
+static const bool dry_opaque = false;
+#endif
+
 struct PushData {
     uint frame_buffer_index;
     uint padding;
@@ -44,14 +50,21 @@ struct FrameBufferObject {
 #include "modules/water_path.slang"
 #endif
 
+// At a silhouette the pixel center can lie outside the covered triangle.
+#ifdef LC1_PIXEL_SHADING
+#define LC1_INTERPOLATION centroid
+#else
+#define LC1_INTERPOLATION
+#endif
+
 struct VSOutput {
     float4 pos : SV_Position;
-    float3 clip_xyw;
-    float3 world_position;
-    float2 uv;
-    float3 color;
-    float3 world_normal;
-    float4 world_tangent;
+    LC1_INTERPOLATION float3 clip_xyw;
+    LC1_INTERPOLATION float3 world_position;
+    LC1_INTERPOLATION float2 uv;
+    LC1_INTERPOLATION float3 color;
+    LC1_INTERPOLATION float3 world_normal;
+    LC1_INTERPOLATION float4 world_tangent;
 #ifdef LC1_WATER
     float2 water_profile;
 #endif
@@ -76,7 +89,7 @@ VSOutput vertMain(VSInput input, uint vertex : SV_VertexID)
                                       input.position, input.normal);
 #endif
     // Read GLM's stored columns explicitly: whole-matrix loads through heap
-    // (untyped Uniform) pointers are mishandled here; see docs/external-defects.md.
+    // (untyped Uniform) pointers are mishandled here; see docs/technical-design/external-defects.md.
     float4 world_position = object_data.model[0] * input.position.x +
                             object_data.model[1] * input.position.y +
                             object_data.model[2] * input.position.z + object_data.model[3];
@@ -104,15 +117,21 @@ VSOutput vertMain(VSInput input, uint vertex : SV_VertexID)
 
 [shader("fragment")]
 [earlydepthstencil]
+#ifdef LC1_PIXEL_SHADING
+float4 fragMain(VSOutput input) : SV_TARGET
+#else
 float4 fragMain(VSOutput input, uint sample_index: SV_SampleIndex) : SV_TARGET
+#endif
 {
     ConstantBuffer<FrameBufferObject> frame_buffer =
         ResourceDescriptorHeap[push_data.frame_buffer_index];
     ConstantBuffer<CameraData> camera = ResourceDescriptorHeap[frame_buffer.camera_index];
     ConstantBuffer<LightsData> lights = ResourceDescriptorHeap[frame_buffer.lights_index];
+#ifndef LC1_PIXEL_SHADING
     // Shader objects have no sampleShadingEnable state. A static SampleId read
     // enables full sample shading; evaluate UVs at that sample for texture detail.
     input.uv = EvaluateAttributeAtSample(input.uv, sample_index);
+#endif
 #ifdef LC1_WATER
     // A distant cell can cover a sample but miss the pixel centre. Extrapolating
     // depth there can invert Beer-Lambert attenuation and create red bloom.
@@ -150,7 +169,7 @@ float4 fragMain(VSOutput input, uint sample_index: SV_SampleIndex) : SV_TARGET
         if (has_masks)
             ground_finish(masks, input.color, surface_normal, albedo, mr);
     }
-    if (projected && frame_buffer.water_budget.w != 0 && frame_buffer.water_budget.z != 0) {
+    if (!dry_opaque && projected && frame_buffer.water_budget.w != 0 && frame_buffer.water_budget.z != 0) {
         float wet = wet_bank(frame_buffer.water_field, frame_buffer.water_budget.z, input.world_position);
         albedo.rgb *= 1 - 0.44 * wet;
         mr.g = lerp(mr.g, 0.31, wet);
@@ -197,7 +216,7 @@ float4 fragMain(VSOutput input, uint sample_index: SV_SampleIndex) : SV_TARGET
     float3 base_color = saturate(albedo.rgb * material.base_color_factor.rgb * input.color);
 #ifndef LC1_WATER
     float3 bed_motion = 0;
-    float column_depth = frame_buffer.water_detail.y;
+    float column_depth = dry_opaque ? 0.0 : frame_buffer.water_detail.y;
     if (column_depth > 0 && has_masks) {
         WaterSample bed = water_at(frame_buffer.water_field, frame_buffer.water_budget.z,
                                    int2(round(input.world_position.xz * 4)), input.world_position.y, false);
@@ -230,12 +249,13 @@ float4 fragMain(VSOutput input, uint sample_index: SV_SampleIndex) : SV_TARGET
     }
 #endif
     // Direct lighting until IBL is added. Emission is independent of shadows.
-    float3 color =
-        material.emissive_texture.Sample(material.emissive_texture_sampler, input.uv).rgb *
-        material.emissive_factor;
+    float3 color = 0;
+    if (any(material.emissive_factor != 0))
+        color = material.emissive_texture.Sample(material.emissive_texture_sampler, input.uv).rgb *
+                material.emissive_factor;
     if (frame_buffer.diffuse_gi_index != 0xffffffffu) {
-        float3 irradiance = ddgi_screen_irradiance(frame_buffer.diffuse_gi_index,
-                                                 input.pos.xy, input.world_position, surface_normal);
+        float3 irradiance = ddgi_screen_irradiance<!dry_opaque>(
+            frame_buffer.diffuse_gi_index, input.pos.xy, input.world_position, surface_normal);
         color += irradiance * base_color * (1.0 - metallic) / 3.14159265359;
     }
     else {
@@ -257,8 +277,11 @@ float4 fragMain(VSOutput input, uint sample_index: SV_SampleIndex) : SV_TARGET
         while (mask != 0) {
             uint i = base + firstbitlow(mask);
             mask &= mask - 1;
+            float shadow = i < lights.shadow_count ? unpack_visibility(visibility, i) : 1.0;
+            if (shadow == 0.0)
+                continue;
             // Read fields before passing the light by value: nested arrays read
-            // through a heap ConstantBuffer are mishandled; see docs/external-defects.md.
+            // through a heap ConstantBuffer are mishandled; see docs/technical-design/external-defects.md.
             Light light;
             light.position = lights.lights[i].position;
             light.type = lights.lights[i].type;
@@ -278,7 +301,6 @@ float4 fragMain(VSOutput input, uint sample_index: SV_SampleIndex) : SV_TARGET
                 dot(facing_normal, view_direction) <= 0.0)
                 continue;
 
-            float shadow = i < lights.shadow_count ? unpack_visibility(visibility, i) : 1.0;
 #ifdef LC1_WATER
             // Direct highlights belong at the interface, outside the absorbing path.
             float3 brdf = evaluate_pbr(float3(0.02037), 1, roughness, normal, view_direction, sample.direction);

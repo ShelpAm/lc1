@@ -55,7 +55,7 @@ void update_view(float delta_seconds, lc1::PlayerView &view, lc1::Continent cons
     for (auto key : keys)
         devices.on_key(key, true);
     auto bindings = lc1::default_game_bindings();
-    // Isolate camera recenter from the default Space binding that also requests a jump.
+    // This fixture requests recenter independently of view-specific Space ownership.
     bindings.push_back(
         {lc1::GameInputContext::Gameplay, lc1::GameAction::RecenterCamera, lc1::Key::Home});
     lc1::GameInputRouter input{bindings, lc1::GameInputContext::Gameplay};
@@ -425,24 +425,39 @@ void third_person_follow()
     auto const world = make_world();
     lc1::Character player{world, {.position = world.spawn()}, {}};
     lc1::PlayerView view{world, player.position()};
-    view.toggle(player);
-    view.toggle(player);
+    for (int i = 0; i < 2; ++i) {
+        update_view(0, view, world, player, {lc1::Key::M});
+        auto const forward = player.heading();
+        for (auto key : {lc1::Key::S, lc1::Key::A, lc1::Key::D}) {
+            auto const before = player.position();
+            update_view(0.05F, view, world, player, {key});
+            auto const direction = key == lc1::Key::S ? -forward
+                                                      : glm::cross(forward, glm::vec3{0, 1, 0}) *
+                                                            (key == lc1::Key::D ? 1.F : -1.F);
+            check(near(player.heading(), forward) &&
+                      near(glm::normalize(player.position() - before), direction),
+                  "backpedaling and strafing preserve facing");
+        }
+        auto const before = player.position();
+        update_view(0.05F, view, world, player, {lc1::Key::W, lc1::Key::LeftAlt}, {1800, -200});
+        check(near(glm::dot(view.camera().heading(), forward), 0.F) &&
+                  near(player.heading(), forward) && near(player.look_pitch(), 0.F) &&
+                  near(player.position() - before, forward * player.run_speed() * 0.05F),
+              "free look rotates only the camera while running");
+        update_view(0.01F, view, world, player, {});
+        auto const alignment = glm::dot(view.camera().heading(), forward);
+        check(alignment > 0 && alignment < 1, "free look returns gradually");
+        update_view(1.F, view, world, player, {});
+        check(near(view.camera().forward(), forward), "free look returns to character aim");
+    }
     check(!view.oblique() && !view.first_person(), "third person is a distinct view");
-    for (float yaw : {0.0F, 90.0F, 180.0F}) {
+    for (float yaw : {0.F, 90.F, 180.F}) {
         player.set_body_yaw(yaw);
         view.update_camera(0, player);
         auto const center = player.position() + glm::vec3{0, player.body().height * 0.5F, 0};
-        auto const offset = view.camera().position() - center;
-        check(glm::dot(glm::normalize(center - view.camera().position()), view.camera().forward()) >
-                  0.9999F,
-              "third person aims at the character center");
-        check(offset.y > 0, "third person stays above the player");
-        check(offset.z > 0, "body rotation does not rotate the follow camera");
-        for (auto key : {lc1::Key::S, lc1::Key::A, lc1::Key::D}) {
-            update_view(0.4F, view, world, player, {key});
-            check(glm::dot(player.heading(), view.camera().heading()) < 0.01F,
-                  "non-forward movement turns the body away from camera forward");
-        }
+        check(near(glm::normalize(center - view.camera().position()), player.heading()) &&
+                  near(view.camera().forward(), player.heading()),
+              "follow camera stays behind the body");
     }
     auto const previous_heading = view.camera().heading();
     update_view(0.1F, view, world, player, {lc1::Key::W}, {1800.0F, 0.0F});
@@ -510,8 +525,8 @@ void directional_mouse_input()
           "oblique attacks keep movement steering");
     controls.movement = {};
     controls.view.mode = lc1::ViewMode::ThirdPerson;
-    check(controller.decide(0).body_direction == controls.view.view_heading,
-          "third-person attacks face the camera heading");
+    check(controller.decide(0).body_yaw == player.body_yaw(),
+          "third-person attacks preserve direct facing");
     controls.view.mode = lc1::ViewMode::Oblique;
     controls.swing_weapon = false;
 

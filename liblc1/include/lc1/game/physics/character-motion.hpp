@@ -3,6 +3,8 @@
 #include "lc1/game/character/character-body.hpp"
 #include "lc1/game/physics/gravity.hpp"
 
+#include <cstdint>
+#include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
 namespace lc1 {
@@ -13,6 +15,12 @@ struct CharacterMotionSettings {
     float gravity = gravityf;
     float jump_height = 0.5F;
     double max_step_seconds = 1.0 / 60.0;
+};
+
+struct TravelCorridor {
+    glm::vec2 low{}, high{};
+    float half_width{};
+    std::uint64_t revision{};
 };
 
 // Upright character collision and gravity. Owns motion state, never a second world pose.
@@ -27,6 +35,14 @@ class CharacterMotion {
     bool debug_flying() const;
     void request_jump();
     bool on_ground() const;
+
+    bool resting(std::uint64_t revision, glm::vec3 position, CharacterBody const &body) const
+    {
+        return revision && resting_revision_ == revision && position == resting_position_ &&
+               body == resting_body_ && !jump_requested_;
+    }
+
+    bool jump_pending() const { return jump_requested_; }
 
     float jump_height() const { return settings_.jump_height; }
 
@@ -48,6 +64,10 @@ class CharacterMotion {
     bool on_ground_ = false;
     float vertical_velocity_ = 0.0F;
     bool jump_requested_ = false;
+    std::uint64_t resting_revision_{};
+    glm::vec3 resting_position_{};
+    CharacterBody resting_body_{};
+    TravelCorridor corridor_;
 };
 
 } // namespace lc1

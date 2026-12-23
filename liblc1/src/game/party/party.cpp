@@ -29,7 +29,7 @@ void Party::restore_roster(Character *leader, std::vector<Character *> members,
     for (auto const *captive : captives)
         captive_ids.push_back(captive->id());
     leader_ = leader ? std::optional{leader->id()} : std::nullopt;
-    members_ = std::move(member_ids);
+    edit_members() = std::move(member_ids);
     captives_ = std::move(captive_ids);
     roster_restored_ = true;
 }
@@ -54,9 +54,9 @@ void Party::change_leader(CharacterLookup const &characters, std::optional<Chara
         throw Error("party {} new leader must be an ordinary member", keyid_);
     // Allocate before changing either role, preserving the roster on failure.
     if (leader_)
-        members_.push_back(*leader_);
+        edit_members().push_back(*leader_);
     if (leader) {
-        std::erase(members_, *leader);
+        std::erase(edit_members(), *leader);
         remove_from_formation(*leader);
         std::erase_if(contracts_, [&](auto const &c) { return c.member == leader->value; });
         // A leader cannot keep a companion order targeting itself.
@@ -68,7 +68,7 @@ void Party::change_leader(CharacterLookup const &characters, std::optional<Chara
     leader_ = leader;
     if (!leader_) {
         formations_.clear();
-        for (auto id : members_) {
+        for (auto id : members()) {
             auto &member = characters(id);
             if (member.companion_order() != CompanionOrder::None)
                 member.ai_controller()->set_order(CompanionOrder::None);
@@ -80,7 +80,7 @@ void Party::change_leader(CharacterLookup const &characters, std::optional<Chara
 
 bool Party::has_member(CharacterId character) const
 {
-    return std::ranges::contains(members_, character);
+    return std::ranges::contains(members(), character);
 }
 
 bool Party::has_captive(CharacterId character) const
@@ -164,8 +164,8 @@ void Party::update_service(double hours, CharacterLookup const &characters,
                 return false;
         }
         auto &home = parties.at(c.home_party);
-        home.members_.push_back(id);
-        std::erase(members_, id);
+        home.edit_members().push_back(id);
+        std::erase(edit_members(), id);
         remove_from_formation(id);
         member.party_ = &home;
         if (auto *ai = member.ai_controller())
@@ -204,17 +204,17 @@ void Party::recruit(Character &recruiter, Character &candidate)
     // Allocate before mutating the source so allocation failure preserves membership.
     auto const &terms = candidate.recruitment();
     if (source != this && terms.type != ServiceType::Companion) {
-        members_.reserve(members_.size() + 1);
+        edit_members().reserve(members().size() + 1);
         contracts_.push_back({candidate.id().value, source->keyid_, terms.type, terms.weekly_wage});
         if (!recruiter.bag().remove(game::moneta, terms.signing_bonus)) {
             contracts_.pop_back();
             throw Error("unpaid signing bonus");
         }
     }
-    members_.push_back(candidate.id());
+    edit_members().push_back(candidate.id());
     if (source != this) {
         source->remove_from_formation(candidate.id());
-        std::erase(source->members_, candidate.id());
+        std::erase(source->edit_members(), candidate.id());
     }
     std::erase(source->captives_, candidate.id());
     candidate.party_ = this;
@@ -247,7 +247,14 @@ std::optional<CharacterId> Party::leader() const
 
 std::vector<CharacterId> const &Party::members() const
 {
-    return members_;
+    return *members_;
+}
+
+std::vector<CharacterId> &Party::edit_members()
+{
+    if (members_.use_count() != 1)
+        members_ = std::make_shared<std::vector<CharacterId>>(*members_);
+    return *members_;
 }
 
 std::vector<CharacterId> const &Party::captives() const

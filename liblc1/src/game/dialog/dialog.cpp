@@ -154,7 +154,12 @@ void DialogScript::validate() const
             if (choice.action != DialogAction::None && choice.action != DialogAction::Recruit &&
                 choice.action != DialogAction::Follow && choice.action != DialogAction::Wait &&
                 choice.action != DialogAction::Dismiss && choice.action != DialogAction::Craft &&
-                !salvage_action)
+                choice.action != DialogAction::BuyGrain &&
+                choice.action != DialogAction::SellGrain &&
+                choice.action != DialogAction::BuyWood && choice.action != DialogAction::SellWood &&
+                choice.action != DialogAction::BuyMeal && choice.action != DialogAction::RentBed &&
+                choice.action != DialogAction::CheckOut &&
+                choice.action != DialogAction::TreatTraveller && !salvage_action)
                 throw Error("unknown dialog action in node '{}'", node.id);
             if (salvage_action && node.salvage_item.value() == 0)
                 throw Error("salvage action in dialog node '{}' requires salvage_item", node.id);
@@ -508,6 +513,13 @@ std::string_view Dialog::current_node_id() const
                          : std::string_view{};
 }
 
+DialogAction Dialog::response_action(std::size_t index) const
+{
+    if (!response_available(index))
+        return DialogAction::None;
+    return script_->nodes[state_.node_index].choices[state_.visible_choices[index]].action;
+}
+
 bool Dialog::response_available(std::size_t index) const
 {
     return index < state_.visible_choices.size() &&
@@ -666,7 +678,7 @@ void DialogSystem::reset() noexcept
 }
 
 void DialogSystem::update(float delta_seconds, std::span<Character *const> characters,
-                          std::span<DialogPlayer const> players)
+                          std::span<DialogPlayer const> players, std::span<Character *const> by_x)
 {
     validate_time(delta_seconds);
     double const previous = ambient_seconds_;
@@ -696,25 +708,29 @@ void DialogSystem::update(float delta_seconds, std::span<Character *const> chara
         return;
     // Sweep an X-sorted roster to restrict searches to a nearby slab. Exact 3D distances
     // and explicit keyid ties preserve the original deterministic selection policy.
-    ordered_.assign(characters.begin(), characters.end());
-    for (auto const *character : ordered_)
+    for (auto const *character : characters)
         if (!character)
             throw Error("dialog scheduler requires non-null characters");
-    std::ranges::sort(ordered_, {}, [](auto const *character) { return character->id().value; });
-    by_x_ = ordered_;
-    std::ranges::sort(by_x_, {}, [](auto const *character) { return character->position().x; });
+    if (by_x.empty()) {
+        ordered_.assign(characters.begin(), characters.end());
+        std::ranges::sort(ordered_, {}, &Character::id);
+        characters = ordered_;
+        by_x_ = ordered_;
+        std::ranges::sort(by_x_, {}, [](auto const *character) { return character->position().x; });
+        by_x = by_x_;
+    }
     float const radius = catalog_.settings().start_distance;
-    for (auto *talker : ordered_) {
+    for (auto *talker : characters) {
         if (std::ranges::find(players, talker, &DialogPlayer::character) != players.end() ||
             find(*talker) || cooling_down(*talker))
             continue;
         Character *best = nullptr;
         float best_distance = radius;
         auto candidate =
-            std::ranges::lower_bound(by_x_, talker->position().x - radius, {},
+            std::ranges::lower_bound(by_x, talker->position().x - radius, {},
                                      [](auto const *character) { return character->position().x; });
-        for (; candidate != by_x_.end() &&
-               (*candidate)->position().x <= talker->position().x + radius;
+        for (;
+             candidate != by_x.end() && (*candidate)->position().x <= talker->position().x + radius;
              ++candidate) {
             auto *target = *candidate;
             auto const player = std::ranges::find(players, target, &DialogPlayer::character);

@@ -5,16 +5,34 @@
 #include <glm/gtx/quaternion.hpp>
 
 namespace lc1 {
-void CharacterPresentation::sync(scene::Scene &scene, ModelResources &resources,
-                                 ItemPresentation const &items)
+namespace {
+constexpr float visibility_distance = 500.F;
+}
+
+void CharacterPresentation::sync(scene::Scene &scene)
 {
-    if (std::ranges::equal(character_models_, world_->characters, {}, &CharacterModels::keyid,
-                           &CharacterSnapshot::keyid))
+    auto const &roster = world_->characters;
+    auto const origin = world_->player(observer_).pose.position();
+    active_.clear();
+    {
+        auto existing = character_models_.begin();
+        for (std::size_t i = 0; i < roster.size(); ++i) {
+            auto const &person = roster[i];
+            while (existing != character_models_.end() && existing->keyid < person.keyid)
+                ++existing;
+            bool const resident =
+                existing != character_models_.end() && existing->keyid == person.keyid;
+            // Preload just beyond the visible boundary and evict further out.
+            if (glm::distance(origin, person.pose.position()) <=
+                visibility_distance + (resident ? 50.F : 20.F))
+                active_.push_back(i);
+        }
+    }
+    auto const key = [&](std::size_t i) { return roster[i].keyid; };
+    if (std::ranges::equal(character_models_, active_, {}, &CharacterModels::keyid, key))
         return;
     for (auto const &models : character_models_) {
-        auto const found = std::ranges::lower_bound(world_->characters, models.keyid, {},
-                                                    &CharacterSnapshot::keyid);
-        if (found != world_->characters.end() && found->keyid == models.keyid)
+        if (std::ranges::binary_search(active_, models.keyid, {}, key))
             continue;
         for (auto const &[id, weapon] : models.weapons)
             scene.remove_model(weapon.model);
@@ -25,9 +43,10 @@ void CharacterPresentation::sync(scene::Scene &scene, ModelResources &resources,
     }
 
     std::vector<CharacterModels> next;
-    next.reserve(world_->characters.size());
+    next.reserve(active_.size());
     auto existing = character_models_.begin();
-    for (auto const &character : world_->characters) {
+    for (auto index : active_) {
+        auto const &character = roster[index];
         while (existing != character_models_.end() && existing->keyid < character.keyid)
             ++existing;
         if (existing != character_models_.end() && existing->keyid == character.keyid) {
@@ -37,7 +56,7 @@ void CharacterPresentation::sync(scene::Scene &scene, ModelResources &resources,
         auto const i = next.size();
         auto const &config = *character.model;
 
-        auto body = resources.instantiate(config.asset(), character.pose.body);
+        auto body = resources_->instantiate(config.asset(), character.pose.body);
         auto const &definition = body.state.definition();
         body.state.world_transform = character.pose.transform().model_matrix();
         body.state.view_hidden_nodes =
@@ -92,7 +111,7 @@ void CharacterPresentation::sync(scene::Scene &scene, ModelResources &resources,
             if (weapon_config.path.value().empty())
                 continue;
 
-            auto *placement = scene.add_model(items.model(id));
+            auto *placement = scene.add_model(items_->model(id));
             placement->state.visible = false;
             auto const &name = weapon_config.action_animation.value();
             std::optional<std::size_t> animation;
@@ -109,7 +128,7 @@ void CharacterPresentation::sync(scene::Scene &scene, ModelResources &resources,
             }
         }
 
-        auto helmet_model = items.model(game::iron_helmet.keyid);
+        auto helmet_model = items_->model(game::iron_helmet.keyid);
         helmet_model.state.visible = false;
         auto *helmet = scene.add_model(std::move(helmet_model));
         auto *hand_light = scene.add_light(to_light(scene::SpotLight{}));
@@ -124,7 +143,7 @@ void CharacterPresentation::sync(scene::Scene &scene, ModelResources &resources,
                         .weapons = std::move(weapons),
                         .hand_light = hand_light,
                         .helmet = helmet,
-                        .shield = scene.add_model(items.model(game::shield.keyid)),
+                        .shield = scene.add_model(items_->model(game::shield.keyid)),
                         .head_mount = definition.find_node("Head"),
                         .eyes_mount = eyes_mount,
                         .eyes_offset = config.eyes_offset.value().transform().matrix(),
@@ -157,6 +176,7 @@ scene::Model const *CharacterPresentation::weapon_model(std::uint32_t keyid) con
 void CharacterPresentation::prepare_animation()
 {
     for (auto &models : character_models_) {
+        models.sprint_weight = 0;
         for (auto const &[node, transform] : models.proportion_pose)
             models.character->state.set_local_transform(node, transform);
         models.proportion_pose.clear();
@@ -165,7 +185,7 @@ void CharacterPresentation::prepare_animation()
     }
     for (std::size_t i = 0; i < character_models_.size(); ++i) {
         auto &models = character_models_[i];
-        auto const &state = world_->characters[i];
+        auto const &state = world_->characters[active_[i]];
         auto const selected =
             state.main_hand ? models.weapons.find(*state.main_hand) : models.weapons.end();
         auto const equipped =
@@ -235,14 +255,37 @@ void CharacterPresentation::prepare_animation()
         auto locomotion = models.animation(CharacterAnimation::Idle);
         float rate = 1;
         if (state.moving) {
-            if (auto sprint = models.animation(CharacterAnimation::Sprint);
-                state.running && sprint) {
-                locomotion = sprint;
-                rate = state.horizontal_speed / 3.5F;
-            }
-            else if (auto walk = models.animation(CharacterAnimation::Walk)) {
+            auto const walk = models.animation(CharacterAnimation::Walk);
+            auto const run = models.animation(CharacterAnimation::Sprint);
+            auto const &path = state.model->path.value();
+            bool const knight = path == "models/characters/runtime/knight.glb";
+            if (walk && run && (knight || path == "models/characters/runtime/bandit.glb")) {
+                // Both clips start at left foot contact. Stance foot travel gives the
+                // unscaled ground speeds of the shared rig and its shorter retarget.
+                float const speed = state.horizontal_speed /
+                                    (state.proportions.scale * state.proportions.leg_height_scale);
+                float const slow = knight ? .62F : .58F;
+                float const fast = knight ? 4.2F : 3.9F;
+                auto const clips = pose.definition().animations();
+                float const walk_time = clips[*walk].duration();
+                float const run_time = clips[*run].duration();
+                // Interpolate cadence. The pose weight is the fraction of a stride
+                // contributed by running cycles at this cadence.
+                float const blend = std::clamp((speed - slow) / (fast - slow), 0.F, 1.F);
+                float const cadence = std::lerp(1.F / walk_time, 1.F / run_time, blend);
+                models.sprint_weight = blend / (run_time * cadence);
+                float const stride =
+                    std::lerp(slow * walk_time, fast * run_time, models.sprint_weight);
                 locomotion = walk;
-                rate = state.horizontal_speed / 1.6F;
+                rate = speed * walk_time / stride;
+            }
+            else if (state.running && run) {
+                locomotion = run;
+                rate = state.horizontal_speed / 2.8F;
+            }
+            else if (walk) {
+                locomotion = walk;
+                rate = state.horizontal_speed / 1.75F;
             }
         }
         if (locomotion) {
@@ -259,7 +302,7 @@ void CharacterPresentation::finish_animation(float delta_seconds)
 {
     for (std::size_t i = 0; i < character_models_.size(); ++i) {
         auto &models = character_models_[i];
-        auto const &state = world_->characters[i];
+        auto const &state = world_->characters[active_[i]];
         if (!state.dead && models.prone_animation && state.prone_amount > 0) {
             auto &pose = models.character->state;
             pose.play_animation(
@@ -276,6 +319,9 @@ void CharacterPresentation::finish_animation(float delta_seconds)
                     pose.definition().animations()[*models.crouch_animation].duration());
             continue;
         }
+        if (models.sprint_weight > 0)
+            models.character->state.blend_animation(*models.animation(CharacterAnimation::Sprint),
+                                                    models.sprint_weight);
         bool sampled_timed_animation = false;
         if (auto const animation = state.timed_animation) {
             if (auto const index = models.animation(animation->clip)) {
@@ -305,7 +351,7 @@ void CharacterPresentation::finish_animation(float delta_seconds)
     }
     for (std::size_t i = 0; i < character_models_.size(); ++i) {
         auto &models = character_models_[i];
-        auto const &state = world_->characters[i];
+        auto const &state = world_->characters[active_[i]];
         // The villager rig supplies locomotion but no work or crouch clips.
         // Rotate relative to model axes after sampling, keeping both feet planted.
         if (!state.dead && !state.moving && state.attack_progress >= 1 &&
@@ -352,20 +398,26 @@ void CharacterPresentation::finish_animation(float delta_seconds)
                                              state.prone_amount == 0 && state.attack_progress >= 1,
                                          state.dead, state.pointing && state.prone_amount == 0,
                                          state.point_direction, state.prone_amount);
+        if (!state.dead && state.ranged && (state.bow_draw || state.bow_release > 0)) {
+            auto const aim =
+                glm::transpose(glm::mat3(state.pose.transform().rigid_matrix())) * state.bow_aim;
+            apply_archery(models.character->state, state.bow_draw.value_or(1), state.bow_release,
+                          aim, models.proportion_pose);
+        }
         if (!state.dead && !state.main_hand && state.attack_progress < 1)
             apply_punch(models.character->state, state.attack_direction, state.attack_phase,
                         models.proportion_pose);
     }
     for (std::size_t i = 0; i < character_models_.size(); ++i) {
         auto &models = character_models_[i];
-        auto const scale = world_->characters[i].proportions.leg_height_scale;
+        auto const scale = world_->characters[active_[i]].proportions.leg_height_scale;
         if (scale == 1)
             continue;
         auto &pose = models.character->state;
         for (auto const name : {"腰", "下半身"})
             if (auto node = pose.definition().find_node(name))
                 models.proportion_pose.emplace_back(*node, pose.local_transforms()[*node]);
-        apply_remiel_leg_height(pose, scale, world_->characters[i].prone_amount);
+        apply_remiel_leg_height(pose, scale, world_->characters[active_[i]].prone_amount);
     }
 }
 
@@ -373,19 +425,30 @@ void CharacterPresentation::update_instances(bool first_person)
 {
     auto const &local = world_->player(observer_);
     for (std::size_t i = 0; i < character_models_.size(); ++i) {
-        auto const &state = world_->characters[i];
+        auto const &state = world_->characters[active_[i]];
         auto &models = character_models_[i];
         auto const body = state.pose.transform().rigid_matrix();
-        auto const reaction =
+        auto reaction =
             (state.dead && models.animation(CharacterAnimation::Death)) ||
                     (!state.dead && models.animation(CharacterAnimation::HitReact))
                 ? glm::mat4{1}
                 : character_reaction_transform(state.dead, state.reaction_time, state.pose.body);
+        if (!state.dead) {
+            for (auto const &crime : world_->relations.crimes) {
+                if (crime.offender != state.keyid || crime.sentence <= 0)
+                    continue;
+                auto const elapsed = crime.detention_duration() - crime.sentence;
+                reaction = character_reaction_transform(true, std::min(elapsed, crime.sentence),
+                                                        state.pose.body);
+                break;
+            }
+        }
         models.character->state.world_transform =
             glm::scale(body, state.pose.transform().scale) * reaction *
             glm::scale(glm::mat4{1}, glm::vec3{state.proportions.scale});
         // Keep remote residents in simulation without skinning an entire continent.
-        bool const nearby = glm::distance(local.pose.position(), state.pose.position()) <= 500.F;
+        bool const nearby =
+            glm::distance(local.pose.position(), state.pose.position()) <= visibility_distance;
         models.character->state.visible = nearby;
         if (models.weapon)
             models.weapon->model->state.visible = nearby;
@@ -468,7 +531,7 @@ void CharacterPresentation::update_instances(bool first_person)
                     glm::mat4_cast(yaw * glm::rotation(glm::vec3{0, 1, 0}, glm::normalize(blade)));
                 models.weapon->model->state.reset_pose();
             }
-            if (state.bow_draw) {
+            if (state.ranged && (state.bow_draw || state.bow_release > 0)) {
                 hand = state.pose.eye_position() + state.bow_aim * .22F - glm::vec3{0, .12F, 0};
                 orientation = glm::mat4_cast(glm::rotation(glm::vec3{0, 0, -1}, state.bow_aim)) *
                               glm::rotate(glm::mat4{1}, glm::half_pi<float>(), glm::vec3{0, 1, 0});
@@ -484,7 +547,7 @@ void CharacterPresentation::update_lights(ParticleSystem &particles, std::size_t
     for (std::size_t i = 0; i < character_models_.size(); ++i) {
         auto &models = character_models_[i];
         auto &light = *models.hand_light;
-        auto const &state = world_->characters[i];
+        auto const &state = world_->characters[active_[i]];
         bool const burning = models.character->state.visible && models.weapon &&
                              models.weapon->action == WeaponAction::Torch && !state.dead;
 
@@ -518,8 +581,17 @@ void CharacterPresentation::update_lights(ParticleSystem &particles, std::size_t
 CharacterPreview CharacterPresentation::preview(CharacterId id, float yaw, float zoom) const
 {
     auto const found = std::ranges::find(character_models_, id.value, &CharacterModels::keyid);
-    if (found == character_models_.end())
-        throw Error("missing character preview {}", id.value);
+    if (found == character_models_.end()) {
+        // A distant party member can still be inspected in the roster.
+        scene::Scene scene;
+        WorldSnapshot selection{.characters = {world_->character(id)},
+                                .definitions = world_->definitions};
+        selection.players.emplace(observer_, PlayerSnapshot{.character_id = id});
+        CharacterPresentation portrait{selection, observer_, *resources_, *items_};
+        portrait.sync(scene);
+        portrait.update_instances(false);
+        return portrait.preview(id, yaw, zoom);
+    }
     auto const normalization = glm::rotate(glm::mat4{1}, glm::radians(yaw), glm::vec3{0, 1, 0}) *
                                glm::inverse(world_->character(id).pose.transform().model_matrix());
     std::vector<scene::Model> models;

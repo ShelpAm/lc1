@@ -71,6 +71,8 @@ class GameSession {
     Window *window_;        // Required non-null borrow; Application's Window outlives this.
     CloudSettings *clouds_; // Required non-null borrow of the renderer's settings.
     GameInputRouter input_router_;
+    bool input_debug_ = false;
+    std::string last_input_;
     // Owners precede borrowers: presentation reads the local snapshot, music borrows the audio
     // context.
     GameSimulation *simulation_; // Non-null borrow; Application keeps it alive past this session.
@@ -89,6 +91,7 @@ class GameSession {
 
     float stationary_input_seconds_ = 0;
     float debug_flight_speed_ = 8;
+    bool walking_ = false;
     bool crouch_toggled_ = false;
     bool quit_requested_ = false;
 };

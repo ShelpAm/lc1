@@ -9,6 +9,12 @@
 - {keyid: 1001, path: models/kingdom/KingdomLongsword.obj}
 - {keyid: 1002, path: models/kingdom/KingdomLongsword.obj}
 - {keyid: 1003, path: models/kingdom/KingdomLongsword.obj}
+- {keyid: 13, path: "builtin:bodkin"}
+- {keyid: 14, path: "builtin:broadhead"}
+- {keyid: 1011, path: "builtin:shortbow"}
+- {keyid: 1012, path: "builtin:longbow"}
+- {keyid: 1013, path: "builtin:recurve"}
+- {keyid: 1014, path: "builtin:crossbow"}
 - {keyid: 12, path: "builtin:arrow"}
 - {keyid: 1004, path: "builtin:bow", material: {metallic: 0, roughness: 0.7}}
 - {keyid: 1005, path: "builtin:flashlight"}

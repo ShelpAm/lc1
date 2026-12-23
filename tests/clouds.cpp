@@ -435,6 +435,27 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
         underside_camera.add_pitch(20.0F);
         lc1::OutputSettings const display_output{.exposure = 2.0F,
                                                  .encoding = lc1::OutputEncoding::Srgb};
+        // Match the oblique map camera at an altitude beyond the ground trace range.
+        auto high = overview;
+        high.set_position({4000, 6000, 4000});
+        high.set_znear(4.F);
+        high.set_fov_y(45.F);
+        check(high.look_at({0, 0, 0}), "high camera looks down at the map");
+        auto const ground_transform = plane->state.world_transform;
+        plane->state.world_transform[0] *= 50.F;
+        plane->state.world_transform[2] *= 50.F;
+        save(capture(device, renderer, frame, high, scene, true, {960, 540}, nullptr, {},
+                     display_output),
+             "artifacts/clouds-high.ppm");
+        clouds.debug = lc1::CloudSettings::Debug::ViewTransmittance;
+        auto const deck = capture(device, renderer, frame, high, scene, true, {160, 90});
+        plane->state.world_transform = ground_transform;
+        auto const visible =
+            std::ranges::count_if(deck.hdr, [](auto pixel) { return pixel.r > .1F; });
+        std::cout << "high cloud pixels " << visible << "/" << deck.hdr.size() << std::endl;
+        check(visible > 0 && visible < std::ssize(deck.hdr),
+              "high map view sees both clouds and gaps over terrain");
+        clouds.debug = lc1::CloudSettings::Debug::Off;
         save(capture(device, renderer, frame, underside_camera, scene, true, {960, 540}, nullptr,
                      {}, display_output),
              "artifacts/clouds-ground.ppm");

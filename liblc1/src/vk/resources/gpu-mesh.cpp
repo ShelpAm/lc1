@@ -13,23 +13,16 @@ void GpuMesh::update_bounds(std::span<Vertex const> vertices)
     }
 }
 
-GpuMesh::GpuMesh(Device const &device, std::size_t vertex_count,
-                 std::span<std::uint32_t const> indices)
+GpuMesh::GpuMesh(Device const &device, std::size_t vertex_count, GpuBuffer const &indices)
     : vertices_{device, vertex_count * sizeof(Vertex),
                 vk::BufferUsageFlagBits2::eVertexBuffer | vk::BufferUsageFlagBits2::eStorageBuffer |
                     vk::BufferUsageFlagBits2::eTransferSrc |
                     vk::BufferUsageFlagBits2::eShaderDeviceAddress |
                     vk::BufferUsageFlagBits2::eAccelerationStructureBuildInputReadOnlyKHR},
-      vertex_count_{static_cast<std::uint32_t>(vertex_count)},
-      indices_{device, indices.size_bytes(),
-               vk::BufferUsageFlagBits2::eIndexBuffer | vk::BufferUsageFlagBits2::eTransferDst |
-                   vk::BufferUsageFlagBits2::eShaderDeviceAddress |
-                   vk::BufferUsageFlagBits2::eAccelerationStructureBuildInputReadOnlyKHR},
-      index_count_{static_cast<std::uint32_t>(indices.size())}, index_type_{vk::IndexType::eUint32}
+      vertex_count_{static_cast<std::uint32_t>(vertex_count)}, skin_indices_{&indices},
+      index_count_{static_cast<std::uint32_t>(indices.size() / sizeof(std::uint32_t))},
+      index_type_{vk::IndexType::eUint32}
 {
-    index_staging_.emplace(device, indices.size_bytes(), vk::BufferUsageFlagBits2::eTransferSrc,
-                           vma::AllocationCreateFlagBits::eHostAccessSequentialWrite);
-    index_staging_->upload(std::as_bytes(indices));
 }
 
 vk::AccelerationStructureGeometryKHR GpuMesh::acceleration_geometry() const
@@ -41,7 +34,7 @@ vk::AccelerationStructureGeometryKHR GpuMesh::acceleration_geometry() const
         .vertexStride = sizeof(Vertex),
         .maxVertex = vertex_count_ - 1,
         .indexType = index_type_,
-        .indexData = vk::DeviceOrHostAddressConstKHR{indices_.device_address()},
+        .indexData = vk::DeviceOrHostAddressConstKHR{index_buffer().device_address()},
     };
     vk::AccelerationStructureGeometryKHR geometry{
         .geometryType = vk::GeometryTypeKHR::eTriangles,
@@ -68,14 +61,6 @@ void GpuMesh::finish_deformations(Device const &device, vk::raii::CommandBuffer 
         auto &mesh = *updates[i].mesh;
         mesh.bounds_ = updates[i].bounds;
         mesh.has_tangents_ = updates[i].has_tangents;
-        if (!mesh.deformation_initialized_) {
-            commands.copyBuffer(*mesh.index_staging_->raii(), *mesh.indices_.raii(),
-                                vk::BufferCopy{.size = mesh.index_count_ * sizeof(std::uint32_t)});
-        }
-        else {
-            // The slot fence has completed the first copy; topology never changes.
-            mesh.index_staging_.reset();
-        }
         geometries[i] = mesh.acceleration_geometry();
         if (!mesh.acceleration_structure_)
             mesh.acceleration_structure_.emplace(
@@ -112,7 +97,6 @@ void GpuMesh::finish_deformations(Device const &device, vk::raii::CommandBuffer 
     commands.buildAccelerationStructuresKHR(builds, range_pointers);
     AccelerationStructure::finish_batch(commands);
     for (auto const &update : updates) {
-        update.mesh->deformation_initialized_ = true;
         update.mesh->acceleration_initialized_ = true;
     }
 }
@@ -134,7 +118,7 @@ void GpuMesh::draw(vk::raii::CommandBuffer const &command_buffer,
                    std::optional<std::uint32_t> index_count) const
 {
     command_buffer.bindVertexBuffers(0, *vertices_.raii(), vk::DeviceSize{0});
-    command_buffer.bindIndexBuffer(*indices_.raii(), vk::DeviceSize{0}, index_type_);
+    command_buffer.bindIndexBuffer(*index_buffer().raii(), vk::DeviceSize{0}, index_type_);
     spdlog::trace("[GpuMesh] drawing {} vertices, {} indices", vertex_count_, index_count_);
     command_buffer.drawIndexed(index_count.value_or(index_count_), 1, 0, 0, 0);
 }
@@ -150,7 +134,7 @@ vk::DeviceAddress GpuMesh::vertex_address() const
 
 vk::DeviceAddress GpuMesh::index_address() const
 {
-    return indices_.device_address();
+    return index_buffer().device_address();
 }
 
 std::uint32_t GpuMesh::index_stride() const

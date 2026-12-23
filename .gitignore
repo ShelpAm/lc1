@@ -13,6 +13,7 @@ compile_commands.json
 
 # Local settings and staged save records
 runtime/client/user-settings.yaml
+runtime/server/saves/quicksave/
 runtime/server/saves/*/*.yaml.tmp
 runtime/server/saves/*/terrain.bin.tmp
 runtime/server/saves/*/.save-ready/

@@ -3,11 +3,11 @@
 > 历史记录：正文保留当时的设计、结论与后续批注，不作为当前实现规范。
 > 当前文档入口见[文档导航](../README.md)，归档范围见[历史索引](README.md)。
 
-> 本文是早期设计记录；当前 CPU 材质与 native heap 实现见 [光照](../lighting.md)。
+> 本文是早期设计记录；当前 CPU 材质与 native heap 实现见 [光照](../technical-design/lighting.md)。
 > `GpuMaterial`、材质 set 2、`make_material()` 和固定材质池已被替换；独立深度预览已删除。
 
 状态：2026-10-03 已实现阶段 1、2，以及阶段 3 的 MR/emissive 采样、MikkTSpace 切线和法线贴图。
-AO、完整 sampler 配置、glTF 材质导入与 IBL 尚未实现。当前行为、运行方法和测试见 [光照](../lighting.md)。
+AO、完整 sampler 配置、glTF 材质导入与 IBL 尚未实现。当前行为、运行方法和测试见 [光照](../technical-design/lighting.md)。
 
 目标采用 glTF 2.0 metallic-roughness 材质模型，在现有前向渲染、逐采样材质计算和
 ray-query 阴影通路上实现直接光、五类材质贴图、HDR 输出，最终补齐基于环境贴图的间接光照（IBL）。
@@ -195,4 +195,4 @@ MASK/BLEND 需要后续同时设计主通道、深度预览、ray-query 遮挡�
 `vk/resources/gpu-texture.*`、`vk/resources/sampler.hpp`、`vertex.hpp`、`vk/render/pipeline.*`、
 `vk/render/renderer.*`、`vk/render/frame-resources.hpp` 和 Slang 材质/后处理模块。
 阶段 4 再接入现有 glTF/scene graph 草稿；阶段 5 扩展 GPU 图像能力及环境资源。
-每阶段实施后更新 `docs/lighting.md`，区分已实现行为与后续目标。
+每阶段实施后更新 `docs/technical-design/lighting.md`，区分已实现行为与后续目标。

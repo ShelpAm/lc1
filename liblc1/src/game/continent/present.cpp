@@ -71,19 +71,20 @@ struct MapFile {
     std::vector<XYZ> pilgrim_path;
 };
 
-template <class T> T read_map(char const *path)
+template <class T> T read_map(std::filesystem::path const &path)
 {
     std::ifstream stream{path};
     if (!stream)
-        throw Error("cannot open map {}", path);
+        throw Error("cannot open map {}", path.string());
     auto file = rfl::yaml::read<T, rfl::NoOptionals, rfl::NoExtraFields>(stream);
     if (!file)
-        throw Error("cannot read map {}: {}", path, file.error().what());
+        throw Error("cannot read map {}: {}", path.string(), file.error().what());
     return std::move(*file);
 }
 } // namespace
 
-ContinentData read_layout(char const *path, std::vector<std::vector<TileData>> tiles)
+ContinentData read_layout(std::filesystem::path const &path,
+                          std::vector<std::vector<TileData>> tiles)
 {
     auto map = read_map<MapFile>(path);
     auto const rows = tiles.size(), columns = tiles.front().size();
@@ -150,9 +151,10 @@ ContinentData read_layout(char const *path, std::vector<std::vector<TileData>> t
     return data;
 }
 
-Continent Continent::make_present(std::span<ContinentBlock const> spawn_blocks)
+Continent Continent::make_present(std::filesystem::path const &server_root,
+                                  std::span<ContinentBlock const> spawn_blocks)
 {
-    auto const atlas = Image::load_from_file("runtime/server/maps/present-terrain.png");
+    auto const atlas = Image::load_from_file(server_root / "maps/present-terrain.png");
     auto const columns = atlas.extent.x, rows = atlas.extent.y;
     std::vector tiles(rows, std::vector(columns, TileData{}));
     // R = region, GB = level in decimetres, A = inverse water depth in 5 cm steps.
@@ -163,7 +165,7 @@ Continent Continent::make_present(std::span<ContinentBlock const> spawn_blocks)
             tile = {RegionId{pixels[0]}, (pixels[1] * 256 + pixels[2]) * .1F - depth, depth};
             pixels = pixels.subspan(4);
         }
-    auto data = read_layout("runtime/server/maps/present.yaml", std::move(tiles));
+    auto data = read_layout(server_root / "maps/present.yaml", std::move(tiles));
     if (data.identity != ContinentIdentity{"present", present_continent_version})
         throw Error("expected present map version {}", present_continent_version);
     add_starter_buildings(data);

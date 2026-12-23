@@ -38,7 +38,7 @@ struct DrawItem {
     std::size_t skin_offset = 0;           // Byte offset in the raster frame slot transform buffer.
     std::array<glm::vec3, 2> skinned_bounds{};
     bool skinned_has_tangents = false;
-    std::span<std::uint32_t const> skin_indices{};
+    GpuBuffer const *skin_indices = nullptr; // Same asset lifetime as skin_input.
     GpuMesh const *source_mesh = nullptr;
     bool outside_view = false;
 

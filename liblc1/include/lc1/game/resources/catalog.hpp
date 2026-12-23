@@ -27,6 +27,12 @@ inline ResourceDefinition const spear{.keyid=1010, .name="Spear", .category=Reso
 inline ResourceDefinition const sword{.keyid=1001, .name="Sword", .category=ResourceCategory::Equipment, .weight=1500};
 inline ResourceDefinition const sword_2{.keyid=1002, .name="Sword", .category=ResourceCategory::Equipment, .weight=1500};
 inline ResourceDefinition const sword_3{.keyid=1003, .name="Sword", .category=ResourceCategory::Equipment, .weight=1500};
+inline ResourceDefinition const bodkin{.keyid=13, .name="Bodkin arrow", .category=ResourceCategory::Material, .weight=40};
+inline ResourceDefinition const broadhead{.keyid=14, .name="Broadhead arrow", .category=ResourceCategory::Material, .weight=36};
+inline ResourceDefinition const shortbow{.keyid=1011, .name="Shortbow", .category=ResourceCategory::Equipment, .weight=650};
+inline ResourceDefinition const longbow{.keyid=1012, .name="Longbow", .category=ResourceCategory::Equipment, .weight=1100};
+inline ResourceDefinition const recurve{.keyid=1013, .name="Recurve bow", .category=ResourceCategory::Equipment, .weight=850};
+inline ResourceDefinition const crossbow{.keyid=1014, .name="Crossbow", .category=ResourceCategory::Equipment, .weight=2100};
 inline ResourceDefinition const arrow{.keyid=12, .name="Arrow", .category=ResourceCategory::Material, .weight=35};
 inline ResourceDefinition const bow{.keyid=1004, .name="Bow", .category=ResourceCategory::Equipment, .weight=1000};
 
@@ -36,9 +42,11 @@ inline ResourceDefinition const torch{.keyid=1006, .name="Torch", .category=Reso
 
 inline ResourceDefinition const axe{.keyid=1007, .name="Axe", .category=ResourceCategory::Equipment, .weight=1800};
 
+inline constexpr bool ammunition(std::uint32_t id){return id==12||id==13||id==14;}
+
 // Pointers, so the named definitions above stay the only instances: a lookup returns the same
 // object a recipe or a caller holds.
-inline std::array const resources{&moneta, &wood, &pig_iron, &iron_helmet, &body_armor, &boots, &sword, &sword_2, &sword_3, &bow, &flashlight, &torch, &axe, &iron, &pickaxe, &soil, &shovel, &shield, &spear, &grain, &meal, &arrow};
+inline std::array const resources{&moneta, &wood, &pig_iron, &iron_helmet, &body_armor, &boots, &sword, &sword_2, &sword_3, &bow, &flashlight, &torch, &axe, &iron, &pickaxe, &soil, &shovel, &shield, &spear, &grain, &meal, &arrow, &bodkin, &broadhead, &shortbow, &longbow, &recurve, &crossbow};
 // clang-format on
 // NOLINTEND
 

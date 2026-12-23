@@ -1,0 +1,19 @@
+talk: 'Talk to {target_name}'
+end_conversation: End
+wages: '{weekly} owed {arrears}'
+mercenary: Mercenary
+volunteer: Volunteer
+offer: '{role} {level} {bonus} {weekly}'
+attack: '{item} {attack}'
+renown: '{required} {current}'
+poor: Poor
+empty: Empty
+salvage: '{item} {selected}/{held} {price} {reward}'
+no_room: Full
+changed: Changed
+required: Input
+receive: Output
+input: '{item} {held}/{quantity}'
+output: '{item} {quantity}'
+missing: '{item} {quantity}'
+full: Full

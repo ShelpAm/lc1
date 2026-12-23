@@ -1,6 +1,7 @@
 #pragma once
 #include "lc1/error.hpp"
 #include "lc1/game/party/formation.hpp"
+#include "lc1/game/party/party.hpp"
 
 #include "lc1/game/world/relations.hpp"
 #include "lc1/game/world/southfield.hpp"
@@ -70,7 +71,7 @@ namespace lc1 {
 // Saves store one record kind per file, for both authored worlds and saved progress.
 // The session record stores player-to-character bindings. Records hold keyids where runtime
 // objects holds a borrowed pointer, so a file never depends on address or on load order. See
-// docs/save-data.md.
+// docs/technical-design/save-data.md.
 struct SerializedFaction {
     std::uint32_t keyid;
     std::string name;
@@ -100,6 +101,7 @@ struct SerializedParty {
     std::vector<std::uint32_t> captives;
     rfl::DefaultVal<std::vector<ServiceContract>> contracts{};
     rfl::DefaultVal<std::vector<Formation>> formations{};
+    rfl::DefaultVal<std::optional<RaidZone>> raid_zone{};
 };
 
 struct SerializedPlayer {
@@ -129,6 +131,21 @@ struct SerializedSession {
 
 using SerializedResourceStack = game::ResourceStack;
 
+struct RouteStop {
+    float x, y, z;
+    float wait_seconds;
+    bool sprint;
+    std::uint32_t market;
+    bool sell_grain;
+};
+
+struct Journey {
+    std::uint32_t target;
+    float wait_remaining;
+    float arrival_radius;
+    std::vector<RouteStop> stops; // Empty when patrol_route names the authored path.
+};
+
 struct SerializedCharacter {
     std::uint32_t keyid;
     std::string name;
@@ -136,9 +153,13 @@ struct SerializedCharacter {
     int age;
     std::uint32_t party;
     CharacterLevel level;
+    rfl::DefaultVal<unsigned> archery{0};
     rfl::DefaultVal<Recruitment> recruitment{};
     rfl::DefaultVal<std::uint32_t> renown{0};
-    rfl::DefaultVal<CombatBehavior> combat_behavior{CombatBehavior::Passive};
+    rfl::DefaultVal<CombatBehavior> combat_behavior{CombatBehavior::Defensive};
+    rfl::DefaultVal<float> courage{.5F};
+    rfl::DefaultVal<float> morale{1.F};
+    rfl::DefaultVal<bool> routing{false};
     // An enum cannot be a YAML mapping key, so reflect-cpp writes each map as a sequence
     // of [key, value] pairs: "- [Head, 10]".
     std::map<EquipmentType, std::uint32_t> equipment;
@@ -148,8 +169,8 @@ struct SerializedCharacter {
     rfl::DefaultVal<ControlStyle> control_style{ControlStyle::Combat};
     rfl::DefaultVal<CharacterBody> body;
     rfl::DefaultVal<CharacterProportions> proportions;
-    rfl::DefaultVal<float> base_walk_speed{1.6F};
-    rfl::DefaultVal<float> run_speed_bonus{1.9F};
+    rfl::DefaultVal<float> base_walk_speed{1.4F};
+    rfl::DefaultVal<float> run_speed_bonus{1.4F};
     rfl::DefaultVal<float> jump_height{0.5F};
     float x;
     float y;
@@ -159,6 +180,10 @@ struct SerializedCharacter {
     float look_pitch;
     bool patrol;
     rfl::DefaultVal<std::string> patrol_route{""};
+    rfl::DefaultVal<std::optional<Journey>> journey{};
+    rfl::DefaultVal<float> attack_recovery{0};
+    rfl::DefaultVal<std::optional<MeleeProgress>> thrust{};
+    rfl::DefaultVal<float> hit_reaction{0};
     CompanionOrder companion_order = CompanionOrder::None;
     std::uint32_t bag_capacity = game::default_bag_capacity; // Grams.
     std::vector<SerializedResourceStack> bag = {};

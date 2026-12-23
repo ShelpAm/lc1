@@ -80,14 +80,22 @@ GpuModel::GpuModel(Device const &device, ModelDefinition::Source model,
             }
         }
         auto const bytes = std::as_bytes(std::span{input});
-        auto &binding = skin_bindings_.emplace_back(
-            SkinBinding{.groups = GpuBuffer{device, bytes.size(),
-                                            vk::BufferUsageFlagBits2::eTransferDst |
-                                                vk::BufferUsageFlagBits2::eStorageBuffer |
-                                                vk::BufferUsageFlagBits2::eShaderDeviceAddress},
-                        .alternate_mesh = {},
-                        .bounds = {},
-                        .blends = std::move(blends)});
+        auto const topology = std::as_bytes(std::span{mesh.indices});
+        auto &binding = skin_bindings_.emplace_back(SkinBinding{
+            .groups = GpuBuffer{device, bytes.size(),
+                                vk::BufferUsageFlagBits2::eTransferDst |
+                                    vk::BufferUsageFlagBits2::eStorageBuffer |
+                                    vk::BufferUsageFlagBits2::eShaderDeviceAddress},
+            .indices =
+                GpuBuffer{
+                    device, topology.size(),
+                    vk::BufferUsageFlagBits2::eIndexBuffer |
+                        vk::BufferUsageFlagBits2::eTransferDst |
+                        vk::BufferUsageFlagBits2::eShaderDeviceAddress |
+                        vk::BufferUsageFlagBits2::eAccelerationStructureBuildInputReadOnlyKHR},
+            .alternate_mesh = {},
+            .bounds = {},
+            .blends = std::move(blends)});
         for (std::size_t j = 0; j < joint_boxes.size(); ++j)
             if (joint_boxes[j])
                 binding.bounds.push_back({j, *joint_boxes[j]});
@@ -98,18 +106,30 @@ GpuModel::GpuModel(Device const &device, ModelDefinition::Source model,
             !std::ranges::equal(model.indices(source_mesh), mesh.indices))
             binding.alternate_mesh = std::make_unique<GpuMesh>(
                 device, std::span<Vertex const>{mesh.vertices}, mesh.indices);
+        binding.rigid = binding.bounds.size() == 1 && binding.blends.size() == 1 &&
+                        binding.blends.front().weights == glm::vec4{1, 0, 0, 0} &&
+                        !binding.alternate_mesh;
         GpuBuffer staging{device, bytes.size(), vk::BufferUsageFlagBits2::eTransferSrc,
                           vma::AllocationCreateFlagBits::eHostAccessSequentialWrite};
         staging.upload(bytes);
+        GpuBuffer index_staging{device, topology.size(), vk::BufferUsageFlagBits2::eTransferSrc,
+                                vma::AllocationCreateFlagBits::eHostAccessSequentialWrite};
+        index_staging.upload(topology);
         one_time_submit(device, [&](vk::raii::CommandBuffer const &cmd) {
             cmd.copyBuffer(*staging.raii(), *binding.groups.raii(),
                            vk::BufferCopy{.size = bytes.size()});
+            cmd.copyBuffer(*index_staging.raii(), *binding.indices.raii(),
+                           vk::BufferCopy{.size = topology.size()});
             vk::MemoryBarrier2 const ready{
                 .srcStageMask = vk::PipelineStageFlagBits2::eCopy,
                 .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
                 .dstStageMask = vk::PipelineStageFlagBits2::eComputeShader |
-                                vk::PipelineStageFlagBits2::eVertexShader,
-                .dstAccessMask = vk::AccessFlagBits2::eShaderStorageRead};
+                                vk::PipelineStageFlagBits2::eVertexShader |
+                                vk::PipelineStageFlagBits2::eIndexInput |
+                                vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR |
+                                vk::PipelineStageFlagBits2::eFragmentShader,
+                .dstAccessMask =
+                    vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eIndexRead};
             cmd.pipelineBarrier2(vk::DependencyInfo{}.setMemoryBarriers(ready));
         });
     }

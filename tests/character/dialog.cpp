@@ -153,6 +153,10 @@ void companion_orders()
         character.update(delta_seconds, world);
     };
     step(member, 0.1F);
+    check(member.moving() && member.horizontal_speed() < member.run_speed(),
+          "a follower accelerates from rest");
+    for (int i = 0; i < 4; ++i)
+        step(member, .1F);
     check(member.running() && member.position().x > -8.0F + member.walk_speed() * .1F,
           "distant followers run faster than walking");
     step(member, (-member.position().x - 4.F) / member.run_speed());
@@ -160,7 +164,7 @@ void companion_orders()
           "a running follower keeps pace through the transition band");
     step(member, 1.2F / member.run_speed());
     check(member.running(), "a follower does not immediately switch back to walking");
-    step(member, .01F);
+    step(member, .1F);
     check(!member.running() && member.moving(), "a nearby follower walks the last stretch");
     for (int i = 0; i < 100; ++i)
         step(member, 0.1F);
@@ -322,7 +326,7 @@ void recruitment_dialog()
 
     dialog.start(player, npc);
     auto const bindings = lc1::default_game_bindings();
-    lc1::GameInputRouter router{bindings, lc1::GameInputContext::Gameplay};
+    lc1::GameInputRouter router{bindings, lc1::GameInputContext::Dialog};
     lc1::InputState input;
     input.on_key(lc1::Key::Digit1, true);
     router.update(input);
@@ -401,10 +405,8 @@ void recruitment_dialog()
 
     input.begin_frame();
     input.on_key(lc1::Key::Digit2, true);
-    router.push(lc1::GameInputContext::Ui);
-    router.update(input);
+    router.update(input, lc1::active_input_contexts({.menu = true}).view());
     check(!router.pressed(lc1::GameAction::DialogResponse1), "UI context gates response input");
-    router.pop();
     router.update(input);
     check(router.pressed(lc1::GameAction::DialogResponse1), "key 2 selects the second response");
 }

@@ -46,9 +46,10 @@ std::vector<ContinentBlock> showcase_blocks(ContinentIdentity const &identity)
     return blocks;
 }
 
-Continent make_continent(ContinentIdentity const &identity)
+Continent make_continent(ContinentIdentity const &identity,
+                         std::filesystem::path const &server_root)
 {
-    return Continent::load(identity, showcase_blocks(identity));
+    return Continent::load(identity, server_root, showcase_blocks(identity));
 }
 
 std::unique_ptr<AiCharacterController> make_example_controller(Continent const &continent,
@@ -79,6 +80,16 @@ std::vector<Waypoint> ambient_route(Continent const &continent, std::string_view
     // Out-and-back paths follow the authored road bends; staggered stops keep
     // villagers from moving as one synchronized group.
     static std::map<std::string_view, std::vector<Waypoint>> const routes{
+        {"south_bay_caravan",
+         {{{0, 0, 212}, 35},
+          {{-5, 0, 239}, 2},
+          {{-12, 0, 269}, 2},
+          {{-23, 0, 302}, 15},
+          {{-12, 0, 269}, 0},
+          {{-5, 0, 239}, 0}}},
+        {"east_ambush", {{{34, 0, 30}, 4}, {{34, 0, 42}, 3}, {{43, 0, 42}, 1}, {{43, 0, 30}, 1}}},
+        {"south_ambush",
+         {{{-20, 0, 277}, 4}, {{-20, 0, 288}, 4}, {{-11, 0, 288}, 2}, {{-11, 0, 277}, 3}}},
         {"village_square",
          {{{-3, 0, 34}, 2}, {{-3, 0, 41}, 1.5F}, {{4, 0, 48}, 2, true}, {{4, 0, 34}, 1.5F}}},
         {"resident_6", {{{0, 0, 112}, 3}, {{5, 0, 119}, 0}, {{10, 0, 125}, 8}, {{5, 0, 119}, 0}}},
@@ -112,6 +123,13 @@ class ResidentController final : public AiCharacterController {
     bool patrolling() const override { return autonomous(); }
 
   private:
+    bool allows_coarse_update() const override
+    {
+        return autonomous() && !engaged() && !in_formation();
+    }
+
+    bool waiting_for_event() const override { return *hour_ >= rest_begin_ && *hour_ < rest_end_; }
+
     CharacterIntent decide_behavior(float delta_seconds) override
     {
         // Only autonomous routine decisions are sampled more coarsely. Character
@@ -131,6 +149,7 @@ class ResidentController final : public AiCharacterController {
         bool const home = since_dawn >= settings_.return_home;
         bool const meal = since_dawn >= settings_.meal_start && since_dawn < settings_.meal_end;
         bool const market = r.task != DailyTask::Patrol && since_dawn >= settings_.market_start;
+        rest_end_ = rest_begin_ = 0;
         auto const target = home                    ? r.home
                             : meal                  ? r.rest
                             : market || delivering_ ? r.exchange
@@ -148,6 +167,9 @@ class ResidentController final : public AiCharacterController {
             return intent;
         }
         if (home || meal) {
+            // Calendar time can advance independently while a player sleeps.
+            rest_begin_ = *hour_;
+            rest_end_ = *hour_ + (home ? 24. : settings_.meal_end) - since_dawn;
             delivering_ = false;
             intent.crouch = meal;
             return intent;
@@ -178,6 +200,7 @@ class ResidentController final : public AiCharacterController {
         return intent;
     }
 
+    double rest_begin_{}, rest_end_{};
     DailyRoutine routine_;
     double const *hour_; // Non-null, owned by GameWorld for the controller's lifetime.
     std::function<bool(glm::vec3)> near_player_;

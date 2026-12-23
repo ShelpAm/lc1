@@ -63,6 +63,12 @@ roles:
   shield_infantry: Shield Infantry
   spearman: Spearman
   archer: Archer
+  highwayman: Highwayman
+  brigand: Brigand
+  mountain_bandit: Mountain Bandit
+  deserter: Deserter
+  blackpine_raider: Blackpine Raider
+  caravan_guard: Caravan Guard
 names:
   '3': Winterblessed Hwei
   '400': Arlo
@@ -646,3 +652,83 @@ names:
   '1304': Oscar
   '1305': Edwin
   '1306': Felix
+  '1307': Alvin
+  '1308': Bern
+  '1309': Karl
+  '1310': Damon
+  '1311': Eric
+  '1312': Fabian
+  '1313': Glen
+  '1314': Harold
+  '1315': Ivan
+  '1316': Jerome
+  '1317': Kevin
+  '1318': Lucas
+  '1319': Marcus
+  '1320': Neil
+  '1321': Owen
+  '1322': Perry
+  '1323': Quentin
+  '1324': Leon
+  '1325': Simon
+  '1326': Terry
+  '1327': Ulrich
+  '1328': Victor
+  '1329': Will
+  '1330': Zack
+  '2000': 'Lars'
+  '2001': 'Vito'
+  '2002': 'Hawk'
+  '2003': 'Sven'
+  '2004': 'Dean'
+  '2005': 'Marlow'
+  '2050': 'Cass'
+  '2051': 'Rupert'
+  '2052': 'Evan'
+  '2053': 'Les'
+  '2054': 'York'
+  '2055': 'Darren'
+  '2056': 'Marcus'
+  '2057': 'Bran'
+  '2100': 'Hakon'
+  '2101': 'Olaf'
+  '2102': 'Tor'
+  '2103': 'Leif'
+  '2104': 'Bryn'
+  '2105': 'Sig'
+  '2106': 'Erik'
+  '2107': 'Loki'
+  '2108': 'Eike'
+  '2109': 'Holt'
+  '2150': 'Conrad'
+  '2151': 'Philip'
+  '2152': 'Rod'
+  '2153': 'Martin'
+  '2154': 'Fritz'
+  '2155': 'Hans'
+  '2156': 'Arno'
+  '2157': 'Oswald'
+  '2158': 'Bode'
+  '2200': 'Morris'
+  '2201': 'Rayner'
+  '2202': 'Alwin'
+  '2203': 'Bennett'
+  '2204': 'Cole'
+  '2205': 'Gavin'
+  '2206': 'Harold'
+  '2207': 'Gordon'
+  '2208': 'Gerard'
+  '2209': 'Keane'
+  '2210': 'Nolan'
+  '2211': 'Max'
+  '2212': 'Neil'
+  '2213': 'Ulric'
+  '2214': 'Patrick'
+  '2215': 'Quinn'
+  '2216': 'Rufus'
+  '2217': 'Simon'
+  '2218': 'Tristan'
+  '2219': 'Wolf'
+  '2251': 'Roy'
+  '2252': 'Luca'
+  '2253': 'Reno'

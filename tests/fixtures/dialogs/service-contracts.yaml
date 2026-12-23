@@ -1,0 +1,18 @@
+version: 1
+settings:
+  start_distance: 4
+  end_distance: 5
+  line_seconds: 1
+  cooldown_seconds: 30
+  initial_delay: 8
+  max_duration: 90
+scripts:
+  - {id: wages, file: wages.yaml}
+  - {id: recruit, file: recruit.yaml}
+  - {id: companion, file: companion.yaml}
+  - {id: request_recruitment, file: request-recruitment.yaml}
+rules:
+  - {trigger: Interaction, talker: 0, target: 0, conditions: [CanRecruit], dialog: recruit}
+  - {trigger: Interaction, talker: 0, target: 0, conditions: [SameParty], dialog: companion}
+  - {trigger: Nearby, talker: 0, target: 0, conditions: [WantsPay], dialog: wages}
+  - {trigger: Nearby, talker: 0, target: 0, minimum_target_renown: 10, conditions: [CanBeRecruited], dialog: request_recruitment}

@@ -36,13 +36,15 @@ struct WorldTextItem {
     glm::vec3 normal{0.0F, 0.0F, 1.0F};
 };
 
-// One line of screen text. `position` is the top-left corner of the first line in
+// Screen text. `position` is the top left (top centre if center_x) of the first line in
 // framebuffer pixels from the top-left corner of the screen: +x is right and +y
 // is down.
 struct ScreenTextItem {
     std::string text;
     glm::vec2 position{};
     float line_height = 16.0F; // Framebuffer pixels.
+    float max_width = 0;
+    bool center_x = false;
     glm::vec3 color{1.0F};
 };
 
@@ -88,7 +90,7 @@ class TextPass {
 
   private:
     // Matches shaders/text.slang; the transform travels as its four columns so
-    // this pass uses no matrix type. See docs/external-defects.md.
+    // this pass uses no matrix type. See docs/technical-design/external-defects.md.
     struct PushData {
         glm::mat4 transform{1.0F};
         std::uint32_t atlas_index = 0;

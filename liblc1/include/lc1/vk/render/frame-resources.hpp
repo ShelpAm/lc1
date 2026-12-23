@@ -45,6 +45,7 @@ struct FrameResources {
     struct SkinnedGeometry {
         GpuBuffer const *source = nullptr; // Identity of the skin binding, including topology.
         std::unique_ptr<GpuMesh> mesh;
+        std::shared_ptr<std::vector<glm::mat4x3> const> palette;
     };
 
     std::vector<SkinnedGeometry> skinned_geometry;

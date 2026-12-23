@@ -97,6 +97,9 @@ set_target_properties(descriptor_heap_bulk_test_shader PROPERTIES
 
 add_slang_shaders(shaders
     shader.slang
+    opaque-dry.slang
+    opaque-pixel.slang
+    opaque-dry-pixel.slang
     water.slang
     clouds.slang
     clouds-composite.slang

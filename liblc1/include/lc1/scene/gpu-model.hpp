@@ -41,10 +41,12 @@ class GpuModel {
 
     struct SkinBinding {
         GpuBuffer groups; // One transform index per bind vertex.
+        GpuBuffer indices;
         std::unique_ptr<GpuMesh> alternate_mesh;
         // Bind-space boxes indexed by palette entry. Only influenced joints contribute.
         std::vector<JointBounds> bounds;
         std::vector<VertexInfluences> blends;
+        bool rigid = false;
     };
 
     SkinBinding const &skin_binding(std::size_t index) const { return skin_bindings_[index]; }

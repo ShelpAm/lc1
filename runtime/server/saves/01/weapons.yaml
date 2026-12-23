@@ -108,6 +108,10 @@
   attack: 9
   range: 2.45
   model: {path: "builtin:spear"}
+- {keyid: 1011, name: shortbow, action: RangedAttack, attack: 6, range: 19, model: {path: "builtin:shortbow"}}
+- {keyid: 1012, name: longbow, action: RangedAttack, attack: 10, range: 39, model: {path: "builtin:longbow"}}
+- {keyid: 1013, name: recurve, action: RangedAttack, attack: 8, range: 31, model: {path: "builtin:recurve"}}
+- {keyid: 1014, name: crossbow, action: RangedAttack, attack: 13, range: 36, model: {path: "builtin:crossbow"}}
 - keyid: 1004
   name: bow
   action: RangedAttack

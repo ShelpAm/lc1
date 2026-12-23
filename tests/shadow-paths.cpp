@@ -264,9 +264,19 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
         .indices = face,
         .influences = std::vector<lc1::scene::VertexInfluences>(
             patch.size(), {.joints = {0, 0, 0, 0}, .weights = {1, 0, 0, 0}})};
+    // Keep a single-joint reference to compare against a deformable caster below.
+    lc1::scene::GpuModel rigid_patch{
+        device, lc1::scene::ModelDefinition::Source{{{floor, face}, {patch, face}},
+                                                    {{.mesh_index = 0}, {.mesh_index = 1}, {}},
+                                                    {},
+                                                    {skin}}};
+    // A second joint influences one vertex, so moving the first changes the mesh shape.
+    skin.skin.joints.push_back(0);
+    skin.skin.inverse_bind_matrices.push_back(glm::mat4{1});
+    skin.influences.front() = {.joints = {0, 1, 0, 0}, .weights = {0.75F, 0.25F, 0, 0}};
     auto second_skin = skin;
     second_skin.node = 3;
-    second_skin.skin.joints = {4};
+    second_skin.skin.joints = {4, 0};
     lc1::scene::GpuModel moving_patch{
         device, lc1::scene::ModelDefinition::Source{{{floor, face}, {patch, face}},
                                                     {{.name = "floor", .mesh_index = 0},
@@ -475,6 +485,17 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
     // Compare cold history on both sides. The previous frame accumulated a moving shadow.
     renderer.reset_history();
     auto const single = render(device, renderer, skin_frame, camera, lights, skinned);
+    std::array rigid{lc1::scene::Model{.asset = &rigid_patch, .material = &material}};
+    rigid.front().state.use_view_indices = true;
+    rigid.front().state.view_hidden_nodes = {false, true, false};
+    auto rigid_frame = renderer.make_frame_resources(2);
+    renderer.reset_history();
+    check(render(device, renderer, rigid_frame, camera, lights, rigid) == single,
+          "a single-joint caster preserves the full shadow of its bind geometry");
+    rigid.front().state.set_local_transform(2, {.translation = {6, 0, 0}});
+    renderer.reset_history();
+    check(render(device, renderer, rigid_frame, camera, lights, rigid) == clear,
+          "a single-joint caster must move its ray geometry with the joint");
     auto twin_frame = renderer.make_frame_resources(6);
     std::array copies{skinned.front(), skinned.front()};
     copies[1].state.world_transform = glm::translate(glm::mat4{1}, glm::vec3{100, 0, 0});

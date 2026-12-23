@@ -1,4 +1,5 @@
 #pragma once
+#include "lc1/game/player/action-feedback.hpp"
 #include <array>
 #include <filesystem>
 #include <format>
@@ -37,6 +38,7 @@ struct SaveText {
     std::string open;
     std::string name;
     std::string warning;
+    std::string reserved;
     std::string overwrite;
     std::string save;
     std::string cancel;
@@ -59,6 +61,7 @@ struct GraphicsText {
     std::string scale;
     std::string off;
     std::string active;
+    std::string sample_shading;
     std::string vsync;
     std::string limit;
     std::string unlimited;
@@ -166,6 +169,7 @@ struct InventoryText {
     std::string equip;
     std::string unequip;
     std::string no_room;
+    std::string fletch, supply, skill, stamina;
     std::string full;
     std::string save;
     std::string apply;
@@ -185,7 +189,7 @@ struct HudText {
     std::string closed;
     std::string sleeping;
     std::array<std::string, 3> occupancy;
-    std::array<std::string, 3> service_result;
+    std::array<std::string, 7> service_result;
     std::string pickup;
     std::string full;
     std::string prune;
@@ -278,15 +282,26 @@ struct MusicText {
 };
 
 struct FormationText {
-    std::string title, all, assign, disband, selected, commander, release, leader_only, drag, empty,
-        stats, route, columns, interval, fire, kneel, roster, close;
+    std::string title, all, assign, disband, selected, commander, release, leader_only, drag,
+        aim_attack, click_attack, select_group, empty, stats, route, columns, interval, fire, cease,
+        lob, focus, kneel, roster, close;
     std::array<std::string, 5> tabs;
-    std::array<std::string, 7> shapes;
+    std::array<std::string, 16> layout;
+    std::string ranks, layers, angle, thickness;
+    std::array<std::string, 8> shapes;
     std::array<std::string, 9> orders;
-    std::string face;
+    std::string face, strict, flexible;
+};
+
+struct GuideText {
+    std::string title, factions, search, hint, custody, released, hurt, empty_ammo, fine, paid,
+        health, guard, nearby, crime, change, opinion, cut;
+    std::array<std::string, static_cast<unsigned>(ActionResult::Count)> result;
+    std::array<std::string, 9> topics, pages;
 };
 
 struct Translations {
+    GuideText guide;
     FormationText formation;
     MenuText menu;
     SettingsText settings;

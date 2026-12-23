@@ -32,7 +32,8 @@ class PlayerView {
     void update_view_mode(CameraActions actions, CharacterPose const &player);
     // Prepares view-dependent input before copying it to the simulation.
     // Discards look motion on a view switch before cursor capture changes.
-    void prepare_input(glm::vec2 look_delta, bool keyboard_enabled, bool mouse_enabled);
+    void prepare_input(glm::vec2 look_delta, bool keyboard_enabled, bool mouse_enabled,
+                       bool free_look = false);
     PlayerCharacterInput const &character_input() const;
     // Call only while mouse input is enabled; pointer_active additionally gates edge pan.
     void update_pointer(float delta_seconds, InputState const &devices, glm::vec2 viewport_size,
@@ -46,6 +47,7 @@ class PlayerView {
     void set_aspect_ratio(float aspect_ratio);
 
     bool oblique() const;
+    glm::vec3 screen_ray(glm::vec2 pixel, glm::vec2 viewport) const;
     std::optional<glm::vec3> ground_target(glm::vec2 pixel, glm::vec2 viewport, float height) const;
     bool first_person() const;
     // Only an unlocked map camera chooses terrain independently of the player.
@@ -60,6 +62,8 @@ class PlayerView {
     ThirdPersonCameraController third_person_camera_;
     scene::FpsCamera camera_;
     ViewMode mode_ = ViewMode::Oblique;
+    glm::vec2 look_offset_{};
+    bool free_look_ = false;
     bool view_changed_ = false;
     PlayerCharacterInput character_input_;
 };

@@ -40,6 +40,8 @@ CharacterMotion::CharacterMotion(WorldCollision const &collision, CharacterBody 
 
 void CharacterMotion::set_debug_flying(bool enabled)
 {
+    resting_revision_ = 0;
+    corridor_.revision = 0;
     debug_flying_ = enabled;
     vertical_velocity_ = 0;
     jump_requested_ = false;
@@ -72,6 +74,34 @@ void CharacterMotion::update(float delta_seconds, WorldCollision const &collisio
         position += desired_velocity * delta_seconds;
         return;
     }
+    auto const revision = collision.geometry_revision();
+    if (desired_velocity == glm::vec3{} && resting(revision, position, body))
+        return;
+    resting_revision_ = 0;
+    if (collision.distant() && on_ground_ && !jump_requested_ && delta_seconds > 0 &&
+        desired_velocity != glm::vec3{} &&
+        collision.travel(corridor_, position,
+                         glm::vec2{desired_velocity.x, desired_velocity.z} * delta_seconds,
+                         body.half_width, body.height))
+        return;
+    corridor_.revision = 0;
+    // A deferred route step can cross a blocked corridor. Sweep the entire
+    // displacement, then accept only a supported landing. At ledges retry
+    // from the original state with the fixed airborne integrator.
+    if (collision.distant() && on_ground_ && !jump_requested_ && delta_seconds > .1F &&
+        desired_velocity != glm::vec3{} && glm::length(desired_velocity) * delta_seconds <= 2.F) {
+        auto candidate = position;
+        move(collision, body, candidate, desired_velocity * delta_seconds);
+        if (auto floor = collision.support_below(candidate + glm::vec3{0, body.step_height, 0},
+                                                 body.step_height + body.ground_snap_distance,
+                                                 body.half_width)) {
+            candidate.y = floor->height;
+            if (collision.can_stand(candidate, body.half_width, body.height)) {
+                position = candidate;
+                return;
+            }
+        }
+    }
     // Zero time preserves pending actions. Gameplay has already applied facing changes.
     // Match the precision of both the incoming tick and step(). Otherwise a 60 Hz
     // float tick exceeds 1/60 in double and triggers a second collision sweep.
@@ -83,6 +113,12 @@ void CharacterMotion::update(float delta_seconds, WorldCollision const &collisio
         if (remaining - step_seconds == remaining)
             throw Error("character motion time exceeds stepping precision");
         step(static_cast<float>(step_seconds), collision, body, position, desired_velocity);
+        if (on_ground_ && desired_velocity == glm::vec3{} && vertical_velocity_ == 0) {
+            resting_revision_ = revision;
+            resting_position_ = position;
+            resting_body_ = body;
+            break;
+        }
         remaining -= step_seconds;
     }
 }

@@ -1,7 +1,9 @@
 #pragma once
 #include "lc1/game/dialog/dialog-line.hpp"
+#include "lc1/game/player/action-feedback.hpp"
 #include "lc1/game/world/relations.hpp"
 #include "lc1/game/world/southfield.hpp"
+#include <array>
 
 #include "lc1/game/terrain/hydrology.hpp"
 
@@ -48,6 +50,10 @@ struct CharacterSnapshot {
     bool preparing_attack = false;
     std::optional<float> bow_draw{};
     glm::vec3 bow_aim{0, 0, -1};
+    float stamina = 1, bow_release = 0;
+    unsigned archery = 0;
+    std::uint32_t ammo = 0;
+    bool ranged = false;
     bool pointing = false;
     glm::vec3 point_direction{0, 0, -1};
     bool running = false;
@@ -95,6 +101,7 @@ struct PlayerSnapshot {
     std::optional<std::uint32_t> pickup_resource{};
     std::optional<OreHint> ore_hint{};
     std::optional<ServiceView> service{};
+    ActionFeedback feedback{};
     std::optional<float> pruning_progress{};
 };
 
@@ -118,6 +125,33 @@ struct WorldSnapshot {
     float time_rate = 1;
     double time_of_day() const;
     std::vector<CharacterSnapshot> characters{};
+
+    // Full captures store all actors above. Presentation frames share unchanged
+    // distant actors and interpolate only the active roster.
+    struct Remote {
+        static constexpr std::size_t page_size = 64;
+        using Page = std::array<std::shared_ptr<CharacterSnapshot const>, page_size>;
+        std::shared_ptr<std::vector<std::uint32_t> const> ids;
+        std::vector<std::shared_ptr<Page const>> pages;
+        std::uint64_t generation{};
+    };
+
+    std::shared_ptr<Remote const> remote{};
+
+    std::size_t character_count() const { return remote ? remote->ids->size() : characters.size(); }
+
+    CharacterSnapshot const &character_at(std::size_t index) const;
+
+    // A party without a leader has no single location on the continent.
+    struct PartyMarker {
+        std::uint32_t party, faction;
+        CharacterId leader;
+        glm::vec2 position;
+        std::size_t roster_size;
+        bool operator==(PartyMarker const &) const = default;
+    };
+
+    std::shared_ptr<std::vector<PartyMarker> const> party_markers{};
     std::vector<Party> parties{};
     std::vector<Tree> trees{};
     std::vector<OreNode> ore_nodes{};
@@ -137,5 +171,6 @@ struct WorldSnapshot {
 WorldSnapshot interpolate_world(WorldSnapshot const &previous, WorldSnapshot const &current,
                                 float alpha);
 
-WorldSnapshot capture_world(GameWorld const &world, float time_rate = 1);
+WorldSnapshot capture_world(GameWorld const &world, float time_rate = 1,
+                            WorldSnapshot const *previous = nullptr);
 } // namespace lc1

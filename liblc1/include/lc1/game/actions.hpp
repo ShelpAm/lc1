@@ -17,7 +17,8 @@ enum class GameAction : std::uint8_t {
     MoveBackward,
     MoveLeft,
     MoveRight,
-    Walk,
+    ToggleWalk,
+    FreeLook,
     Sprint,
     Crouch,
     ToggleCrouch,
@@ -27,7 +28,11 @@ enum class GameAction : std::uint8_t {
     Nod,
     SwingWeapon,
     FillSoil,
-    Point,
+    SelectSoldiers,
+    DeploySoldiers,
+    Block,
+    CancelCommand,
+    ToggleInputDebug,
     Interact,
     ToggleCameraView,
     CycleLighting,
@@ -39,11 +44,13 @@ enum class GameAction : std::uint8_t {
     DialogResponse1,
     DialogResponse2,
     DialogResponse3,
-    SaveGame,
-    LoadGame,
+    QuickSave,
+    ToggleGuide,
+    ToggleRelations,
     TogglePlayerInfo,
     ToggleMenu,
     CommandMode,
+    ToggleCommandPanel,
     Group0,
     Group1,
     Group2,
@@ -59,6 +66,14 @@ enum class GameAction : std::uint8_t {
     BattleOrders,
     FireOrders,
     SpacingOrders,
+    Order1,
+    Order2,
+    Order3,
+    Order4,
+    Order5,
+    Order6,
+    Order7,
+    Order8,
     Count,
 };
 
@@ -76,22 +91,49 @@ inline int response_index(BasicInputRouter<ActionEnum, ContextEnum> const &input
     return -1;
 }
 
-// Which set of gameplay bindings is live.
-//
-// Exactly one context is active at a time -- the one on top of GameInputRouter's stack --
-// because switching modes has to be able to turn a whole set of controls off, and "off" is
-// far easier to reason about than priority rules between overlapping layers.
+// Lowest to highest priority. Exclusive contexts do not inherit lower bindings.
 enum class GameInputContext : std::uint8_t {
-    // One ground-level control scheme for countryside, cities and combat.
+    Global,
     Gameplay,
-    // Nothing binds here. Pushing it is the gate that hands the keyboard to a text field
-    // or to ImGui -- every action simply resolves to false. Included from the start
-    // because retrofitting it means auditing every held()/pressed() call site.
-    Ui,
+    Oblique,
+    Command,
+    FormationOrders,
+    Dialog,
+    Service,
+    Inventory,
+    Menu,
+    Modal,
+    TextInput,
+    Unfocused,
+    Count
+};
+using GameInputLayer = InputLayer<GameInputContext>;
+
+struct InputModes {
+    bool focused = true, text = false, modal = false, menu = false, inventory = false;
+    bool dialog = false, service = false, orders = false, command = false, oblique = false;
 };
 
+struct GameInputLayers {
+    std::array<GameInputLayer, std::size_t(GameInputContext::Count)> entries{};
+    std::size_t count = 0;
+
+    std::span<GameInputLayer const> view() const { return {entries.data(), count}; }
+};
+
+GameInputLayers active_input_contexts(InputModes modes);
+
 using GameBinding = BasicBinding<GameAction, GameInputContext>;
-using GameInputRouter = BasicInputRouter<GameAction, GameInputContext>;
+
+class GameInputRouter final : public BasicInputRouter<GameAction, GameInputContext> {
+  public:
+    GameInputRouter(std::span<GameBinding const> bindings, GameInputContext initial_context);
+    void update_game(InputState const &input, InputModes modes, bool can_command,
+                     bool capture_mouse);
+
+  private:
+    std::vector<Key> command_keys_;
+};
 
 std::vector<GameBinding> default_game_bindings();
 

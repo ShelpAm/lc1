@@ -116,16 +116,16 @@ void jumping()
         },
         "nonfinite update time is rejected");
 
-    auto first = make_character();
-    auto first_intent = lc1::PlayerCharacterController::first_person(first, {}, {});
-    first_intent.jump = true;
-    apply_character_intent(first, 0.01F, world, first_intent);
-    check(!first.on_ground(), "first-person controller requests jump");
-    auto third = make_character();
-    auto third_intent = lc1::PlayerCharacterController::third_person({}, {0, 0, -1});
-    third_intent.jump = true;
-    apply_character_intent(third, 0.01F, world, third_intent);
-    check(!third.on_ground(), "third-person controller requests jump");
+    for (auto mode : {lc1::ViewMode::FirstPerson, lc1::ViewMode::ThirdPerson}) {
+        auto player = make_character();
+        lc1::PlayerControls controls{.view = {.keyboard_enabled = true, .mode = mode},
+                                     .jump = true};
+        lc1::PlayerCharacterController controller{controls};
+        player.set_controller(&controller);
+        player.update(0.01F, world);
+        check(!player.on_ground(), "both direct views allow jumping");
+        player.set_controller(nullptr);
+    }
 }
 
 void pose_and_movement()
@@ -370,6 +370,43 @@ void motion_configuration()
          }) {
         rejects([&] { lc1::Character invalid{world, {}, {}, {}, settings}; },
                 "invalid motion configuration is rejected");
+    }
+
+    {
+        lc1::CharacterBody body;
+        glm::vec3 feet{-6, 0, 0};
+        std::array bodies{lc1::CharacterObstacle{{12, 0, 0}, .4F, 1.8F}};
+        lc1::CharacterGrid grid{bodies, 1};
+        lc1::WorldCollision travel{world, {}, {}, nullptr, {}, &grid, true};
+        lc1::CharacterMotion walker{travel, body, feet};
+        walker.update(.1F, travel, body, feet, {2, 0, 0});
+        check(near(feet.x, -5.8F), "a remote walker covers the requested distance");
+        grid.publish(0, {{-4.9F, 0, 0}, .4F, 1.8F});
+        walker.update(.3F, travel, body, feet, {2, 0, 0});
+        check(near(feet.x, -5.6F), "a new obstacle interrupts remote travel before contact");
+        grid.publish(0, {{-12, 0, 0}, .4F, 1.8F});
+        for (int step = 0; step < 60; ++step)
+            walker.update(.1F, travel, body, feet, {2, 0, 0});
+        check(near(feet.x, 5.F - body.half_width), "remote travel cannot cross a thin wall");
+        walker.update(.1F, travel, body, feet, {});
+        walker.request_jump();
+        walker.update(.1F, travel, body, feet, {});
+        check(!walker.on_ground() && feet.y > 0, "a jump wakes a resting walker");
+    }
+    {
+        glm::vec3 feet{};
+        lc1::CharacterBody body;
+        lc1::CharacterGrid flat{{}, 1};
+        lc1::WorldCollision before{world, {}, {}, nullptr, {}, &flat};
+        lc1::CharacterMotion standing{before, body, feet};
+        standing.update(.1F, before, body, feet, {});
+        lc1::Terrain terrain;
+        terrain.edit(world, {{0, 0, 0}, {0, -1, 0}, 1, 10});
+        lc1::CharacterGrid changed{{}, 2};
+        lc1::WorldCollision after{world, {}, {}, &terrain, {}, &changed};
+        standing.update(.1F, after, body, feet, {});
+        check(!standing.on_ground() && feet.y < 0,
+              "digging under a resting character removes support");
     }
 
     // Identity and address remain stable while parties, dialogs and registries borrow a character.

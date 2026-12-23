@@ -14,9 +14,10 @@ settings:
   back: "Back to Main Menu"
 save:
   title: "Save game"
-  open: "Save game (F6)"
+  open: "Save game"
   name: "Save name"
   warning: "Saving will overwrite this slot."
+  reserved: "The name quicksave is reserved for F12."
   overwrite: "Overwrite save"
   save: "Save"
   cancel: "Cancel"
@@ -25,7 +26,7 @@ save:
   empty: "No saves found."
   load: "Load"
   replace: "Loading replaces the current unsaved game."
-  hint: "F6: Save game / F9: Load game"
+  hint: "F12: Quick save"
   list_failed: "Cannot list saves. Please try Refresh."
   saved: "Saved: {0}"
   save_failed: "Save failed: {0}"
@@ -36,6 +37,7 @@ graphics:
   preset: "Preset"
   scale: "Render scale"
   off: "Off"
+  sample_shading: "Sample Shading"
   active: "Active MSAA"
   vsync: "VSync"
   limit: "FPS limit"
@@ -138,6 +140,10 @@ inventory:
   torch: "Burns while held. Lights the surrounding area."
   equip: "Equip"
   unequip: "Unequip"
+  fletch: "Make 10 arrows (1 wood)"
+  supply: "Supply arrows"
+  skill: "Archery"
+  stamina: "Stamina"
   no_room: "Not enough backpack capacity to stow the equipped item."
   full: "Not enough backpack capacity."
   save: "Save preset"
@@ -146,17 +152,17 @@ inventory:
 hud:
   runtime: "Window size: {0}x{1}\nFPS: {2:.1f}\nLighting: {3}\nExposure: {4:.2f}\nX {5:.2f}  Y {6:.2f}  Z {7:.2f}"
   window: "lc1 · {0} · {1} · Lighting: {2} · Exposure: {3:.2f}"
-  party: "Companions: {0}  |  G Command"
+  party: "Companions: {0}  |  1–9 Groups   0 All   Hold G to command   Tab Panel"
   owed: "{0} owed {1} Moneta{2}"
   leaving: " (leaving next payday)"
   flight: "Flight · Space: up · Ctrl: down · P: off"
-  market: "Southfield market  {0:02}:00  |  Stock {1}  |  You carry {2} grain · {3} Moneta\n[1] Buy one {4}  [2] Sell one {5}"
-  counter: "Southfield tavern  {0:02}:00  |  Meals {1}  |  {2} Moneta\n[1] Meal {3}  [2] Bed {4} until 08:00  [3] Check out  |  {5}"
+  market: "Rosa  {0:02}:00 · You have {3} Moneta  |  Grain {1} (held {2}) Buy {4} / Sell {5}\nTimber {6} (held {7}) Buy 1 / Sell 1"
+  counter: "Lucy  {0:02}:00 · You have {2} Moneta  |  Meals {1} at {3} each  |  Bed {4} · {5}"
   bed: "Loft bed  |  {0}  |  [1] Sleep until 08:00  [2] Check out"
   closed: "Market closed · Open 08:00–18:00"
   sleeping: "Resting  {0:02}:00  |  Move or press F to get up"
   occupancy: ["Vacant", "Full", "Reserved for you"]
-  service_result: ["Done", "Check stock, funds, capacity or vacancy", "Service unavailable"]
+  service_result: ["Done", "Reserve a bed and stand still", "Service unavailable", "Buyer lacks funds", "Seller is out of stock", "Insufficient bag space for the exchange", "Bed already reserved"]
   pickup: "Press F to pick up {0}"
   full: "Bag full - cannot pick up {0}"
   prune: "Press F to remove branches"
@@ -252,17 +258,61 @@ formation:
   commander: Appoint captain
   release: Relieve captain
   leader_only: Only the party leader can issue orders.
-  drag: 'Box-select with left mouse. Right-click to move or charge an enemy. Drag right to set a line.'
+  aim_attack: "Left-click a soldier or drag to select. Right-click to move or attack, drag to deploy. Release G to resume combat."
+  select_group: "Left-click to select"
+  click_attack: "Right-click to attack"
+  drag: 'Box-select with left mouse. Right-click ground to move or a character to attack, including neutrals. Drag right to set a line.'
   empty: 'Select group 1–9 and assign soldiers from the roster.'
   stats: 'Group {} · {} troops  |  Morale {:.0f}%  Training {:.0f}%'
   route: Routing
-  columns: Files (0 auto)
+  columns: Files
   interval: Spacing
+  lob: "Lob volleys"
+  focus: "Focus fire (right-click target)"
   fire: Fire at will
   kneel: Front rank kneels
   roster: Roster
-  close: 'Exit command [G]'
-  tabs: ['March F1','Shape F3','Battle F5','Fire F7','Spacing F8']
-  shapes: [Column,Line,Loose,Wedge,Shield wall,Square,Circle]
-  orders: [Follow,Move,Hold,Advance,Charge,Engage,Retreat,Regroup,Drill]
+  close: 'Exit command [Tab]'
+  cease: Hold fire
+  layout: ["Close up", "Spread out", "Widen", "Narrow", "Add rank", "Remove rank", "Add file", "Remove file", "Add layer", "Remove layer", "Open angle", "Close angle", "Thicken", "Thin", "Reset", "—"]
+  ranks: Ranks
+  layers: Layers
+  angle: Angle
+  thickness: Thickness
+  tabs: ['Orders F1', 'Shape F2', 'Tactics F3', 'Fire F4', 'Layout F6']
+  shapes: [Column,Line,Loose,Wedge,Shield wall,Square,Circle,No formation]
+  orders: [Follow me,Hold here,Stand ground,Advance,Charge,Engage,Retreat,Regroup,Drill]
+  strict: Strict
+  flexible: Flexible
   face: Face camera heading
+
+guide:
+  cut: "Equip an axe and left click to cut the trunk"
+  title: "Field guide [H]"
+  factions: "Factions"
+  search: "Search topics or keys"
+  hint: "No matching topics"
+  custody: "{0} · Defeated, fine unpaid · Release in {1:.1f}s"
+  released: "Released · You can move again"
+  hurt: "Hit −{0:.1f} HP"
+  empty_ammo: "Out of arrows · B to craft from wood"
+  fine: "Wanted by {0} · Fine {1} · R to pay"
+  paid: "Paid fine of {0}"
+  health: "HP {0:.0f} / {1:.0f}    B Inventory   R Relations   H Guide"
+  guard: "Guard"
+  nearby: "[R] Nearby people"
+  crime: "New fine {0}"
+  change: "{0} {1:+}"
+  opinion: "{0} opinion {1:+}"
+  result: ["Done", "Action unavailable", "Insufficient funds", "Not enough bag space", "Missing materials or stock", "Move within 4 m with a clear line of sight", "Hostile parties cannot trade or duel", "Already in a duel", "Requires party leadership", "Assign troops to a group first", "Adjustment unavailable for this formation", "Target unavailable", "Local warrant or low opinion prevents trade", "No arrows to supply"]
+  topics: ["Movement", "Combat", "Gathering", "Trade and inns", "Recruiting", "Crime", "Diplomacy", "Command", "Key bindings"]
+  pages:
+    - "Move with WASD or arrow keys. Caps Lock toggles walking. Hold Shift to sprint or Ctrl to crouch. C toggles crouch, Z toggles prone and Space jumps.\n\nIn first or third person, hold Left Alt to look around and release to recenter. M changes view, Y toggles camera lock. Space recenters the oblique view. N nods.\n\nPress F to interact. Choose replies with 1–4. F or Esc ends a conversation."
+    - "Equip a weapon in B. Left click to attack. Hold the left button to draw a bow and release to shoot. Fully load a crossbow first. Watch stamina and ammunition. Opening inventory cancels a draw.\n\nSelect wood to craft arrows, ammunition to change arrow type, or a companion to supply arrows."
+    - "Chop trees with an axe. Follow F prompts to prune and pick up wood. Use a pickaxe to mine, then F to collect pig iron. Ask a blacksmith about smelting, forging helmets and salvaging gear.\n\nB and select wood to craft ten arrows per unit. With a shovel, left click digs and right click fills. Left click toggles a flashlight. Held torches burn."
+    - "Press F facing Rosa in Southfield to trade grain or wood from 08 to 18. Talk to Lucy at the tavern for news, meals, lodging or checkout. Sleep upstairs until 08. Move or press F to wake.\n\nR lets you buy wood for one Moneta from a neutral NPC with stock within 4 m and in sight."
+    - "Speak to potential recruits with F or accept a request to join. B shows party members, gear, wages and payday. Repeated missed payments can drive companions away.\n\nUse Tab to assign groups or disband them to restore free following."
+    - "Assault or murder can trigger a warrant. Press R to review charges and pay. You can move while guards pursue you. A defeating guard hit leaves 1 HP and collects the fine. If you cannot pay, detention lasts 5 seconds or 15 with a murder record. Release is automatic."
+    - "R lets you challenge a nearby NPC, hold a grudge or forgive. Duels end at first blood, are nonlethal and allow surrender.\n\nUnder Factions, leaders can declare war, make peace, call a truce or ally. Alliances and truces prevent raids. Local warrants or opinion at −50 or below block trade."
+    - "0 selects all, 1–9 select a group. Selection persists. F1 orders, F2 formations, F3 tactics, F4 fire, F6 layout. Use the displayed function keys without holding G.\n\nHold G and left-click a soldier to select their group or drag to select a roster. Right-click ground to move, drag to deploy or click a character to attack, including neutrals. Focus fire holds position. Release G to resume combat. Tab manages groups, commanders and spacing.\n\nThe party treats attacks on its leader as hostile. A neutral NPC’s first nonlethal hit only deals damage. A second hit by that NPC within 5 seconds provokes the party. Select a group or 0 for all. F3 then F6 sets Strict to fight from assigned positions. F3 then F7 sets Flexible (default) to allow autonomous combat and return to formation afterward.\n\nPress F1, then tap F1 to hold here. Hold the second F1 to aim at a rally point on the ground. Release to confirm or press Esc to cancel. 0 then F3 then F2 recalls everyone. Move, retreat and regroup finish before defending. Hold defends within 8 m of the destination, follow within 8 m of the leader. Advance engages along the way."
+    - "B inventory    R relations    H guide    Esc menu    F12 quicksave\nF interact    1–4 replies or services    N nod\nM view    Y lock    Space jump or recenter\nCaps Lock walk/run    Alt free look    Shift sprint    Ctrl / C crouch    Z prone\nLeft click attack or tool    Right click fill    Hold G to command    Tab panel    0–9 groups\n\nDebug: P flight, Space up, Ctrl down. F10 lighting, PageUp / PageDown exposure, F11 input."

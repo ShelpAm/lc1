@@ -1,3 +1,4 @@
+#include "lc1/game/character/patrol-ai-character-controller.hpp"
 #include "lc1/game/continent/village.hpp"
 #include "lc1/game/physics/world-collision.hpp"
 #include "lc1/game/resources/catalog.hpp"
@@ -30,26 +31,59 @@ bool can_deal(GameWorld const &world, Character const &customer, Character const
 }
 
 // Stage both bags before committing a purchase, including the change in carried weight.
-bool purchase(Character &buyer, Character &seller, unsigned price, ResourceDefinition const *goods)
+ServiceResult purchase(Character &buyer, Character &seller, unsigned price,
+                       ResourceDefinition const *goods)
 {
     auto from = buyer.bag(), to = seller.bag();
-    if (!from.remove(moneta, price) || (goods && (!to.remove(*goods, 1) || !from.add(*goods, 1))) ||
-        !to.add(moneta, price))
-        return false;
+    if (!from.remove(moneta, price))
+        return ServiceResult::Funds;
+    if (goods && !to.remove(*goods, 1))
+        return ServiceResult::Stock;
+    if ((goods && !from.add(*goods, 1)) || !to.add(moneta, price))
+        return ServiceResult::Capacity;
     buyer.bag() = std::move(from);
     seller.bag() = std::move(to);
-    return true;
+    return ServiceResult::Done;
 }
 
-bool reserve(Southfield &v, Character &guest, Character &host, double now)
+ServiceResult reserve(Southfield &v, Character &guest, Character &host, double now)
 {
-    if (v.guest || !purchase(guest, host, bed_price, nullptr))
-        return false;
+    if (v.guest)
+        return ServiceResult::Occupied;
+    auto result = purchase(guest, host, bed_price, nullptr);
+    if (result != ServiceResult::Done)
+        return result;
     v.guest = guest.id().value;
     v.checkout = (std::floor((now - 8) / 24) + 1) * 24 + 8;
-    return true;
+    return ServiceResult::Done;
 }
 } // namespace
+
+void GameWorld::settle_market_visits()
+{
+    // Controllers only signal an arrival. Resolve competing purchases in
+    // stable order after movement and hits, never on a worker.
+    for (auto id : traders_) {
+        auto &trader = character(id);
+        auto *route = dynamic_cast<PatrolAiCharacterController *>(trader.controller());
+        if (!route)
+            continue;
+        auto const visit = route->take_market_visit();
+        if (!visit)
+            continue;
+        auto const it = characters_.find(visit->market);
+        if (it == characters_.end())
+            continue;
+        auto &vendor = *it->second;
+        if (glm::distance(trader.position(), vendor.position()) > 4.F ||
+            !can_deal(*this, trader, vendor))
+            continue;
+        if (visit->sell_grain)
+            purchase(vendor, trader, grain_price(vendor), &game::grain);
+        else
+            purchase(trader, vendor, grain_price(vendor), &game::grain);
+    }
+}
 
 void GameWorld::advance_southfield()
 {
@@ -68,14 +102,14 @@ void GameWorld::advance_southfield()
                 purchase(merchant, farmer, grain_price(merchant) - 1, &grain);
         }
         if (due(12) && host.ai_controller() && can_deal(*this, host, merchant) &&
-            purchase(host, merchant, grain_price(merchant), &grain)) {
+            purchase(host, merchant, grain_price(merchant), &grain) == ServiceResult::Done) {
             // A 500 g sack yields two 250 g meals in the same bag.
             host.bag().remove(grain, 1);
             host.bag().add(meal, 2);
         }
         if (due(18) && traveller.ai_controller() && can_deal(*this, traveller, host)) {
             reserve(v, traveller, host, day + 18);
-            if (purchase(traveller, host, meal_price, &meal))
+            if (purchase(traveller, host, meal_price, &meal) == ServiceResult::Done)
                 traveller.bag().remove(meal, 1);
         }
     }
@@ -89,65 +123,86 @@ void GameWorld::visit_southfield(WorldPlayer &player, float delta_seconds)
     auto const pos = actor.position();
     auto const previous = player.service;
     player.service.reset();
-    if (!available(actor) || actor.debug_flying() || dialogs_.find(actor) || player.pruning)
+    if (!available(actor) || actor.debug_flying() || player.pruning)
         return;
-    auto const near = [&](glm::vec3 point) { return glm::distance(pos, point) < 2.2F; };
+    auto const *dialog = dialogs_.find(actor);
     ServicePoint point;
-    if (near(village::grain_stall))
-        point = ServicePoint::Market;
-    else if (near(village::counter))
-        point = ServicePoint::Counter;
-    else if (near(village::bedside))
+    auto action = DialogAction::None;
+    if (dialog) {
+        if (dialog->talker() != &actor || player.controls.interact)
+            return;
+        auto const target = dialog->target()->id().value;
+        if (target == v.merchant)
+            point = ServicePoint::Market;
+        else if (target == v.host)
+            point = ServicePoint::Counter;
+        else
+            return;
+        if (dialog->respondent() == &actor && player.controls.response_index >= 0)
+            action = dialog->response_action(player.controls.response_index);
+    }
+    else if (glm::distance(pos, village::bedside) < 2.2F)
         point = ServicePoint::Bed;
     else
         return;
 
     bool const market = point == ServicePoint::Market;
     auto &vendor = character({market ? v.merchant : v.host});
-    auto const hour = std::fmod(v.hour, 24.);
-    bool const open = !market || (hour >= 8 && hour < 18);
+    bool const open = !market || v.market_open();
     player.feedback_seconds -= delta_seconds;
     auto result = previous && previous->point == point && player.feedback_seconds > 0
                       ? previous->result
                       : ServiceResult::None;
     int const choice = player.controls.response_index;
-    if (choice >= 0 && choice < (point == ServicePoint::Counter ? 3 : 2) &&
-        !player.controls.interact) {
+    bool const bed = point == ServicePoint::Bed;
+    if ((bed && (choice == 0 || choice == 1) && !player.controls.interact) ||
+        action != DialogAction::None) {
         result = ServiceResult::Unavailable;
-        bool success = false;
         bool const mine = v.guest == actor.id().value;
-        bool const bed = point == ServicePoint::Bed;
-        bool const checkout =
-            (bed && choice == 1) || (point == ServicePoint::Counter && choice == 2);
-        if (checkout && mine) {
-            v.guest = 0;
-            v.checkout = 0;
-            player.sleep_hit.reset();
-            success = true;
+        if ((bed && choice == 1) ||
+            (point == ServicePoint::Counter && action == DialogAction::CheckOut)) {
+            if (mine) {
+                v.guest = 0;
+                v.checkout = 0;
+                player.sleep_hit.reset();
+                result = ServiceResult::Done;
+            }
         }
-        else if (bed && mine && choice == 0 && !actor.reacting_to_hit() && !actor.moving()) {
-            player.sleep_hit = actor.hit_sequence();
-            success = true;
+        else if (bed) {
+            if (mine && !actor.reacting_to_hit() && !actor.moving()) {
+                player.sleep_hit = actor.hit_sequence();
+                result = ServiceResult::Done;
+            }
         }
-        else if (!bed && !checkout) {
-            if (!open || !can_deal(*this, actor, vendor) ||
-                glm::distance(pos, vendor.position()) > 4 ||
-                WorldCollision{continent_, trees_, ore_nodes_, &terrain_}.segment_blocked(
-                    actor.eye_position(), vendor.eye_position(), 0)) {
+        else if (!open || !can_deal(*this, actor, vendor) ||
+                 glm::distance(pos, vendor.position()) > 4 ||
+                 WorldCollision{continent_, trees_, ore_nodes_, &terrain_}.segment_blocked(
+                     actor.eye_position(), vendor.eye_position(), 0))
+            result = ServiceResult::Refused;
+        else if (market) {
+            if (action == DialogAction::BuyGrain)
+                result = purchase(actor, vendor, grain_price(vendor), &grain);
+            else if (action == DialogAction::SellGrain)
+                result = purchase(vendor, actor, grain_price(vendor) - 1, &grain);
+            else if (action == DialogAction::BuyWood)
+                result = purchase(actor, vendor, 1, &wood);
+            else if (action == DialogAction::SellWood)
+                result = purchase(vendor, actor, 1, &wood);
+        }
+        else if (action == DialogAction::BuyMeal)
+            result = purchase(actor, vendor, meal_price, &meal);
+        else if (action == DialogAction::RentBed)
+            result = reserve(v, actor, vendor, v.hour);
+        else if (action == DialogAction::TreatTraveller) {
+            auto &guest = character({v.traveller});
+            if (!available(guest) || &guest == &actor ||
+                glm::distance(guest.position(), vendor.position()) > 7)
                 result = ServiceResult::Refused;
-            }
-            else if (market) {
-                auto const price = grain_price(vendor);
-                success = choice == 0 ? purchase(actor, vendor, price, &grain)
-                                      : purchase(vendor, actor, price - 1, &grain);
-            }
-            else
-                success = choice == 0 ? purchase(actor, vendor, meal_price, &meal)
-                                      : reserve(v, actor, vendor, v.hour);
+            else if (!vendor.bag().quantity_of(meal.keyid))
+                result = ServiceResult::Stock;
+            else if ((result = purchase(actor, vendor, meal_price, nullptr)) == ServiceResult::Done)
+                vendor.bag().remove(meal, 1);
         }
-        if (success)
-            result = ServiceResult::Done;
-
         player.feedback_seconds = 2;
     }
     player.service = ServiceView{point,
@@ -159,6 +214,8 @@ void GameWorld::visit_southfield(WorldPlayer &player, float delta_seconds)
                                  v.guest != 0,
                                  v.guest == actor.id().value,
                                  player.sleep_hit.has_value(),
-                                 result};
+                                 result,
+                                 vendor.bag().quantity_of(wood.keyid),
+                                 actor.bag().quantity_of(wood.keyid)};
 }
 } // namespace lc1

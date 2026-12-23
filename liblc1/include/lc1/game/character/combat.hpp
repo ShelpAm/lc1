@@ -4,14 +4,32 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <rfl/DefaultVal.hpp>
 #include <utility>
+#include <vector>
 
 namespace lc1 {
-enum class CombatBehavior { Passive, Defensive, Aggressive };
+enum class CombatBehavior { Defensive, Aggressive };
 enum class AttackDirection { Overhead, Left, Right, Thrust };
+
+// A committed AI strike survives a save, including already resolved contacts.
+// Reach and damage come from the saved loadout, never from the event.
+struct MeleeProgress {
+    float elapsed;
+    bool unarmed;
+    std::vector<std::uint32_t> victims;
+    rfl::DefaultVal<AttackDirection> direction{AttackDirection::Thrust};
+};
 } // namespace lc1
 
 namespace lc1::combat {
+// Hysteresis keeps a retreat in effect until the unit has rallied.
+constexpr bool routing(bool retreating, float morale, float discipline)
+{
+    return morale < (retreating ? .55F : .24F - .1F * discipline);
+}
+
 // Normalized attack timeline, matching the default Swing clip.
 inline constexpr float windup = 0.12F;
 inline constexpr float active_end = 0.28F;

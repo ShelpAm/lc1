@@ -1,0 +1,19 @@
+# A flat, 96 x 96 test grid around the shared city and village geometry.
+id: present
+version: 3
+origin: [-768, -768]
+tile_size: 16
+seed: 417
+minimum_support: 0.5
+spawn: [0, 0, 32]
+rivers: []
+pilgrim_path: []
+ridges: []
+tunnels: []
+locations:
+  - {id: 1, name: City, type: City, low: [-160, -384], high: [160, 0], entrance: [0, 0]}
+  - {id: 2, name: Village, type: Village, low: [-64, 80], high: [64, 196], entrance: [0, 112]}
+routines:
+  - {name: daily_200, home: [-210, 200], work: [-215, 216], exchange: [-205, 211], rest: [-204, 205], start: 10, task: Gather}
+roads:
+  - {id: 1, name: South Road, from: 1, to: 2, width: 8, points: [[0, 0], [0, 64], [5, 78], [0, 96], [0, 112]]}

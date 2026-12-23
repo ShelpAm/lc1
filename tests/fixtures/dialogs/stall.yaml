@@ -1,0 +1,17 @@
+version: 3
+entry: trade
+nodes:
+  - id: trade
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: SellGrain, action: SellGrain, condition: Always, recruiter: Talker, npc_priority: 0, next: trade}
+      - {id: BuyGrain, action: BuyGrain, condition: Always, recruiter: Talker, npc_priority: 0, next: trade}
+      - {id: timber, action: None, condition: Always, recruiter: Talker, npc_priority: 0, next: timber}
+  - id: timber
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: SellWood, action: SellWood, condition: Always, recruiter: Talker, npc_priority: 0, next: timber}
+      - {id: BuyWood, action: BuyWood, condition: Always, recruiter: Talker, npc_priority: 0, next: timber}
+      - {id: leave, action: None, condition: Always, recruiter: Talker, npc_priority: 1, next: end}

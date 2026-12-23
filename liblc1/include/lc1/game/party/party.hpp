@@ -5,7 +5,9 @@
 
 #include "lc1/game/character/character-lookup.hpp"
 #include "lc1/game/party/companion-order.hpp"
+#include <glm/vec3.hpp>
 #include <map>
+#include <memory>
 #include <optional>
 
 #include <algorithm>
@@ -15,6 +17,17 @@
 namespace lc1 {
 
 class Character;
+
+// Authored in world XZ metres. Only this party's members raid passing travellers.
+struct RaidZone {
+    float x, z, radius;
+
+    bool contains(glm::vec3 position) const
+    {
+        auto dx = position.x - x, dz = position.z - z;
+        return dx * dx + dz * dz <= radius * radius;
+    }
+};
 
 // A party is a container and a map entity, not a pile of stats: it names concrete
 // characters by ID and owns no simulation objects. Snapshots copy the same value type.
@@ -34,6 +47,9 @@ class Party {
 
     std::uint32_t keyid() const;
     std::uint32_t faction() const;
+
+    std::optional<RaidZone> const &raid_zone() const { return raid_zone_; }
+
     std::optional<CharacterId> leader() const;
     std::vector<CharacterId> const &members() const;
     std::vector<CharacterId> const &captives() const;
@@ -73,8 +89,12 @@ class Party {
     bool roster_restored_ = false;
     std::uint32_t keyid_;
     std::uint32_t faction_;
+    std::optional<RaidZone> raid_zone_;
     std::optional<CharacterId> leader_;
-    std::vector<CharacterId> members_;
+    // Snapshots share the member list until the next roster edit.
+    std::shared_ptr<std::vector<CharacterId>> members_ =
+        std::make_shared<std::vector<CharacterId>>();
+    std::vector<CharacterId> &edit_members();
     std::vector<CharacterId> captives_;
     std::vector<Formation> formations_;
     std::vector<ServiceContract> contracts_;

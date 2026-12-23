@@ -10,6 +10,7 @@
 #include "lc1/vk/render/volumetric-clouds.hpp"
 #include "lc1/vk/resources/gpu-font.hpp"
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <optional>
 #include <span>
@@ -65,6 +66,8 @@ struct CharacterPreviewRequest {
 class GameUi {
   public:
     explicit GameUi(std::filesystem::path settings_file);
+    // In-memory session with supplied UI text and no persisted settings.
+    GameUi(Language language, Translations text);
 
     GameUiActions update(GameUiContext const &context);
 
@@ -74,6 +77,7 @@ class GameUi {
 
     std::optional<CharacterPreviewRequest> character_preview() const;
 
+    static constexpr std::string_view quick_save_slot = "quicksave";
     void open_save(std::string_view name);
 
     void open_load();
@@ -82,13 +86,38 @@ class GameUi {
 
     void start_game();
 
-    void toggle_player_info();
+    enum class Page { Character, Relations, Factions, Guide };
+    void toggle_player_info(Page page = Page::Character);
 
-    bool commanding() const { return commanding_; }
+    bool commanding() const { return quick_ || details_; }
+
+    bool command_overlay() const { return commanding() || orders_open_; }
+
+    InputModes input_modes() const
+    {
+        return {.modal = save_open_ || load_open_,
+                .menu = state_ != State::InGame,
+                .inventory = player_info_opened_,
+                .orders = orders_open_,
+                .command = details_};
+    }
+
+    bool command_details() const { return details_; }
+
+    unsigned command_group() const { return group_; }
+
+    void command_keys(GameInputRouter const &router, std::span<Formation const> groups,
+                      glm::vec3 position, glm::vec3 heading, PlayerControls &controls,
+                      std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
 
     void set_commanding(bool enabled)
     {
-        commanding_ = enabled;
+        hold_start_.reset();
+        picking_point_ = false;
+        quick_ = false;
+        pointer_.reset();
+        details_ = enabled;
+        orders_open_ = false;
         selection_start_.reset();
         line_start_.reset();
         selected_soldiers_.clear();
@@ -97,7 +126,7 @@ class GameUi {
 
     void command_panel(GameUiContext const &info, Continent const &continent,
                        GameInputRouter const &router, glm::vec2 cursor, PlayerControls &controls,
-                       bool keyboard, bool mouse);
+                       bool mouse, glm::vec2 delta = {});
 
     // Esc: opens the debug panel and menu over the running game, and closes them again.
     // While they are open gameplay input stops and the cursor is released in every view
@@ -119,12 +148,27 @@ class GameUi {
                                               FrameExtent extent) const;
 
   private:
-    bool commanding_ = false;
+    bool quick_ = false;
+    std::optional<glm::vec2> pointer_;
     unsigned group_ = 0;
     std::vector<std::uint32_t> selected_soldiers_;
     std::optional<glm::vec2> selection_start_, line_start_;
+    std::optional<std::chrono::steady_clock::time_point> hold_start_;
+    bool picking_point_ = false;
     int command_page_ = 0;
+    bool details_ = false, orders_open_ = false;
 
+    struct CommandOption {
+        std::string label;
+        FormationRequest request;
+        bool enabled = true;
+    };
+
+    std::vector<CommandOption> command_options(std::span<Formation const> groups,
+                                               glm::vec3 position, glm::vec3 heading) const;
+    void select_group(unsigned number, std::span<Formation const> groups);
+
+    void gameplay_feedback(GameUiContext const &info);
     void player_info(GameUiContext const &info, GameUiActions &actions);
     void load_language(Language language);
     void persist_settings() const;
@@ -146,6 +190,16 @@ class GameUi {
     bool save_open_ = false;
     bool load_open_ = false;
     bool player_info_opened_ = false;
+    Page page_ = Page::Character;
+    std::array<char, 96> guide_search_{};
+    unsigned topic_ = 0;
+    std::uint32_t observer_ = 0;
+    float last_health_ = 0, notice_seconds_ = 0, hit_seconds_ = 0;
+    bool detained_ = false;
+    std::string notice_;
+    std::vector<Crime> last_crimes_;
+    std::map<std::uint32_t, unsigned> last_items_;
+    std::map<std::uint32_t, int> last_opinions_;
     std::optional<std::uint32_t> selected_party_;
     std::optional<CharacterId> selected_character_;
     std::optional<std::uint32_t> selected_resource_;

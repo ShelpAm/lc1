@@ -2,70 +2,16 @@
 #include "lc1/error.hpp"
 #include "lc1/vk/resources/gpu-mesh.hpp"
 
+#include "../batch-workers.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
-#include <condition_variable>
 #include <cstring>
-#include <functional>
-#include <future>
 #include <limits>
 #include <map>
-#include <mutex>
 #include <thread>
 
 namespace lc1::scene {
-struct Scene::SkinningWorkers {
-    std::mutex mutex;
-    std::condition_variable_any ready;
-    std::vector<std::packaged_task<void()>> jobs;
-    // Destroy/join workers before their queue and synchronization objects.
-    std::vector<std::jthread> threads;
-
-    explicit SkinningWorkers(unsigned count) : jobs(count)
-    {
-        threads.reserve(count);
-        for (unsigned i = 0; i < count; ++i)
-            threads.emplace_back([this, i](std::stop_token stop) {
-                for (;;) {
-                    std::packaged_task<void()> job;
-                    {
-                        std::unique_lock lock{mutex};
-                        if (!ready.wait(lock, stop, [&] { return jobs[i].valid(); }))
-                            return;
-                        job = std::move(jobs[i]);
-                    }
-                    job();
-                }
-            });
-    }
-
-    void run(std::function<void()> const &deform)
-    {
-        std::vector<std::packaged_task<void()>> batch;
-        std::vector<std::future<void>> results;
-        batch.reserve(threads.size() + 1);
-        results.reserve(threads.size() + 1);
-        // Finish all potentially throwing allocations before publishing borrowed work.
-        for (std::size_t i = 0; i <= threads.size(); ++i) {
-            batch.emplace_back(deform);
-            results.push_back(batch.back().get_future());
-        }
-        {
-            std::lock_guard lock{mutex};
-            for (std::size_t i = 0; i < threads.size(); ++i)
-                jobs[i] = std::move(batch[i]);
-        }
-        ready.notify_all();
-        batch.back()();
-        // Join the whole batch before propagating any worker's exception.
-        for (auto &result : results)
-            result.wait();
-        for (auto &result : results)
-            result.get();
-    }
-};
-
 Scene::Scene() = default;
 Scene::~Scene() = default;
 Scene::Scene(Scene &&) noexcept = default;
@@ -259,6 +205,7 @@ std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection, boo
     // contribute to the palette. Instance placement is applied after skinning.
     struct SkinPose {
         SkinnedMesh const *skin;
+        std::span<GpuModel::JointBounds const> joints;
         std::span<glm::mat4 const> matrices;
 
         bool operator<(SkinPose const &other) const
@@ -270,8 +217,8 @@ std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection, boo
             };
             if (auto order = compare(skin->node))
                 return order < 0;
-            for (auto node : skin->skin.joints)
-                if (auto order = compare(node))
+            for (auto const &joint : joints)
+                if (auto order = compare(skin->skin.joints[joint.node]))
                     return order < 0;
             return false;
         }
@@ -311,13 +258,32 @@ std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection, boo
             continue;
         bool const cached =
             entry->skin_source == model.asset && entry->skin_matrices == item.matrices &&
-            bool(entry->skinned_vertices.front().palette) == (skinning == Skinning::Compute);
+            bool(entry->skinned_vertices.front().vertices) == (skinning == Skinning::Cpu);
         if (!cached)
             item.vertices.resize(skins.size());
         for (std::size_t i = 0; i < skins.size(); ++i) {
+            auto const &binding = model.asset->skin_binding(i);
+            if (skinning == Skinning::Compute && binding.rigid) {
+                auto const &skin = skins[i];
+                auto const joint = skin.influences.front().joints[0];
+                auto const transform = glm::inverse(item.matrices[skin.node]) *
+                                       item.matrices[skin.skin.joints[joint]] *
+                                       skin.skin.inverse_bind_matrices[joint];
+                // Only proper rotations and uniform scales preserve the interpolated normal
+                // and tangent frame and the original raster winding without skinning.
+                auto const linear = glm::mat3{transform};
+                auto const gram = glm::transpose(linear) * linear;
+                auto const scale2 = gram[0][0];
+                auto const tolerance = 1e-5F * scale2;
+                if (glm::determinant(linear) > 0 && std::abs(gram[1][1] - scale2) <= tolerance &&
+                    std::abs(gram[2][2] - scale2) <= tolerance &&
+                    std::abs(gram[0][1]) <= tolerance && std::abs(gram[0][2]) <= tolerance &&
+                    std::abs(gram[1][2]) <= tolerance)
+                    continue;
+            }
             auto &result = cached ? entry->skinned_vertices[i] : item.vertices[i];
             auto const [it, inserted] =
-                poses.try_emplace(SkinPose{&skins[i], item.matrices}, &result);
+                poses.try_emplace(SkinPose{&skins[i], binding.bounds, item.matrices}, &result);
             if (!inserted) {
                 shared.emplace_back(&result, it->second);
             }
@@ -385,7 +351,7 @@ std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection, boo
     auto const workers = std::min(4U, std::max(1U, std::thread::hardware_concurrency()));
     if (vertex_count >= 32768 && work.size() > 1 && workers > 1) {
         if (!skinning_workers_)
-            skinning_workers_ = std::make_unique<SkinningWorkers>(workers - 1);
+            skinning_workers_ = std::make_unique<BatchWorkers>(workers - 1);
         skinning_workers_->run(deform);
     }
     else
@@ -439,6 +405,14 @@ std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection, boo
                             break;
                         }
                         auto const &skin_result = entry->skinned_vertices[skin_index];
+                        if (!skin_result.vertices && !skin_result.palette) {
+                            // The entire primitive follows one joint. The mesh node cancels
+                            // against its inverse in the skin palette.
+                            auto const joint = skin.influences.front().joints[0];
+                            result.back().model_matrix = model->state.world_transform *
+                                                         matrices[skin.skin.joints[joint]] *
+                                                         skin.skin.inverse_bind_matrices[joint];
+                        }
                         result.back().skinned_vertices = skin_result.vertices;
                         result.back().skin_palette = skin_result.palette;
                         if (skin_result.palette) {
@@ -446,10 +420,10 @@ std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection, boo
                             result.back().skin_input = &binding.groups;
                             if (binding.alternate_mesh)
                                 result.back().mesh = binding.alternate_mesh.get();
+                            result.back().skin_indices = &binding.indices;
                         }
                         result.back().skinned_bounds = skin_result.bounds;
                         result.back().skinned_has_tangents = skin_result.has_tangents;
-                        result.back().skin_indices = skin.indices;
                         if (model->state.use_view_indices && !result.back().view_index_count)
                             result.back().view_index_count = skin.view_index_count;
                         break;

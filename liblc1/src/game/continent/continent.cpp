@@ -95,10 +95,12 @@ void Continent::validate_identity(ContinentIdentity const &identity)
 }
 
 Continent Continent::load(ContinentIdentity const &identity,
+                          std::filesystem::path const &server_root,
                           std::span<ContinentBlock const> spawn_blocks)
 {
     validate_identity(identity);
-    return identity.id == "present" ? make_present(spawn_blocks) : make_prototype(spawn_blocks);
+    return identity.id == "present" ? make_present(server_root, spawn_blocks)
+                                    : make_prototype(spawn_blocks);
 }
 
 Continent::Continent(ContinentData data, std::span<ContinentBlock const> spawn_blocks)

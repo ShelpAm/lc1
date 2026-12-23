@@ -236,21 +236,20 @@ void forest_logging()
     // Use a real generated tree with space for the player and the falling stem.
     glm::vec3 root{};
     WorldCollision const collision{land};
-    bool const found =
-        visit_forest(land, {{4200, -6100}, {7300, -3200}}, [&](LandscapeSite const &site) {
-            if (std::abs(std::sin(site.a * 2.F * std::numbers::pi_v<float>)) > .1F ||
-                site.normal.y < .995F)
+    bool const found = visit_forest(land, land.bounds(), [&](LandscapeSite const &site) {
+        if (std::abs(std::sin(site.a * 2.F * std::numbers::pi_v<float>)) > .1F ||
+            site.normal.y < .995F)
+            return false;
+        auto const p = site.base;
+        for (int i = -7; i <= 7; ++i) {
+            auto const ground = land.ground_height({p.x + i, p.z + 1.F});
+            if (!ground || std::abs(*ground - p.y) > .5F ||
+                !collision.can_stand({p.x + i, *ground + .2F, p.z + 1.F}, .3F, 1.8F))
                 return false;
-            auto const p = site.base;
-            for (int i = -7; i <= 7; ++i) {
-                auto const ground = land.ground_height({p.x + i, p.z + 1.F});
-                if (!ground || std::abs(*ground - p.y) > .5F ||
-                    !collision.can_stand({p.x + i, *ground + .2F, p.z + 1.F}, .3F, 1.8F))
-                    return false;
-            }
-            root = site.root();
-            return true;
-        });
+        }
+        root = site.root();
+        return true;
+    });
     check(found, "a generated tree with room to work is available");
     auto approach = [&](glm::vec3 point, SerializedWorld &saved) {
         auto &actor = *std::ranges::find(saved.characters, saved.session.players.front().character,

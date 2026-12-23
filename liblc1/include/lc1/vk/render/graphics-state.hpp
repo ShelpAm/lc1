@@ -6,7 +6,7 @@
 
 namespace lc1 {
 
-enum class VertexInput { Empty, Mesh, Position };
+enum class VertexInput { Empty, Mesh, Position, PositionNormal };
 
 // Pass-owned fixed-function configuration, not the command buffer's current state.
 struct GraphicsState {

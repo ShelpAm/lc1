@@ -6,6 +6,7 @@ namespace lc1 {
 struct GraphicsSettings {
     float render_scale = 1.0F;
     std::uint32_t msaa = 4;
+    bool sample_shading = false;
     bool shadows = true;
     std::uint32_t shadow_samples = 32; // Upper bound on each light's authored sample count.
     bool shadow_filter = true;

@@ -121,6 +121,27 @@ void ModelState::update_animation(float delta_seconds)
     playback_->time = time;
 }
 
+void ModelState::blend_animation(std::size_t animation, float weight)
+{
+    auto const clips = definition_->animations();
+    if (!playback_ || animation >= clips.size() || !(weight >= 0 && weight <= 1))
+        throw Error("invalid animation blend");
+    auto const duration = clips[playback_->animation].duration();
+    auto const phase = duration > 0 ? playback_->time / duration : 0;
+    auto const &clip = clips[animation];
+    auto blended = local_transforms_;
+    clip.sample(static_cast<float>(phase * clip.duration()), blended);
+    for (std::size_t i = 0; i < blended.size(); ++i) {
+        auto const &a = local_transforms_[i];
+        auto &b = blended[i];
+        b.translation = glm::mix(a.translation, b.translation, weight);
+        b.rotation = glm::normalize(glm::slerp(a.rotation, b.rotation, weight));
+        b.scale = glm::mix(a.scale, b.scale, weight);
+        b.matrix();
+    }
+    local_transforms_ = std::move(blended);
+}
+
 std::vector<Vertex> ModelState::skin_vertices(SkinnedMesh const &mesh) const
 {
     return skin_vertices(mesh, model_matrices());

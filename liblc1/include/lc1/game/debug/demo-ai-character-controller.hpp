@@ -7,6 +7,8 @@ namespace lc1 {
 // Scenario-only patrol with explicit targets for the nearby weapon-use demonstration.
 class DemoAiCharacterController final : public PatrolAiCharacterController {
   public:
+    bool allows_coarse_update() const override { return false; }
+
     DemoAiCharacterController(DialogSystem const &dialogs, CharacterLookup characters,
                               std::span<Character *const> action_targets,
                               std::vector<Waypoint> path, float arrival_radius,

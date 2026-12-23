@@ -23,6 +23,7 @@ struct TextPlacement {
     glm::vec3 color{1.0F};
     // Centres the text along the plane's right axis about origin.
     bool center_x = false;
+    float max_width = 0; // Zero preserves explicit line breaks only.
     // Finite, nonzero front direction. Up is projected +Y, falling back to +Z
     // when nearly parallel to +Y; the resulting basis preserves front winding.
     glm::vec3 normal{0.0F, 0.0F, 1.0F};
@@ -51,7 +52,8 @@ struct TextMetrics {
 // units for world text), using the same pen arithmetic as append_text, kerning
 // included. Width is the widest line. Unknown codepoints are skipped, so they
 // contribute nothing.
-TextMetrics measure_text(GlyphAtlas const &atlas, std::string_view text, float line_height);
+TextMetrics measure_text(GlyphAtlas const &atlas, std::string_view text, float line_height,
+                         float max_width = 0);
 
 // Appends six vertices per visible glyph (triangle list, no index buffer) with
 // the winding the rest of the project uses: the front faces placement.normal.

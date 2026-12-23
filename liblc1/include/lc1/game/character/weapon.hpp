@@ -23,15 +23,35 @@ enum class WeaponAction : std::uint8_t {
 };
 enum class WeaponKind : std::uint8_t { Melee, Ranged, Tool };
 
+struct BowProfile {
+    float speed, draw_time, recovery;
+};
+
+constexpr BowProfile bow_profile(std::uint32_t id)
+{
+    switch (id) {
+    case 1011:
+        return {30, .65F, .65F};
+    case 1012:
+        return {48, 1.45F, 1.1F};
+    case 1013:
+        return {42, .85F, .85F};
+    case 1014:
+        return {54, 1.8F, 1.5F};
+    default:
+        return {36, 1, 1};
+    }
+}
+
 struct Arrow {
-    static constexpr float full_speed = 36.F;
-    static constexpr float draw_time = 1.F;
     CharacterId shooter;
     std::uint64_t sequence;
     glm::vec3 position;
     glm::vec3 velocity;
     float damage;
     float remaining;
+    std::uint32_t ammo = 12;
+    float penetration = 0;
 };
 
 struct WeaponProperty {

@@ -103,6 +103,8 @@ void ItemPresentation::update(scene::Scene &scene, glm::vec3 observer,
 {
     std::set<DropLocation> visible;
     for (auto const &item : items) {
+        if (item.impact.value())
+            continue;
         if (glm::distance(observer, item.point()) > 25.0F)
             continue;
         auto const scale =

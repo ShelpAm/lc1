@@ -17,6 +17,11 @@ struct PhysicsSettings {
 
 struct CharacterSettings {
     float turn_degrees_per_second = 540.0F;
+    float ai_acceleration = 8.F;
+    float ai_braking = 12.F;
+    float sprint_seconds = 4.F;
+    float sprint_resume_fraction = .5F;
+    float stamina_recovery_per_second = .19F;
     float crouch_seconds = 0.4F;
     float prone_seconds = 0.7F;
     float crouch_speed_scale = 0.5F;

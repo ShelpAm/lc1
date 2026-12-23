@@ -19,7 +19,7 @@ namespace {
 // One font per frame, and its atlas is fixed once constructed: the face has to cover every
 // script save data can hold, because the atlas requests only the codepoints that will be
 // drawn. `runtime/client/assets/` is versioned via Git LFS; see
-// docs/text-rendering.md.
+// docs/technical-design/text-rendering.md.
 constexpr std::string_view font_file = "fonts/SourceHanSansCN-Regular.otf";
 
 DialogPresentation load_world_text(DialogCatalog const &dialogs, Continent const &continent,
@@ -54,8 +54,8 @@ std::u32string font_codepoints(WorldSnapshot const &world, DialogPresentation co
     auto const append = [&codepoints](std::string_view name) {
         codepoints.append(text::decode_utf8(name));
     };
-    for (auto const &character : world.characters)
-        append(character.name);
+    for (std::size_t i = 0; i < world.character_count(); ++i)
+        append(world.character_at(i).name);
     return codepoints;
 }
 
@@ -87,12 +87,21 @@ WorldPresentation::WorldPresentation(Device const &device, std::filesystem::path
       particles_(ParticleEffects::load(presentation_root / "effects.yaml")),
       items_(presentation_root / "items.yaml", *world.definitions, resources_),
       trees_(tree_models_, world.trees, scene_, resources_, items_),
-      ore_(world.ore_nodes, scene_, items_), characters_(world, observer), output_(output),
-      audio_rate_(world.time_rate), audio_(environment_.definition(), asset_root, world.time_rate)
+      ore_(world.ore_nodes, scene_, items_), characters_(world, observer, resources_, items_),
+      output_(output), audio_rate_(world.time_rate),
+      audio_(environment_.definition(), asset_root, world.time_rate)
 {
+    std::size_t sound = 0;
+    for (auto name : {"draw.wav", "release.wav", "flight.wav", "impact.wav"})
+        archery_sounds_[sound++] =
+            audio::Sound::load_from_file(audio_.context(), asset_root / "audio/archery" / name);
+    for (auto const &drop : world.dropped_items)
+        if (auto const &hit = drop.impact.value())
+            last_impact_ = std::max(last_impact_, hit->serial);
+
     output_.bloom_strength = 0.12F;
 
-    characters_.sync(scene_, resources_, items_);
+    characters_.sync(scene_);
     sun_ = scene_.add_light(to_light(scene::DirectionalLight{}));
     lights_.push_back(sun_);
     for (auto const &light : environment_.definition().lights)
@@ -120,7 +129,7 @@ WorldPresentation::WorldPresentation(Device const &device, std::filesystem::path
     update_scene(0, {});
 
     spdlog::info("[presentation] ready characters={} model_resources={} draws={}",
-                 world.characters.size(), resources_.size(), scene_.draw_count());
+                 world.character_count(), resources_.size(), scene_.draw_count());
 }
 
 scene::Model const &WorldPresentation::character_model(std::uint32_t keyid) const
@@ -153,6 +162,107 @@ scene::Scene const &WorldPresentation::scene() const
     return scene_;
 }
 
+void WorldPresentation::update_archery(glm::vec3 position)
+{
+    auto play = [&](unsigned index, glm::vec3 point) {
+        if (glm::distance(position, point) > 50)
+            return;
+        auto it = std::ranges::find_if(effects_, [](auto const &s) { return !s.is_playing(); });
+        if (it == effects_.end()) {
+            if (effects_.size() >= 32)
+                return;
+            effects_.emplace_back(audio_.context());
+            it = std::prev(effects_.end());
+        }
+        it->set_reference_distance(5);
+        it->set_position(point.x, point.y, point.z);
+        it->play(archery_sounds_[index]);
+    };
+    std::map<std::uint32_t, std::size_t> used;
+    auto show_arrow = [&](std::uint32_t id, glm::vec3 tip, glm::vec3 direction) {
+        auto &pool = arrows_[id];
+        auto &n = used[id];
+        if (n == pool.size())
+            pool.push_back(scene_.add_model(items_.model(id)));
+        auto &state = pool[n++]->state;
+        state.visible = true;
+        state.world_transform = glm::translate(glm::mat4{1}, tip) *
+                                glm::mat4_cast(glm::rotation(glm::vec3{0, 0, -1}, direction));
+    };
+    std::set<std::pair<CharacterId, std::uint64_t>> flying;
+    for (auto const &a : world_->arrows) {
+        if (glm::dot(a.velocity, a.velocity) > 0)
+            show_arrow(a.ammo, a.position, glm::normalize(a.velocity));
+        auto key = std::pair{a.shooter, a.sequence};
+        if (!airborne_.contains(key)) {
+            play(1, a.position);
+            play(2, a.position + a.velocity * .12F);
+        }
+        flying.insert(key);
+    }
+    airborne_ = std::move(flying);
+    std::size_t strings = 0;
+    std::set<std::uint32_t> drawing;
+    for (auto const &actor : world_->characters) {
+        if (!actor.ranged || !actor.main_hand || actor.dead ||
+            glm::distance(actor.pose.position(), position) > 80)
+            continue;
+        auto const key = *actor.main_hand;
+        auto const *model = weapon_model(actor.keyid);
+        if (!model)
+            continue;
+        auto const base = model->state.world_transform;
+        bool const crossbow = key == game::crossbow.keyid;
+        float const half = key == game::longbow.keyid    ? .75F
+                           : key == game::shortbow.keyid ? .386F
+                                                         : .48F;
+        float const tip = key == game::recurve.keyid ? .22F : .135F;
+        float const pull = actor.bow_draw.value_or(std::max(0.F, actor.bow_release * 5 - 4));
+        auto const nock = glm::vec3{base * glm::vec4{glm::mix(tip, -.19F, pull), 0, 0, 1}};
+        if (actor.bow_draw) {
+            drawing.insert(actor.keyid);
+            if (!drawing_.contains(actor.keyid))
+                play(0, nock);
+            if (actor.ammo)
+                show_arrow(actor.ammo, nock + .8F * actor.bow_aim, actor.bow_aim);
+        }
+        for (float side : {-half, half}) {
+            auto const end =
+                glm::vec3{base * glm::vec4{tip, crossbow ? 0 : side, crossbow ? side : 0, 1}};
+            auto const delta = end - nock;
+            if (strings == strings_.size()) {
+                ModelAssetConfig config{};
+                config.path = "builtin:bowstring";
+                strings_.push_back(scene_.add_model(resources_.instantiate(config, {})));
+            }
+            auto &state = strings_[strings++]->state;
+            state.visible = true;
+            state.world_transform = glm::scale(
+                glm::translate(glm::mat4{1}, nock) *
+                    glm::mat4_cast(glm::rotation(glm::vec3{0, 0, -1}, glm::normalize(delta))),
+                glm::vec3{1, 1, glm::length(delta)});
+        }
+    }
+    drawing_ = std::move(drawing);
+    for (; strings < strings_.size(); ++strings)
+        strings_[strings]->state.visible = false;
+    for (auto const &drop : world_->dropped_items) {
+        if (auto const &hit = drop.impact.value()) {
+            if (hit->serial > last_impact_) {
+                play(3, drop.point());
+                last_impact_ = hit->serial;
+            }
+            if (glm::distance(position, drop.point()) < 50) {
+                glm::vec3 dir{hit->direction[0], hit->direction[1], hit->direction[2]};
+                show_arrow(drop.resource, drop.point() + dir * .07F, dir);
+            }
+        }
+    }
+    for (auto &[id, pool] : arrows_)
+        for (auto n = used[id]; n < pool.size(); ++n)
+            pool[n]->state.visible = false;
+}
+
 bool WorldPresentation::update_scene(float delta_seconds, WorldPresentationInput const &input)
 {
     auto const position = world_->player(observer_).pose.position();
@@ -162,28 +272,10 @@ bool WorldPresentation::update_scene(float delta_seconds, WorldPresentationInput
 
     continent_view_.sync_water(scene_, world_->water, delta_seconds);
     items_.update(scene_, position, world_->dropped_items);
-    std::size_t used = 0;
-    auto show_arrow = [&](glm::vec3 tip, glm::vec3 direction) {
-        if (used == arrows_.size())
-            arrows_.push_back(scene_.add_model(items_.model(game::arrow.keyid)));
-        auto &state = arrows_[used++]->state;
-        state.visible = true;
-        state.world_transform = glm::translate(glm::mat4{1}, tip) *
-                                glm::mat4_cast(glm::rotation(glm::vec3{0, 0, -1}, direction));
-    };
-    for (auto const &a : world_->arrows)
-        if (glm::dot(a.velocity, a.velocity) > 0)
-            show_arrow(a.position, glm::normalize(a.velocity));
-    for (auto const &actor : world_->characters)
-        if (actor.bow_draw)
-            show_arrow(actor.pose.eye_position() +
-                           actor.bow_aim * (1.11F - .31F * *actor.bow_draw) - glm::vec3{0, .12F, 0},
-                       actor.bow_aim);
-    for (; used < arrows_.size(); ++used)
-        arrows_[used]->state.visible = false;
     ore_.update(world_->ore_nodes);
     trees_.update(world_->trees);
     characters_.update_instances(input.first_person);
+    update_archery(position);
     auto const select = [this](scene::SceneLight &light) {
         light.enabled = lighting_mode_ == 0 ||
                         (lighting_mode_ <= 4 && light.parameters.type == lighting_mode_ - 1);
@@ -308,7 +400,7 @@ float WorldPresentation::water_depth(glm::vec3 position) const
 
 bool WorldPresentation::update(float delta_seconds, WorldPresentationInput const &input)
 {
-    characters_.sync(scene_, resources_, items_);
+    characters_.sync(scene_);
     if (input.cycle_lighting)
         lighting_mode_ = (lighting_mode_ + 1) % std::tuple_size_v<decltype(HudText::lighting)>;
     output_.exposure =

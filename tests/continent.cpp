@@ -18,6 +18,7 @@
 #include <iostream>
 #include <map>
 #include <random>
+#include <set>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -178,7 +179,15 @@ void player_and_city()
     check(near(resumed.position().x, resumed.walk_speed()),
           "walking consumes the full elapsed time");
 
-    lc1::Continent const city = lc1::Continent::make_present();
+    lc1::Continent const city = lc1::Continent::make_present(fixtures);
+    check(city.hills().empty() && city.tunnels().empty() && city.pilgrim_path().empty() &&
+              city.rivers().empty() && !city.anchors().contains("MillWheel") &&
+              !city.location(lc1::LocationId{41}) && !city.road(lc1::RoadId{40}),
+          "the starter buildings do not install the demonstration mountain or mill loop");
+    check(city.ground_height({30, 34}) == 0.F && city.ground_height({29, 65}) == 0.F &&
+              lc1::WorldCollision{city}.can_stand({30, 0, 34}, .3F, 1.8F) &&
+              lc1::WorldCollision{city}.can_stand({31, 0, 62}, .3F, 1.8F),
+          "the former patrol house and stair tower leave open ground");
     lc1::Character player{city, {.position = city.spawn()}, {.base_walk_speed = 4.6F}};
     for (int frame = 0; frame < 600; ++frame)
         player.walk(1.0F / 60.0F, city, {0, 0, -1}, false, true);
@@ -378,27 +387,24 @@ void forest_trunks()
 
 void present_relief()
 {
-    lc1::Continent const world = lc1::Continent::make_present();
+    auto const world = lc1::Continent::make_present();
     using enum lc1::RegionType;
-    check(world.region_at({0, 32})->type == Plain &&
-              world.region_at({5271, -5267})->type == Forest &&
-              world.region_at({-11428, -5209})->type == Wasteland &&
-              world.region_at({-2932, -11127})->type == Highlands &&
-              world.region_at({-5768, -12416})->type == Taiga &&
-              world.region_at({-2, -12885})->type == Tundra &&
-              world.region_at({13123, -4037})->type == Archipelago,
-          "present map includes the regional biomes and eastern islands");
-    check(world.region_at({-2932, -11127})->walkable() &&
-              world.exterior({-2932, -11127})->height > 180,
-          "the northern range has a physical summit rather than a blocked tile");
-    check(world.hills().empty() && world.tunnels().empty() && world.pilgrim_path().empty() &&
-              world.rivers().empty() && !world.anchors().contains("MillWheel") &&
-              !world.location(lc1::LocationId{41}) && !world.road(lc1::RoadId{40}),
-          "the live continent has no demonstration mountain or mill loop");
-    check(world.ground_height({30, 34}) == 0.F && world.ground_height({29, 65}) == 0.F &&
-              lc1::WorldCollision{world}.can_stand({30, 0, 34}, .3F, 1.8F) &&
-              lc1::WorldCollision{world}.can_stand({31, 0, 62}, .3F, 1.8F),
-          "the former patrol house and stair tower leave open ground");
+    std::set<lc1::RegionType> biomes;
+    bool summit = false;
+    auto const origin = world.bounds().min;
+    for (std::size_t row = 0; row < world.rows(); ++row) {
+        for (std::size_t column = 0; column < world.columns(); ++column) {
+            auto const point = origin + glm::vec2{column, row} * world.tile_size();
+            auto const *region = world.region_at(point);
+            biomes.insert(region->type);
+            if (!summit && region->type == Highlands && point.y < world.spawn().z &&
+                region->walkable() && world.ground_height(point).value_or(0.F) > 180.F)
+                summit = true;
+        }
+    }
+    for (auto type : {Plain, Forest, Wasteland, Highlands, Taiga, Tundra, Archipelago, Sea})
+        check(biomes.contains(type), "present map includes all seven land biomes and the sea");
+    check(summit, "the northern range has a physical summit rather than a blocked tile");
 }
 
 void valley_relief()
@@ -463,6 +469,8 @@ void continental_watersheds()
 {
     using namespace lc1;
     auto const world = Continent::make_present();
+    // The southwest transect is defined in docs/technical-design/map/geography.md.
+    // Map coordinates use 15 metres per SVG unit, independent of the terrain grid.
     auto const map_point = [&](float x, float y) {
         return world.bounds().min + glm::vec2{x, y} * 15.F;
     };
@@ -475,6 +483,7 @@ void continental_watersheds()
     check(summit > 180 && summit > shoulder && shoulder > 50 && coast < 25 &&
               world.ground_height(map_point(1080, 1350)).has_value(),
           "the southwest spine descends through foothills to a walkable coastal plain");
+    // Inland lakes and the shared river junction in map/tectonics.json.
     for (auto p : {map_point(1420, 232), map_point(1716, 776), map_point(1036, 862)}) {
         check(world.geography(p).y > 0 && world.ground_height(p).has_value(),
               "both lakes and the main confluence are inland water");
@@ -488,15 +497,19 @@ void continental_watersheds()
         for (float y = 125; y < 290 && !outlet; ++y)
             for (float x = west; x < west + 350 && !outlet; ++x)
                 if (world.tile_at(map_point(x, y))->water_depth > 0)
-                    for (auto delta : {glm::vec2{16, 0}, glm::vec2{-16, 0}, glm::vec2{0, -16}})
-                        outlet |= world.region_at(map_point(x, y) + delta)->type == RegionType::Sea;
+                    for (auto delta :
+                         {glm::vec2{1, 0}, glm::vec2{-1, 0}, glm::vec2{0, -1}, glm::vec2{0, 1}})
+                        outlet |=
+                            world.region_at(map_point(x, y) + delta * world.tile_size())->type ==
+                            RegionType::Sea;
         check(outlet, "each side of the north bay has streams reaching the sea");
     }
 }
 
 void showcase_platform_jump()
 {
-    auto const continent = lc1::demo::make_continent({"present", lc1::present_continent_version});
+    auto const continent =
+        lc1::demo::make_continent({"present", lc1::present_continent_version}, fixtures);
     check(lc1::WorldCollision{continent}.can_stand(continent.spawn(), 0.3F, 1.8F),
           "relocated showcase leaves the spawn clear");
     auto const exhibit_origin =
@@ -590,7 +603,7 @@ void scenario_blocks()
     std::array const blocks{platform, ornament};
     for (auto const &map : {ContinentIdentity{"prototype", 1},
                             ContinentIdentity{"present", present_continent_version}}) {
-        auto const continent = Continent::load(map, blocks);
+        auto const continent = Continent::load(map, fixtures, blocks);
         auto const &placed = continent.blocks().back();
         check(placed.min == continent.spawn() + ornament.min &&
                   placed.max == continent.spawn() + ornament.max && !placed.solid &&

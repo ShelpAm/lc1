@@ -1,0 +1,10 @@
+hello:
+  text: "I bring Rosa grain at eight. Last night’s rain loosened every knot."
+  choices:
+    rope: "Do you use blue twine too?"
+    bye: "Farewell."
+rope:
+  text: "I use straw. Blue twine comes off the bay boats. It holds even after a night in water."
+  choices:
+    back: "One more thing."
+    bye: "Farewell."

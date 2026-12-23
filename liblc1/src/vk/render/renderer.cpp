@@ -76,7 +76,10 @@ Renderer::Renderer(Device const &device, std::vector<vk::Format> const &color_at
                                                 vk::ShaderStageFlagBits::eCompute, {})},
       cluster_shader_{ShaderObject::load_from_file(device, "shaders/clusters.spv", "clusterMain",
                                                    vk::ShaderStageFlagBits::eCompute, {})},
-      shaders_{device, "shaders/shader.spv"}, water_shaders_{device, "shaders/water.spv"},
+      shaders_{device, "shaders/shader.spv"}, dry_shaders_{device, "shaders/opaque-dry.spv"},
+      pixel_shaders_{device, "shaders/opaque-pixel.spv"},
+      dry_pixel_shaders_{device, "shaders/opaque-dry-pixel.spv"},
+      water_shaders_{device, "shaders/water.spv"},
       tone_map_shaders_{device, "shaders/tone-map.spv"},
       particle_shaders_{device, "shaders/particles.spv"},
       particle_state_{
@@ -231,7 +234,7 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
         resources.ray_geometry.reset();
     // Streaming can shift every draw index at once. Keep matches in place and
     // redistribute displaced allocations by skin binding within this idle frame slot.
-    std::unordered_map<GpuBuffer const *, std::vector<std::unique_ptr<GpuMesh>>> displaced;
+    std::unordered_map<GpuBuffer const *, std::vector<FrameResources::SkinnedGeometry>> displaced;
     auto &slots = resources.skinned_geometry;
     if (!ray_queries)
         slots.clear();
@@ -239,7 +242,7 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
         auto &slot = slots[i];
         if (!slot.mesh || (i < draws.size() && slot.source == draws[i].skin_input))
             continue;
-        displaced[slot.source].push_back(std::move(slot.mesh));
+        displaced[slot.source].push_back(std::move(slot));
         slot.source = nullptr;
     }
     if (ray_queries)
@@ -261,10 +264,14 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
             draw.mesh = first.mesh;
             continue;
         }
-        auto &update = updates.emplace_back(MeshDeformation{nullptr, draw.mesh, draw.skin_input,
-                                                            *draw.skin_palette, draw.skinned_bounds,
-                                                            draw.skinned_has_tangents});
+        MeshDeformation update{nullptr,
+                               draw.mesh,
+                               draw.skin_input,
+                               *draw.skin_palette,
+                               draw.skinned_bounds,
+                               draw.skinned_has_tangents};
         if (!ray_queries) {
+            updates.push_back(update);
             draw.skin_offset = transform_bytes;
             transform_bytes += update.palette.size_bytes();
             continue;
@@ -274,16 +281,21 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
         if (!geometry.mesh) {
             auto found = displaced.find(draw.skin_input);
             if (found != displaced.end() && !found->second.empty()) {
-                geometry.mesh = std::move(found->second.back());
+                geometry = std::move(found->second.back());
                 found->second.pop_back();
             }
             else
                 geometry.mesh = std::make_unique<GpuMesh>(
-                    *device_, draw.skin_input->size() / sizeof(std::uint32_t), draw.skin_indices);
+                    *device_, draw.skin_input->size() / sizeof(std::uint32_t), *draw.skin_indices);
             geometry.source = draw.skin_input;
         }
         draw.mesh = geometry.mesh.get();
+        // The palette is immutable. World transforms affect the TLAS, not local vertices.
+        if (geometry.palette == draw.skin_palette)
+            continue;
+        geometry.palette = draw.skin_palette;
         update.mesh = geometry.mesh.get();
+        updates.push_back(update);
     }
     // Keep directional lights first, then nearby emitters. Only the prefix owns visibility.
     if (lights.size() > max_shadow_lights) {
@@ -422,6 +434,7 @@ void Renderer::prepare_materials(FrameResources &resources, std::span<DrawItem c
     auto &sampler_slots = resources.material_sampler_slots;
     sampler_configs.clear();
     for (std::size_t i = 0; i < draws.size(); ++i) {
+        // Rebuild the mapping every frame so edits to a shared material are visible.
         auto const &info = *draws[i].material;
         auto const [record, inserted] = records.try_emplace(&info, records.size());
         auto const index = record->second;
@@ -570,7 +583,13 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
 
     command_buffer.beginRendering(rendering);
 
-    shaders_.bind_to_command_buffer(cmd);
+    // The water field also contains damp banks outside the visible water mesh.
+    bool const dry =
+        !scene.water_field && !(scene.diffuse_gi && scene.diffuse_gi->emissive_lighting);
+    if (scene.graphics.sample_shading)
+        (dry ? dry_shaders_ : shaders_).bind_to_command_buffer(cmd);
+    else
+        (dry ? dry_pixel_shaders_ : pixel_shaders_).bind_to_command_buffer(cmd);
     set_graphics_state(command_buffer, main_state_);
     // Render area, viewport and scissor use the same caller-provided extent.
     // Negative height flips Y for glm, whose clip-space Y points up where

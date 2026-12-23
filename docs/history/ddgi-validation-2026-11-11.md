@@ -1,7 +1,7 @@
 # DDGI 首版验证（2026-11-11）
 
 代码为 `codex/ddgi` 工作区，基于 `16f81d7` 的未提交改动。现行契约见
-[光照](../lighting.md#ddgi-漫反射间接光)、[渲染图](../render-graph.md)。
+[光照](../technical-design/lighting.md#ddgi-漫反射间接光)、[渲染图](../technical-design/render-graph.md)。
 
 ## 环境与方法
 

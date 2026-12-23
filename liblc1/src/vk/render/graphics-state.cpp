@@ -18,9 +18,12 @@ void set_graphics_state(vk::raii::CommandBuffer const &commands, GraphicsState s
     else {
         constexpr auto binding = detail::vertex_binding_description();
         constexpr auto attributes = detail::vertex_attribute_descriptions();
-        commands.setVertexInputEXT(
-            binding, std::span{attributes}.first(
-                         state.vertex_input == VertexInput::Position ? 1 : attributes.size()));
+        auto count = attributes.size();
+        if (state.vertex_input == VertexInput::Position)
+            count = 1;
+        else if (state.vertex_input == VertexInput::PositionNormal)
+            count = 2;
+        commands.setVertexInputEXT(binding, std::span{attributes}.first(count));
     }
     commands.setPolygonModeEXT(vk::PolygonMode::eFill);
     commands.setCullMode(state.vertex_input == VertexInput::Empty ? vk::CullModeFlagBits::eNone

@@ -26,7 +26,7 @@ builds on Windows. Run commands from the repository root unless stated otherwise
 | Native Windows build | Local detected profile + `profiles/windows` | Installed MSVC with C++23 support, x64 developer environment |
 
 The installed toolchain must match the version declared in its profile. Native
-Windows builds detect the local compiler version. See the [CI matrix](docs/ci.md#构建检查)
+Windows builds detect the local compiler version. See the [CI matrix](docs/technical-design/development/ci.md#构建检查)
 for the pinned MSVC versions. The Clang
 profile uses the system libstdc++, so its development files must also provide the
 required C++23 support. Building dependencies from source may require system
@@ -59,7 +59,7 @@ make
 
 A checkout made with LFS smudging disabled contains text pointers instead of usable
 resources; run `git lfs pull` before building or running the game. See
-[resource versioning](docs/resources.md#资源版本管理git-lfs) for the tracking policy.
+[resource versioning](docs/technical-design/resources.md#资源版本管理git-lfs) for the tracking policy.
 Runtime resources are grouped under `models/`, `textures/`, and `fonts/`.
 Unreferenced local resources live under `runtime/client/assets/unused/`, which Git ignores.
 The prepared Rumble variant and atlas are included. After changing `models/rumble/source.glb`,
@@ -170,10 +170,10 @@ directory. `make run` uses the build directory, including for Release.
 
 - `enable_validation: auto` enables Vulkan validation in Debug and disables it in Release.
   Set `true` or `false` to override. Conan's `with_validation_layers` controls layer installation.
-- `local_player` selects the [local player binding](docs/players.md). `device_filter`
+- `local_player` selects the [local player binding](docs/technical-design/players.md). `device_filter`
   matches a substring of the GPU name. An empty string allows all usable devices.
 - `game_config` sets the asset root, [presentation root](runtime/client/presentation) (`presentation_root`) and UI settings file.
-- Server configuration selects the dialogue root, [save root and initial slot](docs/save-data.md).
+- Server configuration selects the dialogue root, [save root and initial slot](docs/technical-design/save-data.md).
   [simulation.yaml](runtime/server/simulation.yaml) controls scheduling and [gameplay.yaml](runtime/server/gameplay.yaml) defines world rules.
 
 `--device SUBSTRING` filters GPUs by device name. Pass options through `make run`
@@ -186,7 +186,7 @@ or adjust individual values and choose Apply & save. Presets live in `runtime/cl
 user graphics settings are stored next to `game_config.ui_settings_file` as `graphics-settings.yaml`.
 High preserves the previous rendering budgets. Low disables ray-query shadows, DDGI, clouds and
 Bloom, uses 1x MSAA and 75% render scale. Output/UI resolution stays unchanged. See
-[the settings contract](docs/render-graph.md#graphics-settings) for runtime application and limitations.
+[the settings contract](docs/technical-design/render-graph.md#graphics-settings) for runtime application and limitations.
 
 ## Windows builds
 
@@ -265,18 +265,17 @@ errors before logging is configured are printed only to the console.
 Detailed GPU/pass timings and frame `PROBE` summaries use Debug and require
 `performance: true`; slow fence warnings remain Warn regardless of that switch.
 Trace includes per-draw diagnostics and can be very noisy. Timestamp, level and
-thread ID appear on every log line. See [Runtime logging](docs/code-layout.md#runtime-logging)
-for event ownership and [Frame timing diagnostics](docs/vulkan-minimal.md#frame-timing-diagnostics)
+thread ID appear on every log line. See [Runtime logging](docs/technical-design/code-layout.md#runtime-logging)
+for event ownership and [Frame timing diagnostics](docs/technical-design/vulkan-minimal.md#frame-timing-diagnostics)
 for interpreting timings.
 
 ## Tests and optional configuration
 
-`BUILD_TESTING` defaults to `OFF`. After installing dependencies, enable the test
-targets and run the CPU suite on Linux with:
+`BUILD_TESTING` defaults to `OFF`. CMake caches the setting per build tree. To build and run tests on Linux:
 
 ```sh
 cmake --preset linux-x86_64-debug -DBUILD_TESTING=ON
-cmake --build --preset linux-x86_64-debug -j 8
+cmake --build --preset linux-x86_64-debug
 . ./build/linux-x86_64/Debug/generators/conanrun.sh
 ctest --test-dir build/linux-x86_64/Debug --output-on-failure --no-tests=error
 ```
@@ -320,7 +319,7 @@ and writes English and Simplified Chinese captures under `artifacts/` for layout
 
 Other explicit GPU targets are `lc1_temporal_shadow_tests`, `lc1_shadow_path_tests`,
 `lc1_descriptor_heap_tests`, and `lc1_descriptor_heap_bulk_tests`. See the
-[descriptor heap test guide](docs/descriptor-heap-test.md) (Chinese) for its procedures.
+[descriptor heap test guide](docs/technical-design/descriptor-heap-test.md) (Chinese) for its procedures.
 GPU checks require a suitable runtime environment and clean validation output.
 Successful compilation and CPU tests do not replace GPU execution.
 
@@ -381,14 +380,14 @@ explicitly to restore the previous behavior.
 - **Cleaning:** `make clean` deletes all of `build/`, including every platform's
   output and the Wine prefix. Active saves live in the checkout's `runtime/server/saves/`.
 
-See the [CI documentation](docs/ci.md) (Chinese) for platform coverage, dependency
+See the [CI documentation](docs/technical-design/development/ci.md) (Chinese) for platform coverage, dependency
 installation policies, and validation scope; consult the
 [workflow](.github/workflows/ci.yml) for the actual commands. CI builds and CPU tests
 do not include launching the game or validating GPU rendering.
 
 ## CMake conventions
 
-See the [CMake conventions](docs/develop/cmake-conventions.md) for the shared
+See the [CMake conventions](docs/technical-design/development/cmake-conventions.md) for the shared
 rules. Toolchain checks and compiler options are in
 [cmake/CompilerOptions.cmake](cmake/CompilerOptions.cmake).
 
@@ -409,8 +408,9 @@ rules. Toolchain checks and compiler options are in
   generated inputs, including shaders.
 - The root adds [tests/](tests/CMakeLists.txt) with `add_subdirectory(tests)`
   under `BUILD_TESTING`. Test executables go next to the application by default.
-  Register CPU tests with `add_test` and give them the application build directory
-  or their fixture directory as `WORKING_DIRECTORY`. GPU integration executables
+  Run `unit` and `integration` cases from the tests build directory, which has
+  no `runtime/` link. Use `tests::fixtures` for fixed inputs. Only `runtime`
+  cases use the application build directory. GPU integration executables
   are explicit build targets with `EXCLUDE_FROM_ALL`.
 
 ## Dependency maintenance constraints

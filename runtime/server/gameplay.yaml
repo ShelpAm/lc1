@@ -7,6 +7,11 @@ physics:
 
 character:
   turn_degrees_per_second: 540.0
+  ai_acceleration: 8.0 # m/s²
+  ai_braking: 12.0 # m/s²
+  sprint_seconds: 4.0
+  sprint_resume_fraction: 0.5
+  stamina_recovery_per_second: 0.19
   crouch_seconds: 0.4
   prone_seconds: 0.7
   crouch_speed_scale: 0.5
@@ -15,7 +20,7 @@ character:
   attack_cooldown_seconds: 2.0
   unarmed_damage: 3.0
   unarmed_reach: 0.8
-  preparation_move_scale: 0.2
+  preparation_move_scale: 0.6
 
 interaction:
   pickup_distance: 2.0

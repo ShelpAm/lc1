@@ -12,7 +12,8 @@ static_assert(!std::is_convertible_v<lc1::PlayerId, lc1::CharacterId>);
 static_assert(!std::is_invocable_v<decltype(&lc1::Party::command), lc1::Party const &,
                                    lc1::Character const &, lc1::Character &, lc1::CompanionOrder>);
 
-void service_contracts()
+namespace {
+void exercise_contracts(lc1::DialogCatalog const &catalog)
 {
     using namespace lc1;
     TestSaveSlot slot;
@@ -70,7 +71,6 @@ void service_contracts()
           "first full week pays exactly once");
     world.update(2, {});
     check(party->contract(id)->arrears() == 6, "two missed weeks accumulate");
-    DialogCatalog catalog{"runtime/server/dialogs/catalog.yaml"};
     check(catalog.select(soldier, payer, DialogTrigger::Nearby) == "wages",
           "the unpaid soldier asks the leader for wages");
     check(payer.bag().add(game::moneta, 6), "fund arrears");
@@ -100,6 +100,18 @@ void service_contracts()
     world.update(0, {});
     check(!party->contract(id) && soldier.party()->keyid() == home,
           "dismissal releases a rehired soldier");
+}
+
+} // namespace
+
+void service_contracts()
+{
+    exercise_contracts(lc1::DialogCatalog{fixtures / "dialogs/service-contracts.yaml"});
+}
+
+void service_dialog_rules()
+{
+    exercise_contracts(lc1::DialogCatalog{"runtime/server/dialogs/catalog.yaml"});
 }
 
 void independent_interactions()
@@ -204,6 +216,236 @@ void snapshot_lifetime()
                       !snapshot.character(id).name.empty(),
                   "copied parties preserve captive membership semantics");
     }
+}
+
+void dormant_roster()
+{
+    using namespace lc1;
+    TestSaveSlot slot;
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    // Place the sleeper at the end of a page. Inserting a lower ID below
+    // moves it to the next page, while the first snapshot is still in use.
+    for (unsigned n = 0; world.characters().size() + 1 < WorldSnapshot::Remote::page_size; ++n)
+        world.spawn_npc(
+            3, {.keyid = 110000 + n, .name = "Villager"},
+            {.position = {-320.F + float(n % 10) * 6.F, 0, -320.F + float(n / 10) * 6.F}});
+    constexpr CharacterId sleeper{200001}, neighbour{200002};
+    auto &actor = world.spawn_npc(3, {.keyid = sleeper.value, .name = "Sleeper"},
+                                  {.position = {-620, 0, -600}});
+    world.spawn_npc(3, {.keyid = neighbour.value, .name = "Neighbour"},
+                    {.position = {-580, 0, -600}});
+    auto frame = world.initial_snapshot();
+    check(frame.character_count() == world.characters().size() &&
+              frame.character(sleeper).pose.position() == actor.position() &&
+              frame.player(PlayerId{1}).keyid == world.player(PlayerId{1}).id().value,
+          "the initial presentation is complete before the first input");
+    auto tick = [&] {
+        world.update(.05F, {});
+        frame = capture_world(world, 1, &frame);
+    };
+    for (int i = 0; i < 4; ++i)
+        tick();
+    auto const before = frame;
+    tick();
+    check(world.scheduled_count() + 2 <= frame.character_count() &&
+              &before.character(sleeper) == &frame.character(sleeper),
+          "isolated residents stay addressable without periodic simulation visits");
+    check(before.party_markers == frame.party_markers,
+          "stationary parties share their map summary");
+    check(actor.bag().add(game::grain, 1), "a sleeping resident receives grain");
+    tick();
+    check(frame.character(sleeper).bag.quantity_of(game::grain.keyid) == 1 &&
+              before.character(sleeper).bag.quantity_of(game::grain.keyid) == 0,
+          "a bag change publishes a new record without modifying earlier snapshots");
+    tick();
+    actor.take_damage(2);
+    tick();
+    check(frame.character(sleeper).health == before.character(sleeper).health - 2,
+          "damage wakes an isolated actor immediately");
+    auto const retained = frame;
+    auto const previous_count = frame.character_count();
+    auto &extra =
+        world.spawn_npc(3, {.keyid = 20000, .name = "Newcomer"}, {.position = {-540, 0, -600}});
+    auto const id = extra.id();
+    tick();
+    check(frame.character_at(WorldSnapshot::Remote::page_size).keyid == sleeper.value &&
+              retained.character_at(WorldSnapshot::Remote::page_size - 1).keyid == sleeper.value,
+          "a resident crossing a page boundary retains the same ID in both snapshots");
+    check(frame.character_count() == previous_count + 1 && !retained.party(3).has_member(id) &&
+              frame.party(3).has_member(id) && retained.party_markers != frame.party_markers,
+          "inserting an earlier ID changes the new roster and map only");
+    for (std::size_t i = 0; i < frame.character_count(); ++i)
+        check(frame.character_at(i).keyid == world.characters()[i]->id().value,
+              "control picker rows remain in ID order");
+    check(world.remove_npc(id), "remove the added actor");
+    tick();
+    check(frame.character_count() == previous_count && !frame.party(3).has_member(id),
+          "removing a resident rebuilds roster slots");
+    for (int i = 0; i < 8; ++i)
+        tick();
+    Save::write(slot.directory(), world.snapshot());
+    auto restored = Save{slot.directory()};
+    check(restored.characters().size() == previous_count &&
+              restored.characters().at(sleeper.value).health_lost.value() == 2 &&
+              std::ranges::any_of(restored.characters().at(sleeper.value).bag,
+                                  [](auto const &stack) {
+                                      return stack.keyid == game::grain.keyid &&
+                                             stack.quantity == 1;
+                                  }),
+          "a complete save includes the distant actor, injury and grain");
+    auto const skipped = frame;
+    world.character(neighbour).take_damage(3);
+    for (int i = 0; i < 12; ++i)
+        world.update(.05F, {});
+    frame = capture_world(world, 1, &skipped);
+    check(frame.character(neighbour).health == skipped.character(neighbour).health - 3,
+          "a skipped publication cannot lose a change to an actor that slept again");
+    check(world.transfer_control(PlayerId{1}, sleeper),
+          "take control of a distant sleeping resident");
+    tick();
+    check(frame.player(PlayerId{1}).keyid == sleeper.value &&
+              std::ranges::find(frame.characters, neighbour.value, &CharacterSnapshot::keyid) !=
+                  frame.characters.end(),
+          "a control transfer wakes the destination and nearby sleepers before publishing");
+}
+
+void remote_population()
+{
+    using namespace lc1;
+    TestSaveSlot save;
+    auto data = Save{save.directory()}.data();
+    data.session.players.clear();
+    data.session.example = 0;
+    Save::write(save.directory(), data);
+    SimulationSettings settings{};
+    settings.world.tick_rate = 20;
+    GameWorld world{Save{save.directory()}, dialog_catalog, fixtures, {}, settings};
+
+    class Walker final : public CharacterController {
+      public:
+        bool allows_coarse_update() const override { return true; }
+
+        CharacterIntent decide(float dt) override
+        {
+            elapsed += dt;
+            return {.move = {1, 0}};
+        }
+
+        float elapsed = 0;
+    } walker;
+
+    auto &actor = world.spawn_npc(3, {.keyid = 90423, .name = "Traveller", .base_walk_speed = 1.F},
+                                  {.position = {0, 0, 32}});
+    auto const id = actor.id();
+    RestoreCharacterController restore{actor, actor.controller()};
+    actor.set_controller(&walker);
+    auto const first = capture_world(world);
+    auto frame = first;
+    bool shared = false;
+    for (int i = 0; i < 40; ++i) {
+        world.update(.05F, {});
+        auto next = capture_world(world, 1, &frame);
+        check(next.character_count() == world.characters().size() &&
+                  next.character(id).pose.position() == actor.position(),
+              "every distant traveller remains addressable at its latest authoritative position");
+        shared |= &frame.character(id) == &next.character(id);
+        frame = std::move(next);
+    }
+    check(shared && walker.elapsed > 1 && walker.elapsed <= 2.001F &&
+              std::abs(actor.position().x - walker.elapsed) < .01F,
+          "remote walking consumes elapsed time and shares unchanged snapshots");
+    check(first.character(id).pose.position().x == 0, "earlier snapshots remain immutable");
+    actor.take_damage(1);
+    world.update(.05F, {});
+    auto const hit = capture_world(world, 1, &frame);
+    check(hit.character(id).health == actor.health() && frame.character(id).health > actor.health(),
+          "a hit immediately wakes a distant character");
+    auto const saved = world.snapshot();
+    auto const found = std::ranges::find(saved.characters, id.value, &SerializedCharacter::keyid);
+    check(found != saved.characters.end() && found->x == actor.position().x,
+          "world saves retain remote positions");
+}
+
+void caravan_events()
+{
+    using namespace lc1;
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.players.clear();
+    data.session.example = 0;
+    constexpr CharacterId captain{100024}, guard{100025}, vendor{100026};
+    auto record = [&](CharacterId id) -> SerializedCharacter & {
+        auto &c = *std::ranges::find(data.characters, id.value, &SerializedCharacter::keyid);
+        c.x = 0;
+        c.z = 32;
+        c.y = 0;
+        c.main_hand = 0;
+        c.base_walk_speed = 1.F;
+        c.companion_order = CompanionOrder::None;
+        return c;
+    };
+    auto &trader = record(captain);
+    trader.patrol = true;
+    trader.bag = {{game::moneta.keyid, 10}};
+    trader.journey = Journey{
+        1,
+        0,
+        .2F,
+        {{0, 0, 32, 1, false, vendor.value, true}, {6, 0, 32, 6, false, vendor.value, false}}};
+    auto &escort = record(guard);
+    escort.x = -2;
+    escort.companion_order = CompanionOrder::Follow;
+    auto &seller = record(vendor);
+    seller.x = 3;
+    seller.z = 34;
+    seller.bag = {{game::grain.keyid, 3}};
+    Save::write(slot.directory(), data);
+    SimulationSettings settings{};
+    settings.world.tick_rate = 20;
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures, {}, settings};
+    auto const tick = [&](int n) {
+        for (int i = 0; i < n; ++i)
+            world.update(.05F, {});
+    };
+    auto const x = [&](CharacterId id) { return world.character(id).position().x; };
+    auto const qty = [&](CharacterId id, auto const &goods) {
+        return world.character(id).bag().quantity_of(goods.keyid);
+    };
+    tick(52);
+    check(x(captain) > 1 && std::abs(x(captain) - x(guard) - 2) < .02F,
+          "a distant escort shares the actual advance of its guide");
+    auto &party = *world.character(captain).party();
+    party.command(world.character(captain), world.character(guard), CompanionOrder::Wait);
+    tick(5);
+    auto const stopped = x(guard);
+    tick(20);
+    check(std::abs(x(guard) - stopped) < .01F && x(captain) > stopped + 2,
+          "detached escort waits independently");
+    party.command(world.character(captain), world.character(guard), CompanionOrder::Follow);
+    tick(95);
+    check(x(guard) > stopped && qty(captain, game::grain) == 1 && qty(vendor, game::grain) == 2 &&
+              qty(captain, game::moneta) == 8 && qty(vendor, game::moneta) == 2,
+          "rejoining keeps membership and a market arrival exchanges goods and money exactly once");
+    auto const saved = world.snapshot();
+    auto const &progress =
+        std::ranges::find(saved.characters, captain.value, &SerializedCharacter::keyid)
+            ->journey.value();
+    check(progress && progress->target == 1 && progress->wait_remaining > 0,
+          "a market stop preserves the remaining wait");
+    Save::write(slot.directory(), saved);
+    world.load(Save{slot.directory()});
+    tick(40);
+    check(qty(captain, game::grain) == 1 && qty(vendor, game::moneta) == 2 && x(captain) > 5.7F,
+          "restoring a stop cannot settle the purchase twice");
+    tick(110);
+    check(x(captain) < 5 && world.character(guard).companion_order() == CompanionOrder::Follow,
+          "the caravan resumes its return journey");
+    // An ambient conversation can pause the return leg.
+    for (int i = 0; i < 400 && qty(captain, game::grain) > 0; ++i)
+        tick(1);
+    check(qty(captain, game::grain) == 0 && qty(vendor, game::grain) == 3 &&
+              qty(captain, game::moneta) == 10 && qty(vendor, game::moneta) == 0,
+          "selling on return conserves the total stock and money");
 }
 
 void dynamic_npc_roster()

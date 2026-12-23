@@ -10,6 +10,8 @@ struct EquipmentRequest {
     CharacterId character;
     std::uint32_t resource;
     bool equip = true;
+    enum class Supply { None, Fletch, Transfer };
+    Supply supply = Supply::None;
 };
 
 } // namespace lc1

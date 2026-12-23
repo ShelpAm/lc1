@@ -12,6 +12,7 @@ struct CharacterBody {
     // snaps downward to remain attached to a slope.
     float step_height = 0.35F;
     float ground_snap_distance = 0.35F;
+    bool operator==(CharacterBody const &) const = default;
 };
 
 } // namespace lc1

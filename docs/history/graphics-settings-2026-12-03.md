@@ -9,7 +9,7 @@ No commit, merge or remote CI run was performed.
 
 Application owns editable/active GraphicsSettings and persistence. Presets live in
 `runtime/graphics-presets.yaml`; individual changes become Custom. The current contract,
-supported controls and deferred paths are in [RenderGraph](../render-graph.md#graphics-settings).
+supported controls and deferred paths are in [RenderGraph](../technical-design/render-graph.md#graphics-settings).
 GPU skinning and Shadow Map are not implemented in this change.
 
 ## Verification
