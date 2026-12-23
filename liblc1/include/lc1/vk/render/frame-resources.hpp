@@ -7,6 +7,7 @@
 #include "lc1/vk/resources/descriptor-heap.hpp"
 #include "lc1/vk/resources/gpu-image.hpp"
 #include "lc1/vk/resources/gpu-mesh.hpp"
+#include <cstring>
 #include <memory>
 
 #include <optional>
@@ -29,8 +30,9 @@ struct ShadowAttachments {
 // Device and Renderer must outlive these resources.
 struct FrameResources {
     vk::SampleCountFlagBits attachment_samples = vk::SampleCountFlagBits::e1;
-    FrameResources(RayQueryScene ray_scene, std::unique_ptr<DescriptorHeap> heap, GpuBuffer camera,
-                   GpuBuffer lights, GpuBuffer temporal, GpuBuffer tone_map, GpuBuffer cloud);
+    FrameResources(Device const &device, std::uint32_t capacity,
+                   std::unique_ptr<DescriptorHeap> heap, GpuBuffer camera, GpuBuffer lights,
+                   GpuBuffer temporal, GpuBuffer tone_map, GpuBuffer cloud);
 
     ~FrameResources() = default;
     FrameResources(FrameResources const &) = delete;
@@ -97,6 +99,9 @@ struct FrameResources {
 
     struct PushData {
         HeapIndex frame_buffer_index;
+        std::uint32_t padding = 0;
+        vk::DeviceAddress skin_groups{};
+        vk::DeviceAddress skin_transforms{};
     };
 
     struct FrameBufferObject {
@@ -154,6 +159,27 @@ struct FrameResources {
     std::vector<vk::SamplerCreateInfo> material_sampler_configs;
     std::vector<HeapIndex> material_sampler_slots;
 
+    template <typename T> struct UniformTable {
+        UniformTable(Device const &device, DescriptorHeap &heap, std::uint32_t capacity);
+
+        void write(std::size_t index, T const &value)
+        {
+            std::memcpy(mapped + index * stride, &value, sizeof(T));
+        }
+
+        void flush(std::size_t count) const
+        {
+            if (count)
+                buffer.flush(0, stride * count);
+        }
+
+        vk::DeviceSize stride;
+        GpuBuffer buffer;
+        // Borrowed from the persistent VMA mapping, stable across frame moves.
+        std::byte *mapped;
+        std::vector<HeapIndex> indices;
+    };
+
     // Per-slot heaps keep descriptor writes isolated from other in-flight frames.
     // Heap is immovable; its owning pointer preserves identity when this frame moves.
     std::unique_ptr<DescriptorHeap> descriptor_heap;
@@ -194,15 +220,14 @@ struct FrameResources {
     HeapIndex lights_index{};
     HeapIndex cloud_index{};
     std::optional<HeapIndex> shadow_visibility_index;
-    std::vector<GpuBuffer> frame_buffers;
-    std::vector<GpuBuffer> object_buffers;
-    std::vector<GpuBuffer> material_buffers;
-    std::vector<HeapIndex> frame_indices;
-    std::vector<HeapIndex> object_indices;
+    UniformTable<FrameBufferObject> frames;
+    UniformTable<ObjectData> objects;
+    UniformTable<MaterialBufferObject> materials;
     std::vector<HeapIndex> material_indices;
     std::vector<std::array<TextureSlots, 5>> material_textures;
 };
 
+static_assert(sizeof(FrameResources::PushData) == 24);
 static_assert(sizeof(FrameResources::FrameBufferObject) == 128);
 static_assert(offsetof(FrameResources::MaterialBufferObject, emissive_factor) == 64);
 static_assert(sizeof(FrameResources::MaterialBufferObject) == 92);

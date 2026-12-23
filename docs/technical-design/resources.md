@@ -163,6 +163,7 @@ OBJ、程序化顶点/索引构造生成一个引用网格 0 的单位根节点�
 `ModelState::play_animation()` 必须显式指定是否循环，从默认姿态开始播放指定片段；播放索引、秒数和循环标记
 保存在独立的 `AnimationPlayback` 中。片段时长为所有通道最后关键帧时间的最大值，通道范围外保持首/末值；
 循环按整个片段时长取模，单次播放在末尾保持，零时长片段保持唯一关键帧。
+可选的 `start_seconds` 按同一规则确定首帧。受模拟时间驱动的动作只采样一次，后续更新仍使用实例播放速率。
 更新要求有限且非负的时间，零时间仍可重新采样；`reset_pose()` 停止播放并恢复默认姿态。
 采样在候选姿态上完成，验证后才提交姿态与播放时间；无效输入或插值产生奇异变换时保留旧状态。
 
@@ -210,6 +211,8 @@ build/linux-x86_64/Release/lc1_export_animation --check runtime/client/assets/mo
 `ModelDefinition::load_from_file()` 支持 OBJ、glTF 和 GLB。glTF 导入默认场景（未指定时选第一个场景）；
 没有 scene 时推导所有根节点。只导入选中场景的节点及其动画通道，按父先子后重排并重映射动画目标。
 共享网格不重复存储；每个 primitive 形成独立网格，多 primitive 节点通过单位子节点展开。
+相邻的平面着色 primitive 可复用同一组 accessor 的解码结果。带法线的索引网格在校验后只保留引用到的顶点，
+同步重排权重和索引，保留三角形顺序。配置角色层级时转移导入数据的所有权，避免复制整份几何和动画。
 支持 TRIANGLES、索引及非索引几何、交错缓冲、accessor/view 偏移、8/16/32 位无符号索引、
 浮点 POSITION/NORMAL/TANGENT、浮点或归一化无符号整数 UV0/颜色；缺少法线时生成平面法线。
 保留 TRS 以及可分解为 TRS 的 matrix；有剪切或透视的矩阵明确拒绝。
@@ -227,10 +230,10 @@ CUBICSPLINE、morph 和额外权重组（如 JOINTS_1）明确报错，不产生
 `GpuModel` 按非零权重收集关节局部空间的顶点包围盒。每帧在构建 palette 前用当前关节姿态、世界矩阵和相机投影检查这些包围盒。
 只有所有包围盒都在同一个裁剪平面外，才能判定加权后的蒙皮也在视锥外。此时跳过不参与 ray query 的蒙皮计算和顶点上传，
 保留 draw index，未蒙皮的节点仍独立绘制。光栅绘制再按每个 mesh 的局部 AABB 和当前节点变换检查六个裁剪平面。
-刚性 mesh 使用上传时的边界，蒙皮 mesh 在 Compute 路径使用按关节变换后的保守包围盒，在 CPU 路径使用实际顶点边界。水面的顶点由 shader 移动，仍使用水面页边界。
+刚性 mesh 使用上传时的边界，蒙皮 mesh 在 GPU 路径使用按关节变换后的保守包围盒，在 CPU 路径使用实际顶点边界。水面的顶点由 shader 移动，仍使用水面页边界。
 这些检查只设置 `outside_view`，阴影、DDGI 和水面反射所需的离屏 caster 仍保留完整几何。
 
-Scene 按 model entry 缓存最近一次 skinning 的模型空间矩阵与不可变结果（Compute 的 palette 或 CPU 的顶点）。模式、GPU asset identity
+Scene 按 model entry 缓存最近一次 skinning 的模型空间矩阵与不可变结果（GPU 用的分组变换表或 CPU 的顶点）。模式、GPU asset identity
 及矩阵完全一致时复用结果；世界平移/旋转不属于 skinning cache key，仍在 draw 的 model matrix 中处理。
 姿态或 asset 改变时生成新结果，旧 DrawItem 的 shared ownership 保证已提交 snapshot 不受修改。
 缓存随 scene entry 删除而释放；frame snapshot 可继续持有 CPU 顶点，GPU borrow 生命周期规则不变。
@@ -252,31 +255,33 @@ GLB/glTF 支持一个顶点最多四个关节的线性混合蒙皮。加载器�
 `ModelDefinition::Source` 保存经过校验的 `SkinnedMesh`：网格节点、关节调色板、逆绑定矩阵、绑定顶点、索引和权重。
 `GpuModel` 对蒙皮资产额外保留这些 CPU 数据；刚性资产继续在上传后释放 CPU 几何。
 `ModelState` 使用独立的节点动画姿态，在 CPU 计算
-`inverse(mesh_node) × joint_node × inverse_bind`，渲染时由 Compute Shader 按权重混合顶点变换。
+`inverse(mesh_node) × joint_node × inverse_bind`，每组不同的关节索引和权重只混合、校验一次。
 每次 Scene 绘制展开只计算一次实例的模型空间累计矩阵，网格实例与所有蒙皮网格共用这份局部快照，
 `ModelState` 不缓存模型空间矩阵；Scene 按上述规则复用相同姿态的蒙皮结果。蒙皮调色板仅保留参与顶点变换的前三行，混合时跳过零权重。
 法线方向由混合线性变换的余因子矩阵与行列式符号计算，归一化后等价于逆转置，复用余因子避免再次求逆。
 切线重新正交化并保留镜像手性。零缩放和奇异变换继续明确失败，不降低现有可逆变换约束。
 
 `Scene::draws()` 默认生成 CPU 顶点快照，用于数值参考和显式 CPU 查询。`Renderer` 请求 `Skinning::Compute`。
-`GpuModel` 创建时上传每个 skin 的绑定顶点、四个关节索引和权重，GPU 输入按 92 字节步长排列。
+`GpuModel` 为每个绑定顶点上传一个 32 位变换组索引，复制屏障覆盖顶点和计算着色器。
+绑定几何与源网格一致时复用已上传的网格。手工构造的绑定如果使用不同顶点或拓扑，则单独上传。
 按关节收集有非零权重的 bind-space AABB；每帧用当前 palette 变换这些 AABB 并取并集，
 利用非负归一化权重覆盖混合位置。按绑定去重的权重组合仍在 CPU 检查奇异变换。
-`DrawItem` 共享不可变 palette，借用的静态 GPU 数据由资产持有直至 GPU 完成。
+`DrawItem` 共享不可变的分组变换表，借用的静态 GPU 数据由资产持有直至 GPU 完成。
 
 Renderer 在每个 FrameResources 内独立拥有参数缓冲、动态顶点/索引缓冲和 BLAS，仅在对应帧槽 fence 完成后复用。
 地形加载或实例增减改变 draw 顺序时，当前帧槽按相同 skin binding 重新分配已有资源，保留对应的索引拓扑。
 同一帧内，同一个 SkinnedMesh 绑定、mesh 节点及其关节的模型空间矩阵逐位相同时，共用一次变形和一个 BLAS。
 实例的 world transform、材质、draw ID 和 TLAS instance 保持独立。姿态分离后各自更新，原有快照保持有效。
-`Skinned geometry` 将任务表和所有 palette 集中上传，见 [Shader objects](shader-objects.md)。
-Compute 直接写入帧槽顶点缓冲；需要 ray query 时再批量构建或更新 BLAS，随后更新 TLAS。
+`Skinned geometry` 集中上传分组变换。纯光栅帧由顶点着色器直接变形，跳过视锥外及相机隐藏的绘制。
+阴影、DDGI 或可见水面需要射线查询时，Compute 通过同一变换函数写入帧槽顶点缓冲，
+再批量构建或更新 BLAS，随后更新 TLAS。详见 [Shader objects](shader-objects.md)。
 每个动态 mesh 在各帧槽首次需要 ray query 时以 `ALLOW_UPDATE | PreferFastBuild` 构建 BLAS，之后用 in-place `UPDATE`；
 vertex/index format、顶点数、triangle 数和 index buffer 保持不变，rasterization 与 ray query 使用完整原始几何。
 任务表与 palette 的参数缓冲请求 VMA 的顺序 host write 和持久映射。可映射时在 frame slot fence 完成后直接写入，
 通过 VMA flush 非 coherent 内存，由队列提交建立 host write 的可见性。VMA 选择不可映射的内存时使用 staging copy。
 index buffer 仅在首次使用时复制；其 staging 在该槽下一次 fence 完成后释放。
-compute write 和 index copy → geometry reads 和 BLAS → TLAS/ray query 的 barrier 按整批录制，每个 mesh 保有独立的 BLAS storage 与 scratch，
-scratch 分配覆盖 build 和 update 两种需求。批量录制不引入逐 mesh 等待；
+每个 mesh 拥有独立 BLAS storage。帧槽内的并行构建从 scratch 缓冲取得互不重叠的对齐区间，
+后续批次经过读写屏障后可复用这些区间。扩容时旧缓冲保留到该槽 fence 完成。
 光栅、ray-query 阴影和 DDGI 读取相同的变形几何，不使用绑定姿态阴影，也不逐帧等待队列空闲。
 阴影历史使用原始资产身份，避免不同帧槽缓冲导致全场景拓扑失效；变形接收面本身拒绝历史。
 角色 BLAS 更新沿用初次构建时的 flags，静态几何仍以追踪性能优先。
@@ -326,7 +331,7 @@ GPU 目标 `lc1_pbr_tests` 增加共享网格的多节点动画回读，检查�
 人物面板用各网格包围盒与当前节点变换计算人物及装备的整体范围，自动取景；预览资产仍借用原有 GPU 模型。
 
 静态 mesh 的 BLAS 延迟到首个 ray-query consumer 录制时构建。阴影和 DDGI 都关闭且没有可见水面时，
-动态 vertex 上传继续执行，BLAS/TLAS 不再更新；已有 allocations 保留供重新开启使用。设置与 pass 依赖见
+当前帧槽释放动态蒙皮网格及其 BLAS、TLAS 和 scratch，静态 BLAS 仍随资产存活。设置与 pass 依赖见
 [RenderGraph](render-graph.md#graphics-settings)。
 
 ## 水面资源

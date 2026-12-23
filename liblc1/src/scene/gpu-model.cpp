@@ -3,18 +3,33 @@
 #include "lc1/error.hpp"
 
 #include <array>
-#include <cstring>
+#include <glm/gtx/hash.hpp>
 #include <optional>
+#include <unordered_map>
 #include <utility>
 
 namespace lc1::scene {
 namespace {
+struct InfluenceHash {
+    std::size_t operator()(VertexInfluences const &value) const
+    {
+        return std::hash<glm::uvec4>{}(value.joints) ^ (std::hash<glm::vec4>{}(value.weights) << 1);
+    }
+};
+
 std::vector<GpuMesh> upload_meshes(Device const &device, ModelDefinition::Source const &model)
 {
     std::vector<GpuMesh> meshes;
     meshes.reserve(model.mesh_count());
-    for (std::size_t i = 0; i < model.mesh_count(); ++i)
-        meshes.emplace_back(device, model.vertices(i), model.indices(i));
+    if (model.mesh_count()) {
+        std::vector<GpuBuffer> staging;
+        staging.reserve(2 * model.mesh_count());
+        one_time_submit(device, [&](vk::raii::CommandBuffer const &commands) {
+            MeshUploadBatch batch{commands, staging};
+            for (std::size_t i = 0; i < model.mesh_count(); ++i)
+                meshes.emplace_back(device, model.vertices(i), model.indices(i), &batch);
+        });
+    }
     return meshes;
 }
 } // namespace
@@ -22,19 +37,25 @@ std::vector<GpuMesh> upload_meshes(Device const &device, ModelDefinition::Source
 GpuModel::GpuModel(Device const &device, ModelDefinition::Source model,
                    MaterialInfo const &texture_overrides)
     : meshes_(upload_meshes(device, model)), definition_(std::move(model).definition()),
-      skins_(model.skins().begin(), model.skins().end())
+      skins_(std::move(model).skins())
 {
     // The joint-local box encloses every bind vertex with nonzero weight for
     // that joint. All instances can reuse it, including across animation clips.
     using Bounds = std::array<glm::vec3, 2>;
     std::vector<std::optional<Bounds>> bounds(definition_.nodes().size());
     for (auto const &mesh : skins_) {
-        std::vector<SkinVertex> input;
+        std::unordered_map<VertexInfluences, std::uint32_t, InfluenceHash> groups;
+        std::vector<VertexInfluences> blends;
+        std::vector<std::uint32_t> input;
         input.reserve(mesh.vertices.size());
         std::vector<std::optional<Bounds>> joint_boxes(mesh.skin.joints.size());
         for (std::size_t i = 0; i < mesh.vertices.size(); ++i) {
             auto const &influence = mesh.influences[i];
-            input.push_back({mesh.vertices[i], influence});
+            auto const [group, inserted] =
+                groups.try_emplace(influence, static_cast<std::uint32_t>(groups.size()));
+            if (inserted)
+                blends.push_back(influence);
+            input.push_back(group->second);
             for (int j = 0; j < 4; ++j) {
                 if (influence.weights[j] == 0)
                     continue;
@@ -60,33 +81,34 @@ GpuModel::GpuModel(Device const &device, ModelDefinition::Source model,
         }
         auto const bytes = std::as_bytes(std::span{input});
         auto &binding = skin_bindings_.emplace_back(
-            SkinBinding{.input = GpuBuffer{device, bytes.size(),
-                                           vk::BufferUsageFlagBits2::eTransferDst |
-                                               vk::BufferUsageFlagBits2::eStorageBuffer |
-                                               vk::BufferUsageFlagBits2::eShaderDeviceAddress},
+            SkinBinding{.groups = GpuBuffer{device, bytes.size(),
+                                            vk::BufferUsageFlagBits2::eTransferDst |
+                                                vk::BufferUsageFlagBits2::eStorageBuffer |
+                                                vk::BufferUsageFlagBits2::eShaderDeviceAddress},
+                        .alternate_mesh = {},
                         .bounds = {},
-                        .blends = mesh.influences});
+                        .blends = std::move(blends)});
         for (std::size_t j = 0; j < joint_boxes.size(); ++j)
             if (joint_boxes[j])
                 binding.bounds.push_back({j, *joint_boxes[j]});
-        // Preserve singular-pose rejection once per distinct weight combination.
-        std::ranges::sort(binding.blends, [](auto const &a, auto const &b) {
-            return std::memcmp(&a, &b, sizeof(a)) < 0;
-        });
-        auto duplicates = std::ranges::unique(binding.blends, [](auto const &a, auto const &b) {
-            return a.joints == b.joints && a.weights == b.weights;
-        });
-        binding.blends.erase(duplicates.begin(), duplicates.end());
+        // Hand-built assets may bind a different topology to the same source mesh.
+        // Only fetch directly from its vertex buffer when the binding matches exactly.
+        auto const source_mesh = *definition_.nodes()[mesh.node].mesh_index;
+        if (!std::ranges::equal(model.vertices(source_mesh), mesh.vertices) ||
+            !std::ranges::equal(model.indices(source_mesh), mesh.indices))
+            binding.alternate_mesh = std::make_unique<GpuMesh>(
+                device, std::span<Vertex const>{mesh.vertices}, mesh.indices);
         GpuBuffer staging{device, bytes.size(), vk::BufferUsageFlagBits2::eTransferSrc,
                           vma::AllocationCreateFlagBits::eHostAccessSequentialWrite};
         staging.upload(bytes);
         one_time_submit(device, [&](vk::raii::CommandBuffer const &cmd) {
-            cmd.copyBuffer(*staging.raii(), *binding.input.raii(),
+            cmd.copyBuffer(*staging.raii(), *binding.groups.raii(),
                            vk::BufferCopy{.size = bytes.size()});
             vk::MemoryBarrier2 const ready{
                 .srcStageMask = vk::PipelineStageFlagBits2::eCopy,
                 .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
-                .dstStageMask = vk::PipelineStageFlagBits2::eComputeShader,
+                .dstStageMask = vk::PipelineStageFlagBits2::eComputeShader |
+                                vk::PipelineStageFlagBits2::eVertexShader,
                 .dstAccessMask = vk::AccessFlagBits2::eShaderStorageRead};
             cmd.pipelineBarrier2(vk::DependencyInfo{}.setMemoryBarriers(ready));
         });

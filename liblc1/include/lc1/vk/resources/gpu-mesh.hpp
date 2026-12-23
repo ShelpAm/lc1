@@ -24,8 +24,9 @@ class GpuMesh;
 
 struct MeshDeformation {
     // Borrowed from the idle frame slot, asset and draw snapshot respectively.
-    GpuMesh *mesh;
-    GpuBuffer const *input;
+    GpuMesh *mesh; // No output buffer on the vertex shader path.
+    GpuMesh const *bind_mesh;
+    GpuBuffer const *groups;
     std::span<glm::mat4x3 const> palette;
     // Conservative pose metadata remains available without GPU readback.
     std::array<glm::vec3, 2> bounds;
@@ -66,10 +67,12 @@ class GpuMesh {
     // Each mesh must come from the deformable constructor and occur once in this batch.
     // Current frame slot must be idle. Staging and geometry survive GPU execution.
     static void finish_deformations(Device const &device, vk::raii::CommandBuffer const &commands,
-                                    std::span<MeshDeformation const> updates, bool ray_queries);
+                                    std::span<MeshDeformation const> updates,
+                                    AccelerationScratch &scratch);
     // Lazy static BLAS: record before its first ray consumer on the same queue.
     void ensure_acceleration_structure(Device const &device,
-                                       vk::raii::CommandBuffer const &commands) const;
+                                       vk::raii::CommandBuffer const &commands,
+                                       AccelerationScratch &scratch) const;
     bool has_tangents() const;
 
     // Local-space bounds of the uploaded vertices, retained without CPU geometry.
@@ -146,6 +149,7 @@ inline GpuMesh::GpuMesh(Device const &device, std::span<Vertex const> vertices,
             .srcStageMask = vk::PipelineStageFlagBits2::eCopy,
             .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
             .dstStageMask = vk::PipelineStageFlagBits2::eVertexAttributeInput |
+                            vk::PipelineStageFlagBits2::eComputeShader |
                             vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR |
                             vk::PipelineStageFlagBits2::eFragmentShader,
             .dstAccessMask =

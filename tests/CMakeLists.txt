@@ -368,8 +368,14 @@ if(MINGW)
     target_link_options(lc1_error_tests PRIVATE -static)
 endif()
 
-if(NOT CMAKE_CROSSCOMPILING)
+if(NOT CMAKE_CROSSCOMPILING OR MINGW)
     # GPU integration targets need a display/GPU and the Conan run env.
+    lc1_add_test_executable(lc1_frame_benchmark lc1_game
+        EXCLUDE_FROM_ALL frame-benchmark.cpp
+        "${PROJECT_SOURCE_DIR}/lc1/graphics-settings.cpp"
+    )
+    add_dependencies(lc1_frame_benchmark shaders)
+
     lc1_add_test_executable(lc1_descriptor_heap_tests lc1_engine
         EXCLUDE_FROM_ALL descriptor-heap.cpp
     )
@@ -430,6 +436,9 @@ if(NOT CMAKE_CROSSCOMPILING)
         "${CMAKE_CURRENT_SOURCE_DIR}" "${IMGUI_FREETYPE_DIR}"
     )
     lc1_enable_warnings(lc1_pbr_tests)
+    if(MINGW)
+        target_link_options(lc1_pbr_tests PRIVATE -static)
+    endif()
     add_dependencies(lc1_pbr_tests shaders)
 
     lc1_add_test_executable(lc1_cloud_tests lc1_engine

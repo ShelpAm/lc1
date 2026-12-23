@@ -56,6 +56,7 @@ class ResourceHeap {
     void write_image(HeapIndex index, GpuImage const &image, vk::ImageLayout layout,
                      vk::DescriptorType type = vk::DescriptorType::eSampledImage);
     HeapIndex allocate_buffer(GpuBuffer const &buffer);
+    HeapIndex allocate_buffer(GpuBuffer const &buffer, vk::DeviceSize offset, vk::DeviceSize size);
     // Borrows a live address returned by getAccelerationStructureAddressKHR.
     HeapIndex allocate_acceleration_structure(vk::DeviceAddress address);
 
@@ -79,6 +80,8 @@ class ResourceHeap {
     GpuBuffer buffer_;
     std::size_t image_size_;
     std::size_t buffer_size_;
+    vk::DeviceSize uniform_alignment_;
+    vk::DeviceSize max_uniform_range_;
 };
 
 // It's worth noting that:
@@ -112,6 +115,7 @@ class DescriptorHeap {
     void write_image(HeapIndex index, GpuImage const &image, vk::ImageLayout layout,
                      vk::DescriptorType type = vk::DescriptorType::eSampledImage);
     HeapIndex allocate_buffer(GpuBuffer const &buffer);
+    HeapIndex allocate_buffer(GpuBuffer const &buffer, vk::DeviceSize offset, vk::DeviceSize size);
     // Borrows a live address returned by getAccelerationStructureAddressKHR.
     HeapIndex allocate_acceleration_structure(vk::DeviceAddress address);
 

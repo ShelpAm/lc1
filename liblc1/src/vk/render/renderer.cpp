@@ -136,7 +136,8 @@ FrameResources Renderer::make_frame_resources(std::uint32_t object_capacity) con
         3ULL * object_capacity + 7);
     auto heap = std::make_unique<DescriptorHeap>(*device_, capacities.samplers, capacities.images,
                                                  capacities.buffers, 0);
-    FrameResources result{RayQueryScene{*device_, object_capacity},
+    FrameResources result{*device_,
+                          object_capacity,
                           std::move(heap),
                           make_buffer(sizeof(CameraData)),
                           make_buffer(sizeof(LightsData)),
@@ -149,22 +150,7 @@ FrameResources Renderer::make_frame_resources(std::uint32_t object_capacity) con
     result.pass_data.lights = result.lights_index;
     result.pass_data.temporal = result.descriptor_cache->buffer(result.temporal_buffer);
     result.pass_data.tone_map = result.descriptor_cache->buffer(result.tone_map_buffer);
-    result.frame_buffers.reserve(object_capacity);
-    result.object_buffers.reserve(object_capacity);
-    result.material_buffers.reserve(object_capacity);
     result.material_textures.resize(object_capacity);
-    for (std::uint32_t i = 0; i < object_capacity; ++i) {
-        result.frame_buffers.push_back(make_buffer(sizeof(FrameResources::FrameBufferObject)));
-        result.object_buffers.push_back(make_buffer(sizeof(FrameResources::ObjectBufferObject)));
-        result.material_buffers.push_back(
-            make_buffer(sizeof(FrameResources::MaterialBufferObject)));
-        result.frame_indices.push_back(
-            result.descriptor_cache->buffer(result.frame_buffers.back()));
-        result.object_indices.push_back(
-            result.descriptor_cache->buffer(result.object_buffers.back()));
-        result.material_indices.push_back(
-            result.descriptor_cache->buffer(result.material_buffers.back()));
-    }
     return result;
 }
 
@@ -240,10 +226,15 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
     bool const ray_queries = settings_.shadows || gi || water;
     auto draws = input.draws(vp, ray_queries, scene::Scene::Skinning::Compute);
     validate_draws(resources, target.extent, draws);
+    resources.ray_scene.begin_frame(ray_queries);
+    if (!water && !gi)
+        resources.ray_geometry.reset();
     // Streaming can shift every draw index at once. Keep matches in place and
     // redistribute displaced allocations by skin binding within this idle frame slot.
     std::unordered_map<GpuBuffer const *, std::vector<std::unique_ptr<GpuMesh>>> displaced;
     auto &slots = resources.skinned_geometry;
+    if (!ray_queries)
+        slots.clear();
     for (std::size_t i = 0; i < slots.size(); ++i) {
         auto &slot = slots[i];
         if (!slot.mesh || (i < draws.size() && slot.source == draws[i].skin_input))
@@ -251,20 +242,34 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
         displaced[slot.source].push_back(std::move(slot.mesh));
         slot.source = nullptr;
     }
-    slots.resize(draws.size());
+    if (ray_queries)
+        slots.resize(draws.size());
     // Scene shares immutable palettes only within the same skin binding.
-    std::unordered_map<std::vector<glm::mat4x3> const *, GpuMesh *> poses;
+    std::unordered_map<std::vector<glm::mat4x3> const *, std::size_t> poses;
+    std::size_t transform_bytes = 0;
     std::vector<MeshDeformation> updates;
     for (std::size_t i = 0; i < draws.size(); ++i) {
         auto &draw = draws[i];
-        if (!draw.skin_palette)
+        if (!draw.skin_palette ||
+            (!ray_queries && (draw.outside_view || draw.view_index_count == 0)))
             continue;
-        draw.source_mesh = draw.mesh;
-        auto const [pose, inserted] = poses.try_emplace(draw.skin_palette.get());
+        auto const [pose, inserted] = poses.try_emplace(draw.skin_palette.get(), i);
         if (!inserted) {
-            draw.mesh = pose->second;
+            auto const &first = draws[pose->second];
+            draw.skin_offset = first.skin_offset;
+            draw.source_mesh = first.source_mesh;
+            draw.mesh = first.mesh;
             continue;
         }
+        auto &update = updates.emplace_back(MeshDeformation{nullptr, draw.mesh, draw.skin_input,
+                                                            *draw.skin_palette, draw.skinned_bounds,
+                                                            draw.skinned_has_tangents});
+        if (!ray_queries) {
+            draw.skin_offset = transform_bytes;
+            transform_bytes += update.palette.size_bytes();
+            continue;
+        }
+        draw.source_mesh = draw.mesh;
         auto &geometry = slots[i];
         if (!geometry.mesh) {
             auto found = displaced.find(draw.skin_input);
@@ -274,14 +279,11 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
             }
             else
                 geometry.mesh = std::make_unique<GpuMesh>(
-                    *device_, draw.skin_input->size() / sizeof(scene::SkinVertex),
-                    draw.skin_indices);
+                    *device_, draw.skin_input->size() / sizeof(std::uint32_t), draw.skin_indices);
             geometry.source = draw.skin_input;
         }
         draw.mesh = geometry.mesh.get();
-        pose->second = geometry.mesh.get();
-        updates.push_back({geometry.mesh.get(), draw.skin_input, *draw.skin_palette,
-                           draw.skinned_bounds, draw.skinned_has_tangents});
+        update.mesh = geometry.mesh.get();
     }
     // Keep directional lights first, then nearby emitters. Only the prefix owns visibility.
     if (lights.size() > max_shadow_lights) {
@@ -347,17 +349,17 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
                    [this, &resources, scene, ray_queries](CommandBuffer &cmd) {
                        skin_geometry(cmd, resources, *scene, ray_queries);
                    });
+    graph.add_pass(
+        "Material preparation", {"frame.inputs"}, {"material.frame"},
+        [this, &resources, scene](CommandBuffer &) { prepare_materials(resources, scene->draws); });
     if (ray_queries)
-        graph.add_pass("Ray-query scene", {"frame.inputs", "geometry.ready"}, {"ray.scene"},
-                       [this, &resources, scene, water](CommandBuffer &cmd) {
+        graph.add_pass("Ray-query scene", {"frame.inputs", "geometry.ready", "material.frame"},
+                       {"ray.scene"}, [this, &resources, scene, water](CommandBuffer &cmd) {
                            resources.ray_scene.update(cmd.raii(), scene->draws);
                            if (water || scene->diffuse_gi)
                                resources.upload_ray_geometry(*device_, *scene);
                        });
     ray_query_shadows_.add_passes(graph, resources, extent, scene);
-    graph.add_pass(
-        "Material preparation", {"frame.inputs"}, {"material.frame"},
-        [this, &resources, scene](CommandBuffer &) { prepare_materials(resources, scene->draws); });
     ddgi_.add_passes(graph, resources, extent, scene);
     bool const clouds_enabled = cloud_settings_.enabled && settings_.clouds;
     std::vector<std::string> hdr_inputs{"frame.inputs", "frame.uniforms", "geometry.ready",
@@ -415,11 +417,17 @@ void Renderer::prepare_materials(FrameResources &resources, std::span<DrawItem c
 {
     auto &heap = *resources.descriptor_heap;
     std::unordered_map<GpuTexture const *, HeapIndex> frame_images;
+    std::unordered_map<MaterialInfo const *, std::size_t> records;
     auto &sampler_configs = resources.material_sampler_configs;
     auto &sampler_slots = resources.material_sampler_slots;
     sampler_configs.clear();
     for (std::size_t i = 0; i < draws.size(); ++i) {
         auto const &info = *draws[i].material;
+        auto const [record, inserted] = records.try_emplace(&info, records.size());
+        auto const index = record->second;
+        resources.material_indices[i] = resources.materials.indices[index];
+        if (!inserted)
+            continue;
         auto const &p = info.parameters;
         std::array const textures{info.base_color, info.metallic_roughness, info.normal,
                                   info.occlusion, info.emissive};
@@ -430,7 +438,7 @@ void Renderer::prepare_materials(FrameResources &resources, std::span<DrawItem c
         for (std::size_t slot = 0; slot < textures.size(); ++slot) {
             auto const &texture =
                 textures[slot].texture ? *textures[slot].texture : *fallbacks[slot];
-            auto &indices = resources.material_textures[i][slot];
+            auto &indices = resources.material_textures[index][slot];
             auto const [image, new_image] = frame_images.try_emplace(&texture);
             if (new_image) {
                 if (indices.image)
@@ -477,8 +485,9 @@ void Renderer::prepare_materials(FrameResources &resources, std::span<DrawItem c
             .flags = (info.normal.texture ? 1U : 0U) | (info.metallic_roughness.texture ? 2U : 0U),
             .triplanar_scale = info.triplanar_scale,
         };
-        resources.material_buffers[i].upload(std::as_bytes(std::span{&material_bo, 1}));
+        resources.materials.write(index, material_bo);
     }
+    resources.materials.flush(records.size());
 }
 
 void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Extent2D extent,
@@ -622,7 +631,7 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
                 .sky_color = {scene.sky_color, 0},
                 .camera_index = resources.camera_index,
                 .lights_index = resources.lights_index,
-                .object_data_index = resources.object_indices[i],
+                .object_data_index = resources.objects.indices[i],
                 .material_index = resources.material_indices[i],
                 .shadow_visibility_index =
                     scene.graphics.shadows
@@ -645,9 +654,13 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
                                      : 0U,
                                  scene.graphics.wet_banks ? 1U : 0U},
             };
-            resources.frame_buffers[i].upload(std::as_bytes(std::span{&frame_bo, 1}));
-            FrameResources::PushData const push_data{.frame_buffer_index =
-                                                         resources.frame_indices[i]};
+            resources.frames.write(i, frame_bo);
+            FrameResources::PushData push_data{.frame_buffer_index = resources.frames.indices[i]};
+            if (item.skin_input && !item.source_mesh) {
+                push_data.skin_groups = item.skin_input->device_address();
+                push_data.skin_transforms =
+                    resources.skin_parameters->device_address() + item.skin_offset;
+            }
             cmd.push_data(std::span{&push_data, 1});
 
             // Roads are separate decal draws. Negative constant/slope bias wins the depth
@@ -665,6 +678,8 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
             item.mesh->draw(command_buffer, item.view_index_count);
         }
     }
+
+    resources.frames.flush(scene.draws.size());
 
     // World text shares this scope's colour and depth
     // attachments, so it is occluded like any other scene geometry, needs no

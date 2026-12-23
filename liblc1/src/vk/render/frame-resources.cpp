@@ -6,14 +6,37 @@
 
 namespace lc1 {
 
-FrameResources::FrameResources(RayQueryScene ray_scene, std::unique_ptr<DescriptorHeap> heap,
-                               GpuBuffer camera, GpuBuffer lights, GpuBuffer temporal,
-                               GpuBuffer tone_map, GpuBuffer cloud)
-    : ray_scene{std::move(ray_scene)}, descriptor_heap(std::move(heap)),
+template <typename T>
+FrameResources::UniformTable<T>::UniformTable(Device const &device, DescriptorHeap &heap,
+                                              std::uint32_t capacity)
+    : stride{[&] {
+          auto const alignment =
+              device.raii_physical().getProperties().limits.minUniformBufferOffsetAlignment;
+          return (sizeof(T) + alignment - 1) / alignment * alignment;
+      }()},
+      buffer{device, stride * std::max(1U, capacity),
+             vk::BufferUsageFlagBits2::eUniformBuffer |
+                 vk::BufferUsageFlagBits2::eShaderDeviceAddress,
+             vma::AllocationCreateFlagBits::eHostAccessSequentialWrite |
+                 vma::AllocationCreateFlagBits::eMapped},
+      mapped{static_cast<std::byte *>(buffer.mapped_address())}
+{
+    indices.reserve(capacity);
+    for (std::uint32_t i = 0; i < capacity; ++i)
+        indices.push_back(heap.allocate_buffer(buffer, i * stride, sizeof(T)));
+}
+
+FrameResources::FrameResources(Device const &device, std::uint32_t capacity,
+                               std::unique_ptr<DescriptorHeap> heap, GpuBuffer camera,
+                               GpuBuffer lights, GpuBuffer temporal, GpuBuffer tone_map,
+                               GpuBuffer cloud)
+    : ray_scene{device, capacity}, descriptor_heap(std::move(heap)),
       descriptor_cache(std::make_unique<DescriptorHeapCache>(*descriptor_heap)),
       camera_buffer(std::move(camera)), lights_buffer(std::move(lights)),
       temporal_buffer(std::move(temporal)), tone_map_buffer(std::move(tone_map)),
-      cloud_buffer(std::move(cloud))
+      cloud_buffer(std::move(cloud)), frames{device, *descriptor_heap, capacity},
+      objects{device, *descriptor_heap, capacity}, materials{device, *descriptor_heap, capacity},
+      material_indices(capacity)
 {
 }
 
@@ -35,7 +58,7 @@ void FrameResources::upload_ray_geometry(Device const &device, FrameScene const 
 
     if (!ray_geometry)
         ray_geometry.emplace(device,
-                             std::max(std::size_t{1}, object_buffers.size()) * sizeof(RayGeometry),
+                             std::max(std::size_t{1}, objects.indices.size()) * sizeof(RayGeometry),
                              vk::BufferUsageFlagBits2::eStorageBuffer |
                                  vk::BufferUsageFlagBits2::eShaderDeviceAddress,
                              vma::AllocationCreateFlagBits::eHostAccessSequentialWrite);
@@ -43,7 +66,7 @@ void FrameResources::upload_ray_geometry(Device const &device, FrameScene const 
     std::vector<RayGeometry> geometry(scene.draws.size());
     for (auto i : ray_scene.draw_indices()) {
         auto const &mesh = *scene.draws[i].mesh;
-        geometry[i] = {mesh.vertex_address(), mesh.index_address(), object_indices[i],
+        geometry[i] = {mesh.vertex_address(), mesh.index_address(), objects.indices[i],
                        material_indices[i], mesh.index_stride()};
     }
     if (!geometry.empty())
@@ -125,8 +148,9 @@ void FrameResources::upload_uniforms(Device const &device, FrameScene const &sce
             object.water_blend = water.blend;
             object.water_time = water.time;
         }
-        object_buffers[i].upload(std::as_bytes(std::span{&object, 1}));
+        objects.write(i, object);
     }
+    objects.flush(scene.draws.size());
 }
 
 HeapIndex FrameResources::image_index(std::optional<HeapIndex> &slot, GpuImage const &image)

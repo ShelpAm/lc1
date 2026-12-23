@@ -52,7 +52,8 @@ vk::AccelerationStructureGeometryKHR GpuMesh::acceleration_geometry() const
 }
 
 void GpuMesh::finish_deformations(Device const &device, vk::raii::CommandBuffer const &commands,
-                                  std::span<MeshDeformation const> updates, bool ray_queries)
+                                  std::span<MeshDeformation const> updates,
+                                  AccelerationScratch &scratch)
 {
     if (updates.empty())
         return;
@@ -60,6 +61,7 @@ void GpuMesh::finish_deformations(Device const &device, vk::raii::CommandBuffer 
     std::vector<vk::AccelerationStructureBuildGeometryInfoKHR> builds;
     std::vector<vk::AccelerationStructureBuildRangeInfoKHR> ranges(updates.size());
     std::vector<vk::AccelerationStructureBuildRangeInfoKHR const *> range_pointers;
+    vk::DeviceSize scratch_bytes = 0;
     builds.reserve(updates.size());
     range_pointers.reserve(updates.size());
     for (std::size_t i = 0; i < updates.size(); ++i) {
@@ -74,22 +76,22 @@ void GpuMesh::finish_deformations(Device const &device, vk::raii::CommandBuffer 
             // The slot fence has completed the first copy; topology never changes.
             mesh.index_staging_.reset();
         }
-        if (ray_queries) {
-            geometries[i] = mesh.acceleration_geometry();
-            if (!mesh.acceleration_structure_)
-                mesh.acceleration_structure_.emplace(
-                    device, vk::AccelerationStructureTypeKHR::eBottomLevel, geometries[i],
-                    mesh.index_count_ / 3,
-                    vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastBuild |
-                        vk::BuildAccelerationStructureFlagBitsKHR::eAllowUpdate);
-            builds.push_back(mesh.acceleration_structure_->build_info(
-                geometries[i], mesh.acceleration_initialized_
-                                   ? vk::BuildAccelerationStructureModeKHR::eUpdate
-                                   : vk::BuildAccelerationStructureModeKHR::eBuild));
-            ranges[i].primitiveCount = mesh.index_count_ / 3;
-            range_pointers.push_back(&ranges[i]);
-            mesh.acceleration_initialized_ = true;
-        }
+        geometries[i] = mesh.acceleration_geometry();
+        if (!mesh.acceleration_structure_)
+            mesh.acceleration_structure_.emplace(
+                device, vk::AccelerationStructureTypeKHR::eBottomLevel, geometries[i],
+                mesh.index_count_ / 3,
+                vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastBuild |
+                    vk::BuildAccelerationStructureFlagBitsKHR::eAllowUpdate);
+        auto const mode = mesh.acceleration_initialized_
+                              ? vk::BuildAccelerationStructureModeKHR::eUpdate
+                              : vk::BuildAccelerationStructureModeKHR::eBuild;
+        // Resolve aligned offsets once the full batch size is known.
+        builds.push_back(
+            mesh.acceleration_structure_->build_info(geometries[i], mode, scratch_bytes));
+        scratch_bytes += scratch.aligned(mesh.acceleration_structure_->scratch_size(mode));
+        ranges[i].primitiveCount = mesh.index_count_ / 3;
+        range_pointers.push_back(&ranges[i]);
     }
     vk::MemoryBarrier2 const ready{
         .srcStageMask =
@@ -104,30 +106,27 @@ void GpuMesh::finish_deformations(Device const &device, vk::raii::CommandBuffer 
                          vk::AccessFlagBits2::eIndexRead | vk::AccessFlagBits2::eShaderRead |
                          vk::AccessFlagBits2::eAccelerationStructureReadKHR};
     commands.pipelineBarrier2(vk::DependencyInfo{}.setMemoryBarriers(ready));
-    // Each mesh owns distinct BLAS storage and scratch, so these builds can run independently.
-    if (!builds.empty())
-        commands.buildAccelerationStructuresKHR(builds, range_pointers);
-    vk::MemoryBarrier2 const built{
-        .srcStageMask = vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR,
-        .srcAccessMask = vk::AccessFlagBits2::eAccelerationStructureWriteKHR,
-        .dstStageMask = vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR |
-                        vk::PipelineStageFlagBits2::eComputeShader |
-                        vk::PipelineStageFlagBits2::eFragmentShader,
-        .dstAccessMask = vk::AccessFlagBits2::eAccelerationStructureReadKHR};
-    commands.pipelineBarrier2(vk::DependencyInfo{}.setMemoryBarriers(built));
-    for (auto const &update : updates)
+    auto const base = scratch.reserve(scratch_bytes);
+    for (auto &build : builds)
+        build.scratchData.deviceAddress += base;
+    commands.buildAccelerationStructuresKHR(builds, range_pointers);
+    AccelerationStructure::finish_batch(commands);
+    for (auto const &update : updates) {
         update.mesh->deformation_initialized_ = true;
+        update.mesh->acceleration_initialized_ = true;
+    }
 }
 
 void GpuMesh::ensure_acceleration_structure(Device const &device,
-                                            vk::raii::CommandBuffer const &commands) const
+                                            vk::raii::CommandBuffer const &commands,
+                                            AccelerationScratch &scratch) const
 {
     if (acceleration_initialized_)
         return;
     auto const geometry = acceleration_geometry();
     acceleration_structure_.emplace(device, vk::AccelerationStructureTypeKHR::eBottomLevel,
                                     geometry, index_count_ / 3);
-    acceleration_structure_->build(commands, geometry, index_count_ / 3);
+    acceleration_structure_->build(commands, geometry, index_count_ / 3, scratch);
     acceleration_initialized_ = true;
 }
 

@@ -6,10 +6,13 @@ ImGui 官方 Vulkan 后端仍管理自己的 pipeline、pipeline layout 和 desc
 
 ## 资源与状态
 
-`Renderer` 持有 `skinning.spv` 的 `skinMain` compute shader object。
-Push data 是当前一批任务的 64 位 device address。每组 128 个线程处理同一 mesh 的连续顶点，
-按 32 字节的任务记录读取绑定数据、输出和 palette 地址以及有效顶点数。每次 dispatch 最多 65535 组。
-每个 palette 矩阵按列保存 12 个 float；输出沿用 Vertex 的 60 字节步长，供光栅、BLAS 和 ray hit 共用。
+`mesh_vertex.slang` 为顶点和计算着色器提供同一个蒙皮函数。每个变换按列保存 12 个 float。
+纯光栅帧的材质 pass 通过 24 字节 push data 传入帧描述符索引和两个 64 位地址，分别指向顶点分组和变换表。
+刚性或已变形的网格将两个地址置零。
+
+有射线查询时，`skinning.spv` 的 `skinMain` 通过 push data 取得当前批次的 64 位任务表地址。
+每组 128 个线程处理同一 mesh 的连续顶点，从 40 字节的任务记录读取绑定顶点、输出、分组和变换表地址以及有效顶点数。
+每次 dispatch 最多 65535 组。输出沿用 Vertex 的 60 字节步长，供光栅、BLAS 和 ray hit 共用。
 输入与帧槽生命周期见[骨骼蒙皮](resources.md#骨骼蒙皮)。
 
 `RayQueryShadows` 单独持有 compute shader object，绑定 `traceMain` 后 dispatch。

@@ -82,6 +82,16 @@ void linear_and_independent_playback()
           "interpolate keys with a nonzero start time");
     check(near(glm::vec3{first.model_matrices()[1][3]}, {2, 3, 0}),
           "animated parents move child nodes");
+    ModelState seek{model.definition()};
+    seek.set_local_transform(1, {.translation = {42, 0, 0}});
+    seek.play_animation(0, false, 2);
+    check(seek.playback()->time == first.playback()->time && !seek.playback()->looping &&
+              seek.model_matrices() == first.model_matrices(),
+          "a timed start samples from the default pose exactly as one advance would");
+    seek.play_animation(0, true, 6.5F);
+    check(seek.playback()->time == 0.5, "a timed looping start wraps multiple periods");
+    seek.play_animation(0, false, 100);
+    check(seek.playback()->time == 3, "a timed one-shot start clamps to the last frame");
     first.update_animation(100);
     check(first.playback()->time == 3 && near(first.local_transforms()[0].translation, {4, 0, 0}),
           "nonlooping playback holds the final pose");
@@ -202,6 +212,8 @@ void invalid_data_and_atomic_updates()
     instance.play_animation(0, true);
     instance.update_animation(0.5F);
     rejects([&] { instance.play_animation(1, true); });
+    rejects([&] { instance.play_animation(0, false, -1.0F); });
+    rejects([&] { instance.play_animation(0, true, std::numeric_limits<float>::infinity()); });
     rejects([&] { instance.update_animation(-1); });
     rejects([&] { instance.update_animation(std::numeric_limits<float>::quiet_NaN()); });
     check(instance.playback()->time == 0.5 &&
@@ -214,6 +226,7 @@ void invalid_data_and_atomic_updates()
     ModelDefinition::Source const crossing = animated_model({.channels = {channel}});
     ModelState scale{crossing.definition()};
     scale.play_animation(0, true);
+    rejects([&] { scale.play_animation(0, false, 0.5F); });
     rejects([&] { scale.update_animation(0.5F); });
     check(scale.playback()->time == 0 && near(scale.local_transforms()[0].scale, {1, 1, 1}),
           "an interpolated singular scale cannot partially commit the pose or time");

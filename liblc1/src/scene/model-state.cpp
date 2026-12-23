@@ -18,10 +18,18 @@ glm::mat4 compose_world_matrix(glm::mat4 const &world, glm::mat4 const &local)
         throw Error("model node world transform must be invertible");
     return matrix;
 }
+
+double playback_time(double time, double duration, bool looping)
+{
+    if (duration == 0)
+        return 0;
+    return looping ? std::fmod(time, duration) : std::min(time, duration);
+}
 } // namespace
 
 ModelState::ModelState(ModelDefinition const &definition) : definition_(&definition)
 {
+    local_transforms_.reserve(definition.nodes().size());
     for (auto const &node : definition.nodes())
         local_transforms_.push_back(node.transform);
 }
@@ -68,19 +76,23 @@ std::vector<glm::mat4> ModelState::model_matrices() const
     return matrices;
 }
 
-void ModelState::play_animation(std::size_t animation, bool looping)
+void ModelState::play_animation(std::size_t animation, bool looping, float start_seconds)
 {
     if (animation >= definition_->animations().size())
         throw Error("model animation index is out of range");
+    if (!std::isfinite(start_seconds) || start_seconds < 0.0F)
+        throw Error("animation start must be finite and nonnegative");
+    auto const &clip = definition_->animations()[animation];
+    auto const time = playback_time(start_seconds, clip.duration(), looping);
     std::vector<NodeTransform> pose;
     pose.reserve(definition_->nodes().size());
     for (auto const &node : definition_->nodes())
         pose.push_back(node.transform);
-    definition_->animations()[animation].sample(0.0F, pose);
+    clip.sample(static_cast<float>(time), pose);
     for (auto const &transform : pose)
         transform.matrix();
     local_transforms_ = std::move(pose);
-    playback_ = AnimationPlayback{.animation = animation, .looping = looping};
+    playback_ = AnimationPlayback{.animation = animation, .time = time, .looping = looping};
 }
 
 void ModelState::set_playback_rate(float rate)
@@ -98,14 +110,9 @@ void ModelState::update_animation(float delta_seconds)
     if (!playback_)
         return;
     auto const &clip = definition_->animations()[playback_->animation];
-    double const duration = clip.duration();
-    double time = playback_->time + static_cast<double>(delta_seconds) * playback_->rate;
-    if (duration == 0.0)
-        time = 0.0;
-    else if (playback_->looping)
-        time = std::fmod(time, duration);
-    else
-        time = std::min(time, duration);
+    auto const time =
+        playback_time(playback_->time + static_cast<double>(delta_seconds) * playback_->rate,
+                      clip.duration(), playback_->looping);
     auto pose = local_transforms_;
     clip.sample(static_cast<float>(time), pose);
     for (auto const &transform : pose)
@@ -180,7 +187,22 @@ glm::mat4 ModelState::node_world_matrix(std::size_t node) const
 {
     if (node >= local_transforms_.size())
         throw Error("model instance node index is out of range");
-    return compose_world_matrix(world_transform, model_matrices()[node]);
+    // Preserve model_matrices()'s multiplication order, even for scaled or reflected joints.
+    // Very deep imported hierarchies can use the existing iterative evaluator without recursion.
+    std::array<std::size_t, 64> chain;
+    std::size_t size = 0;
+    auto root = node;
+    auto const nodes = definition_->nodes();
+    while (auto const parent = nodes[root].parent_index) {
+        if (size == chain.size())
+            return compose_world_matrix(world_transform, model_matrices()[node]);
+        chain[size++] = root;
+        root = *parent;
+    }
+    auto matrix = local_transforms_[root].matrix();
+    while (size > 0)
+        matrix = matrix * local_transforms_[chain[--size]].matrix();
+    return compose_world_matrix(world_transform, matrix);
 }
 
 glm::quat ModelState::node_rotation(std::size_t node) const

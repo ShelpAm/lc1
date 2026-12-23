@@ -164,12 +164,13 @@ NodeTransform node_transform(tinygltf::Node const &node)
     return result;
 }
 
-Mesh import_primitive(tinygltf::Model const &model, tinygltf::Primitive const &primitive,
-                      std::vector<VertexInfluences> &influences)
+struct Attributes {
+    std::vector<Vertex> vertices;
+    std::vector<VertexInfluences> influences;
+};
+
+Attributes read_attributes(tinygltf::Model const &model, tinygltf::Primitive const &primitive)
 {
-    if ((primitive.mode != -1 && primitive.mode != TINYGLTF_MODE_TRIANGLES) ||
-        !primitive.targets.empty() || !primitive.extensions.empty())
-        throw Error("unsupported glTF primitive mode, morph targets or extensions");
     auto const position = primitive.attributes.find("POSITION");
     if (position == primitive.attributes.end())
         throw Error("glTF primitive has no POSITION");
@@ -178,6 +179,7 @@ Mesh import_primitive(tinygltf::Model const &model, tinygltf::Primitive const &p
     if (positions.count() == 0 || positions.count() > std::numeric_limits<std::uint32_t>::max())
         throw Error("invalid glTF vertex count");
     std::vector<Vertex> vertices(positions.count());
+    std::vector<VertexInfluences> influences;
     for (std::size_t i = 0; i < vertices.size(); ++i) {
         vertices[i].position = positions.vec3(i);
         vertices[i].uv = {0, 0};
@@ -217,7 +219,6 @@ Mesh import_primitive(tinygltf::Model const &model, tinygltf::Primitive const &p
             influences[i].weights /= sum;
         }
     }
-    bool has_normals = false;
     for (auto const &[name, index] : primitive.attributes) {
         if (name == "POSITION" || name == "JOINTS_0" || name == "WEIGHTS_0")
             continue;
@@ -261,8 +262,14 @@ Mesh import_primitive(tinygltf::Model const &model, tinygltf::Primitive const &p
                     throw Error("glTF vertex alpha is unsupported");
             }
         }
-        has_normals |= name == "NORMAL";
     }
+    return {std::move(vertices), std::move(influences)};
+}
+
+Mesh import_primitive(tinygltf::Model const &model, tinygltf::Primitive const &primitive,
+                      Attributes &attributes, std::vector<VertexInfluences> &influences)
+{
+    auto &vertices = attributes.vertices;
     std::vector<std::uint32_t> indices;
     if (primitive.indices >= 0) {
         AccessorReader values{model, primitive.indices, TINYGLTF_TYPE_SCALAR};
@@ -285,10 +292,11 @@ Mesh import_primitive(tinygltf::Model const &model, tinygltf::Primitive const &p
     }
     if (indices.empty() || indices.size() % 3 != 0)
         throw Error("glTF primitive requires complete triangles");
-    if (!has_normals) {
+    if (!primitive.attributes.contains("NORMAL")) {
         std::vector<Vertex> flat;
-        std::vector<VertexInfluences> flat_influences;
         flat.reserve(indices.size());
+        if (!attributes.influences.empty())
+            influences.reserve(indices.size());
         for (std::size_t i = 0; i < indices.size(); i += 3) {
             auto const normal =
                 glm::cross(vertices[indices[i + 1]].position - vertices[indices[i]].position,
@@ -299,14 +307,14 @@ Mesh import_primitive(tinygltf::Model const &model, tinygltf::Primitive const &p
                 auto vertex = vertices[indices[i + corner]];
                 vertex.normal = glm::normalize(normal);
                 flat.push_back(vertex);
-                if (!influences.empty())
-                    flat_influences.push_back(influences[indices[i + corner]]);
+                if (!attributes.influences.empty())
+                    influences.push_back(attributes.influences[indices[i + corner]]);
             }
         }
-        vertices = std::move(flat);
-        influences = std::move(flat_influences);
         std::iota(indices.begin(), indices.end(), 0U);
+        return {std::move(flat), std::move(indices)};
     }
+    influences = std::move(attributes.influences);
     return {std::move(vertices), std::move(indices)};
 }
 
@@ -411,8 +419,10 @@ AnimatedHierarchy import_hierarchy(tinygltf::Model const &source,
         throw Error("glTF hierarchy contains an unreachable cycle");
 
     std::vector<AnimationClip> animations;
+    animations.reserve(source.animations.size());
     for (auto const &animation : source.animations) {
         AnimationClip clip{.name = animation.name, .channels = {}};
+        clip.channels.reserve(animation.channels.size());
         for (auto const &channel : animation.channels) {
             auto const &target = element(source.nodes, channel.target_node);
             auto const mapped = mapping[static_cast<std::size_t>(channel.target_node)];
@@ -443,8 +453,10 @@ AnimatedHierarchy import_hierarchy(tinygltf::Model const &source,
             values.require_float();
             if (times.count() != values.count())
                 throw Error("glTF animation key count mismatch");
+            imported.times.reserve(times.count());
             if (rotation)
                 imported.values = std::vector<glm::quat>{};
+            std::visit([&](auto &keys) { keys.reserve(times.count()); }, imported.values);
             for (std::size_t i = 0; i < times.count(); ++i) {
                 imported.times.push_back(static_cast<float>(times.read(i)));
                 if (rotation)
@@ -522,13 +534,26 @@ ModelDefinition::Source ModelDefinition::load_from_gltf(std::filesystem::path co
     }
 
     std::vector<Mesh> meshes;
-    std::vector<std::vector<VertexInfluences>> influences;
+
+    struct PrimitiveSkin {
+        std::vector<VertexInfluences> influences;
+        std::uint32_t highest_unused_joint = 0;
+    };
+
+    std::vector<PrimitiveSkin> primitive_skins;
     std::vector<std::vector<std::size_t>> mesh_indices(source.meshes.size());
     for (std::size_t i = 0; i < source.meshes.size(); ++i) {
         auto const &mesh = source.meshes[i];
         if (!mesh.weights.empty())
             throw Error("glTF morph weights are unsupported");
+        // Material splits commonly share every accessor. Flat shading expands only indexed
+        // corners, so keep the decoded input until a different stream replaces it.
+        Attributes attributes;
+        tinygltf::Primitive const *previous = nullptr;
         for (auto const &primitive : mesh.primitives) {
+            if ((primitive.mode != -1 && primitive.mode != TINYGLTF_MODE_TRIANGLES) ||
+                !primitive.targets.empty() || !primitive.extensions.empty())
+                throw Error("unsupported glTF primitive mode, morph targets or extensions");
             if (!imported_materials.materials.empty()) {
                 auto const material = primitive.material < 0
                                           ? source.materials.size()
@@ -543,8 +568,49 @@ ModelDefinition::Source ModelDefinition::load_from_gltf(std::filesystem::path co
                 imported_materials.mesh_materials.push_back(material);
             }
             mesh_indices[i].push_back(meshes.size());
-            influences.emplace_back();
-            meshes.push_back(import_primitive(source, primitive, influences.back()));
+            auto &binding = primitive_skins.emplace_back();
+            if (!previous || primitive.attributes != previous->attributes)
+                attributes = read_attributes(source, primitive);
+            meshes.push_back(import_primitive(source, primitive, attributes, binding.influences));
+            previous = primitive.attributes.contains("NORMAL") ? nullptr : &primitive;
+            if (previous || primitive.indices < 0)
+                continue;
+
+            // Validate the full accessor in Mesh first. Only the referenced subset belongs to
+            // this primitive's bounds, deformation and GPU buffers. Preserve triangle order.
+            auto &geometry = meshes.back();
+            auto &vertices = geometry.vertices_;
+            auto &weights = binding.influences;
+            std::vector<std::uint32_t> remap(vertices.size());
+            for (auto index : geometry.indices_)
+                remap[index] = 1;
+            std::uint32_t count = 0;
+            for (std::size_t v = 0; v < vertices.size(); ++v) {
+                if (!remap[v]) {
+                    if (!weights.empty())
+                        for (int j = 0; j < 4; ++j)
+                            binding.highest_unused_joint =
+                                std::max(binding.highest_unused_joint, weights[v].joints[j]);
+                    continue;
+                }
+                remap[v] = count;
+                if (v != count) {
+                    vertices[count] = vertices[v];
+                    if (!weights.empty())
+                        weights[count] = weights[v];
+                }
+                ++count;
+            }
+            if (count != vertices.size()) {
+                for (auto &index : geometry.indices_)
+                    index = remap[index];
+                vertices.resize(count);
+                vertices.shrink_to_fit();
+                if (!weights.empty()) {
+                    weights.resize(count);
+                    weights.shrink_to_fit();
+                }
+            }
         }
     }
     auto [nodes, mapping, animations] = import_hierarchy(source, &mesh_indices);
@@ -588,14 +654,17 @@ ModelDefinition::Source ModelDefinition::load_from_gltf(std::filesystem::path co
         auto const &primitives = element(mesh_indices, node.mesh);
         for (std::size_t p = 0; p < primitives.size(); ++p) {
             auto const mesh = primitives[p];
-            if (influences[mesh].empty())
+            auto const &binding = primitive_skins[mesh];
+            if (binding.influences.empty())
                 throw Error("glTF skinned mesh requires vertex influences");
+            if (binding.highest_unused_joint >= skin.joints.size())
+                throw Error("invalid skin vertex influence");
             auto const target = primitives.size() == 1 ? *mapping[i] : *mapping[i] + 1 + p;
             bindings.push_back({.node = target,
                                 .skin = skin,
                                 .vertices = meshes[mesh].vertices_,
                                 .indices = meshes[mesh].indices_,
-                                .influences = influences[mesh]});
+                                .influences = binding.influences});
         }
     }
     return ModelDefinition::Source{std::move(meshes), std::move(nodes), std::move(animations),

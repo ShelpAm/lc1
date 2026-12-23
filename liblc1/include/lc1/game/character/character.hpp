@@ -4,6 +4,7 @@
 #include "lc1/game/simulation-settings.hpp"
 
 #include "lc1/game/world/ore-node.hpp"
+#include "lc1/game/world/tree.hpp"
 
 #include "lc1/game/character/animation-motion.hpp"
 #include "lc1/game/character/bag.hpp"
@@ -19,6 +20,7 @@
 #include "lc1/game/character/weapon.hpp"
 #include "lc1/game/party/companion-order.hpp"
 #include "lc1/game/physics/character-motion.hpp"
+#include "lc1/game/physics/world-collision.hpp"
 #include "lc1/scene/transform.hpp"
 
 #include <cstddef>
@@ -44,7 +46,6 @@ class Faction;
 class Interactable;
 class Party;
 class Weapon;
-struct Tree;
 struct EquipmentProperty;
 
 enum class CharacterStatus : std::uint8_t {

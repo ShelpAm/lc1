@@ -34,7 +34,8 @@ struct DrawItem {
     // Owned deformation snapshot; bind indices borrow the model asset, like mesh.
     std::shared_ptr<std::vector<Vertex> const> skinned_vertices{};
     std::shared_ptr<std::vector<glm::mat4x3> const> skin_palette{};
-    GpuBuffer const *skin_input = nullptr; // Borrowed from GpuModel for GPU snapshots.
+    GpuBuffer const *skin_input = nullptr; // Per-vertex group indices borrowed from GpuModel.
+    std::size_t skin_offset = 0;           // Byte offset in the raster frame slot transform buffer.
     std::array<glm::vec3, 2> skinned_bounds{};
     bool skinned_has_tangents = false;
     std::span<std::uint32_t const> skin_indices{};

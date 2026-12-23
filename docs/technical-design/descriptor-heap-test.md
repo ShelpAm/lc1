@@ -119,8 +119,10 @@ auto const sampler_index = cache.sampler();
 ```
 
 同一资源重复查询返回相同索引，不重复分配；不同资源不会因内容相同而合并。
-当前 heap 只支持整张 sampled image view、整块 uniform buffer 和一种固定 sampler，
-cache 保持这个范围。若未来增加 view、offset/range、layout 或 sampler 参数，必须同时
+cache 只处理整张 sampled image view、整块 uniform buffer 和一种固定 sampler。
+每帧的 frame、object、material 表直接调用 `DescriptorHeap::allocate_buffer(buffer, offset, size)`，
+每条记录占一个对齐的独立区间。测试检查零长度、越界和未对齐的请求在分配槽位前被拒绝。
+若未来为 cache 增加 view、offset/range、layout 或 sampler 参数，必须同时
 扩展 key，不能将不同描述符当作同一个缓存项。
 
 image 以 `vk::ImageView`、buffer 以 `vk::Buffer` 为键，不使用 C++ 对象地址；移动资源

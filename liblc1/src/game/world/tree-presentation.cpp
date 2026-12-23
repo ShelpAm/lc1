@@ -111,8 +111,7 @@ void TreePresentation::update(std::span<Tree const> trees)
             pose.visible = true;
             if (!animated)
                 return;
-            pose.play_animation(part.animation, false);
-            pose.update_animation(tree.instance.fall_time);
+            pose.play_animation(part.animation, false, tree.instance.fall_time);
             auto transform = pose.local_transforms()[part.pivot];
             auto const &offset = tree.instance.log_offset;
             transform.translation += glm::vec3{offset[0], offset[1], offset[2]};
