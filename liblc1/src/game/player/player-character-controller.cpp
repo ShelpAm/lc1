@@ -102,7 +102,7 @@ PlayerControls PlayerCharacterController::read_input(GameInputRouter const &inpu
                 frame.mouse_enabled && !frame.view_changed && input.held(GameAction::SwingWeapon),
             .release_attack = frame.mouse_enabled && !frame.view_changed &&
                               input.released(GameAction::SwingWeapon),
-            .point = frame.mouse_enabled && input.held(GameAction::Point),
+            .point = frame.mouse_enabled && input.held(GameAction::SwingWeapon),
             .nod = frame.keyboard_enabled && input.pressed(GameAction::Nod),
             .interact = frame.keyboard_enabled && input.pressed(GameAction::Interact),
             .response_index = frame.keyboard_enabled ? response_index(input) : -1};

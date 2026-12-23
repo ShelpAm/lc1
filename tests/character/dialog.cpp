@@ -322,7 +322,7 @@ void recruitment_dialog()
 
     dialog.start(player, npc);
     auto const bindings = lc1::default_game_bindings();
-    lc1::GameInputRouter router{bindings, lc1::GameInputContext::Gameplay};
+    lc1::GameInputRouter router{bindings, lc1::GameInputContext::Dialog};
     lc1::InputState input;
     input.on_key(lc1::Key::Digit1, true);
     router.update(input);
@@ -401,10 +401,8 @@ void recruitment_dialog()
 
     input.begin_frame();
     input.on_key(lc1::Key::Digit2, true);
-    router.push(lc1::GameInputContext::Ui);
-    router.update(input);
+    router.update(input, lc1::active_input_contexts({.menu = true}).view());
     check(!router.pressed(lc1::GameAction::DialogResponse1), "UI context gates response input");
-    router.pop();
     router.update(input);
     check(router.pressed(lc1::GameAction::DialogResponse1), "key 2 selects the second response");
 }

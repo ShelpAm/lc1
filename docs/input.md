@@ -4,20 +4,35 @@
 
 - `Window` 拥有原始 `InputState`，不解释游戏按键。`Window`/`input.hpp` 不包含 Vulkan，输入头也不包含 GLFW。
 - `lc1/platform/input.hpp` 只提供设备状态和 `BasicInputRouter` 模板；游戏动作、context、类型别名和默认绑定属于
-  `game/actions.*`。游戏通过 `GameAction` 查询动作；`GameInputContext::Ui` 刻意无绑定，用来屏蔽玩法。
-  Escape 映射为 `ToggleMenu`：切换暂停叠加层（调试面板 + 菜单），不退出游戏。
+  `game/actions.*`。游戏通过 `GameAction` 查询动作。每帧根据 GameUi、玩家快照、镜头、焦点和 ImGui 状态重建有效层，按下表从高到低解析。每个物理键由第一条匹配绑定消费。`Overlay` 让未绑定的键继续向下传递，`Exclusive` 截断下层。
+
+| Context | Policy | 生效条件与主要按键 |
+|---|---|---|
+| Unfocused / TextInput | Exclusive | 失焦、切换角色或编辑文本，屏蔽游戏动作 |
+| Modal / Menu | Exclusive | Esc 先关闭存读档窗口，再从菜单或设置返回游戏 |
+| Inventory | Exclusive | B 或 Esc 关闭角色面板 |
+| Dialog | Overlay | 1–4 回答，F 或 Esc 结束对话，屏蔽攻击和指挥 |
+| FormationOrders | Overlay | F1–F7 选择当前页的具体命令 |
+| Command | Overlay | 鼠标框选和部署，Esc 退出。屏蔽 F 交互 |
+| Service | Overlay | 交易或住宿时 1–4 选择服务，显式进入指挥后停用 |
+| Oblique | Overlay | 非飞行的斜俯视角，Space 只回中 |
+| Gameplay | Overlay | 移动、战斗、交互、数字选队、F1–F4、F6 打开命令页 |
+| Global | Overlay | Esc 菜单、B 背包、F10 光照、F11 输入调试、F12 快速存档 |
+
+同一 Context 中重复绑定同一 Key 会在构造 Router 时报告错误。可同时生效的层之间复用 Key 时，高优先级绑定须显式标记 `overrides`。F11 显示当前层和策略、活动键解析到的 Action 和 Context，并保留最后一次按键记录。
+
 - [南田村场所](design/settlement-life.md#南田村第一版)复用对话数字键。进行对话或打开指挥面板时不会触发交易。
 - 玩家移动默认 Run，按住 Left Alt 切换为 Walk，按住 Left Shift 切换为 Sprint。两者同时按住时 Sprint 优先。
-- 路由器只解析栈顶 context，每次 update 从头计算，重复调用保持幂等。多个键绑定同一动作时，
+- 按住的键保留原动作归属。动作失去最后一个按住的键时，正常松开产生 `released`，切换层、鼠标被 UI 接管或失焦导致的中断产生 `cancelled`。被取消的键需要重新按下才能触发下一动作。打开背包会取消拉弓，关闭时仍按着的鼠标不会重新攻击。多个键绑定同一动作时，
   `released` 必须与 `!held` 相与；`pressed` 不做同样屏蔽。保留 GLFW ↔ Key 映射的完整性和唯一性断言。
 - `poll_events()` 先调用 `begin_frame()` 再处理 GLFW 事件；`wait_events()` 不构成帧边界。
   游戏动作忽略 `GLFW_REPEAT`；失焦释放全部按键；捕获变化、重新聚焦、指针重新进入均重置鼠标位移基线。
 - GameSession 在更新入口解析一次动作，先处理视角切换，再准备玩家输入帧；切换帧丢弃观察位移。主线程把路由结果和视角帧复制为统一的 `PlayerControls` 消息，包含角色控制、交互和对话选项；交互门控复用视角帧的键盘启用状态。会话通过绑定了 `PlayerId` 的 Connection 提交。模拟线程的玩家控制器读取各自绑定的值输入，不访问路由器或设备。
   GameSession 根据菜单和视角状态直接调用 `Window::set_cursor_captured()`，由 Window 在捕获变化时重置基线。控制模式、焦点和 context 分别参与玩法门控，
   不能用是否捕获光标来反推输入是否启用。
-- `G` 切换[编队指挥](design/party.md#编队操作)，释放光标，Gameplay 内改用数字键选择编队。F1、F3、F5、F7、F8 切换命令页。框选、拖拽和预览只在本地，确认后通过 `PlayerControls::formation_orders` 按提交顺序送入模拟。失焦或切换角色时取消指挥模式。
+- [编队指挥](design/party.md#编队操作)支持数字键直接选队，G 展开详细面板。F6 队列页的二级键由当前阵型决定，禁用项不占用其他命令的位置。框选、拖拽和预览只在本地，确认后通过 `PlayerControls::formation_orders` 按提交顺序送入模拟。失焦、进入对话或切换角色时退出指挥。打开背包或菜单只暂停指挥，关闭后按当前状态恢复。
 - Esc 调试面板的 Relations 操作通过 `PlayerControls::social` 提交，渲染帧合并时保留尚未消费的单次请求，GameWorld 在移动前执行。见[外交与战斗](character.md#势力关系与战斗-ai)。
-- F2 按下时触发玩家单次点头，按住不重复；沿用玩法键盘输入门控。点头经过角色 intent 和动作序号发布，各观察者可播放同一动作。
+- N 按下时触发玩家单次点头，按住不重复；沿用玩法键盘输入门控。点头经过角色 intent 和动作序号发布，各观察者可播放同一动作。
 - P 每次按下切换当前角色的调试飞行，按住不重复。开启时 WASD 沿现有视角方向飞行，
   Space 按住沿世界 +Y 上升，Ctrl 按住沿 −Y 下降，Shift 加速；Space 不再跳跃或触发斜视角回中。
   飞行期间关闭角色碰撞、重力和第三人称相机碰撞；松开输入悬停，面板或失焦仍屏蔽移动。
@@ -63,3 +78,9 @@
 落铲点沿用命中的实际表面位置。刷子沿表面法线偏移，挖出浅坑，相邻铲痕平滑过渡。
 每次挥动在有效阶段结算一次。挖掘 Soil 或 Sand 获得一份 Soil，回填消耗一份。
 背包装不下、没有回填材料或修改会卡住角色时，地形和库存保持原状。
+
+## P5 自定义键位（后续，尚未实现）
+
+- 保留 C++ 默认绑定，按 Context、Action、Key 从用户 YAML 加载覆盖项。沿用重复绑定和跨层覆盖检查，错误提示定位到具体键和层。
+- 设置页按 Context 分组，支持录入按键、替换或清除绑定、显示冲突、恢复默认和保存。录入期间独占键盘和鼠标。
+- 验证保存后重启、旧配置缺项、无效键名、取消编辑以及键位提示与实际绑定同步。

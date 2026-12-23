@@ -267,7 +267,7 @@ lc1_add_suite(game_world lc1_game_world_tests lc1_game
         forest_logging prototype_logging tree_felling_and_processing crouch_checkpoint proportions_checkpoint
         debug_flight_input melee_damage_and_save control_physics_camera_order
         independent_interactions player_party_membership snapshot_lifetime
-        formation_layouts formation_commands bow_flight archery_equipment archery_damage archery_training archery_orders archery_movement formation_fire formation_march formation_passage
+        formation_layouts formation_depth formation_commands bow_flight archery_equipment archery_damage archery_training archery_orders archery_movement formation_fire formation_march formation_passage
         follow_detour character_contacts movement_during_npc_dialog social_rules party_hostility service_contracts dynamic_npc_roster world_and_save reload_world world_applies_control
         player_movement_and_save attack_animation_timing house_patrol_save
         village_residents daily_routine southfield_services scenario_inventory processing_checkpoint
@@ -292,7 +292,7 @@ lc1_add_suite(player_view lc1_player_view_tests lc1_game
 lc1_add_suite(game_ui lc1_game_ui_tests lc1_game
     SOURCES game-ui.cpp
     UNIT
-        panel_input_gate menu_overlay panel_binding quick_save_binding
+        panel_input_gate menu_overlay panel_binding quick_save_binding input_contexts keyboard_orders
     RUNTIME language_settings language_fallback
 )
 

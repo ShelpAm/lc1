@@ -55,7 +55,7 @@ void update_view(float delta_seconds, lc1::PlayerView &view, lc1::Continent cons
     for (auto key : keys)
         devices.on_key(key, true);
     auto bindings = lc1::default_game_bindings();
-    // Isolate camera recenter from the default Space binding that also requests a jump.
+    // This fixture requests recenter independently of view-specific Space ownership.
     bindings.push_back(
         {lc1::GameInputContext::Gameplay, lc1::GameAction::RecenterCamera, lc1::Key::Home});
     lc1::GameInputRouter input{bindings, lc1::GameInputContext::Gameplay};

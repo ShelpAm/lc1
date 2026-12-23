@@ -1,59 +1,142 @@
 #include "lc1/game/actions.hpp"
 #include <ranges>
+#include <rfl/enums.hpp>
 
 namespace lc1 {
 
+GameInputLayers active_input_contexts(InputModes m)
+{
+    using enum GameInputContext;
+    GameInputLayers result;
+    auto add = [&](GameInputContext c, InputPolicy policy = InputPolicy::Overlay) {
+        result.entries[result.count++] = {c, policy};
+    };
+    if (!m.focused)
+        add(Unfocused, InputPolicy::Exclusive);
+    else if (m.text)
+        add(TextInput, InputPolicy::Exclusive);
+    else if (m.modal)
+        add(Modal, InputPolicy::Exclusive);
+    else if (m.menu)
+        add(Menu, InputPolicy::Exclusive);
+    else if (m.inventory)
+        add(Inventory, InputPolicy::Exclusive);
+    else {
+        if (m.dialog)
+            add(Dialog);
+        else if (m.command) {
+            if (m.orders)
+                add(FormationOrders);
+            add(Command);
+        }
+        else if (m.service)
+            add(Service);
+        if (m.oblique)
+            add(Oblique);
+        add(Gameplay);
+        add(Global);
+    }
+    return result;
+}
+
+GameInputRouter::GameInputRouter(std::span<GameBinding const> bindings,
+                                 GameInputContext initial_context)
+    : BasicInputRouter(bindings, initial_context)
+{
+    // Enumerate reachable overlay combinations using the same priorities as gameplay.
+    for (bool dialog : {false, true})
+        for (bool command : {false, true}) {
+            auto layers = active_input_contexts({.dialog = dialog,
+                                                 .service = true,
+                                                 .orders = true,
+                                                 .command = command,
+                                                 .oblique = true});
+            std::array<GameBinding const *, key_count> seen{};
+            for (auto layer : layers.view())
+                for (auto const &b : bindings) {
+                    if (b.context != layer.context)
+                        continue;
+                    auto &prior = seen.at(std::size_t(b.key));
+                    if (prior && prior->context != b.context && !prior->overrides)
+                        throw Error("unmarked input conflict on {} between {} and {}",
+                                    rfl::enum_to_string(b.key), rfl::enum_to_string(prior->context),
+                                    rfl::enum_to_string(b.context));
+                    prior = &b;
+                }
+        }
+}
+
 std::vector<GameBinding> default_game_bindings()
 {
+    using enum GameInputContext;
     std::vector<GameBinding> bindings{
         // NOLINTBEGIN
-        {GameInputContext::Gameplay, GameAction::MoveForward, Key::W},
-        {GameInputContext::Gameplay, GameAction::MoveForward, Key::Up},
-        {GameInputContext::Gameplay, GameAction::MoveBackward, Key::S},
-        {GameInputContext::Gameplay, GameAction::MoveBackward, Key::Down},
-        {GameInputContext::Gameplay, GameAction::MoveLeft, Key::A},
-        {GameInputContext::Gameplay, GameAction::MoveLeft, Key::Left},
-        {GameInputContext::Gameplay, GameAction::MoveRight, Key::D},
-        {GameInputContext::Gameplay, GameAction::MoveRight, Key::Right},
-        {GameInputContext::Gameplay, GameAction::Walk, Key::LeftAlt},
-        {GameInputContext::Gameplay, GameAction::Sprint, Key::LeftShift},
-        {GameInputContext::Gameplay, GameAction::Crouch, Key::LeftControl},
-        {GameInputContext::Gameplay, GameAction::ToggleCrouch, Key::C},
-        {GameInputContext::Gameplay, GameAction::ToggleProne, Key::Z},
-        {GameInputContext::Gameplay, GameAction::Crouch, Key::RightControl},
-        {GameInputContext::Gameplay, GameAction::Jump, Key::Space},
-        {GameInputContext::Gameplay, GameAction::ToggleDebugFlight, Key::P},
-        {GameInputContext::Gameplay, GameAction::Nod, Key::F2},
-        {GameInputContext::Gameplay, GameAction::FillSoil, Key::MouseRight},
-        {GameInputContext::Gameplay, GameAction::SwingWeapon, Key::MouseLeft},
-        {GameInputContext::Gameplay, GameAction::Point, Key::MouseLeft},
-        {GameInputContext::Gameplay, GameAction::Interact, Key::F},
-        {GameInputContext::Gameplay, GameAction::DialogResponse0, Key::Digit1},
-        {GameInputContext::Gameplay, GameAction::DialogResponse1, Key::Digit2},
-        {GameInputContext::Gameplay, GameAction::DialogResponse2, Key::Digit3},
-        {GameInputContext::Gameplay, GameAction::DialogResponse3, Key::Digit4},
-        {GameInputContext::Gameplay, GameAction::QuickSave, Key::F12},
-        {GameInputContext::Gameplay, GameAction::TogglePlayerInfo, Key::B},
-        {GameInputContext::Gameplay, GameAction::ToggleMenu, Key::Escape},
-        {GameInputContext::Gameplay, GameAction::ToggleCameraView, Key::M},
-        {GameInputContext::Gameplay, GameAction::ToggleCameraLock, Key::Y},
-        {GameInputContext::Gameplay, GameAction::RecenterCamera, Key::Space},
-        {GameInputContext::Gameplay, GameAction::CycleLighting, Key::F4},
-        {GameInputContext::Gameplay, GameAction::IncreaseExposure, Key::PageUp},
-        {GameInputContext::Gameplay, GameAction::DecreaseExposure, Key::PageDown},
+        {Gameplay, GameAction::MoveForward, Key::W},
+        {Gameplay, GameAction::MoveForward, Key::Up},
+        {Gameplay, GameAction::MoveBackward, Key::S},
+        {Gameplay, GameAction::MoveBackward, Key::Down},
+        {Gameplay, GameAction::MoveLeft, Key::A},
+        {Gameplay, GameAction::MoveLeft, Key::Left},
+        {Gameplay, GameAction::MoveRight, Key::D},
+        {Gameplay, GameAction::MoveRight, Key::Right},
+        {Gameplay, GameAction::Walk, Key::LeftAlt},
+        {Gameplay, GameAction::Sprint, Key::LeftShift},
+        {Gameplay, GameAction::Crouch, Key::LeftControl},
+        {Gameplay, GameAction::ToggleCrouch, Key::C},
+        {Gameplay, GameAction::ToggleProne, Key::Z},
+        {Gameplay, GameAction::Crouch, Key::RightControl},
+        {Gameplay, GameAction::Jump, Key::Space},
+        {Gameplay, GameAction::ToggleDebugFlight, Key::P},
+        {Gameplay, GameAction::Nod, Key::N},
+        {Gameplay, GameAction::FillSoil, Key::MouseRight},
+        {Gameplay, GameAction::SwingWeapon, Key::MouseLeft},
+        {Gameplay, GameAction::Interact, Key::F},
+        {Global, GameAction::QuickSave, Key::F12},
+        {Global, GameAction::TogglePlayerInfo, Key::B},
+        {Global, GameAction::ToggleMenu, Key::Escape},
+        {Gameplay, GameAction::ToggleCameraView, Key::M},
+        {Gameplay, GameAction::ToggleCameraLock, Key::Y},
+        {Oblique, GameAction::RecenterCamera, Key::Space, true},
+        {Gameplay, GameAction::CycleLighting, Key::F10},
+        {Gameplay, GameAction::IncreaseExposure, Key::PageUp},
+        {Gameplay, GameAction::DecreaseExposure, Key::PageDown},
         // NOLINTEND
     };
-    bindings.push_back({GameInputContext::Gameplay, GameAction::CommandMode, Key::G});
-    for (int i = 0; i < 10; ++i)
-        bindings.push_back({GameInputContext::Gameplay,
-                            static_cast<GameAction>(int(GameAction::Group0) + i),
-                            static_cast<Key>(int(Key::Digit0) + i)});
-    for (auto [action, key] :
-         {std::pair{GameAction::MovementOrders, Key::F1},
-          std::pair{GameAction::ShapeOrders, Key::F3}, std::pair{GameAction::BattleOrders, Key::F5},
-          std::pair{GameAction::FireOrders, Key::F7},
-          std::pair{GameAction::SpacingOrders, Key::F8}})
-        bindings.push_back({GameInputContext::Gameplay, action, key});
+    bindings.push_back({Gameplay, GameAction::CommandMode, Key::G});
+    bindings.push_back({Global, GameAction::ToggleInputDebug, Key::F11});
+    bindings.push_back({Menu, GameAction::ToggleMenu, Key::Escape});
+    bindings.push_back({Modal, GameAction::ToggleMenu, Key::Escape});
+    bindings.push_back({Inventory, GameAction::TogglePlayerInfo, Key::B});
+    bindings.push_back({Inventory, GameAction::TogglePlayerInfo, Key::Escape});
+    bindings.push_back({Command, GameAction::CancelCommand, Key::Escape, true});
+    bindings.push_back({Command, GameAction::SelectSoldiers, Key::MouseLeft, true});
+    bindings.push_back({Command, GameAction::DeploySoldiers, Key::MouseRight, true});
+    bindings.push_back({Command, GameAction::Block, Key::F, true});
+    bindings.push_back({Dialog, GameAction::Interact, Key::Escape, true});
+    for (auto key : {Key::MouseLeft, Key::MouseRight, Key::G})
+        bindings.push_back({Dialog, GameAction::Block, key, true});
+    for (int i = 0; i < 10; ++i) {
+        auto key = static_cast<Key>(int(Key::Digit0) + i);
+        bindings.push_back({Gameplay, static_cast<GameAction>(int(GameAction::Group0) + i), key});
+        auto choice = i >= 1 && i <= 4
+                          ? static_cast<GameAction>(int(GameAction::DialogResponse0) + i - 1)
+                          : GameAction::Block;
+        bindings.push_back({Dialog, choice, key, true});
+        if (choice != GameAction::Block)
+            bindings.push_back({Service, choice, key, true});
+    }
+    for (int i = 0; i < 7; ++i) {
+        auto key = static_cast<Key>(int(Key::F1) + i);
+        if (i < 4 || key == Key::F6) {
+            auto page = key == Key::F6
+                            ? GameAction::SpacingOrders
+                            : static_cast<GameAction>(int(GameAction::MovementOrders) + i);
+            bindings.push_back({Gameplay, page, key});
+            bindings.push_back({Dialog, GameAction::Block, key, true});
+        }
+        bindings.push_back(
+            {FormationOrders, static_cast<GameAction>(int(GameAction::Order1) + i), key, true});
+    }
     return bindings;
 }
 

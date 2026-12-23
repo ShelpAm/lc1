@@ -934,10 +934,12 @@ void GameUi::open_save(std::string_view name)
 
 void GameUi::toggle_menu()
 {
-    // One key both opens and closes the overlay; opening it never quits.
-    if (state_ == State::InGame) {
+    if (save_open_ || load_open_) {
         save_open_ = false;
         load_open_ = false;
+        return;
+    }
+    if (state_ == State::InGame) {
         player_info_opened_ = false;
         state_ = State::MainMenu;
     }
@@ -1175,8 +1177,7 @@ GameUiActions GameUi::update(GameUiContext const &info)
             open_save(info.current_save == quick_save_slot ? std::string_view{}
                                                            : info.current_save);
         if (ImGui::Button((text_.save.load_title + "###save_load_title").c_str())) {
-            load_open_ = true;
-            save_open_ = false;
+            open_load();
             actions.refresh_saves = true;
         }
         ImGui::TextUnformatted(save_status().c_str());
@@ -1201,8 +1202,7 @@ GameUiActions GameUi::update(GameUiContext const &info)
         if (ImGui::Button((text_.menu.start + "###menu_start").c_str()))
             actions.start = true; // TODO
         if (ImGui::Button((text_.menu.load + "###menu_load").c_str())) {
-            load_open_ = true;
-            save_open_ = false;
+            open_load();
             actions.refresh_saves = true;
         }
         if (ImGui::Button((text_.menu.settings + "###menu_settings").c_str()))

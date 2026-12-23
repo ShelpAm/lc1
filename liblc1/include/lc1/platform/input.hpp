@@ -1,4 +1,7 @@
 #pragma once
+#include "lc1/error.hpp"
+#include <algorithm>
+#include <optional>
 
 #include <glm/glm.hpp>
 
@@ -224,54 +227,93 @@ class InputState {
 };
 
 // ActionEnum must use contiguous values starting at zero and end with Count.
-// ContextEnum and all binding policy belong to the caller. Only the top context resolves.
+enum class InputPolicy { Overlay, Exclusive };
+
+template <typename ContextEnum> struct InputLayer {
+    ContextEnum context;
+    InputPolicy policy = InputPolicy::Overlay;
+};
+
 template <typename ActionEnum, typename ContextEnum> struct BasicBinding {
     ContextEnum context;
     ActionEnum action;
     Key key;
+    bool overrides = false;
 };
 
 template <typename ActionEnum, typename ContextEnum> class BasicInputRouter {
   public:
     using Binding = BasicBinding<ActionEnum, ContextEnum>;
+    using Layer = InputLayer<ContextEnum>;
 
     BasicInputRouter(std::span<Binding const> bindings, ContextEnum initial_context)
-        : bindings_(bindings.begin(), bindings.end()), stack_{initial_context}
+        : bindings_(bindings.begin(), bindings.end()), initial_(initial_context)
     {
+        for (auto i = bindings_.begin(); i != bindings_.end(); ++i) {
+            if (std::size_t(i->key) >= key_count || std::size_t(i->action) >= action_count)
+                throw Error("invalid input binding");
+            for (auto j = bindings_.begin(); j != i; ++j)
+                if (j->context == i->context && j->key == i->key)
+                    throw Error("duplicate binding in context {} for key {}", int(i->context),
+                                int(i->key));
+        }
     }
 
-    void push(ContextEnum context) { stack_.push_back(context); }
-
-    void pop()
-    {
-        if (stack_.size() > 1)
-            stack_.pop_back();
-    }
-
-    ContextEnum active_context() const { return stack_.back(); }
-
-    // Recomputes action state from scratch; repeated updates are idempotent.
-    // Call after device events and context changes, before querying actions.
     void update(InputState const &input)
     {
+        Layer const layer{initial_};
+        update(input, std::span{&layer, 1});
+    }
+
+    // Resolve each physical key once, highest priority first. An unowned held key
+    // cannot start a new action until there is a fresh press.
+    void update(InputState const &input, std::span<Layer const> layers, bool capture_mouse = false)
+    {
+        auto const previous = held_;
         held_.fill(false);
         pressed_.fill(false);
         released_.fill(false);
-        for (auto const &binding : bindings_) {
-            if (binding.context != active_context())
-                continue;
-            auto const index = static_cast<std::size_t>(binding.action);
-            if (index >= action_count)
-                continue;
-            held_[index] = held_[index] || input.down(binding.key);
-            pressed_[index] = pressed_[index] || input.pressed(binding.key);
-            released_[index] = released_[index] || input.released(binding.key);
+        layers_.clear();
+        owners_.fill(std::nullopt);
+        for (auto layer : layers) {
+            layers_.push_back(layer);
+            for (auto const &b : bindings_) {
+                if (b.context != layer.context)
+                    continue;
+                auto k = std::size_t(b.key);
+                if (!owners_[k] && !(capture_mouse && k >= keyboard_key_count))
+                    owners_[k] = b;
+            }
+            if (layer.policy == InputPolicy::Exclusive)
+                break;
         }
-        // Releasing one binding does not end an action held by another binding.
-        // A new press remains visible even while another binding is held.
-        for (std::size_t index = 0; index < action_count; ++index)
-            released_[index] = released_[index] && !held_[index];
+        for (std::size_t k = 0; k < key_count; ++k) {
+            auto const key = static_cast<Key>(k);
+            auto const &binding = owners_[k];
+            auto const action = binding ? std::optional{binding->action} : std::nullopt;
+            if (input.pressed(key) || (first_update_ && input.down(key)))
+                latched_[k] = action;
+            else if (latched_[k] != action)
+                latched_[k].reset();
+            if (latched_[k]) {
+                auto i = std::size_t(*latched_[k]);
+                held_[i] |= input.down(key);
+                pressed_[i] |= input.pressed(key);
+                released_[i] |= input.released(key);
+            }
+            if (!input.down(key) && !input.released(key))
+                latched_[k].reset();
+        }
+        first_update_ = false;
+        for (std::size_t i = 0; i < action_count; ++i) {
+            released_[i] &= !held_[i];
+            cancelled_[i] = previous[i] && !held_[i] && !released_[i];
+        }
     }
+
+    auto const &owners() const { return owners_; }
+
+    std::span<Layer const> layers() const { return layers_; }
 
     bool held(ActionEnum action) const { return flag(held_, action); }
 
@@ -279,20 +321,25 @@ template <typename ActionEnum, typename ContextEnum> class BasicInputRouter {
 
     bool released(ActionEnum action) const { return flag(released_, action); }
 
+    bool cancelled(ActionEnum action) const { return flag(cancelled_, action); }
+
   private:
     static constexpr std::size_t action_count = static_cast<std::size_t>(ActionEnum::Count);
+    using Flags = std::array<bool, action_count>;
 
-    static bool flag(std::array<bool, action_count> const &flags, ActionEnum action)
+    static bool flag(Flags const &flags, ActionEnum action)
     {
-        auto const index = static_cast<std::size_t>(action);
+        auto index = static_cast<std::size_t>(action);
         return index < action_count && flags[index];
     }
 
     std::vector<Binding> bindings_;
-    std::vector<ContextEnum> stack_;
-    std::array<bool, action_count> held_{};
-    std::array<bool, action_count> pressed_{};
-    std::array<bool, action_count> released_{};
+    ContextEnum initial_;
+    bool first_update_ = true;
+    std::vector<Layer> layers_;
+    std::array<std::optional<Binding>, key_count> owners_{};
+    std::array<std::optional<ActionEnum>, key_count> latched_{};
+    Flags held_{}, pressed_{}, released_{}, cancelled_{};
 };
 
 } // namespace lc1

@@ -8,9 +8,121 @@
 #include <imgui.h>
 
 namespace lc1 {
+void GameUi::select_group(unsigned number, std::span<Formation const> groups)
+{
+    group_ = number;
+    selected_soldiers_.clear();
+    for (auto const &g : groups)
+        if (!number || number == g.number)
+            selected_soldiers_.insert(selected_soldiers_.end(), g.members.begin(), g.members.end());
+}
+
+std::vector<GameUi::CommandOption> GameUi::command_options(std::span<Formation const> groups,
+                                                           glm::vec3 pos, glm::vec3 aim) const
+{
+    auto const current =
+        std::ranges::find_if(groups, [&](auto const &g) { return !group_ || g.number == group_; });
+    auto const *group = current == groups.end() ? nullptr : &*current;
+    using enum FormationAction;
+    auto const &t = text_.formation;
+    std::vector<CommandOption> out;
+    auto add = [&](std::string label, FormationRequest request) {
+        request.number = group_;
+        out.push_back({std::move(label), std::move(request)});
+    };
+    if (command_page_ == 0 || command_page_ == 2) {
+        float yaw = glm::degrees(std::atan2(-aim.x, -aim.z));
+        using enum FormationOrder;
+        auto add_order = [&](FormationOrder order) {
+            auto point = glm::vec2{pos.x, pos.z} +
+                         glm::vec2{aim.x, aim.z} * (order == Retreat ? -10.F : 10.F);
+            add(t.orders[std::to_underlying(order)],
+                {.action = Order, .order = order, .point = point, .yaw = yaw});
+        };
+        if (command_page_ == 0) {
+            for (auto order : {Regroup, Follow, Charge, Hold, Retreat})
+                add_order(order);
+        }
+        else {
+            for (auto order : {Advance, Move, Engage, Drill})
+                add_order(order);
+            add(t.face, {.action = Face, .yaw = yaw});
+        }
+    }
+    else if (command_page_ == 1) {
+        using enum FormationShape;
+        for (auto shape : {Column, Line, Loose, ShieldWall, Wedge, Square, Circle})
+            add(t.shapes[std::to_underlying(shape)], {.action = Shape, .shape = shape});
+    }
+    else if (command_page_ == 3) {
+        add(t.fire, {.action = Fire, .enabled = true});
+        add(t.cease, {.action = Fire, .enabled = false});
+        add(t.lob, {.action = Lob, .enabled = !group || !group->lob.value()});
+        add(t.focus, {.action = Focus, .enabled = !group || !group->focus.value()});
+        add(t.kneel, {.action = Kneel, .enabled = !group || !group->kneel});
+    }
+    else {
+        auto const options =
+            group_ && group ? group->layout_options() : common_layout_options(groups);
+        for (auto option : options) {
+            add(t.layout[std::to_underlying(option.command)],
+                {.action = AdjustLayout, .adjustment = option.command});
+            out.back().enabled = option.enabled;
+        }
+    }
+    return out;
+}
+
+void GameUi::command_keys(GameInputRouter const &router, std::span<Formation const> groups,
+                          glm::vec3 pos, glm::vec3 aim, PlayerControls &controls)
+{
+    if (router.pressed(GameAction::CancelCommand)) {
+        set_commanding(false);
+        return;
+    }
+    if (router.pressed(GameAction::CommandMode)) {
+        if (!commanding_)
+            set_commanding(true);
+        else if (details_)
+            set_commanding(false);
+        else
+            details_ = true;
+        return;
+    }
+    for (unsigned i = 0; i <= 9; ++i)
+        if (router.pressed(static_cast<GameAction>(int(GameAction::Group0) + i))) {
+            commanding_ = true;
+            select_group(i, groups);
+            orders_open_ = false;
+            break;
+        }
+    for (int i = 0; i < 5; ++i)
+        if (router.pressed(static_cast<GameAction>(int(GameAction::MovementOrders) + i))) {
+            commanding_ = true;
+            command_page_ = i;
+            orders_open_ = true;
+            return;
+        }
+    if (!orders_open_)
+        return;
+    for (int i = 0; i < 7; ++i)
+        if (router.pressed(static_cast<GameAction>(int(GameAction::Order1) + i))) {
+            auto current = std::ranges::find_if(
+                groups, [&](auto const &g) { return !group_ || g.number == group_; });
+            if (group_ && current == groups.end())
+                return;
+            auto options = command_options(groups, pos, aim);
+            if (std::size_t(i) < options.size() && options[i].enabled) {
+                controls.formation_orders.push_back(options[i].request);
+                orders_open_ = false;
+            }
+            return;
+        }
+}
+
 void GameUi::command_panel(GameUiContext const &info, Continent const &continent,
                            GameInputRouter const &router, glm::vec2 cursor,
-                           PlayerControls &controls, bool keyboard, bool mouse)
+                           PlayerControls &controls, bool mouse)
 {
     auto const &leader = info.world.player(info.player_id);
     auto const &party = info.world.party(leader.party_id);
@@ -38,7 +150,7 @@ void GameUi::command_panel(GameUiContext const &info, Continent const &continent
     auto const pos = leader.pose.position();
     auto const aim = camera.heading();
     auto const yaw = glm::degrees(std::atan2(-aim.x, -aim.z));
-    auto const point = glm::vec2{pos.x, pos.z} + glm::vec2{aim.x, aim.z} * 10.F;
+
     auto eligible = [&](CharacterId id) {
         return !info.world.character(id).dead &&
                std::ranges::none_of(info.world.players,
@@ -47,201 +159,226 @@ void GameUi::command_panel(GameUiContext const &info, Continent const &continent
     std::erase_if(selected_soldiers_, [&](auto id) {
         return !party.has_member(CharacterId{id}) || !eligible(CharacterId{id});
     });
-    auto select = [&](unsigned number) {
-        group_ = number;
-        selected_soldiers_.clear();
-        for (auto const &g : groups)
-            if (!number || number == g.number)
-                selected_soldiers_.insert(selected_soldiers_.end(), g.members.begin(),
-                                          g.members.end());
-    };
-    if (keyboard) {
-        for (unsigned i = 0; i <= 9; ++i)
-            if (router.pressed(static_cast<GameAction>(int(GameAction::Group0) + i)))
-                select(i);
-        for (int i = 0; i < 5; ++i)
-            if (router.pressed(static_cast<GameAction>(int(GameAction::MovementOrders) + i)))
-                command_page_ = i;
-    }
-    ImGui::SetNextWindowSize(
-        {std::min(485.F, viewport.x * .8F), std::min(565.F, viewport.y * .82F)},
-        ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowPos({20, std::min(145.F, viewport.y * .12F)}, ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin((text.title + "###army").c_str(), &commanding_,
-                      ImGuiWindowFlags_NoCollapse)) {
-        ImGui::End();
-        return;
-    }
-    if (party.leader() != CharacterId{leader.keyid} || leader.dead) {
-        ImGui::TextUnformatted(text.leader_only.c_str());
-        ImGui::End();
-        return;
-    }
-    auto const button_width = [](int columns) {
-        return (ImGui::GetContentRegionAvail().x -
-                (columns - 1) * ImGui::GetStyle().ItemSpacing.x) /
-               columns;
-    };
-    float const number_width = button_width(10);
-    for (unsigned i = 0; i <= 9; ++i) {
-        if (i)
-            ImGui::SameLine();
-        if (i == group_)
-            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-        bool const pressed =
-            ImGui::Button((i ? std::to_string(i) : text.all).c_str(), {number_width, 0});
-        if (i == group_)
-            ImGui::PopStyleColor();
-        if (pressed)
-            select(i);
-    }
     auto const current =
         std::ranges::find_if(groups, [&](auto const &g) { return !group_ || g.number == group_; });
     Formation const *group = current == groups.end() ? nullptr : &*current;
-    if (!group)
-        ImGui::TextWrapped("%s", text.empty.c_str());
-    for (auto const &g : groups) {
-        if (group_ && group_ != g.number)
-            continue;
-        ImGui::TextUnformatted(
-            format_text(text.stats, g.number, g.members.size(), 100 * g.morale, 100 * g.training)
-                .c_str());
-        ImGui::TextDisabled("%s  /  %s", text.shapes[std::to_underlying(g.shape)].c_str(),
-                            g.routing ? text.route.c_str()
-                                      : text.orders[std::to_underlying(g.order)].c_str());
-        if (g.commander) {
-            ImGui::SameLine();
-            ImGui::TextUnformatted(
-                names.character(info.world.character(CharacterId{g.commander})).c_str());
+    if (!details_) {
+        ImGui::SetNextWindowPos({viewport.x * .5F, viewport.y - 44.F}, ImGuiCond_Always, {.5F, 1});
+        ImGui::SetNextWindowSize({std::min(viewport.x * .9F, 850.F), 0});
+        ImGui::Begin("###command_shortcuts", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
+        std::string line = std::format("{}   ·   {}   ·   G  {}   /   Esc", text.title,
+                                       group_ ? std::to_string(group_) : text.all, text.roster);
+        ImGui::TextUnformatted(line.c_str());
+        if (group_ && !group)
+            ImGui::TextWrapped("%s", text.empty.c_str());
+        else {
+            if (orders_open_) {
+                int index = 1;
+                for (auto const &option : command_options(groups, pos, aim)) {
+                    auto label = std::format("F{} {}", index++, option.label);
+                    auto const width = ImGui::CalcTextSize(label.c_str()).x;
+                    if (index > 2 &&
+                        ImGui::GetItemRectMax().x + 16.F + width <
+                            ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x)
+                        ImGui::SameLine(0, 16.F);
+                    ImGui::BeginDisabled(!option.enabled);
+                    ImGui::TextUnformatted(label.c_str());
+                    ImGui::EndDisabled();
+                }
+            }
+            else {
+                std::string keys;
+                for (auto const &tab : text.tabs)
+                    keys += tab + "    ";
+                ImGui::TextWrapped("%s", keys.c_str());
+            }
         }
-    }
-    ImGui::Separator();
-    float const tab_width = button_width(5);
-    float const command_width = button_width(3);
-    auto button = [](std::string const &label, bool active, float width) {
-        if (active)
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{.09F, .42F, .43F, 1});
-        bool pressed = ImGui::Button(label.c_str(), {width, 0});
-        if (active)
-            ImGui::PopStyleColor();
-        return pressed;
-    };
-    for (int i = 0; i < 5; ++i) {
-        if (i)
-            ImGui::SameLine();
-        if (button(text.tabs[i], command_page_ == i, tab_width))
-            command_page_ = i;
-    }
-    ImGui::Spacing();
-    using enum FormationAction;
-    ImGui::BeginDisabled(group_ && !group);
-    if (command_page_ == 0 || command_page_ == 2) {
-        int drawn = 0;
-        for (int i = 0; i < 9; ++i) {
-            if ((i >= 3 && i <= 6) != (command_page_ == 2))
-                continue;
-            if (drawn++ % 3)
-                ImGui::SameLine();
-            auto const order = static_cast<FormationOrder>(i);
-            if (button(text.orders[i], group && group->order == order, command_width))
-                send({.action = Order,
-                      .order = order,
-                      .point = order == FormationOrder::Retreat
-                                   ? glm::vec2{pos.x, pos.z} - glm::vec2{aim.x, aim.z} * 10.F
-                                   : point,
-                      .yaw = yaw});
-        }
-        if (ImGui::Button(text.face.c_str()))
-            send({.action = Face, .yaw = yaw});
-    }
-    else if (command_page_ == 1) {
-        for (int i = 0; i < 7; ++i) {
-            if (i % 3)
-                ImGui::SameLine();
-            if (button(text.shapes[i], group && std::to_underlying(group->shape) == i,
-                       command_width))
-                send({.action = Shape, .shape = static_cast<FormationShape>(i)});
-        }
-    }
-    else if (command_page_ == 3) {
-        bool fire = group ? group->fire : true, kneel = group && group->kneel;
-        if (ImGui::Checkbox(text.fire.c_str(), &fire))
-            send({.action = Fire, .enabled = fire});
-        bool lob = group && group->lob.value(), focus = group && group->focus.value();
-        if (ImGui::Checkbox(text.lob.c_str(), &lob))
-            send({.action = Lob, .enabled = lob});
-        if (ImGui::Checkbox(text.focus.c_str(), &focus))
-            send({.action = Focus, .enabled = focus});
-        if (ImGui::Checkbox(text.kneel.c_str(), &kneel))
-            send({.action = Kneel, .enabled = kneel});
+        ImGui::End();
     }
     else {
-        float interval = group ? group->spacing : 1.35F;
-        int width = group ? static_cast<int>(group->columns) : 0;
-        if (ImGui::SliderFloat(text.interval.c_str(), &interval, .8F, 4.F, "%.2f m",
-                               ImGuiSliderFlags_AlwaysClamp))
-            send({.action = Spacing, .spacing = interval});
-        if (ImGui::SliderInt(text.columns.c_str(), &width, 0, 32, "%d",
-                             ImGuiSliderFlags_AlwaysClamp))
-            send({.action = Width, .columns = unsigned(width)});
-    }
-    ImGui::Spacing();
-    if (ImGui::Button(text.disband.c_str(), {-1, 0}))
-        send({.action = Disband});
-    ImGui::EndDisabled();
-    ImGui::SeparatorText(text.roster.c_str());
-    ImGui::TextUnformatted(format_text(text.selected, selected_soldiers_.size()).c_str());
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!group_ || selected_soldiers_.empty());
-    if (ImGui::Button(text.assign.c_str()))
-        send({.action = Assign, .members = selected_soldiers_});
-    ImGui::EndDisabled();
-    if (ImGui::BeginChild("troops", {0, 145}, ImGuiChildFlags_Borders)) {
-        for (auto id : party.members()) {
-            if (!eligible(id))
+        ImGui::SetNextWindowSize(
+            {std::min(485.F, viewport.x * .8F), std::min(565.F, viewport.y * .82F)},
+            ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowPos({20, std::min(145.F, viewport.y * .12F)}, ImGuiCond_FirstUseEver);
+        if (!ImGui::Begin((text.title + "###army").c_str(), &commanding_,
+                          ImGuiWindowFlags_NoCollapse)) {
+            ImGui::End();
+            return;
+        }
+        if (party.leader() != CharacterId{leader.keyid} || leader.dead) {
+            ImGui::TextUnformatted(text.leader_only.c_str());
+            ImGui::End();
+            return;
+        }
+        auto const button_width = [](int columns) {
+            return (ImGui::GetContentRegionAvail().x -
+                    (columns - 1) * ImGui::GetStyle().ItemSpacing.x) /
+                   columns;
+        };
+        float const number_width = button_width(10);
+        for (unsigned i = 0; i <= 9; ++i) {
+            if (i)
+                ImGui::SameLine();
+            if (i == group_)
+                ImGui::PushStyleColor(ImGuiCol_Button,
+                                      ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+            bool const pressed =
+                ImGui::Button((i ? std::to_string(i) : text.all).c_str(), {number_width, 0});
+            if (i == group_)
+                ImGui::PopStyleColor();
+            if (pressed)
+                select_group(i, groups);
+        }
+        if (!group)
+            ImGui::TextWrapped("%s", text.empty.c_str());
+        for (auto const &g : groups) {
+            if (group_ && group_ != g.number)
                 continue;
-            ImGui::PushID(int(id.value));
-            bool checked = std::ranges::contains(selected_soldiers_, id.value);
-            auto const &actor = info.world.character(id);
-            if (ImGui::Checkbox(names.character(actor).c_str(), &checked)) {
-                if (checked)
-                    selected_soldiers_.push_back(id.value);
-                else
-                    std::erase(selected_soldiers_, id.value);
+            ImGui::TextUnformatted(format_text(text.stats, g.number, g.members.size(),
+                                               100 * g.morale, 100 * g.training)
+                                       .c_str());
+            ImGui::TextDisabled("%s  /  %s", text.shapes[std::to_underlying(g.shape)].c_str(),
+                                g.routing ? text.route.c_str()
+                                          : text.orders[std::to_underlying(g.order)].c_str());
+            if (g.commander) {
+                ImGui::SameLine();
+                ImGui::TextUnformatted(
+                    names.character(info.world.character(CharacterId{g.commander})).c_str());
             }
-            if (group_ && group && std::ranges::contains(group->members, id.value)) {
-                ImGui::SameLine(
-                    std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - 150.F));
-                bool captain = group->commander == id.value;
-                if (ImGui::SmallButton((captain ? text.release : text.commander).c_str()))
-                    send({.action = Commander, .target = captain ? 0 : id.value});
+        }
+        ImGui::Separator();
+        float const tab_width = button_width(5);
+        float const command_width = button_width(3);
+        auto button = [](std::string const &label, bool active, float width) {
+            if (active)
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{.09F, .42F, .43F, 1});
+            bool pressed = ImGui::Button(label.c_str(), {width, 0});
+            if (active)
+                ImGui::PopStyleColor();
+            return pressed;
+        };
+        for (int i = 0; i < 5; ++i) {
+            if (i)
+                ImGui::SameLine();
+            if (button(text.tabs[i], command_page_ == i, tab_width)) {
+                command_page_ = i;
+                orders_open_ = true;
             }
+        }
+        ImGui::Spacing();
+        using enum FormationAction;
+        ImGui::BeginDisabled(group_ && !group);
+        auto const options = command_options(groups, pos, aim);
+        for (auto const &[i, option] : std::views::enumerate(options)) {
+            auto const &request = option.request;
+            bool const active =
+                group && ((request.action == Order && request.order == group->order) ||
+                          (request.action == Shape && request.shape == group->shape) ||
+                          (request.action == Fire && request.enabled == group->fire) ||
+                          (request.action == Lob && group->lob.value()) ||
+                          (request.action == Focus && group->focus.value()) ||
+                          (request.action == Kneel && group->kneel));
+            auto label = orders_open_ ? std::format("F{} {}", i + 1, option.label) : option.label;
+            if (i % 3)
+                ImGui::SameLine();
+            ImGui::PushID(int(i));
+            ImGui::BeginDisabled(!option.enabled);
+            if (button(label, active, command_width)) {
+                send(request);
+                orders_open_ = false;
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", label.c_str());
+            ImGui::EndDisabled();
             ImGui::PopID();
         }
+        if (command_page_ == 4 && group_ && group) {
+            float interval = group->spacing;
+            if (ImGui::SliderFloat(text.interval.c_str(), &interval, .8F, 4.F, "%.2f m",
+                                   ImGuiSliderFlags_AlwaysClamp))
+                send({.action = Spacing, .spacing = interval});
+            if (group->supports_width()) {
+                int width = int(group->effective_width());
+                ImGui::Text("%s  %u", text.ranks.c_str(), group->effective_depth());
+                if (ImGui::SliderInt(text.columns.c_str(), &width, 1, int(group->members.size()),
+                                     "%d", ImGuiSliderFlags_AlwaysClamp))
+                    send({.action = Width, .columns = unsigned(width)});
+            }
+            else if (group->shape == FormationShape::Wedge) {
+                ImGui::Text("%s  %d°    %s  %u", text.angle.c_str(), group->wedge_angle.value(),
+                            text.thickness.c_str(), group->effective_depth());
+            }
+            else
+                ImGui::Text("%s  %u", text.layers.c_str(), group->effective_depth());
+        }
+        ImGui::Spacing();
+        if (ImGui::Button(text.disband.c_str(), {-1, 0}))
+            send({.action = Disband});
+        ImGui::EndDisabled();
+        ImGui::SeparatorText(text.roster.c_str());
+        ImGui::TextUnformatted(format_text(text.selected, selected_soldiers_.size()).c_str());
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!group_ || selected_soldiers_.empty());
+        if (ImGui::Button(text.assign.c_str()))
+            send({.action = FormationAction::Assign, .members = selected_soldiers_});
+        ImGui::EndDisabled();
+        if (ImGui::BeginChild("troops", {0, 145}, ImGuiChildFlags_Borders)) {
+            for (auto id : party.members()) {
+                if (!eligible(id))
+                    continue;
+                ImGui::PushID(int(id.value));
+                bool checked = std::ranges::contains(selected_soldiers_, id.value);
+                auto const &actor = info.world.character(id);
+                if (ImGui::Checkbox(names.character(actor).c_str(), &checked)) {
+                    if (checked)
+                        selected_soldiers_.push_back(id.value);
+                    else
+                        std::erase(selected_soldiers_, id.value);
+                }
+                if (group_ && group && std::ranges::contains(group->members, id.value)) {
+                    ImGui::SameLine(std::max(ImGui::GetCursorPosX(),
+                                             ImGui::GetWindowContentRegionMax().x - 150.F));
+                    bool captain = group->commander == id.value;
+                    if (ImGui::SmallButton((captain ? text.release : text.commander).c_str()))
+                        send({.action = Commander, .target = captain ? 0 : id.value});
+                }
+                ImGui::PopID();
+            }
+        }
+        ImGui::EndChild();
+        if (info.player_view.oblique())
+            ImGui::TextWrapped("%s", text.drag.c_str());
+        if (ImGui::Button(text.close.c_str()))
+            commanding_ = false;
+        ImGui::End();
     }
-    ImGui::EndChild();
-    if (info.player_view.oblique())
-        ImGui::TextWrapped("%s", text.drag.c_str());
-    if (ImGui::Button(text.close.c_str()))
-        commanding_ = false;
+    if (!commanding_) {
+        set_commanding(false);
+        return;
+    }
     bool const over_ui = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow);
-    ImGui::End();
-    if (!info.player_view.oblique() || !mouse || over_ui || !commanding_) {
+    if (!info.player_view.oblique() || !mouse || over_ui) {
         line_start_.reset();
         selection_start_.reset();
         return;
     }
+    if (!router.held(GameAction::SelectSoldiers) && !router.released(GameAction::SelectSoldiers))
+        selection_start_.reset();
+    if (!router.held(GameAction::DeploySoldiers) && !router.released(GameAction::DeploySoldiers))
+        line_start_.reset();
     auto *draw = ImGui::GetBackgroundDrawList();
     constexpr auto cyan = IM_COL32(93, 222, 246, 230);
     auto screen = [](glm::vec2 p) { return ImVec2{p.x, p.y}; };
-    if (router.pressed(GameAction::SwingWeapon))
+    if (router.pressed(GameAction::SelectSoldiers))
         selection_start_ = cursor;
     if (selection_start_) {
         auto const low = glm::min(*selection_start_, cursor),
                    high = glm::max(*selection_start_, cursor);
         draw->AddRectFilled(screen(low), screen(high), IM_COL32(60, 172, 205, 42));
         draw->AddRect(screen(low), screen(high), cyan);
-        if (router.released(GameAction::SwingWeapon)) {
+        if (router.released(GameAction::SelectSoldiers)) {
             selected_soldiers_.clear();
             for (auto id : party.members()) {
                 if (!eligible(id))
@@ -258,12 +395,12 @@ void GameUi::command_panel(GameUiContext const &info, Continent const &continent
         if (std::ranges::contains(selected_soldiers_, id.value))
             if (auto p = project(info.world.character(id).pose.position()))
                 draw->AddCircle(screen(*p), 7, cyan, 16, 2);
-    if (router.pressed(GameAction::FillSoil))
+    if (router.pressed(GameAction::DeploySoldiers))
         line_start_ = pick(cursor);
     if (!line_start_)
         return;
     auto const start = *line_start_;
-    bool const released = router.released(GameAction::FillSoil);
+    bool const released = router.released(GameAction::DeploySoldiers);
     if (released)
         line_start_.reset();
     auto const end = pick(cursor);
@@ -302,7 +439,7 @@ void GameUi::command_panel(GameUiContext const &info, Continent const &continent
         unit.yaw = facing;
         unit.passage = 0;
         if (columns)
-            unit.columns = columns;
+            unit.set_width(columns);
         for (auto const &slot : formation_slots(unit, diameter)) {
             auto const p = slot.position;
             auto const y = continent.ground_height(p);
@@ -321,8 +458,8 @@ void GameUi::command_panel(GameUiContext const &info, Continent const &continent
     if (!released)
         return;
     if (!group && group_)
-        send({.action = Assign, .members = selected_soldiers_});
-    FormationRequest order{.action = Order,
+        send({.action = FormationAction::Assign, .members = selected_soldiers_});
+    FormationRequest order{.action = FormationAction::Order,
                            .order = FormationOrder::Move,
                            .point = goal,
                            .yaw = facing,

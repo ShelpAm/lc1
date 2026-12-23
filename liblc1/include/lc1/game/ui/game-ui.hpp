@@ -87,9 +87,27 @@ class GameUi {
 
     bool commanding() const { return commanding_; }
 
+    InputModes input_modes() const
+    {
+        return {.modal = save_open_ || load_open_,
+                .menu = state_ != State::InGame,
+                .inventory = player_info_opened_,
+                .orders = orders_open_,
+                .command = commanding_};
+    }
+
+    bool command_details() const { return commanding_ && details_; }
+
+    unsigned command_group() const { return group_; }
+
+    void command_keys(GameInputRouter const &router, std::span<Formation const> groups,
+                      glm::vec3 position, glm::vec3 heading, PlayerControls &controls);
+
     void set_commanding(bool enabled)
     {
         commanding_ = enabled;
+        details_ = enabled;
+        orders_open_ = false;
         selection_start_.reset();
         line_start_.reset();
         selected_soldiers_.clear();
@@ -98,7 +116,7 @@ class GameUi {
 
     void command_panel(GameUiContext const &info, Continent const &continent,
                        GameInputRouter const &router, glm::vec2 cursor, PlayerControls &controls,
-                       bool keyboard, bool mouse);
+                       bool mouse);
 
     // Esc: opens the debug panel and menu over the running game, and closes them again.
     // While they are open gameplay input stops and the cursor is released in every view
@@ -125,6 +143,17 @@ class GameUi {
     std::vector<std::uint32_t> selected_soldiers_;
     std::optional<glm::vec2> selection_start_, line_start_;
     int command_page_ = 0;
+    bool details_ = false, orders_open_ = false;
+
+    struct CommandOption {
+        std::string label;
+        FormationRequest request;
+        bool enabled = true;
+    };
+
+    std::vector<CommandOption> command_options(std::span<Formation const> groups,
+                                               glm::vec3 position, glm::vec3 heading) const;
+    void select_group(unsigned number, std::span<Formation const> groups);
 
     void player_info(GameUiContext const &info, GameUiActions &actions);
     void load_language(Language language);

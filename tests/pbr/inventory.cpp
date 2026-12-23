@@ -314,7 +314,7 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
                  {{lc1::PlayerId{1},
                    {.formation_orders = {{.action = lc1::FormationAction::Assign, .number = 1}}}}});
     auto const troops = lc1::capture_world(world);
-    for (int tick = 0; tick < 4; ++tick) {
+    for (int tick = 0; tick < 11; ++tick) {
         input.begin_frame();
         if (tick == 0) {
             input.on_key(lc1::Key::Digit1, true);
@@ -324,7 +324,31 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
             input.on_key(lc1::Key::MouseRight, true);
         if (tick == 3)
             input.on_key(lc1::Key::MouseRight, false);
-        router.update(input);
+        if (tick == 4) {
+            check(orders.formation_orders.size() == 1, "a right drag sends only one order");
+            ui.set_commanding(false);
+            input.on_key(lc1::Key::Digit1, false);
+            input.on_key(lc1::Key::Digit1, true);
+        }
+        if (tick == 5)
+            input.on_key(lc1::Key::F4, true);
+        if (tick == 6)
+            input.on_key(lc1::Key::F2, true);
+        if (tick == 7)
+            input.on_key(lc1::Key::F1, true);
+        if (tick == 8) {
+            ui.set_commanding(false);
+            input.on_key(lc1::Key::Digit1, false);
+            input.on_key(lc1::Key::Digit1, true);
+            input.on_key(lc1::Key::F6, true);
+        }
+        if (tick == 9)
+            input.on_key(lc1::Key::G, true);
+        if (tick == 10)
+            input.on_key(lc1::Key::F7, true);
+        router.update(input, lc1::active_input_contexts(ui.input_modes()).view());
+        ui.command_keys(router, troops.party(troops.player(lc1::PlayerId{1}).party_id).formations(),
+                        leader.position(), player_view.camera().heading(), orders);
         imgui.begin_frame();
         io.DisplaySize = {1280, 900};
         ui.command_panel({.world = troops,
@@ -335,7 +359,7 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
                           .music = music,
                           .saves = {},
                           .current_save = "01"},
-                         world.continent(), router, {tick < 2 ? 680.F : 940.F, 460.F}, orders, true,
+                         world.continent(), router, {tick < 2 ? 680.F : 940.F, 460.F}, orders,
                          true);
         imgui.end_frame();
         auto const picture =
@@ -350,8 +374,24 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
                     });
         if (tick == 2)
             save_capture(picture, "artifacts/formation-zh-CN.ppm");
+        if (tick == 5)
+            save_capture(picture, "artifacts/command-zh-CN.ppm");
+        if (tick == 7)
+            save_capture(picture, "artifacts/orders-zh-CN.ppm");
+        if (tick == 8)
+            save_capture(picture, "artifacts/layout-compact-zh-CN.ppm");
+        if (tick == 9)
+            save_capture(picture, "artifacts/layout-panel-zh-CN.ppm");
     }
-    check(orders.formation_orders.size() == 1 && orders.formation_orders.front().number == 1 &&
+    check(orders.formation_orders.size() == 3 &&
+              orders.formation_orders.back().action == lc1::FormationAction::AdjustLayout &&
+              orders.formation_orders.back().adjustment == lc1::LayoutCommand::Automatic &&
+              orders.formation_orders.back().number == 1,
+          "F6 opens layout and F7 resets it after expanding the panel");
+    check(orders.formation_orders[1].action == lc1::FormationAction::Fire &&
+              !orders.formation_orders[1].enabled && orders.formation_orders[1].number == 1,
+          "keyboard fire orders work without opening the detailed panel");
+    check(orders.formation_orders.front().number == 1 &&
               orders.formation_orders.front().order == lc1::FormationOrder::Move &&
               orders.formation_orders.front().columns > 1,
           "a strategic right drag commits one line order for the selected unit");

@@ -141,7 +141,7 @@ CPU 侧的 `game/debug/world-setup.*` 装配示例内容。`game/world/world-set
 Application 轮询事件、开始 ImGui 帧，然后调用一次 `GameSession::update()`：
 
 1. 会话用原始 `InputState` 更新自己拥有的 `GameInputRouter`，每次会话更新只解析一次动作。
-2. 会话根据菜单、窗口焦点、context 和 ImGui capture 计算输入门控，并从动作路由器读取视角切换和锁定的按下状态、回中的持续状态。
+2. 会话根据 UI、玩家快照、镜头和焦点组织[输入层](input.md)，按键经 Router 解析并结合 ImGui capture 计算输入门控，并从动作路由器读取视角切换和锁定的按下状态、回中的持续状态。
    `PlayerView::update_view_mode()` 接收已通过门控的 `CameraActions`，按当前视角应用这些动作。
 3. `PlayerView` 在切换帧丢弃旧光标模式下累计的鼠标位移，避免切入第一人称时镜头跳动。
 4. `PlayerView::prepare_input()` 准备视角、观察增量和输入门控；会话用 `PlayerCharacterController::read_input()`

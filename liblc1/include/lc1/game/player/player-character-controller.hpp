@@ -53,6 +53,8 @@ struct PlayerControls {
     bool fill_soil = false;
     bool hold_attack = false;
     bool release_attack = false;
+    bool cancel_attack =
+        false; // Discard pending edges when UI takes the mouse before the next tick.
     bool point = false;
     glm::vec3 point_direction{0, 0, -1};
     bool nod = false;

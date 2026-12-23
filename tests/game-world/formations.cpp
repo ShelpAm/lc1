@@ -53,6 +53,102 @@ void formation_layouts()
           "normal frontage returns after clearing the passage");
 }
 
+void formation_depth()
+{
+    using enum FormationShape;
+    using enum LayoutCommand;
+    Formation g{.shape = Line};
+    g.members.resize(24);
+    g.adjust(MoreRows);
+    g.adjust(MoreRows);
+    check(g.effective_depth() == 3 && g.effective_width() == 8,
+          "24 people in three ranks have eight files");
+    g.members.pop_back();
+    auto slots = formation_slots(g, .6F);
+    check(slots.size() == 23 && slots[7].position.y == slots[0].position.y &&
+              slots[8].position.y > slots[7].position.y &&
+              slots[16].position.y > slots[15].position.y &&
+              std::abs(slots[16].position.x + slots.back().position.x) < .001F,
+          "incomplete ranks remain centred behind the main line");
+    g.adjust(Widen);
+    check(!g.depth.value() && g.effective_width() == 9, "explicit frontage replaces depth");
+    g.adjust(MoreRows);
+    check(!g.columns && g.effective_depth() == 4, "depth replaces frontage");
+    g.set_width(2);
+    check(!g.depth.value() && g.effective_width() == 2, "dragging out a line overrides rank count");
+    g.shape = Column;
+    check(!g.layout_options()[4].enabled && !g.layout_options()[5].enabled,
+          "column controls files only");
+    g.shape = Wedge;
+    g.adjust(Automatic);
+    auto narrow = formation_slots(g, .6F);
+    g.adjust(OpenWedge);
+    auto wide = formation_slots(g, .6F);
+    check(wide[2].position.x > narrow[2].position.x && wide[2].position.y < narrow[2].position.y,
+          "wider angle broadens the wings");
+    g.adjust(Thicken);
+    auto thick = formation_slots(g, .6F);
+    check(!thick.back().front && thick.back().position.y < wide.back().position.y,
+          "nested wedges reduce wing length");
+    g.members.resize(5);
+    check(g.effective_depth() == 1 && !g.layout_options()[4].enabled,
+          "casualties clamp wedge thickness");
+    for (auto shape : {Circle, Square}) {
+        g.shape = shape;
+        g.adjust(Automatic);
+        g.members.resize(shape == Square ? 16 : 13);
+        if (g.effective_depth() == 1)
+            g.adjust(MoreLayers);
+        auto multi = formation_slots(g, .6F);
+        check(g.effective_depth() == 2 && multi.front().front && !multi.back().front,
+              "enough members form two perimeters");
+        g.adjust(FewerLayers);
+        auto single = formation_slots(g, .6F);
+        check(std::ranges::all_of(single, &FormationSlot::front),
+              "reducing to one layer clears the interior");
+        g.adjust(MoreLayers);
+        g.passage = 1;
+        auto file = formation_slots(g, .6F);
+        check(std::ranges::all_of(file, [](auto const &s) { return s.position.x == 0; }) &&
+                  g.depth.value() == 2,
+              "temporary passage leaves chosen depth intact");
+        g.passage = 0;
+        check(formation_slots(g, .6F).back().position == multi.back().position,
+              "leaving the passage restores the inner perimeter");
+        g.members.pop_back();
+        check(g.effective_depth() == 1 && !g.layout_options()[4].enabled,
+              "a depleted perimeter cannot keep an incomplete inner layer");
+    }
+    for (auto shape : {Line, Column, Loose, ShieldWall, Circle, Square, Wedge}) {
+        g.shape = shape;
+        g.spacing = .8F;
+        g.yaw = 37;
+        for (unsigned count = 1; count <= 65; ++count) {
+            g.members.resize(count);
+            g.depth = 0U;
+            g.columns = 0;
+            for (auto angle : {60, 90, 120}) {
+                g.wedge_angle = angle;
+                for (unsigned depth : {0U, 1U, 2U, 3U, 12U}) {
+                    g.depth = depth;
+                    auto layout = formation_slots(g, .85F);
+                    check(layout.size() == count, "no layout loses a soldier");
+                    for (auto const &a : layout) {
+                        check(std::abs(glm::length(a.facing) - 1) < .001F,
+                              "every soldier has unit facing");
+                        for (auto const &b : layout)
+                            if (&a != &b)
+                                check(glm::distance(a.position, b.position) >= .85F,
+                                      "adjusted formations preserve collision clearance");
+                    }
+                }
+                if (shape != Wedge)
+                    break;
+            }
+        }
+    }
+}
+
 void formation_commands()
 {
     TestSaveSlot slot;
@@ -70,6 +166,17 @@ void formation_commands()
     check(party->formations().empty(), "recruitment alone preserves free follow");
     send({.action = Assign, .number = 1, .members = {100025, 100026, 100027, 1, 100024}});
     check(group().members.size() == 3, "only owned AI members can form ranks");
+    send({.action = Shape, .number = 1, .shape = FormationShape::Wedge});
+    auto const initial_angle = group().wedge_angle.value();
+    send({.action = AdjustLayout, .number = 1, .adjustment = LayoutCommand::OpenWedge});
+    Save::write(slot.directory(), world.snapshot());
+    {
+        GameWorld restored{Save{slot.directory()}, dialog_catalog, fixtures};
+        auto const &wedge = restored.player(player).party()->formations().front();
+        check(wedge.wedge_angle.value() > initial_angle &&
+                  wedge.wedge_angle.value() == group().wedge_angle.value(),
+              "manual wedge angle survives save/load");
+    }
     send({.action = Assign, .number = 2, .members = {100027}});
     check(group().members.size() == 2 && party->formations().size() == 2,
           "transferring a soldier cannot duplicate it");
@@ -86,6 +193,17 @@ void formation_commands()
           "orders are scoped to a group");
     auto snapshot = capture_world(world);
     send({.action = Kneel, .number = 1});
+    send({.action = AdjustLayout, .number = 1, .adjustment = LayoutCommand::MoreRows});
+    check(group().effective_depth() == 2 && !group().columns,
+          "simulation applies a relative depth command");
+    send({.action = Spacing, .number = 1, .spacing = 1.35F});
+    send({.action = Spacing, .number = 2, .spacing = 2.F});
+    send({.action = AdjustLayout, .adjustment = LayoutCommand::Tighten});
+    check(std::abs(group().spacing - 1.15F) < .001F &&
+              std::abs(party->formations()[1].spacing - 1.8F) < .001F,
+          "all-army adjustment preserves distinct unit spacing");
+    send({.action = AdjustLayout, .adjustment = LayoutCommand::Widen});
+    check(group().effective_width() == 1, "incompatible all-army adjustment is atomic");
     check(!snapshot.party(party->keyid()).formations()[0].kneel,
           "a published formation is independent");
     Save::write(slot.directory(), world.snapshot());
@@ -93,6 +211,16 @@ void formation_commands()
     check(group().kneel && group().commander == 100025 && group().shape == FormationShape::Line &&
               group().yaw == 90 && group().z == 55,
           "orders, commander and formation survive save/load");
+    check(group().depth.value() == 2 && group().effective_depth() == 2,
+          "chosen depth survives save/load");
+    send({.action = Shape, .number = 1, .shape = FormationShape::Wedge});
+    check(!group().depth.value() && !group().columns,
+          "switching layouts discards incompatible dimensions");
+    send({.action = Shape, .number = 1, .shape = FormationShape::Line});
+    send({.action = AdjustLayout, .number = 1, .adjustment = LayoutCommand::Automatic});
+    check(group().order == FormationOrder::Move && group().kneel &&
+              group().shape == FormationShape::Line && group().spacing == Formation{}.spacing,
+          "automatic layout preserves active orders");
     send({.action = Order, .order = FormationOrder::Move, .point = {0, 45}, .yaw = 0});
     check(group().x < 0 && world.player(player).party()->formations().back().x > 0,
           "all groups get their own sector at a shared destination");

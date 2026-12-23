@@ -1,4 +1,8 @@
-- {"keyid":1,"faction":1,"leader":1,"members":[3,1301,1302,1303,1304,1305,1306],"captives":[2]}
+- {"keyid":1,"faction":1,"leader":1,"members":[3,1301,1302,1303,1304,1305,1306],"captives":[2],"formations":[
+    {"number":1,"shape":"Line","order":"Follow","members":[1301,1302],"commander":0,"target":0,"x":2.718,"z":29.686,"yaw":90,"columns":2,"spacing":1.35,"kneel":false,"fire":true,"morale":1,"training":0,"routing":false,"volley":0,"leader_x":0.718,"leader_z":29.686,"passage":0},
+    {"number":2,"shape":"Line","order":"Follow","members":[1303,1304],"commander":0,"target":0,"x":4.318,"z":29.686,"yaw":90,"columns":2,"spacing":1.35,"kneel":false,"fire":true,"morale":1,"training":0,"routing":false,"volley":0,"leader_x":0.718,"leader_z":29.686,"passage":0},
+    {"number":3,"shape":"Line","order":"Follow","members":[1305,1306],"commander":0,"target":0,"x":5.918,"z":29.686,"yaw":90,"columns":2,"spacing":1.35,"kneel":false,"fire":true,"morale":1,"training":0,"routing":false,"volley":0,"leader_x":0.718,"leader_z":29.686,"passage":0}
+  ]}
 - {"keyid":2,"faction":1,"leader":4,"members":[],"captives":[]}
 - {"keyid":3,"faction":4,"leader":5,"members":[],"captives":[]}
 - {"keyid":4,"faction":1,"leader":6,"members":[7,8,9,1201,1202,1203,1204,513,514,515,516,517,518,519,520,521,522,523,524,772,773,774,775,776,777,778,779,780,781,782,783,784,785,786,787,788,789,790,791,792,793,794,795,796,797,798,799,800,801,802,803,804,805,806,807,808,809,810,811,812,813,814,815,816,817,818,819],"captives":[]}

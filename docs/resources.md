@@ -205,7 +205,7 @@ build/linux-x86_64/Release/lc1_export_animation --check runtime/client/assets/mo
 角色与武器的模型路径、节点、局部变换、材质及动画字段见[模型配置](save-data.md#角色与武器的-model)，
 占位角色保留 `Nod`，配置了待机片段的角色使用独立相位的循环动画。角色世界位置从 `WorldSnapshot` 读取，更新末尾将角色世界矩阵提交给 Scene。
 帧容量按每个角色实际展开的绘制项数量计算并检查 uint32 上限。
-角色可配置待机、移动、身体攻击、死亡与 F2 动作片段；移动根据表现位置变化切换，单次动作结束后回到移动或待机。动画不驱动 gameplay 位移（无 root motion）；表现时间与渲染帧一致；固定模拟与线程交换见[代码边界](code-layout.md#固定步长模拟与线程交换)。
+角色可配置待机、移动、身体攻击、死亡与点头动作片段；移动根据表现位置变化切换，单次动作结束后回到移动或待机。动画不驱动 gameplay 位移（无 root motion）；表现时间与渲染帧一致；固定模拟与线程交换见[代码边界](code-layout.md#固定步长模拟与线程交换)。
 
 `ModelDefinition::load_from_file()` 支持 OBJ、glTF 和 GLB。glTF 导入默认场景（未指定时选第一个场景）；
 没有 scene 时推导所有根节点。只导入选中场景的节点及其动画通道，按父先子后重排并重映射动画目标。

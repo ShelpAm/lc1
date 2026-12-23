@@ -125,7 +125,7 @@ character.move(continent, {0.0F, 0.0F, -0.5F});
 控制器通过 `CharacterIntent::jump` 发出一次跳跃请求，由 `Character::update()` 内部的
 `apply_intent()` 转成 `request_jump()`，再由 `CharacterMotion` 根据接地状态更新竖直速度、高度和接地状态。
 应用层使用按下事件而不是持续按住事件，避免落地后自动连跳；第一人称和斜视角控制器均支持
-该请求。当前 Space 也绑定了相机回中，斜视角下会同时触发原有回中行为，按键分离留待输入设计调整。
+该请求。非飞行时 Space 在斜视角回中，在第一、第三人称请求跳跃。
 
 “只有着地才能起跳”这条规则在角色侧：控制器的 `jump` 只是期望，空中请求会被丢弃。
 日后加入眩晕、攻击状态或跳跃缓冲时，也应在 `Character::update()`/`apply_intent()` 一侧增加判断，
@@ -226,7 +226,7 @@ Scene 拥有每个角色的 `ModelState`，借用共享 `ModelDefinition` 中的
 角色共用 `CharacterAnimation` 动作枚举。每个模型通过 `animation_bindings` 绑定自身支持的子集。
 `Idle` 循环待机，`Walk` 用于行走，Run 和 Sprint 共用 `Sprint` 动画。
 普通移动的播放倍率为碰撞处理后水平速度除以所选 clip 的参考速度（Walk 1.6 m/s，Sprint 3.5 m/s）。缺少 Sprint 时按 Walk 计算。切换倍率保留播放进度，Idle 和单次动作保持原速，timed animation 仍按自身时间采样。
-按 F2 经角色 intent 增加 `nod_sequence`，所有观察者播放一次 `Action`（再次按下从头播放）。
+按 N 经角色 intent 增加 `nod_sequence`，所有观察者播放一次 `Action`（再次按下从头播放）。
 占位角色仍使用头部左右转动的 `Idle` 和前 1.2 秒双次点头、总长 3 秒的 `Nod`。
 兰博使用资源中的待机、跑步、身体攻击、死亡和玩笑片段；单次动作播放完后恢复待机或移动。
 角色世界姿态仍只属于 `Character`，动画不改写玩法坐标。

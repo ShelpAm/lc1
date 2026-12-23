@@ -715,6 +715,9 @@ void Save::validate_references()
             if (!party.leader || !group.number || group.number > 9 ||
                 !groups.insert(group.number).second || group.members.empty() ||
                 !std::isfinite(group.x) || !std::isfinite(group.z) || !std::isfinite(group.yaw) ||
+                (group.depth.value() && (group.columns || group.shape == FormationShape::Column)) ||
+                group.wedge_angle.value() < 60 || group.wedge_angle.value() > 120 ||
+                group.wedge_angle.value() % 15 != 0 ||
                 !(group.spacing >= .8F && group.spacing <= 4.F) ||
                 !(group.morale >= 0 && group.morale <= 1) ||
                 !(group.training >= 0 && group.training <= 1) ||

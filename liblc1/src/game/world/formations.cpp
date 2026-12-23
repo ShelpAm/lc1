@@ -66,6 +66,8 @@ void GameWorld::issue_formation(Character &leader, FormationRequest const &reque
             group.shape = current->shape;
             group.spacing = current->spacing;
             group.columns = current->columns;
+            group.depth = current->depth;
+            group.wedge_angle = current->wedge_angle;
             group.training = current->training;
             group.morale = current->morale;
             group.routing = current->routing;
@@ -79,6 +81,21 @@ void GameWorld::issue_formation(Character &leader, FormationRequest const &reque
         std::ranges::sort(groups, {}, &Formation::number);
         if (request.action == Assign)
             return;
+    }
+    if (request.action == AdjustLayout) {
+        // Re-evaluate against the simulation roster, including earlier commands in this tick.
+        for (auto const &g : groups)
+            if (matches(g)) {
+                auto const options = g.layout_options();
+                if (!std::ranges::any_of(options, [&](auto option) {
+                        return option.enabled && option.command == request.adjustment;
+                    }))
+                    return;
+            }
+        for (auto &g : groups)
+            if (matches(g))
+                g.adjust(request.adjustment);
+        return;
     }
     std::vector<glm::vec2> destinations;
     if (!request.number && request.action == Order && groups.size() > 1) {
@@ -101,8 +118,14 @@ void GameWorld::issue_formation(Character &leader, FormationRequest const &reque
         };
         switch (request.action) {
         case Shape:
-            g.shape = request.shape;
-            g.columns = request.columns;
+            if (g.shape != request.shape) {
+                g.shape = request.shape;
+                g.depth = 0U;
+                g.wedge_angle = 90;
+                g.columns = 0;
+            }
+            if (request.columns)
+                g.set_width(request.columns);
             break;
         case Commander:
             if (!request.target || std::ranges::contains(g.members, request.target))
@@ -112,7 +135,7 @@ void GameWorld::issue_formation(Character &leader, FormationRequest const &reque
             g.spacing = std::clamp(request.spacing, .8F, 4.F);
             break;
         case Width:
-            g.columns = request.columns;
+            g.set_width(request.columns);
             break;
         case Kneel:
             g.kneel = request.enabled;
@@ -152,7 +175,7 @@ void GameWorld::issue_formation(Character &leader, FormationRequest const &reque
                 g.order == FormationOrder::Retreat) {
                 g.yaw = request.yaw;
                 if (request.columns)
-                    g.columns = request.columns;
+                    g.set_width(request.columns);
             }
             g.x = point.x;
             g.z = point.y;

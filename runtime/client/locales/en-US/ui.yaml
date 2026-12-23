@@ -151,7 +151,7 @@ inventory:
 hud:
   runtime: "Window size: {0}x{1}\nFPS: {2:.1f}\nLighting: {3}\nExposure: {4:.2f}\nX {5:.2f}  Y {6:.2f}  Z {7:.2f}"
   window: "lc1 · {0} · {1} · Lighting: {2} · Exposure: {3:.2f}"
-  party: "Companions: {0}  |  G Command"
+  party: "Companions: {0}  |  1–9 Groups   0 All   G Orders"
   owed: "{0} owed {1} Moneta{2}"
   leaving: " (leaving next payday)"
   flight: "Flight · Space: up · Ctrl: down · P: off"
@@ -261,7 +261,7 @@ formation:
   empty: 'Select group 1–9 and assign soldiers from the roster.'
   stats: 'Group {} · {} troops  |  Morale {:.0f}%  Training {:.0f}%'
   route: Routing
-  columns: Files (0 auto)
+  columns: Files
   interval: Spacing
   lob: "Lob volleys"
   focus: "Focus fire (right-click enemy)"
@@ -269,7 +269,13 @@ formation:
   kneel: Front rank kneels
   roster: Roster
   close: 'Exit command [G]'
-  tabs: ['March F1','Shape F3','Battle F5','Fire F7','Spacing F8']
+  cease: Hold fire
+  layout: ["Close up", "Spread out", "Widen", "Narrow", "Add rank", "Remove rank", "Add file", "Remove file", "Add layer", "Remove layer", "Open angle", "Close angle", "Thicken", "Thin", "Reset", "—"]
+  ranks: Ranks
+  layers: Layers
+  angle: Angle
+  thickness: Thickness
+  tabs: ['Orders F1', 'Shape F2', 'Tactics F3', 'Fire F4', 'Layout F6']
   shapes: [Column,Line,Loose,Wedge,Shield wall,Square,Circle]
-  orders: [Follow,Move,Hold,Advance,Charge,Engage,Retreat,Regroup,Drill]
+  orders: [Follow me,Move,Stand ground,Advance,Charge,Engage,Retreat,Regroup,Drill]
   face: Face camera heading

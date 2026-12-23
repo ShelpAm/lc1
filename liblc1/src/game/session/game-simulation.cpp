@@ -114,9 +114,11 @@ InputStamp GameSimulation::submit(PlayerId id, PlayerControls input,
         input.toggle_debug_flight ^= previous.toggle_debug_flight;
         input.toggle_prone ^= previous.toggle_prone;
         input.jump |= previous.jump;
-        input.swing_weapon |= previous.swing_weapon;
-        input.fill_soil |= previous.fill_soil;
-        input.release_attack |= previous.release_attack;
+        if (!input.cancel_attack) {
+            input.swing_weapon |= previous.swing_weapon;
+            input.fill_soil |= previous.fill_soil;
+            input.release_attack |= previous.release_attack;
+        }
         input.nod |= previous.nod;
         input.interact |= previous.interact;
         input.formation_orders.insert(input.formation_orders.begin(),

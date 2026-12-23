@@ -1,12 +1,40 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <glm/vec2.hpp>
 #include <rfl/DefaultVal.hpp>
+#include <span>
 #include <vector>
 
 namespace lc1 {
 enum class FormationShape { Column, Line, Loose, Wedge, ShieldWall, Square, Circle };
 enum class FormationOrder { Follow, Move, Hold, Advance, Charge, Engage, Retreat, Regroup, Drill };
+
+enum class LayoutCommand : std::uint8_t {
+    Tighten,
+    Spread,
+    Widen,
+    Narrow,
+    MoreRows,
+    FewerRows,
+    MoreFiles,
+    FewerFiles,
+    MoreLayers,
+    FewerLayers,
+    OpenWedge,
+    CloseWedge,
+    Thicken,
+    Thin,
+    Automatic,
+    Unavailable
+};
+
+struct LayoutOption {
+    LayoutCommand command = LayoutCommand::Unavailable;
+    bool enabled = false;
+};
+
+using LayoutOptions = std::array<LayoutOption, 7>;
 
 struct Formation {
     unsigned number = 1;
@@ -25,8 +53,20 @@ struct Formation {
     float leader_x = 0, leader_z = 0;
     unsigned passage = 0;
     rfl::DefaultVal<bool> lob{false}, focus{false};
+    rfl::DefaultVal<unsigned> depth{0};
+    rfl::DefaultVal<int> wedge_angle{90};
+    bool supports_width() const;
+    unsigned effective_width() const;
+    unsigned effective_depth() const;
+    void set_width(unsigned width);
+    void adjust(LayoutCommand command);
+    LayoutOptions layout_options() const;
+
     float pitch(float diameter) const;
 };
+
+LayoutOptions common_layout_options(std::span<Formation const> groups);
+
 enum class FormationAction {
     Assign,
     Disband,
@@ -34,6 +74,7 @@ enum class FormationAction {
     Order,
     Face,
     Spacing,
+    AdjustLayout,
     Width,
     Kneel,
     Fire,
@@ -54,6 +95,7 @@ struct FormationRequest {
     float spacing = 1.35F;
     std::uint32_t target = 0;
     bool enabled = true;
+    LayoutCommand adjustment = LayoutCommand::Unavailable;
 };
 
 struct FormationSlot {
