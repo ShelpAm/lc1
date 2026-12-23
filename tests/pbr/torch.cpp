@@ -4,8 +4,10 @@
 #include "world.hpp"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <format>
+#include <thread>
 
 namespace tests::pbr {
 void torch_test(lc1::Device const &device)
@@ -13,7 +15,12 @@ void torch_test(lc1::Device const &device)
     auto world = load_world();
     auto state = lc1::capture_world(world);
     auto presentation = make_presentation(device, world, state, {}, lc1::PlayerId{1});
-    presentation.update(0, {});
+    // Keep streamed terrain out of the draw-count comparisons below.
+    auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!presentation.update(0, {})) {
+        check(std::chrono::steady_clock::now() < deadline, "torch terrain did not settle");
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
     auto const capacity = presentation.object_capacity();
     auto const unlit_draws = presentation.scene().draws().size();
     auto const unlit_lights = presentation.scene().lights().size();
@@ -55,9 +62,10 @@ void torch_test(lc1::Device const &device)
     auto const burning_particles = presentation.scene().particles().size();
     player.dead = true;
     presentation.update(0, {});
-    check(presentation.scene().lights().size() == unlit_lights &&
-              presentation.scene().draws().size() == unlit_draws,
-          "death extinguishes both flame and light");
+    check(presentation.scene().lights().size() == unlit_lights,
+          "death turns off the bearer's torch light");
+    check(presentation.scene().draws().size() == unlit_draws,
+          "extinguishing the torch on death preserves the scene mesh count");
     auto const extinguished_particles = presentation.scene().particles().size();
     check(extinguished_particles < burning_particles,
           "death removes the bearer flame at the current furnace time");

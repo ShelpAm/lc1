@@ -1,4 +1,5 @@
 import ray_shadows;
+import mesh_vertex;
 import modules.water_field;
 import modules.water_detail;
 import modules.triplanar;
@@ -12,6 +13,9 @@ import ddgi_screen;
 
 struct PushData {
     uint frame_buffer_index;
+    uint padding;
+    uint *skin_groups;
+    float *skin_transforms;
 };
 
 [[vk::push_constant]]
@@ -40,14 +44,6 @@ struct FrameBufferObject {
 #include "modules/water_path.slang"
 #endif
 
-struct VSInput {
-    float3 position;
-    float3 normal;
-    float3 color;
-    float2 uv;
-    float4 tangent;
-};
-
 struct VSOutput {
     float4 pos : SV_Position;
     float3 clip_xyw;
@@ -62,8 +58,12 @@ struct VSOutput {
 };
 
 [shader("vertex")]
-VSOutput vertMain(VSInput input)
+VSOutput vertMain(VSInput input, uint vertex : SV_VertexID)
 {
+#ifndef LC1_WATER
+    if (uint64_t(push_data.skin_groups) != 0)
+        input = skin_vertex(input, push_data.skin_transforms + 12u * push_data.skin_groups[vertex]);
+#endif
     ConstantBuffer<FrameBufferObject> frame_buffer =
         ResourceDescriptorHeap[push_data.frame_buffer_index];
     ConstantBuffer<CameraData> camera = ResourceDescriptorHeap[frame_buffer.camera_index];

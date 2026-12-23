@@ -341,29 +341,31 @@ std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection, boo
                 auto const index = work[i].index;
                 auto const &skin = model.asset->skins()[index];
                 auto const &binding = model.asset->skin_binding(index);
-                auto palette = std::make_shared<std::vector<glm::mat4x3> const>(
-                    ModelState::skin_palette(skin, item.matrices));
+                auto const palette = ModelState::skin_palette(skin, item.matrices);
+                auto transforms = std::make_shared<std::vector<glm::mat4x3>>();
+                transforms->reserve(binding.blends.size());
                 for (auto const &blend : binding.blends)
-                    ModelState::skin_transform(blend, *palette);
+                    transforms->push_back(ModelState::skin_transform(blend, palette));
                 // Convex blends lie in the union's AABB. Transform each bind box by
                 // its own palette matrix, including reflection and non-uniform scale.
                 std::array bounds{glm::vec3{std::numeric_limits<float>::max()},
                                   glm::vec3{std::numeric_limits<float>::lowest()}};
                 for (auto const &joint : binding.bounds) {
                     auto const &[lo, hi] = joint.bounds;
-                    auto const &m = (*palette)[joint.node];
+                    auto const &m = palette[joint.node];
                     auto const center = m * glm::vec4{(lo + hi) * 0.5F, 1};
                     auto const radius = glm::mat3{glm::abs(m[0]), glm::abs(m[1]), glm::abs(m[2])} *
                                         ((hi - lo) * 0.5F);
                     bounds[0] = glm::min(bounds[0], center - radius);
                     bounds[1] = glm::max(bounds[1], center + radius);
                 }
+                auto const &bind_mesh =
+                    binding.alternate_mesh
+                        ? *binding.alternate_mesh
+                        : model.asset
+                              ->meshes()[*model.state.definition().nodes()[skin.node].mesh_index];
                 item.vertices[index] = {
-                    {},
-                    bounds,
-                    model.asset->meshes()[*model.state.definition().nodes()[skin.node].mesh_index]
-                        .has_tangents(),
-                    std::move(palette)};
+                    {}, bounds, bind_mesh.has_tangents(), std::move(transforms)};
                 continue;
             }
             auto vertices = std::make_shared<std::vector<Vertex> const>(
@@ -439,9 +441,12 @@ std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection, boo
                         auto const &skin_result = entry->skinned_vertices[skin_index];
                         result.back().skinned_vertices = skin_result.vertices;
                         result.back().skin_palette = skin_result.palette;
-                        if (skin_result.palette)
-                            result.back().skin_input =
-                                &model->asset->skin_binding(skin_index).input;
+                        if (skin_result.palette) {
+                            auto const &binding = model->asset->skin_binding(skin_index);
+                            result.back().skin_input = &binding.groups;
+                            if (binding.alternate_mesh)
+                                result.back().mesh = binding.alternate_mesh.get();
+                        }
                         result.back().skinned_bounds = skin_result.bounds;
                         result.back().skinned_has_tangents = skin_result.has_tangents;
                         result.back().skin_indices = skin.indices;

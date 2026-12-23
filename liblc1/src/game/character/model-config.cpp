@@ -235,7 +235,7 @@ scene::ModelDefinition::Source load_model_asset(ModelAssetConfig const &config,
             : scene::ModelDefinition::load_from_file(asset_root / path_from_utf8(config.path));
     auto const &material = config.material;
     auto const parameters = material.material().parameters;
-    auto embedded = std::move(imported).embedded_materials();
+    auto [meshes, nodes, animations, skins, embedded] = std::move(imported).release();
     for (auto &entry : embedded.materials) {
         if (material.base_color.value())
             entry.parameters.base_color_factor = parameters.base_color_factor;
@@ -248,19 +248,9 @@ scene::ModelDefinition::Source load_model_asset(ModelAssetConfig const &config,
         if (material.normal_scale.value())
             entry.parameters.normal_scale = parameters.normal_scale;
     }
-    std::vector<scene::Mesh> meshes;
-    for (std::size_t i = 0; i < imported.mesh_count(); ++i) {
-        auto const vertices = imported.vertices(i);
-        auto const indices = imported.indices(i);
-        meshes.emplace_back(std::vector<Vertex>{vertices.begin(), vertices.end()},
-                            std::vector<std::uint32_t>{indices.begin(), indices.end()});
-    }
-    auto nodes = model_nodes(config.nodes);
-    auto animations = model_animations(config.animations);
-    if (nodes.empty()) {
-        auto const &definition = imported.definition();
-        nodes.assign(definition.nodes().begin(), definition.nodes().end());
-        animations.assign(definition.animations().begin(), definition.animations().end());
+    if (!config.nodes.empty()) {
+        nodes = model_nodes(config.nodes);
+        animations = model_animations(config.animations);
     }
     // A parent node applies the configured local transform to the complete imported hierarchy.
     for (auto &node : nodes)
@@ -269,7 +259,6 @@ scene::ModelDefinition::Source load_model_asset(ModelAssetConfig const &config,
     for (auto &clip : animations)
         for (auto &channel : clip.channels)
             ++channel.node;
-    std::vector<scene::SkinnedMesh> skins{imported.skins().begin(), imported.skins().end()};
     if (!skins.empty() && !config.nodes.empty())
         throw Error("configured nodes cannot replace a skinned hierarchy");
     for (auto &skin : skins) {

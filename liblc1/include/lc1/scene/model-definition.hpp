@@ -40,6 +40,7 @@ class ModelDefinition {
   private:
     std::vector<ModelNode> nodes_;
     std::vector<AnimationClip> animations_;
+    std::size_t draw_count_ = 0;
 };
 
 struct EmbeddedImage {
@@ -80,9 +81,22 @@ class ModelDefinition::Source {
 
     std::span<std::uint32_t const> indices(std::size_t mesh_index) const;
 
-    std::span<SkinnedMesh const> skins() const;
+    std::span<SkinnedMesh const> skins() const &;
+    std::vector<SkinnedMesh> skins() &&;
     EmbeddedMaterials const &embedded_materials() const &;
     EmbeddedMaterials embedded_materials() &&;
+
+    // A configured character may replace the hierarchy or reorder first-person indices.
+    // Transfer the imported storage instead of copying it through that edit.
+    struct Parts {
+        std::vector<Mesh> meshes;
+        std::vector<ModelNode> nodes;
+        std::vector<AnimationClip> animations;
+        std::vector<SkinnedMesh> skins;
+        EmbeddedMaterials materials;
+    };
+
+    Parts release() &&;
 
     // Preprocess before uploading or borrowing the model from any instance.
     void generate_tangents();

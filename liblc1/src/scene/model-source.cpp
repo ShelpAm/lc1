@@ -77,9 +77,9 @@ ModelDefinition::Source ModelDefinition::load_from_obj(std::filesystem::path con
 }
 
 ModelDefinition::Source::Source(std::vector<Vertex> vertices, std::vector<std::uint32_t> indices)
-    : Source({Mesh(std::move(vertices), std::move(indices))},
-             {ModelNode{.name = "root (from raw mesh)", .mesh_index = 0}})
+    : definition_{1, {{.name = "root (from raw mesh)", .mesh_index = 0}}}
 {
+    meshes_.emplace_back(std::move(vertices), std::move(indices));
 }
 
 ModelDefinition::Source::Source(std::vector<Mesh> meshes, std::vector<ModelNode> nodes,
@@ -157,9 +157,20 @@ std::span<std::uint32_t const> ModelDefinition::Source::indices(std::size_t mesh
     return meshes_[mesh_index].indices_;
 }
 
-std::span<SkinnedMesh const> ModelDefinition::Source::skins() const
+std::span<SkinnedMesh const> ModelDefinition::Source::skins() const &
 {
     return skins_;
+}
+
+std::vector<SkinnedMesh> ModelDefinition::Source::skins() &&
+{
+    return std::move(skins_);
+}
+
+ModelDefinition::Source::Parts ModelDefinition::Source::release() &&
+{
+    return {std::move(meshes_), std::move(definition_.nodes_), std::move(definition_.animations_),
+            std::move(skins_), std::move(materials_)};
 }
 
 EmbeddedMaterials const &ModelDefinition::Source::embedded_materials() const &

@@ -84,8 +84,12 @@ void RayQueryShadows::add_passes(RenderGraph &graph, FrameResources &resources, 
     if (!scene->graphics.shadows) {
         graph.add_pass("Invalidate shadow history", {}, {},
                        [this](CommandBuffer &) { reset_history(); });
-        if (!scene->diffuse_gi)
+        if (!scene->diffuse_gi) {
+            resources.shadow.visibility.reset();
+            resources.shadow.depth.reset();
+            resources.scene_surface.reset();
             return;
+        }
         graph.add_pass("Surface preparation", {"frame.inputs"}, {"surface.frame"},
                        [this, &resources, extent](CommandBuffer &) {
                            ensure_attachments(resources, extent);
@@ -283,7 +287,7 @@ void RayQueryShadows::record_surface(CommandBuffer &cmd, FrameResources &resourc
                             previous_draws_[i].model_matrix != item.model_matrix;
         VisibilityPushData const pass{
             .camera = resources.camera_index,
-            .object = resources.object_indices[i],
+            .object = resources.objects.indices[i],
             .surface_id = static_cast<std::uint32_t>(i + 1),
             .moving = moving ? 1U : 0U,
         };

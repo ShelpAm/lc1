@@ -22,8 +22,17 @@ RayQueryScene::Storage::Storage(Device const &device, std::uint32_t capacity)
 }
 
 RayQueryScene::RayQueryScene(Device const &device, std::uint32_t capacity)
-    : device_{&device}, capacity_{capacity}
+    : device_{&device}, capacity_{capacity}, scratch_{device}
 {
+}
+
+void RayQueryScene::begin_frame(bool needed)
+{
+    scratch_.begin_frame(needed);
+    if (!needed) {
+        storage_.reset();
+        instances_.clear();
+    }
 }
 
 void RayQueryScene::update(vk::raii::CommandBuffer const &commands, std::span<DrawItem const> draws)
@@ -35,7 +44,7 @@ void RayQueryScene::update(vk::raii::CommandBuffer const &commands, std::span<Dr
         auto const &draw = draws[i];
         if (!draw.casts_shadow)
             continue;
-        draw.mesh->ensure_acceleration_structure(*device_, commands);
+        draw.mesh->ensure_acceleration_structure(*device_, commands, scratch_);
         auto &instance = instances.emplace_back();
         // GLM is column-major; Vulkan instance transforms are row-major affine 3x4.
         for (int row = 0; row < 3; ++row)
@@ -67,8 +76,8 @@ void RayQueryScene::update(vk::raii::CommandBuffer const &commands, std::span<Dr
                          vk::AccessFlagBits2::eAccelerationStructureWriteKHR,
     };
     commands.pipelineBarrier2(vk::DependencyInfo{}.setMemoryBarriers(before_build));
-    storage_->tlas.build(commands, storage_->geometry,
-                         static_cast<std::uint32_t>(instances.size()));
+    storage_->tlas.build(commands, storage_->geometry, static_cast<std::uint32_t>(instances.size()),
+                         scratch_);
     instances_ = std::move(instances);
 }
 

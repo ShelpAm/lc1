@@ -55,6 +55,10 @@ void hierarchy_and_instances()
     check(near(model.definition().nodes()[0].transform.translation, {1, 0, 0}),
           "shared default pose is unchanged");
     first.world_transform[3].x = 10;
+    check(first.node_world_matrix(2) == first.world_transform * matrices[2] &&
+              first.node_world_matrix(3) == first.world_transform * matrices[3],
+          "single mount queries preserve root-to-child composition and independent roots");
+    rejects([&] { first.node_world_matrix(4); });
     first.visible = false;
     first.reset_pose();
     check(near(glm::vec3{first.node_world_matrix(2)[3]}, {11, 2, 3}) && !first.visible &&

@@ -21,13 +21,13 @@
 | Frame uniforms | `frame.inputs` | `frame.uniforms` |
 | Light clusters（超过 10 盏灯） | `frame.uniforms` | `light.clusters`，每个 frame slot 独立持有 mask buffer，compute 写入后通过 barrier 供阴影 compute 和 HDR fragment 读取 |
 | Skinned geometry | `frame.inputs` | `geometry.ready` |
-| Ray-query scene | `frame.inputs`、`geometry.ready` | `ray.scene` |
+| Material preparation | `frame.inputs` | `material.frame` |
+| Ray-query scene | `frame.inputs`、`geometry.ready`、`material.frame` | `ray.scene` |
 | Shadow frame preparation | `frame.inputs` | `shadow.frame`、`shadow.history` |
 | Shadow receivers | `frame.uniforms`、`geometry.ready`、`shadow.frame` | `shadow.receivers`、`scene.surface` |
 | Shadow visibility | `shadow.receivers`、`scene.surface`、`frame.uniforms`、`ray.scene`、`shadow.frame`，启用分簇时另读 `light.clusters` | `shadow.raw_visibility` 覆盖 `shadow.receivers` |
 | Temporal shadow resolve | `frame.inputs`、`shadow.raw_visibility`、`scene.surface`、`shadow.history`、`shadow.frame` | `shadow.temporal_visibility`、`shadow.temporal_surface` |
 | Spatial shadow filter | `shadow.temporal_visibility`、`scene.surface`、`frame.uniforms` | `shadow.filtered_visibility` 覆盖 `shadow.raw_visibility` |
-| Material preparation | `frame.inputs` | `material.frame` |
 | DDGI probes（启用 DDGI 时） | `frame.inputs`、`ray.scene`、`frame.uniforms`、`scene.surface`、`material.frame` | `ddgi.irradiance` |
 | HDR lighting（含世界文字与粒子） | `frame.inputs`、`frame.uniforms`、`shadow.filtered_visibility`、`material.frame`，启用分簇时另读 `light.clusters`，水面可见时另读 `ray.scene`，启用 DDGI 时另读 `scene.surface` 和 `ddgi.irradiance` | `hdr.color`、`scene.depth` |
 | Cloud ray marching（可选） | `frame.inputs`、`scene.depth` | `cloud.result` |
@@ -45,12 +45,13 @@ Cloud composite 也读取它来识别天空像素。Renderer 在注册 Bloom 和
 关闭 Cloud 时，这张图就是 `hdr.color`。其他 pass 仍可声明读取 `scene.depth`。
 体积纹理与合成算法见[体积云](volumetric-clouds.md)。
 `frame.uniforms` 表示已经上传到当前 frame slot 的 camera（含 fog）、lights 和 object transforms。
-Ray-query scene 在 skinned BLAS 更新后准备当前 frame slot 的 TLAS（`ray.scene`）。Shadow visibility、DDGI 和带可见水面的 HDR lighting 分别声明读取它。
+Material preparation 为同一材质的 draw 分配同一个记录。Ray-query scene 等待材质索引和变形几何就绪，
+再准备当前帧槽的 TLAS（`ray.scene`）与按原始 draw ID 寻址的命中数据。Shadow visibility、DDGI 和带可见水面的 HDR lighting 分别声明读取它。
 Shadow frame preparation 准备 shadow attachments、history image 和本帧的 temporal UBO（`shadow.frame`）。
 Shadow receivers 一次 rasterization 写出接收表面信息和 `scene.surface`。Shadow visibility 通过 storage image 在 GENERAL layout 下原地写回，随后切回 shader-read-only 供 temporal resolve 采样。
 `scene.surface.xyz` 保存像素中心的 world position，`.w` 保存 24-bit packed normal，背景的 clear value 为 −1。
 零是有效的 normal 编码。DDGI resolve 用这张 image 判断 coverage，因此可以在 Spatial shadow filter 之前执行。
-HDR 对半分辨率 irradiance 做 upsampling 时也读取 `scene.surface`。关闭 DDGI 的帧在执行时使 probe history 失效。该帧没有 `ddgi.irradiance` producer，即使 frame slot 保留着早先分配的 image。
+HDR 对半分辨率 irradiance 做 upsampling 时也读取 `scene.surface`。关闭 DDGI 的帧释放该槽的探针中间图像，在执行时使 probe history 失效。该帧没有 `ddgi.irradiance` producer。
 
 光照 pass 保留线性 RGBA16F HDR、最多 4× MSAA 和 pass 内 resolve，之后才执行色调映射。
 水面、世界文字和透明粒子在光照 pass 的同一个渲染实例末尾依次绘制：瞬态 MSAA 附件不保证跨实例内容，

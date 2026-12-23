@@ -7,7 +7,7 @@
 #include <cmath>
 #include <format>
 #include <optional>
-#include <string>
+#include <string_view>
 #include <utility>
 
 namespace tests {
@@ -145,14 +145,18 @@ void villager_activity(std::filesystem::path const &runtime,
     using lc1::CharacterAnimation;
     constexpr lc1::CharacterId villager_id{12};
     TestSaveSlot save;
-    auto data = lc1::Save{save_template}.data();
-    std::string route_name;
-    for (auto &character : data.characters) {
-        if (character.keyid == villager_id.value)
-            route_name = character.patrol_route.value();
-        else
-            character.model = lc1::ModelConfig{};
-    }
+    // Exercise the shipped patrol at full tick rate without simulating the entire population.
+    lc1::Save const seed{save_template};
+    auto const &resident = seed.characters().at(villager_id.value);
+    auto const &route_name = resident.patrol_route.value();
+    auto data = seed.data();
+    data.session = {};
+    data.characters = {resident};
+    data.parties = {{.keyid = resident.party,
+                     .faction = seed.parties().at(resident.party).faction,
+                     .leader = resident.keyid,
+                     .members = {},
+                     .captives = {}}};
     lc1::Save::write(save.directory(), data);
     lc1::GameWorld world{lc1::Save{save.directory()}, runtime / "server/dialogs/catalog.yaml",
                          runtime / "server"};

@@ -195,9 +195,11 @@ lc1.exe
 
 ## 测试与可选配置
 
-`BUILD_TESTING` 默认开启，普通构建会生成 CPU 测试程序。Linux 下构建后执行：
+`BUILD_TESTING` 默认关闭。安装依赖后，在 Linux 上开启测试目标并运行 CPU 测试。
 
 ```sh
+cmake --preset linux-x86_64-debug -DBUILD_TESTING=ON
+cmake --build --preset linux-x86_64-debug -j 8
 . ./build/linux-x86_64/Debug/generators/conanrun.sh
 ctest --test-dir build/linux-x86_64/Debug --output-on-failure --no-tests=error
 ```
@@ -229,6 +231,26 @@ cd build/linux-x86_64/Debug
 `lc1_descriptor_heap_tests` 和 `lc1_descriptor_heap_bulk_tests`。
 描述符堆测试步骤见[专门文档](docs/descriptor-heap-test.md)。GPU 检查需要满足运行条件，
 并确认验证层没有错误；编译成功和 CPU 测试通过不能替代 GPU 执行。
+
+进行固定步长离屏对比前，先安装 Release 依赖。两个版本使用相同的原始 `runtime/server/saves/01`、资源、驱动与画质。
+构建目录里的 runtime 链接指向源码目录，基准程序只读取存档。
+
+```sh
+cmake --preset linux-x86_64-release -DBUILD_TESTING=ON
+cmake --build --preset linux-x86_64-release --target lc1_frame_benchmark
+cd build/linux-x86_64/Release
+. ./generators/conanrun.sh
+./lc1_frame_benchmark --view player --preset "Native Performance" --width 1920 --height 1080 --warmup 60 --frames 300 --capture native.ppm
+```
+
+把画质改成 `--preset High`，另选截图路径再跑一次。两个版本用相同基准源码，各自编译着色器，
+交替运行并核对地形就绪和最后一帧的绘制数。预热前，基准程序以零时间步等待地形加载完成。
+等待超过 30 秒或计时期间重新加载地形，本轮会报错退出。场景超过帧槽容量时，先等待两个帧槽完成再扩容。
+
+吞吐量包含模拟和最后的队列排空时间，不含启动、预热、屏幕呈现和图像回读。
+`frame` 从模拟开始计到提交结束，包含等待帧槽的时间。`render cpu` 从等待结束后开始计时。
+百分位数使用最近秩法。VMA 按内存堆报告当前分配量和预留量。
+单独验收时设置 `LC1_VALIDATION=1`，计时前取消该环境变量。
 
 需要关闭测试构建或启用 AddressSanitizer 时，可在依赖安装后配置：
 

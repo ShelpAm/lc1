@@ -62,21 +62,19 @@ void CharacterPresentation::sync(scene::Scene &scene, ModelResources &resources,
         if (auto const animation = character.timed_animation;
             animation && animations[static_cast<std::size_t>(animation->clip)]) {
             auto const index = *animations[static_cast<std::size_t>(animation->clip)];
-            model->state.play_animation(index, false);
-            model->state.update_animation(
-                animation->sample_time(definition.animations()[index].duration()));
+            model->state.play_animation(
+                index, false, animation->sample_time(definition.animations()[index].duration()));
         }
         else if (idle_animation) {
-            model->state.play_animation(*idle_animation, true);
             auto const &clip = definition.animations()[*idle_animation];
-            model->state.update_animation(static_cast<float>(i % 11) * clip.duration() / 11.0F);
+            model->state.play_animation(*idle_animation, true,
+                                        static_cast<float>(i % 11) * clip.duration() / 11.0F);
         }
         if (character.dead && !death_animation) {
             model->state.reset_pose();
         }
         else if (character.dead && !character.timed_animation) {
-            model->state.play_animation(*death_animation, false);
-            model->state.update_animation(character.reaction_time);
+            model->state.play_animation(*death_animation, false, character.reaction_time);
         }
         auto const mount = definition.find_node(config.weapon_mount.value());
         std::optional<std::size_t> eyes_mount;
@@ -264,26 +262,26 @@ void CharacterPresentation::finish_animation(float delta_seconds)
         auto const &state = world_->characters[i];
         if (!state.dead && models.prone_animation && state.prone_amount > 0) {
             auto &pose = models.character->state;
-            pose.play_animation(*models.prone_animation, false);
-            pose.update_animation(
+            pose.play_animation(
+                *models.prone_animation, false,
                 state.prone_amount *
-                pose.definition().animations()[*models.prone_animation].duration());
+                    pose.definition().animations()[*models.prone_animation].duration());
             continue;
         }
         if (!state.dead && models.crouch_animation && state.crouch_amount > 0) {
             auto &pose = models.character->state;
-            pose.play_animation(*models.crouch_animation, false);
-            pose.update_animation(
+            pose.play_animation(
+                *models.crouch_animation, false,
                 state.crouch_amount *
-                pose.definition().animations()[*models.crouch_animation].duration());
+                    pose.definition().animations()[*models.crouch_animation].duration());
             continue;
         }
         bool sampled_timed_animation = false;
         if (auto const animation = state.timed_animation) {
             if (auto const index = models.animation(animation->clip)) {
                 auto &pose = models.character->state;
-                pose.play_animation(*index, false);
-                pose.update_animation(
+                pose.play_animation(
+                    *index, false,
                     animation->sample_time(pose.definition().animations()[*index].duration()));
                 sampled_timed_animation = true;
             }
@@ -292,17 +290,17 @@ void CharacterPresentation::finish_animation(float delta_seconds)
         if (state.main_hand && !sampled_timed_animation && !state.dead && body_attack &&
             state.attack_progress < 1) {
             auto &pose = models.character->state;
-            pose.play_animation(*body_attack, false);
-            pose.update_animation(state.attack_progress *
-                                  pose.definition().animations()[*body_attack].duration());
+            pose.play_animation(*body_attack, false,
+                                state.attack_progress *
+                                    pose.definition().animations()[*body_attack].duration());
         }
         if (!state.dead && models.weapon && models.weapon->attack_animation &&
             state.attack_progress < 1) {
             auto &pose = models.weapon->model->state;
-            pose.play_animation(*models.weapon->attack_animation, false);
-            pose.update_animation(
+            pose.play_animation(
+                *models.weapon->attack_animation, false,
                 state.attack_progress *
-                pose.definition().animations()[*models.weapon->attack_animation].duration());
+                    pose.definition().animations()[*models.weapon->attack_animation].duration());
         }
     }
     for (std::size_t i = 0; i < character_models_.size(); ++i) {

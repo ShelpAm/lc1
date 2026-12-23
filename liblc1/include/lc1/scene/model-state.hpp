@@ -47,7 +47,7 @@ class ModelState {
 
     // Resetting the pose also stops playback. Playing another clip starts from its default pose.
     void reset_pose();
-    void play_animation(std::size_t animation, bool looping);
+    void play_animation(std::size_t animation, bool looping, float start_seconds = 0);
     void set_playback_rate(float rate);
     void update_animation(float delta_seconds);
     std::optional<AnimationPlayback> playback() const;

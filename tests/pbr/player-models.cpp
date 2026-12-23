@@ -96,7 +96,10 @@ void player_models_test(lc1::Device const &device)
         }
     }
     snapshot.session.players.push_back({73, 3});
-    auto &material = snapshot.weapons.front().model.value().material.value();
+    auto const equipped_weapon =
+        std::ranges::find(snapshot.weapons, weapon_id, &lc1::SerializedWeapon::keyid);
+    check(equipped_weapon != snapshot.weapons.end(), "snapshot retains the player's weapon");
+    auto &material = equipped_weapon->model.value().material.value();
     material.metallic_roughness_texture = material.base_color_texture.value();
     material.emissive_texture = material.base_color_texture.value();
     auto const slot = std::filesystem::path{"artifacts/player-models-save"};

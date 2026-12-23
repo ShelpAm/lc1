@@ -14,16 +14,18 @@ void Renderer::skin_geometry(CommandBuffer &cmd, FrameResources &resources, Fram
 
     // Each workgroup owns a contiguous slice of one mesh, including its tail.
     struct Job {
-        vk::DeviceAddress input, output, palette;
+        vk::DeviceAddress input, output, groups, palette;
         std::uint32_t count, padding;
     };
 
-    static_assert(sizeof(Job) == 32 && sizeof(glm::mat4x3) == 48);
+    static_assert(sizeof(Job) == 40 && sizeof(glm::mat4x3) == 48);
     constexpr std::size_t lanes = 128;
     std::size_t groups = 0, palette_bytes = 0;
     for (auto const &pose : scene.deformations) {
-        auto const count = pose.input->size() / sizeof(scene::SkinVertex);
-        groups += (count + lanes - 1) / lanes;
+        if (ray_queries) {
+            auto const count = pose.groups->size() / sizeof(std::uint32_t);
+            groups += (count + lanes - 1) / lanes;
+        }
         palette_bytes += pose.palette.size_bytes();
     }
     auto const jobs_bytes = groups * sizeof(Job);
@@ -51,15 +53,20 @@ void Renderer::skin_geometry(CommandBuffer &cmd, FrameResources &resources, Fram
     auto const base = buffer->device_address();
     std::size_t job_offset = 0, palette_offset = jobs_bytes;
     for (auto const &pose : scene.deformations) {
-        auto const input = pose.input->device_address();
-        auto const output = pose.mesh->vertex_address();
-        auto const count = pose.input->size() / sizeof(scene::SkinVertex);
-        for (std::size_t i = 0; i < count; i += lanes) {
-            Job const job{input + i * sizeof(scene::SkinVertex), output + i * sizeof(Vertex),
-                          base + palette_offset,
-                          static_cast<std::uint32_t>(std::min(lanes, count - i)), 0};
-            std::memcpy(data + job_offset, &job, sizeof(job));
-            job_offset += sizeof(job);
+        if (ray_queries) {
+            auto const input = pose.bind_mesh->vertex_address();
+            auto const output = pose.mesh->vertex_address();
+            auto const count = pose.groups->size() / sizeof(std::uint32_t);
+            for (std::size_t i = 0; i < count; i += lanes) {
+                Job const job{input + i * sizeof(Vertex),
+                              output + i * sizeof(Vertex),
+                              pose.groups->device_address() + i * sizeof(std::uint32_t),
+                              base + palette_offset,
+                              static_cast<std::uint32_t>(std::min(lanes, count - i)),
+                              0};
+                std::memcpy(data + job_offset, &job, sizeof(job));
+                job_offset += sizeof(job);
+            }
         }
         std::memcpy(data + palette_offset, pose.palette.data(), pose.palette.size_bytes());
         palette_offset += pose.palette.size_bytes();
@@ -70,10 +77,14 @@ void Renderer::skin_geometry(CommandBuffer &cmd, FrameResources &resources, Fram
         commands.copyBuffer(*staging->raii(), *buffer->raii(), vk::BufferCopy{.size = size});
         vk::MemoryBarrier2 const copied{.srcStageMask = vk::PipelineStageFlagBits2::eCopy,
                                         .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
-                                        .dstStageMask = vk::PipelineStageFlagBits2::eComputeShader,
+                                        .dstStageMask =
+                                            ray_queries ? vk::PipelineStageFlagBits2::eComputeShader
+                                                        : vk::PipelineStageFlagBits2::eVertexShader,
                                         .dstAccessMask = vk::AccessFlagBits2::eShaderStorageRead};
         commands.pipelineBarrier2(vk::DependencyInfo{}.setMemoryBarriers(copied));
     }
+    if (!ray_queries)
+        return;
     cmd.bind_descriptor_heap(*resources.descriptor_heap);
     cmd.bind_shaders(std::array{vk::ShaderStageFlagBits::eCompute},
                      std::array{*skin_shader_.raii()});
@@ -84,6 +95,7 @@ void Renderer::skin_geometry(CommandBuffer &cmd, FrameResources &resources, Fram
         cmd.push_data(std::span{&address, 1});
         commands.dispatch(static_cast<std::uint32_t>(std::min(groups - first, batch)), 1, 1);
     }
-    GpuMesh::finish_deformations(*device_, commands, scene.deformations, ray_queries);
+    GpuMesh::finish_deformations(*device_, commands, scene.deformations,
+                                 resources.ray_scene.scratch());
 }
 } // namespace lc1

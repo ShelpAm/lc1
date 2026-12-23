@@ -541,12 +541,46 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
     renderer.apply_settings(quality);
     auto low_frame = renderer.make_frame_resources(3);
     auto const low_pixels = render(device, renderer, low_frame, camera, lights, skinned);
+    // Compare real raster vertex fetch with a CPU-deformed reference in both directions.
+    // Multiple poses use the same frame slot, while the two meshes share the bind buffer.
+    auto visible = skinned;
+    visible.front().state.use_view_indices = false;
+    for (float displacement : {-0.75F, 0.25F}) {
+        auto &pose = visible.front().state;
+        pose.set_local_transform(2,
+                                 {.translation = {displacement, 0, 0}, .scale = {1, 0.75F, 1.25F}});
+        pose.set_local_transform(4, {.translation = {1, 0, -0.5F}});
+        auto const pixels = render(device, renderer, low_frame, camera, lights, visible);
+        auto const &bindings = moving_patch.skins();
+        lc1::scene::GpuModel baked{device,
+                                   lc1::scene::ModelDefinition::Source{
+                                       {{floor, face},
+                                        {pose.skin_vertices(bindings[0]), face},
+                                        {pose.skin_vertices(bindings[1]), face}},
+                                       {{.mesh_index = 0}, {.mesh_index = 1}, {.mesh_index = 2}}}};
+        std::array reference{lc1::scene::Model{.asset = &baked, .material = &material}};
+        check(pixels != low_pixels &&
+                  pixels == render(device, renderer, low_frame, camera, lights, reference),
+              "raster-only skinning must match CPU-deformed geometry across poses");
+        renderer.apply_settings(high);
+        renderer.reset_history();
+        auto const traced = render(device, renderer, skin_frame, camera, lights, visible);
+        renderer.reset_history();
+        auto baked_frame = renderer.make_frame_resources(3);
+        check(traced == render(device, renderer, baked_frame, camera, lights, reference),
+              "compute-skinned surfaces and ray shadows must match CPU-deformed geometry");
+        renderer.apply_settings(quality);
+    }
     check(!std::ranges::equal(low_pixels, high_pixels),
           "shadow switch must change shadowed pixels");
     check(std::ranges::empty(low_frame.ray_scene.draw_indices()),
           "no ray consumers must skip TLAS population");
     check(!low_frame.scene_surface && !low_frame.shadow.visibility,
           "no ray consumers must skip surface and shadow attachments");
+    check(low_pixels == render(device, renderer, skin_frame, camera, lights, skinned) &&
+              skin_frame.skinned_geometry.empty() && !skin_frame.scene_surface &&
+              !skin_frame.shadow.visibility && skin_frame.ray_scene.draw_indices().empty(),
+          "disabling rays on a used slot releases ray-only resources and preserves raster pixels");
     skinned.front().state.set_local_transform(2, {.translation = {0.4F, 0, 0}});
     render(device, renderer, low_frame, camera, lights, skinned);
     renderer.apply_settings(high);

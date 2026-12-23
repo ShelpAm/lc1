@@ -51,6 +51,13 @@ void Ddgi::add_passes(RenderGraph &graph, FrameResources &resources, vk::Extent2
                       std::shared_ptr<FrameScene const> scene)
 {
     if (!scene->diffuse_gi) {
+        resources.ddgi_rays.reset();
+        resources.ddgi_emission.reset();
+        resources.ddgi_candidates.reset();
+        resources.ddgi_candidate_origins.reset();
+        resources.ddgi_candidate_emitters.clear();
+        resources.ddgi_resolved.reset();
+        resources.ddgi_emitters.reset();
         // An abandoned graph must leave the previously rendered frame's history intact.
         graph.add_pass("Invalidate DDGI history", {}, {},
                        [this](CommandBuffer &) { valid_ = false; });
