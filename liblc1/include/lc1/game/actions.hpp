@@ -49,6 +49,7 @@ enum class GameAction : std::uint8_t {
     ToggleGuide,
     ToggleRelations,
     TogglePlayerInfo,
+    ClosePlayerInfo,
     ToggleMenu,
     CommandMode,
     ToggleCommandPanel,

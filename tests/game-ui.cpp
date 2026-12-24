@@ -120,6 +120,25 @@ void panel_input_gate()
     check(!ui.gameplay_enabled(), "load dialog still blocks gameplay input");
 }
 
+void escape_closes_player_info()
+{
+    using namespace lc1;
+    using enum GameUi::Page;
+    GameUi ui{Language::English, {}};
+    ui.start_game();
+    GameInputRouter router{default_game_bindings(), GameInputContext::Gameplay};
+    for (auto page : {Character, Relations, Factions, Guide, Campaign}) {
+        ui.toggle_player_info(page);
+        check(ui.input_modes().inventory, "player info is open before Escape");
+        InputState input;
+        input.on_key(Key::Escape, true);
+        input.on_key(Key::Escape, false);
+        router.update_game(input, ui.input_modes(), false, false);
+        ui.panel_keys(router);
+        check(ui.gameplay_enabled(), "Escape on any player info page returns directly to gameplay");
+    }
+}
+
 void menu_overlay()
 {
     lc1::GameUi ui{lc1::Language::English, {}};

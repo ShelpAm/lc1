@@ -10,7 +10,7 @@
 |---|---|---|
 | Unfocused / TextInput | Exclusive | 失焦、切换角色或编辑文本，屏蔽游戏动作 |
 | Modal / Menu | Exclusive | Esc 先关闭存读档窗口，再从菜单或设置返回游戏 |
-| Inventory | Exclusive | B、R、H 切到角色、关系、指南，重复当前快捷键或 Esc 关闭 |
+| Inventory | Exclusive | B、R、H 切到角色、关系、指南，重复当前页的快捷键关闭窗口。Esc 在任意页直接关闭整个窗口 |
 | Dialog | Overlay | 1–4 回答，F 或 Esc 结束对话，屏蔽攻击和指挥 |
 | FormationOrders | Overlay | F1–F7 选择当前页的具体命令。军令页的第二次 F1 在松开时确认[坚守位置](../game-design/party.md#编队操作) |
 | Command | Overlay | 按住 G 或打开 Tab 面板时接管鼠标，左键选队或框选，右键指定目标、移动或拖动部署。屏蔽 F 交互 |

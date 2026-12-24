@@ -1550,6 +1550,20 @@ void GameUi::gameplay_feedback(GameUiContext const &info)
     ImGui::End();
 }
 
+void GameUi::panel_keys(GameInputRouter const &router)
+{
+    if (router.pressed(GameAction::ClosePlayerInfo))
+        player_info_opened_ = false;
+    else if (router.pressed(GameAction::ToggleGuide))
+        toggle_player_info(Page::Guide);
+    else if (router.pressed(GameAction::ToggleRelations))
+        toggle_player_info(Page::Relations);
+    else if (router.pressed(GameAction::TogglePlayerInfo))
+        toggle_player_info();
+    else if (router.pressed(GameAction::ToggleMenu))
+        toggle_menu();
+}
+
 void GameUi::toggle_player_info(Page page)
 {
     if (state_ != State::InGame || save_open_ || load_open_)

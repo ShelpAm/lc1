@@ -88,6 +88,7 @@ class GameUi {
 
     enum class Page { Character, Relations, Factions, Guide, Campaign };
     void toggle_player_info(Page page = Page::Character);
+    void panel_keys(GameInputRouter const &router);
 
     bool commanding() const { return quick_ || details_; }
 

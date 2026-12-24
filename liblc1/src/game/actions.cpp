@@ -131,7 +131,7 @@ std::vector<GameBinding> default_game_bindings()
     bindings.push_back({Menu, GameAction::ToggleMenu, Key::Escape});
     bindings.push_back({Modal, GameAction::ToggleMenu, Key::Escape});
     bindings.push_back({Inventory, GameAction::TogglePlayerInfo, Key::B});
-    bindings.push_back({Inventory, GameAction::TogglePlayerInfo, Key::Escape});
+    bindings.push_back({Inventory, GameAction::ClosePlayerInfo, Key::Escape});
     bindings.push_back({Command, GameAction::CancelCommand, Key::Escape, true});
     bindings.push_back({Command, GameAction::SelectSoldiers, Key::MouseLeft, true});
     bindings.push_back({Command, GameAction::DeploySoldiers, Key::MouseRight, true});

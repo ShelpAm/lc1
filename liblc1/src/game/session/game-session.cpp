@@ -86,14 +86,7 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
     modes.oblique = player_view_.oblique() && !actor.pose.debug_flying;
     input_router_.update_game(input_state, modes, can_command, imgui_io.WantCaptureMouse);
     bool const was_playing = ui_.gameplay_enabled();
-    if (input_router_.pressed(GameAction::ToggleGuide))
-        ui_.toggle_player_info(GameUi::Page::Guide);
-    else if (input_router_.pressed(GameAction::ToggleRelations))
-        ui_.toggle_player_info(GameUi::Page::Relations);
-    else if (input_router_.pressed(GameAction::TogglePlayerInfo))
-        ui_.toggle_player_info();
-    else if (input_router_.pressed(GameAction::ToggleMenu))
-        ui_.toggle_menu();
+    ui_.panel_keys(input_router_);
     if (input_router_.pressed(GameAction::ToggleInputDebug))
         input_debug_ = !input_debug_;
     bool const controls_enabled =
