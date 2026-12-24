@@ -159,7 +159,8 @@ void DialogScript::validate() const
                 choice.action != DialogAction::BuyWood && choice.action != DialogAction::SellWood &&
                 choice.action != DialogAction::BuyMeal && choice.action != DialogAction::RentBed &&
                 choice.action != DialogAction::CheckOut &&
-                choice.action != DialogAction::TreatTraveller && !salvage_action)
+                choice.action != DialogAction::TreatTraveller &&
+                choice.action != DialogAction::CollectBounty && !salvage_action)
                 throw Error("unknown dialog action in node '{}'", node.id);
             if (salvage_action && node.salvage_item.value() == 0)
                 throw Error("salvage action in dialog node '{}' requires salvage_item", node.id);
@@ -465,7 +466,7 @@ void Dialog::refresh(bool quantity_changed)
             continue;
         DialogRecruitment offer{terms, candidate.level().value(), leader.renown(),
                                 leader.party()->can_afford(leader, candidate)};
-        if (auto const *weapon = candidate.main_hand()) {
+        if (auto const *weapon = candidate.loadout().main_hand()) {
             auto const &definition = weapon->definition();
             if (game::find_resource(definition.keyid()))
                 offer.weapon =
@@ -505,6 +506,13 @@ void Dialog::refresh(bool quantity_changed)
             state_.visible_choices.push_back(i);
         }
     }
+}
+
+Bulletin Dialog::bulletin() const
+{
+    return state_.target && !state_.pending_choice
+               ? script_->nodes[state_.node_index].bulletin.value()
+               : Bulletin::None;
 }
 
 std::string_view Dialog::current_node_id() const
@@ -588,10 +596,8 @@ DialogRule const *DialogSystem::eligible_rule(Character const &talker, Character
                                               DialogTrigger trigger) const
 {
     auto const available = [trigger](Character const &actor) {
-        auto const *ai = actor.ai_controller();
-        return !actor.detained() && !actor.dead() && !actor.reacting_to_hit() &&
-               (!ai ||
-                (!ai->engaged() && (trigger != DialogTrigger::Nearby || !ai->in_formation())));
+        return actor.can_act() && !actor.reacting_to_hit() && !actor.engaged() &&
+               (trigger != DialogTrigger::Nearby || !actor.in_formation());
     };
     if (&talker == &target || !available(talker) || !available(target) || find(talker) ||
         find(target) ||

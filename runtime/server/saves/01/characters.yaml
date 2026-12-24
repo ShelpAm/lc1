@@ -1114,11 +1114,10 @@
   body_yaw: 0
   look_yaw: 0
   look_pitch: 0
-  patrol: true
-  patrol_route: daily_330
+  patrol: false
   companion_order: None
-  bag_capacity: 10000
-  bag: [{keyid: 1, quantity: 5}, {keyid: 2, quantity: 3}]
+  bag_capacity: 24000
+  bag: [{keyid: 1, quantity: 100}, {keyid: 2, quantity: 3}, {keyid: 1001, quantity: 2}]
 
 - keyid: 331
   name: 布商
@@ -1367,12 +1366,21 @@
 - {keyid: 514, name: 采药人·凯拉, gender: female, age: 46, party: 4, level: 1, equipment: [], main_hand: 0, model: {path: 'builtin:resident/herbalist', idle_animation: Idle, move_animation: Walk, action_animation: Greet, crouch_animation: Work}, proportions: {scale: 0.974, leg_height_scale: 1}, base_walk_speed: 1.48, x: 3.8, y: 0, z: 94, body_yaw: -52, look_yaw: 0, look_pitch: 0, patrol: true, companion_order: None, bag_capacity: 10000, bag: [], patrol_route: daily_514}
 - {keyid: 515, name: 农夫·西蒙, gender: male, age: 18, party: 4, level: 1, equipment: [], main_hand: 1009, model: {path: 'builtin:resident/farmer', idle_animation: Idle, move_animation: Walk, action_animation: Greet, crouch_animation: Work}, proportions: {scale: 0.96, leg_height_scale: 1}, base_walk_speed: 1.56, x: -3.8, y: 0, z: 101, body_yaw: 152, look_yaw: 0, look_pitch: 0, patrol: true, companion_order: None, bag_capacity: 10000, bag: [], patrol_route: daily_515}
 - {keyid: 516, name: 染织匠·索菲, gender: female, age: 25, party: 4, level: 1, equipment: [], main_hand: 0, model: {path: 'builtin:resident/dyer', idle_animation: Idle, move_animation: Walk, action_animation: Greet, crouch_animation: Work}, proportions: {scale: 1.001, leg_height_scale: 1}, base_walk_speed: 1.16, x: 3.8, y: 0, z: 108, body_yaw: 32, look_yaw: 0, look_pitch: 0, patrol: true, companion_order: None, bag_capacity: 10000, bag: [], patrol_route: daily_516}
-- {keyid: 517, name: 行商·迪恩, gender: male, age: 32, party: 4, level: 1, equipment: [], main_hand: 0, model: {path: 'builtin:resident/merchant', idle_animation: Idle, move_animation: Walk, action_animation: Greet, crouch_animation: Work}, proportions: {scale: 0.987, leg_height_scale: 1}, base_walk_speed: 1.24, x: -3.8, y: 0, z: 115, body_yaw: -61, look_yaw: 0, look_pitch: 0, patrol: true, companion_order: None, bag_capacity: 10000, bag: [{keyid: 1, quantity: 5}, {keyid: 2, quantity: 3}], patrol_route: daily_517}
+- {keyid: 517, name: 行商·迪恩, gender: male, age: 32, party: 4, level: 1, equipment: [], main_hand: 0, model: {path: 'builtin:resident/merchant', idle_animation: Idle, move_animation: Walk, action_animation: Greet, crouch_animation: Work}, proportions: {scale: 0.987, leg_height_scale: 1}, base_walk_speed: 1.24, x: -3.8, y: 0, z: 115, body_yaw: -61, look_yaw: 0, look_pitch: 0, patrol: true, companion_order: None, bag_capacity: 10000, bag: [{keyid: 1, quantity: 5}, {keyid: 2, quantity: 3}], journey: {target: 0, wait_remaining: 0, arrival_radius: 1, stops: [{x: 14, y: 0, z: 121, wait_seconds: 3, sprint: false, market: 1201, sell_grain: false}, {x: 0, y: 0, z: 112, wait_seconds: 0, sprint: false, market: 0, sell_grain: false}, {x: 0, y: 0, z: 0, wait_seconds: 0, sprint: false, market: 0, sell_grain: false}, {x: -2, y: 0, z: -30, wait_seconds: 3, sprint: false, market: 330, sell_grain: true}, {x: 0, y: 0, z: 0, wait_seconds: 0, sprint: false, market: 0, sell_grain: false}, {x: 0, y: 0, z: 112, wait_seconds: 0, sprint: false, market: 0, sell_grain: false}]}}
 - {keyid: 518, name: 铁匠·维克, gender: male, age: 39, party: 4, level: 1, equipment: [], main_hand: 1007, model: {path: 'builtin:resident/smith', idle_animation: Idle, move_animation: Walk, action_animation: Greet, crouch_animation: Work}, proportions: {scale: 1.068, leg_height_scale: 1}, base_walk_speed: 1.32, x: 3.8, y: 0, z: 122, body_yaw: -93, look_yaw: 0, look_pitch: 0, patrol: true, companion_order: None, bag_capacity: 10000, bag: [], patrol_route: daily_518}
 - {keyid: 519, name: 脚夫·安德, gender: male, age: 46, party: 4, level: 1, equipment: [], main_hand: 0, model: {path: 'builtin:resident/porter', idle_animation: Idle, move_animation: Walk, action_animation: Greet, crouch_animation: Work}, proportions: {scale: 1.014, leg_height_scale: 1}, base_walk_speed: 1.4, x: -3.8, y: 0, z: 129, body_yaw: 84, look_yaw: 0, look_pitch: 0, patrol: true, companion_order: None, bag_capacity: 10000, bag: [], patrol_route: daily_519}
 - {keyid: 520, name: 长者·伍德, gender: male, age: 64, party: 4, level: 1, equipment: [], main_hand: 0, model: {path: 'builtin:resident/elder', idle_animation: Idle, move_animation: Walk, action_animation: Greet, crouch_animation: Work}, proportions: {scale: 0.96, leg_height_scale: 1}, base_walk_speed: 0.92, x: 3.8, y: 0, z: 136, body_yaw: 53, look_yaw: 0, look_pitch: 0, patrol: true, companion_order: None, bag_capacity: 10000, bag: [], patrol_route: daily_520}
 - {keyid: 521, name: 牧人·巴恩, gender: male, age: 25, party: 4, level: 1, equipment: [], main_hand: 0, model: {path: 'builtin:resident/shepherd', idle_animation: Idle, move_animation: Walk, action_animation: Greet, crouch_animation: Work}, proportions: {scale: 1.041, leg_height_scale: 1}, base_walk_speed: 1.56, x: -3.8, y: 0, z: 143, body_yaw: -32, look_yaw: 0, look_pitch: 0, patrol: true, companion_order: None, bag_capacity: 10000, bag: [], patrol_route: daily_521}
-- {keyid: 522, name: 信使·塞娜, gender: female, age: 32, party: 4, level: 1, equipment: [], main_hand: 0, model: {path: 'builtin:resident/courier', idle_animation: Idle, move_animation: Walk, action_animation: Greet, crouch_animation: Work}, proportions: {scale: 0.947, leg_height_scale: 1}, base_walk_speed: 1.16, x: 3.8, y: 0, z: 150, body_yaw: -70, look_yaw: 0, look_pitch: 0, patrol: true, companion_order: None, bag_capacity: 10000, bag: [], patrol_route: daily_522}
+- {keyid: 522, name: 信使·塞娜, gender: female, age: 32, party: 4, level: 1, equipment: [], main_hand: 0, model: {path: 'builtin:resident/courier', idle_animation: Idle, move_animation: Walk, action_animation: Greet, crouch_animation: Work}, proportions: {scale: 0.947, leg_height_scale: 1}, base_walk_speed: 1.16, x: 3.8, y: 0, z: 150, body_yaw: -70, look_yaw: 0, look_pitch: 0, patrol: true, companion_order: None, bag_capacity: 10000, bag: [], journey: {target: 0, wait_remaining: 0, arrival_radius: 0.65, stops: [
+    {x: 4, y: 0, z: 143.5, wait_seconds: 0, sprint: false, market: 0, sell_grain: false},
+    {x: 6, y: 0, z: 126, wait_seconds: 0, sprint: false, market: 0, sell_grain: false},
+    {x: 15, y: 0, z: 124, wait_seconds: 4, sprint: false, market: 0, sell_grain: false},
+    {x: 15, y: 0, z: 143.5, wait_seconds: 0, sprint: false, market: 0, sell_grain: false},
+    {x: 24, y: 0, z: 143.5, wait_seconds: 0, sprint: false, market: 0, sell_grain: false},
+    {x: 29, y: 0, z: 144.6, wait_seconds: 4, sprint: false, market: 0, sell_grain: false},
+    {x: 24, y: 0, z: 143.5, wait_seconds: 0, sprint: false, market: 0, sell_grain: false},
+    {x: 15, y: 0, z: 143.5, wait_seconds: 0, sprint: false, market: 0, sell_grain: false}
+  ]}}
 - {keyid: 523, name: 农夫·雷文, gender: male, age: 39, party: 4, level: 1, equipment: [], main_hand: 1009, model: {path: 'builtin:resident/farmer', idle_animation: Idle, move_animation: Walk, action_animation: Greet, crouch_animation: Work}, proportions: {scale: 1.068, leg_height_scale: 1}, base_walk_speed: 1.24, x: -3.8, y: 0, z: 157, body_yaw: 108, look_yaw: 0, look_pitch: 0, patrol: true, companion_order: None, bag_capacity: 10000, bag: [], patrol_route: daily_523}
 - {keyid: 524, name: 水手·奥托, gender: male, age: 46, party: 4, level: 1, equipment: [], main_hand: 0, model: {path: 'builtin:resident/sailor', idle_animation: Idle, move_animation: Walk, action_animation: Greet, crouch_animation: Work}, proportions: {scale: 1.014, leg_height_scale: 1}, base_walk_speed: 1.32, x: 3.8, y: 0, z: 164, body_yaw: -162, look_yaw: 0, look_pitch: 0, patrol: true, companion_order: None, bag_capacity: 10000, bag: [], patrol_route: daily_524}
 - {keyid: 525, name: 巡卫·卢卡, combat_behavior: Defensive, gender: male, age: 18, party: 134, level: 1, equipment: [], main_hand: 1001, model: {path: models/characters/runtime/knight.glb, eyes_offset: {rotation_degrees: [0, 180, 0]}, first_person_hidden_nodes: [head], idle_animation: Idle, move_animation: Walk, run_animation: Sprint, attack_animation: Slash, death_animation: Death}, proportions: {scale: 1.055, leg_height_scale: 1}, base_walk_speed: 0.63, x: -3.3, y: 0, z: 6, body_yaw: -113, look_yaw: 0, look_pitch: 0, patrol: true, companion_order: None, bag_capacity: 10000, bag: [], patrol_route: daily_525}
@@ -1670,7 +1678,23 @@
 - {keyid: 2219, name: 黑松匪徒·沃尔夫, combat_behavior: Aggressive, gender: male, age: 30, party: 205, level: 4, equipment: [], main_hand: 1011, model: *outlaw, base_walk_speed: 2.16, x: -72, y: 0.0, z: 322, body_yaw: 0, look_yaw: 0, look_pitch: 0, patrol: false, companion_order: None, bag_capacity: 16000, bag: [{keyid: 1, quantity: 3}, {keyid: 12, quantity: 20}, {keyid: 1001, quantity: 1}]}
 
 # Caravan Guard
-- {keyid: 2250, name: 南湾商人, courage: 0.2, gender: male, age: 22, party: 206, level: 2, equipment: [[Shield, 9], [Body, 5]], main_hand: 0, model: {path: models/characters/runtime/villager.glb, eyes_offset: {rotation_degrees: [0, 180, 0]}, first_person_hidden_nodes: [head], animation_bindings: *villager_bindings}, base_walk_speed: 1.72, x: 0, y: 0.0, z: 212, body_yaw: 0, look_yaw: 0, look_pitch: 0, patrol: true, patrol_route: south_bay_caravan, companion_order: None, bag_capacity: 16000, bag: [{keyid: 1, quantity: 30}]}
+- {keyid: 2250, name: 南湾商人, courage: 0.2, gender: male, age: 22, party: 206, level: 2, equipment: [[Shield, 9], [Body, 5]], main_hand: 0, model: {path: models/characters/runtime/villager.glb, eyes_offset: {rotation_degrees: [0, 180, 0]}, first_person_hidden_nodes: [head], animation_bindings: *villager_bindings}, base_walk_speed: 1.72, x: 0, y: 0.0, z: 212, body_yaw: 0, look_yaw: 0, look_pitch: 0, patrol: true,
+  journey: {target: 0, wait_remaining: 0, arrival_radius: 1, stops: [
+    {x: 0, y: 0, z: 212, wait_seconds: 5, sprint: false, market: 0, sell_grain: false},
+    {x: -5, y: 0, z: 239, wait_seconds: 0, sprint: false, market: 0, sell_grain: false},
+    {x: -18, y: 0, z: 278, wait_seconds: 0, sprint: false, market: 0, sell_grain: false},
+    {x: -22, y: 0, z: 296, wait_seconds: 8, sprint: false, market: 0, sell_grain: false},
+    {x: -10, y: 0, z: 296, wait_seconds: 0, sprint: false, market: 0, sell_grain: false},
+    {x: -10, y: 0, z: 278, wait_seconds: 0, sprint: false, market: 0, sell_grain: false},
+    {x: -5, y: 0, z: 239, wait_seconds: 0, sprint: false, market: 0, sell_grain: false},
+    {x: 0, y: 0, z: 212, wait_seconds: 0, sprint: false, market: 0, sell_grain: false},
+    {x: 0, y: 0, z: 154, wait_seconds: 0, sprint: false, market: 0, sell_grain: false},
+    {x: 0, y: 0, z: 125, wait_seconds: 0, sprint: false, market: 0, sell_grain: false},
+    {x: 14, y: 0, z: 121, wait_seconds: 8, sprint: false, market: 1201, sell_grain: true},
+    {x: 0, y: 0, z: 125, wait_seconds: 0, sprint: false, market: 0, sell_grain: false},
+    {x: 0, y: 0, z: 154, wait_seconds: 0, sprint: false, market: 0, sell_grain: false}
+  ]},
+  companion_order: None, bag_capacity: 16000, bag: [{keyid: 1, quantity: 30}, {keyid: 10, quantity: 3}]}
 - {keyid: 2251, name: 商队护卫·罗伊, combat_behavior: Defensive, gender: male, age: 29, party: 206, level: 2, equipment: [], main_hand: 1001, model: *squad_knight, base_walk_speed: 1.72, x: -2, y: 0.0, z: 210, body_yaw: 0, look_yaw: 0, look_pitch: 0, patrol: false, companion_order: Follow, bag_capacity: 16000, bag: [{keyid: 1, quantity: 3}]}
 - {keyid: 2252, name: 商队护卫·卢卡, combat_behavior: Defensive, gender: male, age: 36, party: 206, level: 2, equipment: [[Body, 5]], main_hand: 1010, model: *squad_knight, base_walk_speed: 1.72, x: 0, y: 0.0, z: 210, body_yaw: 0, look_yaw: 0, look_pitch: 0, patrol: false, companion_order: Follow, bag_capacity: 16000, bag: [{keyid: 1, quantity: 3}]}
 - {keyid: 2253, name: 商队护卫·雷诺, combat_behavior: Defensive, gender: male, age: 43, party: 206, level: 2, equipment: [], main_hand: 1011, model: *squad_knight, base_walk_speed: 1.72, x: 2, y: 0.0, z: 210, body_yaw: 0, look_yaw: 0, look_pitch: 0, patrol: false, companion_order: Follow, bag_capacity: 16000, bag: [{keyid: 1, quantity: 3}, {keyid: 12, quantity: 20}, {keyid: 1001, quantity: 1}]}

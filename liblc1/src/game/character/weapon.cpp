@@ -92,9 +92,7 @@ RangedWeapon::RangedWeapon(std::uint32_t keyid, WeaponProperty property, ModelCo
 
 void RangedWeapon::use(Character &user) const
 {
-    if (!user.bow_draw_ && user.weapon_attack_cooldown_ <= 0 && user.attack_progress() >= 1 &&
-        user.ammunition() != 0 && user.stamina_ > .08F)
-        user.bow_draw_ = 0;
+    user.begin_draw();
 }
 
 Flashlight::Flashlight(std::uint32_t keyid, WeaponProperty property, ModelConfig model_config)

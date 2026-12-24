@@ -2,6 +2,7 @@
 #include "lc1/error.hpp"
 #include "lc1/game/party/formation.hpp"
 #include "lc1/game/party/party.hpp"
+#include "lc1/game/world/campaign.hpp"
 
 #include "lc1/game/world/relations.hpp"
 #include "lc1/game/world/southfield.hpp"
@@ -127,6 +128,7 @@ struct SerializedSession {
     rfl::DefaultVal<std::vector<std::uint32_t>> ruins{};
     rfl::DefaultVal<WaterState> water{};
     std::optional<Southfield> southfield{};
+    std::optional<Campaign> campaign{};
 };
 
 using SerializedResourceStack = game::ResourceStack;
@@ -164,6 +166,7 @@ struct SerializedCharacter {
     // of [key, value] pairs: "- [Head, 10]".
     std::map<EquipmentType, std::uint32_t> equipment;
     std::uint32_t main_hand = 0; // 0 means empty.
+    rfl::DefaultVal<std::uint32_t> stowed_bow{0};
     rfl::DefaultVal<ModelConfig> model;
     rfl::DefaultVal<std::string> movement_profile{""};
     rfl::DefaultVal<ControlStyle> control_style{ControlStyle::Combat};
@@ -184,6 +187,7 @@ struct SerializedCharacter {
     rfl::DefaultVal<float> attack_recovery{0};
     rfl::DefaultVal<std::optional<MeleeProgress>> thrust{};
     rfl::DefaultVal<float> hit_reaction{0};
+    rfl::DefaultVal<Fall> fall{};
     CompanionOrder companion_order = CompanionOrder::None;
     std::uint32_t bag_capacity = game::default_bag_capacity; // Grams.
     std::vector<SerializedResourceStack> bag = {};
@@ -226,6 +230,8 @@ class Save {
     std::span<DroppedItem const> dropped_items() const { return session_.dropped_items.value(); }
 
     std::filesystem::path const &directory() const;
+
+    auto const &campaign() const { return session_.campaign; }
 
     auto const &southfield() const { return session_.southfield; }
 

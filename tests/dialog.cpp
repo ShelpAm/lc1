@@ -86,15 +86,16 @@ struct World {
     lc1::Character passerby{
         continent, {.position = continent.spawn()}, config(5, "Passerby", other)};
 
+    lc1::AiContext bindings;
     std::vector<std::unique_ptr<lc1::CharacterController>> controllers;
 
     explicit World(lc1::DialogSystem const &dialogs)
-        : party(1, faction.keyid()), other(2, faction.keyid())
+        : party(1, faction.keyid()), other(2, faction.keyid()),
+          bindings(dialogs, character_lookup({&player, &captive, &leader, &worker, &passerby}))
     {
         for (auto *character : {&captive, &leader, &worker, &passerby}) {
-            auto &controller =
-                controllers.emplace_back(std::make_unique<lc1::IdleAiCharacterController>(
-                    dialogs, character_lookup({&player, &captive, &leader, &worker, &passerby})));
+            auto &controller = controllers.emplace_back(
+                std::make_unique<lc1::IdleAiCharacterController>(bindings));
             character->set_controller(controller.get());
         }
         party.restore_roster(&player, {}, {&captive});
@@ -327,10 +328,7 @@ void ambient_scheduling_and_patrol(std::filesystem::path const &path)
           "equal-distance scheduling uses character ids as a stable tie break");
 
     lc1::DemoAiCharacterController patrol_controller{
-        system,
-        character_lookup(
-            {&world.player, &world.captive, &world.leader, &world.worker, &world.passerby}),
-        std::array{&world.player},
+        world.bindings, std::array{&world.player},
         std::vector<lc1::Waypoint>{{.position = world.continent.spawn()},
                                    {.position = {4.0F, 0.0F, 0.0F}}},
         0.5F};
@@ -344,7 +342,7 @@ void ambient_scheduling_and_patrol(std::filesystem::path const &path)
           "conversation pauses patrol without deleting its controller");
     system.interrupt(world.captive);
     world.captive.update(0.1F, world.continent);
-    check(world.captive.attack_sequence() == 1 && world.captive.position() == original,
+    check(world.captive.melee().sequence() == 1 && world.captive.position() == original,
           "the resumed unarmed NPC attacks its nearby target before moving");
     patrol_controller.forget_action_target(world.player);
     world.captive.update(lc1::combat::swing_duration, world.continent);
@@ -489,8 +487,7 @@ void invalid_catalogs(std::filesystem::path const &path)
         chats.update(68, pair, {});
         check(participants() == 0, "neither side interrupts a follow order with idle chat");
         lc1::PatrolAiCharacterController patrol{
-            chats,
-            character_lookup({&crowd.worker, &crowd.passerby}),
+            crowd.bindings,
             {{.position = crowd.worker.position()},
              {.position = crowd.worker.position() + glm::vec3{0, 0, 3}}},
             0.1F};

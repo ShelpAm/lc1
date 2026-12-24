@@ -29,6 +29,22 @@ void CharacterPresentation::sync(scene::Scene &scene)
         }
     }
     auto const key = [&](std::size_t i) { return roster[i].keyid; };
+    std::erase_if(horses_, [&](auto const &entry) {
+        if (world_->campaign &&
+            std::ranges::contains(world_->campaign->horses, entry.first, &Horse::id))
+            return false;
+        scene.remove_model(entry.second);
+        return true;
+    });
+    if (world_->campaign)
+        for (auto &horse : world_->campaign->horses) {
+            if (horses_.contains(horse.id()))
+                continue;
+            ModelAssetConfig config{};
+            config.path = "builtin:resident/horse";
+            config.first_person_hidden_nodes.clear();
+            horses_.emplace(horse.id(), scene.add_model(resources_->instantiate(config, {})));
+        }
     if (std::ranges::equal(character_models_, active_, {}, &CharacterModels::keyid, key))
         return;
     for (auto const &models : character_models_) {
@@ -352,6 +368,28 @@ void CharacterPresentation::finish_animation(float delta_seconds)
     for (std::size_t i = 0; i < character_models_.size(); ++i) {
         auto &models = character_models_[i];
         auto const &state = world_->characters[active_[i]];
+        if (world_->campaign &&
+            std::ranges::contains(world_->campaign->horses, state.keyid, &Horse::rider)) {
+            auto &pose = models.character->state;
+            for (auto name : {"L_Hip", "R_Hip", "L_Knee", "R_Knee"}) {
+                auto node = pose.definition().find_node(name);
+                if (!node)
+                    continue;
+                auto local = pose.local_transforms()[*node];
+                models.proportion_pose.emplace_back(*node, local);
+                auto parent = pose.definition().nodes()[*node].parent_index;
+                auto basis =
+                    parent ? glm::inverse(pose.node_rotation(*parent)) : glm::quat{1, 0, 0, 0};
+                bool hip = name[2] == 'H';
+                local.rotation =
+                    glm::angleAxis(hip ? .8F : -1.1F, basis * glm::vec3{1, 0, 0}) * local.rotation;
+                if (hip)
+                    local.rotation =
+                        glm::angleAxis(name[0] == 'L' ? -.5F : .5F, basis * glm::vec3{0, 0, 1}) *
+                        local.rotation;
+                pose.set_local_transform(*node, local);
+            }
+        }
         // The villager rig supplies locomotion but no work or crouch clips.
         // Rotate relative to model axes after sampling, keeping both feet planted.
         if (!state.dead && !state.moving && state.attack_progress >= 1 &&
@@ -424,15 +462,62 @@ void CharacterPresentation::finish_animation(float delta_seconds)
 void CharacterPresentation::update_instances(bool first_person)
 {
     auto const &local = world_->player(observer_);
+    if (world_->campaign)
+        for (auto &horse : world_->campaign->horses) {
+            auto &instance = horses_.at(horse.id())->state;
+            auto rider = horse.rider ? &world_->character({horse.rider}) : nullptr;
+            auto pose = rider ? rider->pose.transform()
+                              : scene::Transform{.position = horse.position(),
+                                                 .rotation = {0, horse.yaw, 0}};
+            instance.visible =
+                glm::distance(local.pose.position(), pose.position) <= visibility_distance;
+            instance.world_transform = pose.rigid_matrix();
+            if (horse.dead()) {
+                auto t = 1.F - horse.reaction.value() / Horse::collapse_seconds;
+                auto angle = glm::half_pi<float>() * glm::smoothstep(0.F, 1.F, t);
+                instance.world_transform =
+                    glm::rotate(glm::translate(instance.world_transform,
+                                               glm::vec3{0, .35F * std::sin(angle), 0}),
+                                angle, glm::vec3{0, 0, 1});
+            }
+            else if (horse.reaction.value() > 0) {
+                instance.world_transform =
+                    glm::rotate(instance.world_transform,
+                                .08F * std::sin(horse.reaction.value() * glm::pi<float>() / .25F),
+                                glm::vec3{1, 0, 0});
+            }
+            if (!horse.dead() && horse.speed.value() > .05F)
+                instance.play_animation(0, true,
+                                        float(std::fmod(world_->simulation_seconds * 1.65, 1.)));
+            else
+                instance.reset_pose();
+        }
     for (std::size_t i = 0; i < character_models_.size(); ++i) {
         auto const &state = world_->characters[active_[i]];
         auto &models = character_models_[i];
-        auto const body = state.pose.transform().rigid_matrix();
+        auto body = state.pose.transform().rigid_matrix();
+        auto rider = state.pose.body;
+        if (world_->campaign &&
+            std::ranges::contains(world_->campaign->horses, state.keyid, &Horse::rider)) {
+            body[3].y += saddle_height;
+            rider.height -= saddle_height;
+            rider.eye_height -= saddle_height;
+        }
         auto reaction =
             (state.dead && models.animation(CharacterAnimation::Death)) ||
                     (!state.dead && models.animation(CharacterAnimation::HitReact))
                 ? glm::mat4{1}
                 : character_reaction_transform(state.dead, state.reaction_time, state.pose.body);
+        if (state.fall_remaining > 0 && !state.dead) {
+            float elapsed = Fall::duration - state.fall_remaining;
+            auto progress = std::min({elapsed / .42F, state.fall_remaining / .55F, 1.F});
+            reaction = character_reaction_transform(true, progress * combat::death_duration,
+                                                    state.pose.body);
+            body[3].y += std::max(0.F, saddle_height - 4.9F * elapsed * elapsed);
+        }
+        if (world_->campaign &&
+            std::ranges::contains(world_->campaign->wounded, state.keyid, &Casualty::person))
+            reaction = character_reaction_transform(true, combat::death_duration, state.pose.body);
         if (!state.dead) {
             for (auto const &crime : world_->relations.crimes) {
                 if (crime.offender != state.keyid || crime.sentence <= 0)
@@ -459,7 +544,7 @@ void CharacterPresentation::update_instances(bool first_person)
         models.shield->state.view_visible = !observer;
         if (models.shield->state.visible)
             models.shield->state.world_transform =
-                body * glm::translate(glm::mat4{1}, glm::vec3{-.12F, state.pose.body.height * .56F,
+                body * glm::translate(glm::mat4{1}, glm::vec3{-.12F, rider.height * .56F,
                                                               -state.pose.body.half_width - .13F});
         models.helmet->state.view_visible = !observer;
         auto const head = state.equipment.find(EquipmentType::Head);
@@ -467,8 +552,8 @@ void CharacterPresentation::update_instances(bool first_person)
             head != state.equipment.end() && head->second == game::iron_helmet.keyid;
         if (models.helmet->state.visible) {
             auto const scale = helmet_scale(state.pose.body.half_width);
-            auto mount = body * reaction *
-                         glm::translate(glm::mat4{1}, glm::vec3{0, state.pose.body.eye_height, 0});
+            auto mount =
+                body * reaction * glm::translate(glm::mat4{1}, glm::vec3{0, rider.eye_height, 0});
             glm::vec3 offset{0, 0.025F, 0.08F};
             if (models.eyes_mount)
                 mount =
@@ -621,6 +706,7 @@ glm::mat4 CharacterPresentation::observer_eye_transform() const
         return models->character->node_world_matrix(*models->eyes_mount) * models->eyes_offset;
     auto transform = world_->player(observer_).pose.transform().model_matrix();
     transform[3] = glm::vec4{world_->player(observer_).pose.eye_position(), 1.0F};
+
     return transform;
 }
 

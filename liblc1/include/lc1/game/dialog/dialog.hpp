@@ -38,7 +38,8 @@ enum class DialogAction {
     BuyMeal,
     RentBed,
     CheckOut,
-    TreatTraveller
+    TreatTraveller,
+    CollectBounty
 };
 enum class DialogTrigger { Interaction, Nearby };
 
@@ -60,6 +61,7 @@ struct DialogNode {
     DialogRole respondent;
     std::vector<DialogChoice> choices;
     rfl::DefaultVal<std::uint32_t> salvage_item{};
+    rfl::DefaultVal<Bulletin> bulletin{Bulletin::None};
 };
 
 struct DialogScript {
@@ -141,6 +143,7 @@ class Dialog {
 
     std::size_t response_count() const { return state_.visible_choices.size(); }
 
+    Bulletin bulletin() const;
     std::string_view current_node_id() const;
     std::string_view response_id(std::size_t index) const;
     DialogAction response_action(std::size_t index) const;

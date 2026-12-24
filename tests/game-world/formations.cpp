@@ -2,6 +2,8 @@
 #include "lc1/game/resources/catalog.hpp"
 #include "lc1/game/world/world-snapshot.hpp"
 #include <cmath>
+#include <deque>
+#include <iostream>
 
 namespace tests {
 using namespace lc1;
@@ -186,7 +188,7 @@ void neutral_attack_order()
     check(target.hit_sequence() && world.is_hostile(target, leader) &&
               world.relations().wanted(soldier.id().value, target.party()->faction()),
           "the first ordered strike on a neutral leader is deliberate");
-    check(!leader.attack_sequence(), "the commander need not attack personally");
+    check(!leader.melee().sequence(), "the commander need not attack personally");
 }
 
 void formation_recall()
@@ -235,7 +237,7 @@ void formation_recall()
           "move reaches running speed on open ground");
     run(170);
     check(group.order == Hold && std::abs(soldier.position().z - 60) < .55F &&
-              !soldier.attack_sequence(),
+              !soldier.melee().sequence(),
           "move passes threats and defends the destination without chasing back");
     send({.action = Order, .number = 1, .order = Advance, .point = {4, 40}});
     run(25);
@@ -289,13 +291,14 @@ void archer_recall()
     world.update(.1F, {{player,
                         {.formation_orders = {{.action = Assign, .number = 1, .members = {2}},
                                               {.action = Order, .number = 1, .order = Hold}}}}});
-    check(archer.bow_draw().has_value(), "stationary archer can shoot beyond the pursuit radius");
+    check(archer.archery().draw().has_value(),
+          "stationary archer can shoot beyond the pursuit radius");
     world.update(.02F, {{player,
                          {.formation_orders = {
                               {.action = Order, .number = 1, .order = Move, .point = {4, 60}}}}}});
     auto const &group = world.player(player).party()->formations().front();
     for (int i = 0; i < 300 && group.order == Move; ++i) {
-        check(!archer.bow_draw() && archer.bag().quantity_of(12) == 10,
+        check(!archer.archery().draw() && archer.bag().quantity_of(12) == 10,
               "relocation cancels drawing without consuming arrows");
         world.update(.02F, {});
     }
@@ -577,11 +580,10 @@ void unformed_follow()
               std::abs(left.position().z - 48) < .1F && std::abs(right.position().z - 48) < .1F,
           "nearby companions stay on their own sides when the leader turns and steps away");
     send({.action = Shape, .number = 1, .shape = FormationShape::Line});
-    check(left.ai_controller()->in_formation() && right.ai_controller()->in_formation(),
-          "selecting a line assigns ranks");
+    check(left.in_formation() && right.in_formation(), "selecting a line assigns ranks");
     send({.action = Shape, .number = 1, .shape = FormationShape::Unformed});
     check(group.order == FormationOrder::Follow && group.members.size() == 2 &&
-              !left.ai_controller()->in_formation() && !right.ai_controller()->in_formation(),
+              !left.in_formation() && !right.in_formation(),
           "clearing ranks keeps the roster and releases both slots");
     leader.move(world.continent(), {0, 0, 9});
     for (int i = 0; i < 200; ++i)
@@ -714,12 +716,12 @@ void formation_commands()
     }
     check(std::abs(group().yaw + 90) < .1F, "march facing follows actual leader movement");
     auto &survivor = world.character(CharacterId{100026});
-    survivor.take_damage(survivor.health() * .25F);
+    survivor.take_damage(survivor.health().current() * .25F);
     world.update(.02F, {});
-    check(survivor.morale() < 1.F &&
-              std::abs(group().morale -
-                       (survivor.morale() + world.character(CharacterId{100025}).morale()) / 2.F) <
-                  .001F,
+    check(survivor.morale().value() < 1.F &&
+              std::abs(group().morale - (survivor.morale().value() +
+                                         world.character(CharacterId{100025}).morale().value()) /
+                                            2.F) < .001F,
           "wounds reduce personal morale and the formation displays its members' mean");
     world.character(CharacterId{100025}).take_damage(500);
     world.update(.02F, {});
@@ -729,15 +731,17 @@ void formation_commands()
     check(captain.party()->formations().empty() &&
               world.character(CharacterId{100026}).companion_order() == CompanionOrder::Follow,
           "disband returns survivors to free follow");
-    check(survivor.routing(), "disbanding does not restore morale");
+    check(survivor.morale().routing(), "disbanding does not restore morale");
     Save::write(slot.directory(), world.snapshot());
-    auto const morale = survivor.morale();
+    auto const morale = survivor.morale().value();
     world.load(Save{slot.directory()});
     auto &restored = world.character(CharacterId{100026});
-    check(restored.routing() && restored.morale() == morale, "personal retreat survives reload");
+    check(restored.morale().routing() && restored.morale().value() == morale,
+          "personal retreat survives reload");
     for (int i = 0; i < 40; ++i)
         world.update(1.F, {});
-    check(!restored.routing() && restored.morale() > morale, "a safe unformed survivor rallies");
+    check(!restored.morale().routing() && restored.morale().value() > morale,
+          "a safe unformed survivor rallies");
 }
 
 void formation_passage()
@@ -846,8 +850,8 @@ void formation_march()
     advance(180);
     auto const &unit = party->formations().front();
     check(unit.order == FormationOrder::Hold && unit.members.front() == shield.id().value &&
-              shield.position().z < spear.position().z && shield.crouch_amount() > .9F &&
-              spear.crouch_amount() == 0,
+              shield.position().z < spear.position().z && shield.posture().crouch() > .9F &&
+              spear.posture().crouch() == 0,
           "a deployed shield wall halts, kneels and screens its spear rank");
     send({.action = Order, .number = 1, .order = FormationOrder::Drill});
     advance(90);
@@ -884,10 +888,10 @@ void bow_flight()
         world.update(dt, {{PlayerId{1}, controls}});
     };
     input(.25F, start);
-    check(player.bow_draw() == .25F && player.bag().quantity_of(12) == 2,
+    check(player.archery().draw() == .25F && player.bag().quantity_of(12) == 2,
           "drawing reserves no ammunition");
     input(.01F, {});
-    check(!player.bow_draw() && world.arrows().empty() && player.bag().quantity_of(12) == 2,
+    check(!player.archery().draw() && world.arrows().empty() && player.bag().quantity_of(12) == 2,
           "interrupting draw cancels without firing");
     input(.25F, start);
     input(.01F, release);
@@ -897,7 +901,8 @@ void bow_flight()
     auto const before = capture_world(world);
     input(.1F, release);
     check(world.arrows().size() == 1 && world.arrows()[0].position.y < weak.position.y &&
-              world.arrows()[0].velocity.y < 0 && target.health() == target.max_health(),
+              world.arrows()[0].velocity.y < 0 &&
+              target.health().current() == target.health().maximum(),
           "gravity acts during flight, repeated release cannot shoot again");
     auto const midway = interpolate_world(before, capture_world(world), .5F);
     check(midway.arrows.size() == 1 && midway.arrows.front().position.z < weak.position.z &&
@@ -905,9 +910,9 @@ void bow_flight()
           "snapshots interpolate flying arrows");
     world.update(2.F, {});
     check(world.arrows().empty(), "a projectile expires at impact or range");
-    auto const health = target.health();
+    auto const health = target.health().current();
     input(1.2F, start);
-    check(player.bow_draw() == 1.F && world.arrows().empty(),
+    check(player.archery().draw() == 1.F && world.arrows().empty(),
           "holding at full draw waits for release");
     input(.01F, release);
     check(world.arrows().size() == 1 && world.arrows()[0].damage > weak.damage &&
@@ -915,11 +920,12 @@ void bow_flight()
               player.bag().quantity_of(12) == 0,
           "full draw raises speed and damage");
     world.update(.3F, {});
-    check(world.arrows().empty() && target.health() < health,
+    check(world.arrows().empty() && target.health().current() < health,
           "a flying arrow damages its target on impact");
     input(2.F, start);
     input(.01F, release);
-    check(!player.bow_draw() && world.arrows().empty(), "no arrow can be fired from an empty bag");
+    check(!player.archery().draw() && world.arrows().empty(),
+          "no arrow can be fired from an empty bag");
 
     // Cross X=0 after release. The pre-movement position is outside the
     // arrow corridor, but the resolved position is inside it.
@@ -936,7 +942,7 @@ void bow_flight()
     RestoreCharacterController restore{walker, walker.controller()};
     walker.set_controller(&east);
     world.update(.32F, {});
-    check(walker.position().x > 0 && walker.health() < walker.max_health(),
+    check(walker.position().x > 0 && walker.health().current() < walker.health().maximum(),
           "in-flight arrows use the current position of a target crossing the shot");
 }
 
@@ -984,7 +990,7 @@ void archery_equipment()
               !p.bag().quantity_of(13) && p.ammunition() == 12,
           "preferred ammunition runs out and falls back to normal arrows");
     world.update(.5F, {});
-    check(p.archery() > 0 && world.dropped_items().size() == 1 &&
+    check(p.archery().skill() > 0 && world.dropped_items().size() == 1 &&
               world.dropped_items().front().impact.value()->attached == target.id().value,
           "successful hits train archery and attach the correct projectile");
     auto previous = world.dropped_items().front().point();
@@ -1007,7 +1013,7 @@ void archery_equipment()
           "interact retrieves exactly one arrow");
     Save::write(slot.directory(), world.snapshot());
     GameWorld restored{Save{slot.directory()}, dialog_catalog, fixtures};
-    check(restored.player(id).archery() == p.archery() &&
+    check(restored.player(id).archery().skill() == p.archery().skill() &&
               restored.dropped_items().front().resource == 13 &&
               restored.dropped_items().front().impact.value()->attached == target.id().value,
           "skill and attached ammunition survive reloading");
@@ -1032,13 +1038,13 @@ void archery_damage()
         GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
         auto &target = world.character(CharacterId{100025});
         target.set_controller(nullptr);
-        float before = target.health();
+        float before = target.health().current();
         update_world(world, 1.1F, {.player_intent = {.swing_weapon = true, .hold_attack = true}});
         update_world(
             world, .01F,
             {.player_intent = {.release_attack = true, .point_direction = {0, pitch, -1}}});
         world.update(.4F, {});
-        return before - target.health();
+        return before - target.health().current();
     };
     auto const torso = hit(-.035F, 12, false), leg = hit(-.135F, 12, false);
     check(hit(.022F, 12, false) > torso && torso > leg && leg > 0,
@@ -1048,6 +1054,131 @@ void archery_damage()
           "armor absorbs damage and bodkins penetrate it");
     check(hit(-.035F, 14, false) > torso && hit(-.035F, 14, true) < protected_body,
           "broadheads favor unarmored targets");
+}
+
+void archer_reposition()
+{
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.example = 0;
+    data.session.relations.value().diplomacy = {{1, 2, 0, DiplomaticStatus::War}};
+    std::ranges::find(data.parties, 3U, &SerializedParty::keyid)->faction = 2;
+    for (auto &c : data.characters) {
+        c.companion_order = CompanionOrder::None;
+        if (c.keyid == 1 || c.keyid == 100024 || c.keyid == 100025) {
+            c.x = 0;
+            c.z = c.keyid == 1 ? 40 : c.keyid == 100024 ? 44 : 48;
+        }
+        else
+            c.x += 40;
+        if (c.keyid == 100025) {
+            c.combat_behavior = CombatBehavior::Aggressive;
+            c.main_hand = game::bow.keyid;
+            c.bag = {{game::arrow.keyid, 3}};
+        }
+    }
+    Save::write(slot.directory(), data);
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    auto &archer = world.character(CharacterId{100025});
+    auto &ally = world.character(CharacterId{100024});
+    ally.set_controller(nullptr);
+    auto const start = archer.position();
+    world.update(.1F, {});
+    check(!archer.archery().draw() && archer.position().x != start.x &&
+              archer.position().z == start.z,
+          "a blocked archer moves sideways without closing to melee");
+    for (int i = 0; i < 50 && world.arrows().empty(); ++i)
+        world.update(.05F, {});
+    check(!world.arrows().empty(), "the archer fires after clearing the obstruction");
+    for (int i = 0; i < 10; ++i)
+        world.update(.05F, {});
+    check(!ally.hit_sequence(), "the archer clears the friendly rank");
+}
+
+void archer_accuracy()
+{
+    TestSaveSlot slot;
+    auto data = Save{tests::fixtures / "saves/01"}.data();
+    data.session.players.clear();
+    data.session.example = 0;
+    data.session.relations.value().diplomacy = {{1, 2, 0, DiplomaticStatus::War}};
+    for (auto id :
+         {game::shortbow.keyid, game::longbow.keyid, game::recurve.keyid, game::crossbow.keyid})
+        data.weapons.push_back({.keyid = id,
+                                .attack = 9,
+                                .range = 40,
+                                .model = {},
+                                .action = WeaponAction::RangedAttack});
+    constexpr unsigned lanes = 96;
+    auto soldier = data.characters.front();
+    soldier.equipment.clear();
+    soldier.patrol = false;
+    soldier.companion_order = CompanionOrder::None;
+    auto shoot = [&](unsigned bow, unsigned skill, float distance, bool moving = false) {
+        data.characters.clear();
+        for (auto &party : data.parties) {
+            bool const shooting = party.keyid == 1;
+            party.faction = shooting ? 1 : 2;
+            party.members.clear();
+            soldier.party = party.keyid;
+            soldier.combat_behavior =
+                shooting ? CombatBehavior::Aggressive : CombatBehavior::Defensive;
+            soldier.main_hand = shooting ? bow : 0;
+            soldier.archery = skill;
+            soldier.bag.clear();
+            if (shooting)
+                soldier.bag.push_back({game::arrow.keyid, 1});
+            soldier.z = shooting ? 48.F : 48.F - distance;
+            soldier.y = 0;
+            soldier.body_yaw = 0;
+            for (unsigned i = 0; i < lanes; ++i) {
+                soldier.keyid = data.characters.size() + 1;
+                soldier.x = (float(i) - lanes * .5F) * 4.F;
+                if (!i)
+                    party.leader = soldier.keyid;
+                else
+                    party.members.push_back(soldier.keyid);
+                data.characters.push_back(soldier);
+            }
+        }
+        Save::write(slot.directory(), data);
+        std::deque<TestCharacterController> runners;
+        GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+        for (unsigned i = 1; i <= lanes; ++i) {
+            auto &target = world.character(CharacterId{i + lanes});
+            if (moving)
+                target.set_controller(&runners.emplace_back(CharacterIntent{.move = {1, 0}}));
+            else
+                target.set_controller(nullptr);
+        }
+        for (int i = 0; i < 50; ++i) {
+            world.update(1.F / 15, {});
+            if (world.arrows().empty() && !world.character(CharacterId{1}).ammunition())
+                break;
+        }
+        unsigned hits = 0;
+        for (unsigned i = 1; i <= lanes; ++i) {
+            check(!world.character(CharacterId{i}).ammunition(), "each archer released one arrow");
+            hits += world.character(CharacterId{i + lanes}).hit_sequence();
+        }
+        std::cout << "bow=" << bow << " skill=" << skill << " distance=" << distance
+                  << " moving=" << moving << " hits=" << hits << "/" << lanes << '\n';
+        return hits;
+    };
+    auto const close = shoot(game::bow.keyid, 0, 6);
+    auto const novice = shoot(game::bow.keyid, 0, 15);
+    auto const crossing = shoot(game::bow.keyid, 0, 15, true);
+    auto const trained = shoot(game::bow.keyid, 50, 15);
+    auto const expert = shoot(game::bow.keyid, 100, 15);
+    auto const shortbow = shoot(game::shortbow.keyid, 0, 15);
+    auto const recurve = shoot(game::recurve.keyid, 0, 15);
+    auto const longbow = shoot(game::longbow.keyid, 0, 15);
+    auto const crossbow = shoot(game::crossbow.keyid, 0, 15);
+    check(close > novice && novice > 0, "novices hit more often at close range");
+    check(crossing < novice, "lateral motion makes a target harder to hit");
+    check(novice < trained && trained < expert, "practice improves accuracy at range");
+    check(shortbow < novice && novice < recurve && novice < longbow && longbow < crossbow,
+          "weapon accuracy affects real impacts");
 }
 
 void archery_training()
@@ -1064,16 +1195,17 @@ void archery_training()
         GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
         auto &p = world.player(PlayerId{1});
         update_world(world, .45F, {.player_intent = {.swing_weapon = true, .hold_attack = true}});
-        auto power = p.bow_draw().value();
-        auto stamina = p.stamina();
-        auto const error = glm::distance(p.bow_aim(), glm::vec3{0, 0, -1});
+        auto power = p.archery().draw().value();
+        auto stamina = p.stamina().current();
+        auto const error = glm::distance(p.archery().aim(), glm::vec3{0, 0, -1});
         update_world(world, 10.F, {.player_intent = {.hold_attack = true}});
-        check(p.stamina() < stamina && glm::distance(p.bow_aim(), glm::vec3{0, 0, -1}) > error,
+        check(p.stamina().current() < stamina &&
+                  glm::distance(p.archery().aim(), glm::vec3{0, 0, -1}) > error,
               "long holds tire the archer and destabilize aim");
-        auto low = p.stamina();
+        auto low = p.stamina().current();
         update_world(world, .01F, {});
         world.update(1.F, {});
-        check(p.stamina() > low, "lowering the bow recovers stamina");
+        check(p.stamina().current() > low, "lowering the bow recovers stamina");
         return std::pair{power, error};
     };
     auto novice = draw(0), trained = draw(100);
@@ -1134,20 +1266,21 @@ void archery_orders()
         world.update(.1F, {});
     check(world.arrows().size() == 1 && world.arrows().front().velocity.y > 0,
           "an arcing shot clears the front rank");
-    float initial = target.health();
+    float initial = target.health().current();
     world.update(2.F, {});
-    check(leader.health() == leader.max_health() && target.health() < initial,
+    check(leader.health().current() == leader.health().maximum() &&
+              target.health().current() < initial,
           "a volley passes over a friendly and hits the designated target");
     leader.move(world.continent(), {3, 0, 0});
     target.move(world.continent(), {0, 0, 6});
     world.update(.1F, {});
-    check(archer.main_hand()->definition().kind() == WeaponKind::Melee &&
+    check(archer.loadout().main_hand()->definition().kind() == WeaponKind::Melee &&
               archer.bag().quantity_of(1004) == 1,
           "an archer draws a sidearm when rushed");
     target.move(world.continent(), {0, 0, -6});
     for (int i = 0; i < 12; ++i)
         world.update(.1F, {});
-    check(archer.main_hand()->definition().kind() == WeaponKind::Ranged &&
+    check(archer.loadout().main_hand()->definition().kind() == WeaponKind::Ranged &&
               archer.bag().quantity_of(1001) == 1,
           "an archer returns to the bow after separation");
 }
@@ -1195,7 +1328,8 @@ void archery_movement()
           "a shot leads lateral motion");
     for (int i = 0; i < 25; ++i)
         world.update(.02F, {});
-    check(target.health() < target.max_health(), "the predicted shot intercepts a moving target");
+    check(target.health().current() < target.health().maximum(),
+          "the predicted shot intercepts a moving target");
     target.set_controller(nullptr);
     auto const before = archer.position();
     target.move(world.continent(), before + glm::vec3{0, 0, -4} - target.position());
@@ -1241,39 +1375,42 @@ void formation_fire()
     leader.party()->command(leader, archer, CompanionOrder::Follow);
     leader.move(world.continent(), {2, 0, 0});
     world.update(.1F, {{player, {.social = SocialRequest{SocialAction::War, 2}}}});
-    check(archer.bow_draw().has_value(),
+    check(archer.archery().draw().has_value(),
           "a following archer draws against a visible wartime enemy");
     leader.move(world.continent(), {-2, 0, 0});
     world.update(.01F,
                  {{player,
                    {.formation_orders = {
                         {.action = FormationAction::Assign, .number = 1, .members = {100025}}}}}});
-    check(target.health() == target.max_health() &&
+    check(target.health().current() == target.health().maximum() &&
               leader.party()->formations().front().volley == 0,
           "a friendly body in the lane prevents shooting");
-    check(!archer.bow_draw() && archer.bag().quantity_of(12) == 4,
+    check(!archer.archery().draw() && archer.bag().quantity_of(12) == 4,
           "a blocked archer saves ammunition");
     leader.move(world.continent(), {2, 0, 0});
     for (int i = 0; i < 15 && world.arrows().empty(); ++i)
         world.update(.1F, {});
     check(world.arrows().size() == 1 && archer.bag().quantity_of(12) == 3 &&
-              target.health() == target.max_health(),
+              target.health().current() == target.health().maximum(),
           "a volley consumes an arrow before impact");
     world.update(.35F, {});
     check(world.arrows().empty(), "the first arrow has reached the shield");
-    check(target.health() == target.max_health() && leader.party()->formations().front().volley > 0,
+    check(target.health().current() == target.health().maximum() &&
+              leader.party()->formations().front().volley > 0,
           "a raised shield intercepts a frontal volley");
     world.update(0, {{player,
                       {.formation_orders = {
                            {.action = FormationAction::Fire, .number = 1, .enabled = false}}}}});
     target.set_body_yaw(0);
     world.update(2.1F, {});
-    check(target.health() == target.max_health(), "hold fire outlasts the firing cooldown");
+    check(target.health().current() == target.health().maximum(),
+          "hold fire outlasts the firing cooldown");
     world.update(0, {{player,
                       {.formation_orders = {
                            {.action = FormationAction::Fire, .number = 1, .enabled = true}}}}});
     for (int i = 0; i < 21; ++i)
         world.update(.1F, {});
-    check(target.health() < target.max_health(), "an exposed enemy can be hit after reloading");
+    check(target.health().current() < target.health().maximum(),
+          "an exposed enemy can be hit after reloading");
 }
 } // namespace tests

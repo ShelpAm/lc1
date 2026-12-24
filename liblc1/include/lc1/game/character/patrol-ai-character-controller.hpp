@@ -10,8 +10,8 @@
 namespace lc1 {
 class PatrolAiCharacterController : public AiCharacterController {
   public:
-    PatrolAiCharacterController(DialogSystem const &dialogs, CharacterLookup characters,
-                                std::vector<Waypoint> path, float arrival_radius,
+    PatrolAiCharacterController(AiContext const &context, std::vector<Waypoint> path,
+                                float arrival_radius,
                                 std::optional<glm::vec3> resume_near = std::nullopt);
     bool patrolling() const override;
 
@@ -30,7 +30,7 @@ class PatrolAiCharacterController : public AiCharacterController {
   protected:
     bool allows_coarse_update() const override
     {
-        return autonomous() && !engaged() && !in_formation() && !path_[current_target_].sprint;
+        return autonomous() && !path_[current_target_].sprint;
     }
 
     CharacterIntent decide_behavior(float delta_seconds) override;

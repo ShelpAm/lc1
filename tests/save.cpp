@@ -547,6 +547,19 @@ void save_round_trip()
     check_rejected_in(scratch, "cannot read save file");
 }
 
+void invalid_stowed_bow()
+{
+    ScratchSave scratch{"stowed-bow"};
+    auto data = save_data();
+    auto &actor = data.characters.front();
+    actor.main_hand = 1001;
+    actor.bag = {{1001, 1}};
+    for (auto id : {1001U, 1004U, 99999U}) {
+        actor.stowed_bow = id;
+        rejects_write([&] { lc1::Save::write(scratch.directory(), data); }, "invalid stowed bow");
+    }
+}
+
 void inventory_saves()
 {
     ScratchSave scratch{"inventory"};
@@ -671,7 +684,7 @@ void model_configuration_round_trip()
     check(snapshot.characters.front().model.value() == *character &&
               snapshot.weapons.front().model.value() == *weapon,
           "runtime objects retain model configuration for saving without a device");
-    check(world.characters().front()->attack_sequence() == 0,
+    check(world.characters().front()->melee().sequence() == 0,
           "headless characters start without attacks");
 
     data.characters.back().main_hand = data.weapons.front().keyid;

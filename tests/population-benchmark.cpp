@@ -80,7 +80,7 @@ int main(int argc, char **argv)
             unsigned hits = 0, attacks = 0;
             for (auto *actor : world.characters()) {
                 hits += actor->hit_sequence();
-                attacks += actor->attack_sequence();
+                attacks += actor->melee().sequence();
             }
             std::cout << "battle=" << data.characters.size() << " p50_ms=" << pct(steps)
                       << " p95_ms=" << pct(steps, .95) << " attacks=" << attacks << " hits=" << hits

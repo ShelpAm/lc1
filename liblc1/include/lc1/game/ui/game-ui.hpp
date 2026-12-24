@@ -86,7 +86,7 @@ class GameUi {
 
     void start_game();
 
-    enum class Page { Character, Relations, Factions, Guide };
+    enum class Page { Character, Relations, Factions, Guide, Campaign };
     void toggle_player_info(Page page = Page::Character);
 
     bool commanding() const { return quick_ || details_; }

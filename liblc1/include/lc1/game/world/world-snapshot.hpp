@@ -1,6 +1,7 @@
 #pragma once
 #include "lc1/game/dialog/dialog-line.hpp"
 #include "lc1/game/player/action-feedback.hpp"
+#include "lc1/game/world/campaign.hpp"
 #include "lc1/game/world/relations.hpp"
 #include "lc1/game/world/southfield.hpp"
 #include <array>
@@ -62,6 +63,7 @@ struct CharacterSnapshot {
     float crouch_amount = 0;
     float prone_amount = 0;
     float reaction_time = combat::death_duration;
+    float fall_remaining = 0;
     std::optional<TimedCharacterAnimation> timed_animation;
     // Full world speech; each observer decides whether to show it overhead or in the HUD.
     std::optional<DialogLine> speech;
@@ -114,6 +116,7 @@ struct WorldDefinitions {
 // separate identities. This local exchange is not a network replication or visibility policy.
 struct WorldSnapshot {
     Relations relations{};
+    std::optional<Campaign> campaign{};
     std::map<std::uint32_t, std::string> factions{};
     Terrain terrain{};
     std::shared_ptr<WaterSurface const> water{};

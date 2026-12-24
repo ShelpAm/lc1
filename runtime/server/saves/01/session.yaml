@@ -1,4 +1,18 @@
-southfield: {merchant: 1201, host: 1202, traveller: 1203, farmer: 1204, hour: 9, guest: 0, checkout: 0}
+campaign:
+  hour: 9
+  markets:
+    - {vendor: 1201, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0}
+    - {vendor: 330, grain_base: 5, owner: 0, fields: 0, harvest: 0, hours: 0}
+  camps:
+    - {party: 201, ruler: 0, contractor: 0, reward: 0, hours: 0}
+    - {party: 202, ruler: 0, contractor: 0, reward: 0, hours: 0}
+    - {party: 203, ruler: 0, contractor: 0, reward: 0, hours: 0}
+    - {party: 204, ruler: 0, contractor: 0, reward: 0, hours: 0}
+    - {party: 205, ruler: 0, contractor: 0, reward: 0, hours: 0}
+  reports: []
+  wounded: []
+  horses: []
+southfield: {courier: 522, merchant: 1201, host: 1202, traveller: 1203, farmer: 1204, hour: 9, guest: 0, checkout: 0}
 relations:
   diplomacy: []
   grudges: []

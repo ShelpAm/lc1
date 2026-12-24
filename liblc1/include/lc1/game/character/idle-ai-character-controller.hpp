@@ -10,10 +10,7 @@ class IdleAiCharacterController final : public AiCharacterController {
   private:
     bool waiting_for_event() const override { return true; }
 
-    bool allows_coarse_update() const override
-    {
-        return autonomous() && !engaged() && !in_formation();
-    }
+    bool allows_coarse_update() const override { return autonomous(); }
 
     CharacterIntent decide_behavior(float delta_seconds) override;
 };

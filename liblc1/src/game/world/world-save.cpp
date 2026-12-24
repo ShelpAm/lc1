@@ -12,48 +12,50 @@ SerializedCharacter serialize_character(Character const &character)
 {
     auto const position = character.position();
     auto const *ai = character.ai_controller();
-    SerializedCharacter record{
-        .keyid = character.id().value,
-        .name = character.name(),
-        .gender = character.gender(),
-        .age = character.age(),
-        .party = character.party()->keyid(),
-        .level = character.level(),
-        .archery = character.archery(),
-        .recruitment = character.recruitment(),
-        .renown = character.renown(),
-        .combat_behavior = character.combat_behavior(),
-        .courage = character.courage(),
-        .morale = character.morale(),
-        .routing = character.routing(),
-        .equipment = {},
-        .main_hand = character.main_hand() ? character.main_hand()->definition().keyid() : 0,
-        .model = character.model_config(),
-        .movement_profile =
-            character.animation_motion() ? character.animation_motion()->id : std::string{},
-        .control_style = character.control_style(),
-        .body = character.body(),
-        .proportions = character.proportions(),
-        .base_walk_speed = character.base_walk_speed(),
-        .run_speed_bonus = character.run_speed_bonus(),
-        .jump_height = character.jump_height(),
-        .x = position.x,
-        .y = position.y,
-        .z = position.z,
-        .body_yaw = character.body_yaw(),
-        .look_yaw = character.look_yaw(),
-        .look_pitch = character.look_pitch(),
-        .patrol = ai && ai->patrolling(),
-        .attack_recovery = ai ? character.attack_recovery() : 0.F,
-        .thrust = ai ? character.melee_progress() : std::nullopt,
-        .hit_reaction = ai ? character.remaining_reaction() : 0.F,
-        .companion_order = character.companion_order(),
-        .bag_capacity = character.bag().max_weight(),
-        .bag = {},
-        .health_lost = character.health_lost(),
-        .flashlight_on = character.flashlight_on(),
-        .crouch_amount = character.crouch_amount()};
-    for (auto const &[slot, equipment] : character.equipment())
+    SerializedCharacter record{.keyid = character.id().value,
+                               .name = character.name(),
+                               .gender = character.gender(),
+                               .age = character.age(),
+                               .party = character.party()->keyid(),
+                               .level = character.level(),
+                               .archery = character.archery().skill(),
+                               .recruitment = character.recruitment(),
+                               .renown = character.renown(),
+                               .combat_behavior = character.combat_behavior(),
+                               .courage = character.morale().courage(),
+                               .morale = character.morale().value(),
+                               .routing = character.morale().routing(),
+                               .equipment = {},
+                               .main_hand = character.loadout().main_hand_id().value_or(0),
+                               .stowed_bow = character.loadout().stowed_bow(character.bag()),
+                               .model = character.model_config(),
+                               .movement_profile = character.animation_motion()
+                                                       ? character.animation_motion()->id
+                                                       : std::string{},
+                               .control_style = character.control_style(),
+                               .body = character.body(),
+                               .proportions = character.proportions(),
+                               .base_walk_speed = character.base_walk_speed(),
+                               .run_speed_bonus = character.run_speed_bonus(),
+                               .jump_height = character.jump_height(),
+                               .x = position.x,
+                               .y = position.y,
+                               .z = position.z,
+                               .body_yaw = character.body_yaw(),
+                               .look_yaw = character.look_yaw(),
+                               .look_pitch = character.look_pitch(),
+                               .patrol = ai && ai->patrolling(),
+                               .attack_recovery = ai ? character.attack_recovery() : 0.F,
+                               .thrust = ai ? character.melee_checkpoint() : std::nullopt,
+                               .hit_reaction = ai ? character.remaining_reaction() : 0.F,
+                               .fall = character.fall(),
+                               .companion_order = character.companion_order(),
+                               .bag_capacity = character.bag().max_weight(),
+                               .bag = {},
+                               .health_lost = character.health().lost(),
+                               .flashlight_on = character.flashlight_on(),
+                               .crouch_amount = character.posture().crouch()};
+    for (auto const &[slot, equipment] : character.loadout().slots())
         record.equipment.emplace(slot, equipment->keyid());
     for (auto const &[keyid, quantity] : character.bag().quantities())
         record.bag.push_back({keyid, quantity});
@@ -88,6 +90,7 @@ SerializedWorld GameWorld::snapshot() const
         .weapons = {},
         .parties = {},
         .characters = {}};
+    world.session.campaign = campaign_;
     world.session.southfield = southfield_;
     world.session.relations = relations_;
     world.session.terrain = terrain_.records();

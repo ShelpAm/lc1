@@ -5,22 +5,10 @@ nodes:
     speaker: Target
     respondent: Talker
     choices:
-      - {id: blood, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: blood}
-      - {id: route, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: road}
+      - {id: road, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: road}
       - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}
-  - id: blood
-    speaker: Target
-    respondent: Talker
-    choices:
-      - {id: where, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: road}
-      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
   - id: road
-    speaker: Target
-    respondent: Talker
-    choices:
-      - {id: camp, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: camp}
-      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
-  - id: camp
+    bulletin: News
     speaker: Target
     respondent: Talker
     choices:

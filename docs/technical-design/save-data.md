@@ -65,7 +65,7 @@ Save 负责 YAML 与 binary 记录、文件读写及引用校验；GameWorld 负
 
 现世 `session.yaml` 的可选 `southfield` 绑定四个不同的角色编号 `merchant`、`host`、`traveller`、`farmer`。钱货只保存在角色背包。省略整个字段的存档不启用经营，不自动插入 NPC。
 
-`hour` 是已结算到的连续游戏小时，跨午夜不归零。`guest` 指向住客，`checkout` 是到期小时，空床时两者为零。存档不保存服务提示和休息操作。规则见[南田村第一版](../game-design/settlement-life.md#南田村第一版)。
+`hour` 是已结算到的连续游戏小时，跨午夜不归零。`guest` 指向住客，`checkout` 是到期小时，空床时两者为零。`courier` 可指定往返市场和旅店的信使，行程由角色的 `journey` 保存。`quotes` 保存每个人获知的库存、报酬和报价时刻。`robberies` 保存案发位置与时间、商人、匪徒、损失、战果和付款状态。每案的 `accounts` 分别记录知情人、直接来源、获知的损失和是否得知战果。只有店主拥有记录时，`arrival` 才表示当面获知消息的时间。旧存档缺少知情人时不会靠预计时间生成消息。读档不会重新触发抢劫或重复支付。存档不保存服务提示和休息操作。规则见[南田村第一版](../game-design/settlement-life.md#南田村第一版)。
 
 ### 关系与执法
 
@@ -166,6 +166,7 @@ instance 保存 `position`、`cuts`、`fall_time` 和 `log_offset`。位置和�
 | `level` | 整数等级，最小为 1；`CharacterLevel` 默认值为 1，读取或赋值小于 1 的值会报错 |
 | `equipment` | 装备槽位，每项为 `[装备类型, 装备编号]` 对 |
 | `main_hand` | 唯一主手的资源编号，`0` 表示空 |
+| `stowed_bow` | 战斗中临时收起的远程武器编号。非零时该武器必须在背包中，当前主手必须是近战武器。旧档缺省为 0，不从背包猜测 |
 | `movement_profile` | 可选，Server 动作配置 ID。省略时使用普通角色移动逻辑 |
 | `control_style` | 默认 `Combat`，选择 `Gestures` 启用指向与趴下 |
 | `model` | 模型节点、动画、局部变换和材质，见下文 |
@@ -444,3 +445,13 @@ version: 3
 ## 主动丢弃物品
 
 `session.yaml` 的可选字段 `dropped_items` 保存尚未拾取的物品。每条记录包含资源编号 `resource` 和世界坐标 `position`，代表一件独立物品。铁盔条目可用 `fit_half_width` 保存丢弃者的半身宽，字段缺失时使用默认体型。旧存档缺少 `dropped_items` 时按空列表读取。
+
+## 征途
+
+`session.yaml` 的可选 `campaign` 由 GameWorld 持有，随 WorldSnapshot 发布。未写入此字段的旧存档沿用原规则。随附存档 `01` 启用[征途](../game-design/campaign.md)。玩家通过 SocialRequest 提交动作，目标为角色编号或据点的 Party 编号，物品用资源编号表示。
+
+`markets` 保存商人、粮价基数、田主、产量和收获计时。`camps` 引用带 raid_zone 的 Party，保存控制方、接单者、赏金和补员计时。`reports` 记录见证人、当事人、最近获知的据点事件、时间和好感。`wounded` 保存伤者、俘获者和剩余恢复时间。
+
+`horses` 按马匹保存 keyid、owner、rider、位置和朝向。`health.lost` 是已损失的生命值，`ai` 记录逃跑时间和威胁位置，`reaction`、`speed` 用于恢复表现。旧马匹记录缺少这些字段时按满血静止加载。死亡的马不能有骑手。骑乘时以马的位置为准，读档重建对运动状态的借用。角色记录的 `fall` 保存起身前剩余秒数及惯性速度。箭矢的 `impact.horse` 和 `impact.attached` 分别引用马和人，两个编号空间互相独立。
+
+玩家和 NPC 的等级、钱货、装备、商路进度和俘虏归属仍由角色及队伍记录负责。

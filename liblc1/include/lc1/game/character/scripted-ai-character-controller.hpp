@@ -5,7 +5,7 @@ namespace lc1 {
 // Unimplemented: construction fails until a script runtime and its contract are defined.
 class ScriptedAiCharacterController final : public AiCharacterController {
   public:
-    ScriptedAiCharacterController(DialogSystem const &dialogs, CharacterLookup characters);
+    ScriptedAiCharacterController(AiContext const &context);
 
   private:
     CharacterIntent decide_behavior(float delta_seconds) override;

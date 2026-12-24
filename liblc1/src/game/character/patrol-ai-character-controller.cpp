@@ -6,13 +6,11 @@
 #include <utility>
 
 namespace lc1 {
-PatrolAiCharacterController::PatrolAiCharacterController(DialogSystem const &dialogs,
-                                                         CharacterLookup characters,
+PatrolAiCharacterController::PatrolAiCharacterController(AiContext const &context,
                                                          std::vector<Waypoint> path,
                                                          float arrival_radius,
                                                          std::optional<glm::vec3> resume_near)
-    : AiCharacterController(dialogs, std::move(characters)), path_(std::move(path)),
-      arrival_radius_(arrival_radius)
+    : AiCharacterController(context), path_(std::move(path)), arrival_radius_(arrival_radius)
 {
     if (path_.empty())
         throw Error("patrol needs a nonempty route");

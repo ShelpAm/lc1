@@ -166,6 +166,11 @@ add_library(lc1_game STATIC
     src/game/character/character.cpp
     src/game/character/animation-motion.cpp
     src/game/character/character-level.cpp
+    src/game/character/health.cpp
+    src/game/character/condition.cpp
+    src/game/character/loadout.cpp
+    src/game/character/archery.cpp
+    src/game/character/melee-attack.cpp
     src/game/physics/character-motion.cpp
     src/game/physics/world-collision.cpp
     src/game/character/bag.cpp
@@ -173,6 +178,10 @@ add_library(lc1_game STATIC
     src/game/character/weapon.cpp
     src/game/character/character-controller.cpp
     src/game/character/ai-character-controller.cpp
+    src/game/ai/combat.cpp
+    src/game/ai/melee.cpp
+    src/game/ai/archery.cpp
+    src/game/world/perception.cpp
     src/game/character/idle-ai-character-controller.cpp
     src/game/character/patrol-ai-character-controller.cpp
     src/game/character/scripted-ai-character-controller.cpp
@@ -199,6 +208,7 @@ add_library(lc1_game STATIC
     src/game/party/formation.cpp
     src/game/world/formations.cpp
     src/game/world/archery.cpp
+    src/game/world/melee.cpp
     src/game/ui/formation-ui.cpp
     src/game/party/faction.cpp
 
@@ -214,6 +224,8 @@ add_library(lc1_game STATIC
     src/game/world/game-world.cpp
     src/game/world/marches.cpp
     src/game/world/relations.cpp
+    src/game/world/campaign.cpp
+    src/game/world/horse.cpp
     src/game/world/building-models.cpp
     src/game/world/world-presentation.cpp
     src/game/world/tree-presentation.cpp

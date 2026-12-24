@@ -215,6 +215,9 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
     controls.debug_flight_speed = debug_flight_speed_;
     controls.proportions = ui_actions.proportions;
     controls.social = ui_actions.social;
+    if (keyboard_enabled && input_router_.pressed(GameAction::Ride) && snapshot_.campaign &&
+        snapshot_.campaign->horse_for(actor.keyid))
+        controls.social = SocialRequest{SocialAction::Ride, actor.keyid};
     if (ui_.command_overlay() && controls_enabled && ui_.gameplay_enabled())
         ui_.command_panel(context, simulation_->continent(), input_router_, input_state.cursor(),
                           controls, mouse_enabled, input_state.cursor_delta());

@@ -162,7 +162,7 @@ hud:
   closed: "Market closed · Open 08:00–18:00"
   sleeping: "Resting  {0:02}:00  |  Move or press F to get up"
   occupancy: ["Vacant", "Full", "Reserved for you"]
-  service_result: ["Done", "Reserve a bed and stand still", "Service unavailable", "Buyer lacks funds", "Seller is out of stock", "Insufficient bag space for the exchange", "Bed already reserved"]
+  service_result: ["Done", "Reserve a bed and stand still", "Service unavailable", "Buyer lacks funds", "Seller is out of stock", "Insufficient bag space for the exchange", "Bed already reserved", "No bounty due to your party"]
   pickup: "Press F to pick up {0}"
   full: "Bag full - cannot pick up {0}"
   prune: "Press F to remove branches"

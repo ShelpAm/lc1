@@ -73,5 +73,7 @@ class CharacterPresentation {
     };
 
     std::vector<CharacterModels> character_models_;
+    // Placements belong to the scene and are independent of the owner's visibility.
+    std::map<HorseId, scene::Model *> horses_;
 };
 } // namespace lc1

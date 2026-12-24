@@ -395,6 +395,10 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
     capture_page("guide");
     ui.toggle_player_info(Page::Relations);
     capture_page("relations");
+    if (state.campaign) {
+        ui.toggle_player_info(Page::Campaign);
+        capture_page("campaign");
+    }
     ui.toggle_player_info(Page::Factions);
     capture_page("factions");
     ui.toggle_player_info(Page::Factions);

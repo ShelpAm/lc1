@@ -108,6 +108,7 @@ std::vector<GameBinding> default_game_bindings()
         {Gameplay, GameAction::FillSoil, Key::MouseRight},
         {Gameplay, GameAction::SwingWeapon, Key::MouseLeft},
         {Gameplay, GameAction::Interact, Key::F},
+        {Gameplay, GameAction::Ride, Key::E},
         {Global, GameAction::QuickSave, Key::F12},
         {Gameplay, GameAction::ToggleGuide, Key::H},
         {Gameplay, GameAction::ToggleRelations, Key::R},

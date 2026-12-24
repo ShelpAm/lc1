@@ -34,6 +34,7 @@ enum class GameAction : std::uint8_t {
     CancelCommand,
     ToggleInputDebug,
     Interact,
+    Ride,
     ToggleCameraView,
     CycleLighting,
     IncreaseExposure,

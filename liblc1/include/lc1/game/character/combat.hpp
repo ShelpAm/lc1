@@ -10,6 +10,11 @@
 #include <vector>
 
 namespace lc1 {
+struct CombatPressure {
+    float value{};
+    float training{};
+};
+
 enum class CombatBehavior { Defensive, Aggressive };
 enum class AttackDirection { Overhead, Left, Right, Thrust };
 
@@ -20,6 +25,7 @@ struct MeleeProgress {
     bool unarmed;
     std::vector<std::uint32_t> victims;
     rfl::DefaultVal<AttackDirection> direction{AttackDirection::Thrust};
+    rfl::DefaultVal<std::vector<unsigned>> mount_victims{};
 };
 } // namespace lc1
 

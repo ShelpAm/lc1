@@ -24,24 +24,7 @@ nodes:
       - {id: sell, condition: Always, action: SellWood, recruiter: Talker, npc_priority: 0, next: wood}
       - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
   - id: road
-    speaker: Target
-    respondent: Talker
-    choices:
-      - {id: report, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: report}
-      - {id: where, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: alo}
-      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
-  - id: report
-    speaker: Target
-    respondent: Talker
-    choices:
-      - {id: answer, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: relief}
-      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
-  - id: relief
-    speaker: Target
-    respondent: Talker
-    choices:
-      - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}
-  - id: alo
+    bulletin: News
     speaker: Target
     respondent: Talker
     choices:

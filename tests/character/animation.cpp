@@ -77,7 +77,7 @@ void villager_activity()
     apply_character_intent(villager, 0.5F, world, movement);
     expect_clip(CharacterAnimation::HitReact, 0.5F, "a hit interrupts the swing");
     check(near(villager.position(), hit_position), "hit reaction locks locomotion");
-    villager.take_damage(villager.max_health());
+    villager.take_damage(villager.health().maximum());
     apply_character_intent(villager, 3, world, movement);
     expect_clip(CharacterAnimation::Death, motion[CharacterAnimation::Death].duration,
                 "death keeps its final frame");

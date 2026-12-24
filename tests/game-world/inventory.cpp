@@ -99,7 +99,7 @@ void iron_helmet_salvage()
     };
     auto const review = response_index(dialog(), "review");
     check(!dialog().response_available(review) &&
-              player.equipment().contains(EquipmentType::Head) && quote().held == 0,
+              player.loadout().slots().contains(EquipmentType::Head) && quote().held == 0,
           "an equipped helmet cannot be selected");
     world.update(0, {}, {{PlayerId{1}, {player.id(), iron_helmet.keyid, false}}});
     check(bag.add(iron_helmet, 3) && bag.add(moneta, 1),
@@ -171,35 +171,35 @@ void inventory_equipment_and_flashlight()
         check(bag.add(*input.resource, input.quantity), "prepare crafting materials");
     check(craft(bag, iron_helmet_recipe()), "forge a wearable helmet");
     request(iron_helmet.keyid, true, player.id());
-    check(player.equipment().at(EquipmentType::Head)->keyid() == iron_helmet.keyid &&
+    check(player.loadout().slots().at(EquipmentType::Head)->keyid() == iron_helmet.keyid &&
               bag.quantity_of(iron_helmet.keyid) == 0,
           "crafted resource moves into the head slot");
     world.update(0, {},
                  {{PlayerId{1}, {player.id(), iron_helmet.keyid, false}},
                   {PlayerId{1}, {player.id(), iron_helmet.keyid, true}}});
-    check(player.equipment().contains(EquipmentType::Head) &&
+    check(player.loadout().slots().contains(EquipmentType::Head) &&
               bag.quantity_of(iron_helmet.keyid) == 0,
           "unequip followed by equip in the same tick leaves the helmet worn");
     check(player.unequip(EquipmentType::Head), "return the helmet to the bag");
     world.update(0, {});
-    check(!player.equipment().contains(EquipmentType::Head) &&
+    check(!player.loadout().slots().contains(EquipmentType::Head) &&
               bag.quantity_of(iron_helmet.keyid) == 1,
           "a later tick without commands cannot replay the equip request");
     request(iron_helmet.keyid, true, player.id());
     Save::write(save.directory(), world.snapshot());
     GameWorld restored{Save{save.directory()}, dialog_catalog, fixtures};
-    check(restored.player(PlayerId{1}).equipment().at(EquipmentType::Head)->keyid() ==
+    check(restored.player(PlayerId{1}).loadout().slots().at(EquipmentType::Head)->keyid() ==
               iron_helmet.keyid,
           "equipped crafted helmet survives save assembly");
     check(bag.add(wood, 20), "fill backpack while helmet is equipped");
     request(iron_helmet.keyid, false, player.id());
-    check(player.equipment().contains(EquipmentType::Head) &&
+    check(player.loadout().slots().contains(EquipmentType::Head) &&
               bag.quantity_of(iron_helmet.keyid) == 0,
           "failed unequip preserves worn item and inventory");
     check(bag.remove(wood, 20), "make room for unequipping");
     request(iron_helmet.keyid, false, player.id());
     request(iron_helmet.keyid, false, player.id());
-    check(!player.equipment().contains(EquipmentType::Head) &&
+    check(!player.loadout().slots().contains(EquipmentType::Head) &&
               bag.quantity_of(iron_helmet.keyid) == 1,
           "unequipping returns exactly one item");
     request(iron_helmet.keyid, true, CharacterId{100024});
@@ -207,25 +207,25 @@ void inventory_equipment_and_flashlight()
           "cannot equip an unrelated character from this backpack");
     request(moneta.keyid, true, player.id());
     request(999999, true, player.id());
-    check(!player.equipment().contains(EquipmentType::Head),
+    check(!player.loadout().slots().contains(EquipmentType::Head),
           "ordinary and unknown resources cannot be equipped");
     check(bag.remove(iron_helmet, 1) && bag.add(sword, 1) && bag.add(flashlight, 1),
           "prepare hand items");
     request(sword.keyid, true, player.id());
     check(bag.add(wood, 19), "fill pack before replacing heavy weapon with lighter tool");
     request(flashlight.keyid, true, player.id());
-    check(player.main_hand()->definition().keyid() == sword.keyid &&
+    check(player.loadout().main_hand()->definition().keyid() == sword.keyid &&
               bag.quantity_of(flashlight.keyid) == 1 && bag.quantity_of(sword.keyid) == 0,
           "failed swap cannot lose or duplicate either hand item");
     check(bag.remove(wood, 19), "make room for old weapon");
     request(flashlight.keyid, true, player.id());
-    check(player.main_hand()->definition().kind() == WeaponKind::Tool &&
+    check(player.loadout().main_hand()->definition().kind() == WeaponKind::Tool &&
               bag.quantity_of(sword.keyid) == 1 && bag.quantity_of(flashlight.keyid) == 0 &&
               !player.flashlight_on(),
           "flashlight occupies the one main-hand slot, initially off");
-    auto const attacks = player.attack_sequence();
+    auto const attacks = player.melee().sequence();
     world.update(0, {{PlayerId{1}, {.swing_weapon = true}}});
-    check(player.flashlight_on() && player.attack_sequence() == attacks,
+    check(player.flashlight_on() && player.melee().sequence() == attacks,
           "left click toggles tool without a melee attack");
     world.update(0, {});
     check(player.flashlight_on(), "held tick does not repeatedly toggle the light");
@@ -238,24 +238,26 @@ void inventory_equipment_and_flashlight()
     check(!player.flashlight_on(), "second left click turns the flashlight off");
     world.update(0, {{PlayerId{1}, {.swing_weapon = true}}});
     request(flashlight.keyid, false, player.id());
-    check(!player.main_hand() && !player.flashlight_on() && bag.quantity_of(flashlight.keyid) == 1,
+    check(!player.loadout().main_hand() && !player.flashlight_on() &&
+              bag.quantity_of(flashlight.keyid) == 1,
           "unequipping the flashlight returns it and removes its light");
     check(bag.add(torch, 1), "prepare torch");
     request(torch.keyid, true, player.id());
-    check(player.main_hand() && player.main_hand()->definition().action() == WeaponAction::Torch &&
-              player.main_hand()->definition().kind() == WeaponKind::Tool &&
+    check(player.loadout().main_hand() &&
+              player.loadout().main_hand()->definition().action() == WeaponAction::Torch &&
+              player.loadout().main_hand()->definition().kind() == WeaponKind::Tool &&
               !player.flashlight_on(),
           "torch equips as a tool without using the flashlight switch");
-    auto const torch_attacks = player.attack_sequence();
+    auto const torch_attacks = player.melee().sequence();
     world.update(0, {{PlayerId{1}, {.swing_weapon = true}}});
-    check(player.attack_sequence() == torch_attacks, "using a torch never starts melee combat");
+    check(player.melee().sequence() == torch_attacks, "using a torch never starts melee combat");
     Save::write(save.directory(), world.snapshot());
     GameWorld restored_torch{Save{save.directory()}, dialog_catalog, fixtures};
-    check(restored_torch.player(PlayerId{1}).main_hand()->definition().action() ==
+    check(restored_torch.player(PlayerId{1}).loadout().main_hand()->definition().action() ==
               WeaponAction::Torch,
           "equipped torch survives save loading");
     request(torch.keyid, false, player.id());
-    check(!player.main_hand() && bag.quantity_of(torch.keyid) == 1,
+    check(!player.loadout().main_hand() && bag.quantity_of(torch.keyid) == 1,
           "torch returns to backpack on unequip");
 }
 

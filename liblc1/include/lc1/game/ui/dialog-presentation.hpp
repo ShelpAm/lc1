@@ -58,6 +58,8 @@ class DialogPresentation {
     struct Labels {
         std::string talk, end_conversation, wages, mercenary, volunteer, offer, attack, renown,
             poor, empty, salvage, no_room, changed, required, receive, input, output, missing, full;
+        std::string robbery, hunt, earned, supply, quiet, no_jobs, grain_left, resolved, eyewitness,
+            unknown_source;
     };
 
     std::map<std::string, Script> scripts_;

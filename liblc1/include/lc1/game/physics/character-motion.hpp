@@ -70,4 +70,16 @@ class CharacterMotion {
     TravelCorridor corridor_;
 };
 
+// Stable simulation state. Render and save snapshots only receive the pose.
+struct MountMotion {
+    glm::vec3 position;
+    CharacterMotion motion;
+    float pace = 1;
+
+    MountMotion(glm::vec3 start, WorldCollision const &world, CharacterBody const &body,
+                CharacterMotionSettings settings)
+        : position(start), motion(world, body, position, settings)
+    {
+    }
+};
 } // namespace lc1

@@ -1580,7 +1580,9 @@ void GameUi::player_info(GameUiContext const &info, GameUiActions &actions)
     ImGui::PushStyleColor(ImGuiCol_Header, IM_COL32(104, 86, 55, 255));
     PanelText const labels{text_.character, text_.inventory, info.presentation.dialogs(language_),
                            text_.save.cancel};
-    auto const &title = page_ == Page::Guide       ? text_.guide.title
+    std::string const campaign_title = language_ == Language::English ? "Campaign" : "征途";
+    auto const &title = page_ == Page::Campaign    ? campaign_title
+                        : page_ == Page::Guide     ? text_.guide.title
                         : page_ == Page::Relations ? text_.debug.relations
                         : page_ == Page::Factions  ? text_.guide.factions
                                                    : text_.character.title;
@@ -1600,6 +1602,10 @@ void GameUi::player_info(GameUiContext const &info, GameUiActions &actions)
         tab(Page::Factions, guide.factions);
         ImGui::SameLine();
         tab(Page::Guide, guide.title);
+        if (info.world.campaign) {
+            ImGui::SameLine();
+            tab(Page::Campaign, campaign_title);
+        }
         ImGui::Separator();
         auto const &feedback = info.world.players.at(info.player_id).feedback;
         if (feedback.remaining > 0)
@@ -1642,6 +1648,228 @@ void GameUi::player_info(GameUiContext const &info, GameUiActions &actions)
                 }
             }
             ImGui::EndChild();
+        }
+        else if (page_ == Page::Campaign && info.world.campaign) {
+            auto const &world = info.world;
+            auto const &actor = world.player(info.player_id);
+            auto const &state = *world.campaign;
+            auto const &party = world.party(actor.party_id);
+            auto const x = actor.keyid;
+            auto const en = language_ == Language::English;
+            auto command = [&](char const *label, SocialAction action, unsigned target,
+                               unsigned item = 0) {
+                ImGui::PushID(static_cast<int>(target));
+                ImGui::PushID(static_cast<int>(item));
+                if (ImGui::SmallButton(label))
+                    actions.social = SocialRequest{action, target, item};
+                ImGui::PopID();
+                ImGui::PopID();
+            };
+            ImGui::Text("Moneta  %u", actor.bag.quantity_of(game::moneta.keyid));
+            if (std::ranges::contains(state.wounded, x, &Casualty::person)) {
+                command(en ? "Escape to market (-5 max)" : "逃往市场（最多损失 5）", Escape, x);
+            }
+            else if (auto horse = state.horse_for(x)) {
+                ImGui::SameLine();
+                if (horse->dead())
+                    ImGui::TextDisabled("%s", en ? "Horse killed" : "坐骑已死亡");
+                else {
+                    ImGui::Text(en ? "Horse  %.0f / %.0f HP" : "坐骑  %.0f / %.0f HP", horse->hp(),
+                                Horse::max_health);
+                    if (horse->rider)
+                        command(en ? "Dismount [E]" : "下马 [E]", Ride, x);
+                    else {
+                        auto distance = glm::distance(actor.pose.position(), horse->position());
+                        ImGui::Text(en ? "Horse  %.1f m   X %.1f  Z %.1f"
+                                       : "马匹  %.1f 米   X %.1f  Z %.1f",
+                                    distance, horse->x, horse->z);
+                        if (distance <= Horse::reach) {
+                            ImGui::SameLine();
+                            command(en ? "Mount [E]" : "上马 [E]", Ride, x);
+                        }
+                    }
+                }
+            }
+            ImGui::SeparatorText(en ? "Markets" : "市场");
+            bool at_market = false;
+            for (auto &m : state.markets) {
+                auto const &v = world.character({m.vendor});
+                auto const distance = glm::distance(actor.pose.position(), v.pose.position());
+                ImGui::Text("%s   %.0f m   X %.0f   Z %.0f", names.character(v).c_str(), distance,
+                            v.pose.position().x, v.pose.position().z);
+                if (distance > 4 || v.dead)
+                    continue;
+                at_market = true;
+                ImGui::PushID(static_cast<int>(m.vendor));
+                if (auto horse = state.horse_for(x); !horse || horse->dead())
+                    command(en ? "Buy horse  8" : "买马  8", BuyHorse, m.vendor);
+                if (!m.owner)
+                    command(en ? "Buy farm  15" : "购买农田  15", PurchaseLand, m.vendor);
+                if (m.owner == x) {
+                    ImGui::Text(en ? "Fields %u   Grain %u" : "农田 %u   存粮 %u", m.fields,
+                                m.harvest);
+                    command(en ? "Expand (-2 wood)" : "开垦（木材 2）", ExpandFarm, m.vendor);
+                    if (m.harvest) {
+                        ImGui::SameLine();
+                        command(en ? "Harvest" : "收粮", Harvest, m.vendor);
+                    }
+                }
+                if (!v.bag.quantity_of(game::grain.keyid)) {
+                    command(format_text(en ? "Supply 3 grain  +{}" : "缺粮委托  交付 3 袋粮食  +{}",
+                                        m.delivery_fee())
+                                .c_str(),
+                            Deliver, m.vendor);
+                }
+                if (!ImGui::TreeNode(en ? "Trade" : "买卖粮食和装备")) {
+                    ImGui::PopID();
+                    continue;
+                }
+                ImGui::TextDisabled("%s",
+                                    en ? "Item     Carried / In stock" : "物品     携带 / 库存");
+                for (auto const *item : game::resources) {
+                    if (item != &game::grain && item->category != game::ResourceCategory::Equipment)
+                        continue;
+                    auto const id = item->keyid, stock = v.bag.quantity_of(id),
+                               held = actor.bag.quantity_of(id);
+                    if (!stock && !held)
+                        continue;
+                    auto price =
+                        item == &game::grain ? m.price(stock) : state.equipment_price(m.vendor, x);
+                    ImGui::Text("%s   %u / %u", labels.messages.item_name(id).c_str(), held, stock);
+                    if (stock) {
+                        ImGui::SameLine();
+                        command(format_text(en ? "Buy {}" : "买 {}", price).c_str(), Buy, m.vendor,
+                                id);
+                    }
+                    if (held) {
+                        ImGui::SameLine();
+                        command(format_text(en ? "Sell {}" : "卖 {}",
+                                            item == &game::grain ? price - 1 : 5U)
+                                    .c_str(),
+                                Sell, m.vendor, id);
+                    }
+                }
+                ImGui::TreePop();
+                ImGui::PopID();
+            }
+            if (at_market)
+                for (auto id : party.captives()) {
+                    ImGui::TextUnformatted(names.character(world.character(id)).c_str());
+                    ImGui::SameLine();
+                    command(en ? "Ransom  +6" : "交俘领赎金  +6", Ransom, id.value);
+                }
+            ImGui::SeparatorText(en ? "Outposts" : "据点");
+            ImGui::TextWrapped(
+                en ? "Take contracts at a market. Defeat the raiders, claim their camp and return "
+                     "for payment. Station troops for daily income."
+                   : "在市场接委托，清剿后进入营地占领，返回市场领赏。驻军每天获得收入。");
+            if (ImGui::BeginTable("camps", 5,
+                                  ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+                ImGui::TableSetupColumn(en ? "Camp (X, Z)" : "据点 (X, Z)");
+                ImGui::TableSetupColumn(en ? "Raiders" : "匪徒");
+                ImGui::TableSetupColumn(en ? "Control" : "归属");
+                ImGui::TableSetupColumn(en ? "Bounty" : "悬赏");
+                ImGui::TableSetupColumn(en ? "Contract" : "委托");
+                ImGui::TableHeadersRow();
+                for (auto &camp : state.camps) {
+                    auto const &gang = world.party(camp.party);
+                    auto zone = *gang.raid_zone();
+                    auto fighting = [&](CharacterId id) {
+                        return !world.character(id).dead &&
+                               !std::ranges::contains(state.wounded, id.value, &Casualty::person);
+                    };
+                    auto count = unsigned(gang.leader() && fighting(*gang.leader())) +
+                                 unsigned(std::ranges::count_if(gang.members(), fighting));
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::Text("#%u   (%.0f, %.0f)", camp.party, zone.x, zone.z);
+                    ImGui::TableNextColumn();
+                    ImGui::Text("%u", count);
+                    ImGui::TableNextColumn();
+                    if (camp.ruler == actor.party_id)
+                        ImGui::TextColored(accent, "%s", en ? "Your party" : "我方");
+                    else if (camp.ruler)
+                        ImGui::Text("%s",
+                                    format_text(labels.character.party_id, camp.ruler).c_str());
+                    else
+                        ImGui::TextUnformatted(count ? (en ? "Raiders" : "匪帮")
+                                                     : (en ? "Vacant" : "无人驻守"));
+                    ImGui::TableNextColumn();
+                    if (camp.contractor || count)
+                        ImGui::Text("%u", camp.contractor ? camp.reward : 5 + 2 * count);
+                    ImGui::TableNextColumn();
+                    if (at_market && count && !camp.contractor)
+                        command(en ? "Accept" : "接取", Commission, camp.party);
+                    if (camp.contractor == x) {
+                        ImGui::TextColored(accent, "%s", en ? "Accepted" : "已接取");
+                        if (at_market && !count && camp.ruler == actor.party_id)
+                            command(en ? "Collect" : "领赏", Collect, camp.party);
+                    }
+                    if (!count && camp.ruler != actor.party_id &&
+                        zone.contains(actor.pose.position()))
+                        command(en ? "Claim" : "占领", Claim, camp.party);
+                }
+                ImGui::EndTable();
+            }
+            ImGui::SeparatorText(en ? "Within 4 m" : "附近 4 米");
+            std::vector<CharacterSnapshot const *> nearby;
+            for (auto const &other : world.characters)
+                if (other.keyid != x &&
+                    glm::distance(actor.pose.position(), other.pose.position()) <= 4)
+                    nearby.push_back(&other);
+            std::stable_partition(nearby.begin(), nearby.end(), [&](auto person) {
+                return person->dead ||
+                       std::ranges::contains(state.wounded, person->keyid, &Casualty::person);
+            });
+            for (auto person : nearby) {
+                auto const &other = *person;
+                auto y = other.keyid;
+
+                bool ally = party.has_member({y});
+                bool down = std::ranges::contains(state.wounded, y, &Casualty::person);
+                auto report = std::ranges::find_if(
+                    state.reports, [&](auto &r) { return r.witness == y && r.subject == x; });
+                if (!ally && !down && !other.dead && report == state.reports.end())
+                    continue;
+                if (!ImGui::CollapsingHeader(std::format("{}{}  Lv.{}  {:.0f} HP###near{}",
+                                                         other.dead ? (en ? "Loot   " : "搜尸   ")
+                                                         : down ? (en ? "Wounded   " : "重伤   ")
+                                                                : "",
+                                                         names.character(other), other.level,
+                                                         other.health, y)
+                                                 .c_str()))
+                    continue;
+                if (report != state.reports.end()) {
+                    ImGui::Text(en ? "Trust %d" : "好感 %d", report->trust);
+                    if (report->camp)
+                        ImGui::Text(en ? "Heard of your victory at #%u" : "听说你攻下了 %u 号据点",
+                                    report->camp);
+                }
+                if (down && !ally && world.party(other.party_id).raid_zone() &&
+                    world.party(other.party_id).has_member({y}))
+                    command(en ? "Capture" : "俘获", Capture, y);
+                if (ally && !other.dead && other.health < other.max_health)
+                    command(en ? "Treat (-1 meal)" : "救治（便当 1）", Tend, y);
+                for (auto const *item : game::resources) {
+                    auto id = item->keyid;
+                    if (other.dead) {
+                        auto qty = other.bag.quantity_of(id) + unsigned(other.main_hand == id) +
+                                   unsigned(std::ranges::any_of(
+                                       other.equipment, [&](auto &e) { return e.second == id; }));
+                        if (qty)
+                            command(format_text(en ? "Loot {} x{}" : "搜取 {} x{}",
+                                                labels.messages.item_name(id), qty)
+                                        .c_str(),
+                                    Loot, y, id);
+                    }
+                    else if (ally && item->category == game::ResourceCategory::Equipment &&
+                             actor.bag.quantity_of(id))
+                        command(format_text(en ? "Give {}" : "交给队员 {}",
+                                            labels.messages.item_name(id))
+                                    .c_str(),
+                                Supply, y, id);
+                }
+            }
         }
         else if (page_ == Page::Relations) {
             auto const &world = info.world;

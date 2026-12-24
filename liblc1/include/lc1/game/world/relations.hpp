@@ -39,6 +39,7 @@ struct Relations {
     std::vector<std::uint32_t> guards{};
     std::vector<Raid> raids{};
     FactionRelation relation(std::uint32_t a, std::uint32_t b) const;
+    bool at_war(std::uint32_t a, std::uint32_t b) const;
     bool detained(std::uint32_t id) const;
     bool wanted(std::uint32_t offender, std::uint32_t faction) const;
     bool dueling(std::uint32_t a, std::uint32_t b) const;
@@ -58,11 +59,29 @@ enum class SocialAction {
     PayFine,
     Trade,
     Raid,
-    StopRaiding
+    StopRaiding,
+    Loot,
+    Supply,
+    Buy,
+    Sell,
+    Tend,
+    Capture,
+    Ransom,
+    Escape,
+    BuyHorse,
+    Ride,
+    Commission,
+    Collect,
+    PurchaseLand,
+    ExpandFarm,
+    Harvest,
+    Deliver,
+    Claim
 };
 
 struct SocialRequest {
     SocialAction action;
     std::uint32_t target;
+    std::uint32_t item = 0;
 };
 } // namespace lc1

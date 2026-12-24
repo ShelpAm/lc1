@@ -5,9 +5,10 @@ nodes:
     speaker: Target
     respondent: Talker
     choices:
-      - {id: rope, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: rope}
+      - {id: road, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: road}
       - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}
-  - id: rope
+  - id: road
+    bulletin: News
     speaker: Target
     respondent: Talker
     choices:

@@ -115,6 +115,73 @@ void collision_and_sliding()
           "a taller body collides with the same lintel");
 }
 
+void blocked_motion()
+{
+    using namespace lc1;
+    Continent const world{flat_world()};
+    CharacterBody const body{.half_width = .25F};
+    CharacterObstacle obstacle{{4.25F, 0, 0}, .25F, body.height};
+    CharacterGrid grid{std::span{&obstacle, 1}, 1};
+    WorldCollision const collision{world, {}, {}, nullptr, {}, &grid};
+    glm::vec3 feet{3.75F, 0, 0};
+    CharacterMotion motion{collision, body, feet, {.max_step_seconds = 1. / 64}};
+    motion.update(.25F, collision, body, feet, {4, 0, 0});
+    check(feet.x == 3.75F && motion.on_ground(),
+          "a neighbour across a cell boundary blocks every substep");
+    grid.publish(0, {{9, 0, 0}, .25F, body.height});
+    motion.update(.25F, collision, body, feet, {4, 0, 0});
+    check(feet.x == 4.75F, "motion resumes immediately when the neighbour changes cells");
+}
+
+void segment_collision_candidates()
+{
+    using namespace lc1;
+    auto data = flat_world();
+    data.origin = {-256, -256};
+    data.tiles = std::vector(32, std::vector<TileData>(32));
+    for (int z = -80; z <= 80; z += 16)
+        for (int x = -80; x <= 80; x += 16) {
+            glm::vec3 const p{float(x), 0, float(z)};
+            data.blocks.push_back({p - glm::vec3{.5F, 0, 1.F}, p + glm::vec3{1, 3, .5F}});
+            data.blocks.push_back({p + glm::vec3{4, 0, 4}, p + glm::vec3{8, 3, 8},
+                                   ContinentSurface::Stone, false, true});
+        }
+    Continent const world{std::move(data)};
+    WorldCollision const collision{world};
+    // Flat, bare ground below the rays. Use every solid block as an independent oracle.
+    auto compare = [&](glm::vec3 from, glm::vec3 to, float radius) {
+        bool blocked = false;
+        float nearest = 1;
+        for (auto const &block : world.blocks()) {
+            if (!block.solid)
+                continue;
+            if (auto hit = segment_box_fraction(from, to, block.min - radius, block.max + radius)) {
+                blocked = true;
+                nearest = std::min(nearest, *hit);
+            }
+        }
+        check(collision.segment_blocked(from, to, radius) == blocked,
+              "indexed line of sight agrees with all solid boxes including endpoint hits");
+        if (radius > 0)
+            check(collision.camera_fraction(from, to, radius) == nearest,
+                  "camera finds the first expanded box across tile boundaries");
+    };
+    compare({-3, 1, 0}, {-.5F, 1, 0}, 0);
+    compare({0, 1, 0}, {0, 1, 0}, .3F);
+    compare({3, 1, 6}, {9, 1, 6}, .1F);
+    compare({-90, 1, 0}, {90, 1, 0}, .3F);
+    compare({2, 1, 16}, {41, 1, 16}, .1F);
+    compare({2, 1, 20}, {41, 1, 20}, .1F);
+    compare({-300, 1, 16}, {-64, 1, 16}, 0);
+    compare({-4, 1, .75F}, {4, 1, .75F}, .25F);
+    std::mt19937 rng{47};
+    std::uniform_real_distribution<float> pos{-88, 88}, delta{-12, 12};
+    for (int i = 0; i < 2000; ++i) {
+        glm::vec3 const from{pos(rng), 1, pos(rng)};
+        compare(from, from + glm::vec3{delta(rng), 0, delta(rng)}, i % 2 ? 0.F : .3F);
+    }
+}
+
 void terrain_collision_candidates()
 {
     auto grid_data = flat_world();

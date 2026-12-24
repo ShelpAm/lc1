@@ -18,14 +18,15 @@ room:
     checkout: "Check out."
     back: "One more thing."
 news:
-  text: "Alo asked for scissors last night. I expected bandages. He pulled out blue twine."
+  text: Here’s what I’ve heard.
   choices:
     job: "Anyone need a hand?"
     hire: "I need hired swords."
     back: "One more thing."
 job:
-  text: "Rosa needs grain. Sell her a sack, or ask Alo about the road to the bay."
+  text: Let me check the notices.
   choices:
+    reward: Any reward for my party?
     back: "One more thing."
     bye: "Farewell."
 hire:

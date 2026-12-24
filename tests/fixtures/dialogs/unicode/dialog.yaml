@@ -17,3 +17,13 @@ input: '{item} {held}/{quantity}'
 output: '{item} {quantity}'
 missing: '{item} {quantity}'
 full: Full
+robbery: 'Source: {source}. About {minutes} minutes ago, {raider} and their gang robbed the caravan of {trader} near ({x}, {z}). At least {coins} Moneta were taken.'
+hunt: 'Defeat {raider}, last seen near ({x}, {z}). Your party can collect {reward} Moneta here.'
+earned: 'Your party brought down {raider}. You can collect {reward} Moneta here.'
+supply: 'The merchant was looking for grain. Deliver three sacks to the merchant for {fee} Moneta through Campaign [R].'
+quiet: 'No word of trouble on the road.'
+no_jobs: 'Nobody has asked for help lately.'
+grain_left: 'Last I heard, the stall had {stock} sacks of grain.'
+resolved: 'That bounty is closed.'
+eyewitness: I saw it myself
+unknown_source: A traveller

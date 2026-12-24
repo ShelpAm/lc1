@@ -18,14 +18,15 @@ room:
     checkout: "我来退房。"
     back: "再问件事。"
 news:
-  text: "昨晚艾洛叫我拿把剪子。我还以为他要剪绷带，他却掏出一截蓝绳。"
+  text: 你问商路上的事啊？
   choices:
     job: "这附近有人需要帮忙吗？"
     hire: "我想雇几个帮手。"
     back: "再问件事。"
 job:
-  text: "罗莎在等南湾的粮。你手上有粮就卖给她，没粮就去问问艾洛那条路怎么走。"
+  text: 让我想想。
   choices:
+    reward: 我们有赏金可领吗？
     back: "再问件事。"
     bye: "告辞。"
 hire:

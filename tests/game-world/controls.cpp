@@ -10,6 +10,107 @@
 #include <utility>
 
 namespace tests {
+void simultaneous_decisions()
+{
+    using namespace lc1;
+
+    struct Observer final : CharacterController {
+        Character const *peer{};
+        glm::vec3 seen{};
+        int calls{};
+
+        CharacterIntent decide(float) override
+        {
+            ++calls;
+            seen = peer->position();
+            return {.move = {1, 0}};
+        }
+    } a, b;
+
+    TestSaveSlot slot;
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    auto &first = world.character(CharacterId{1});
+    auto &last = world.character(CharacterId{2});
+    first.set_controller(&a);
+    last.set_controller(&b);
+    a.peer = &last;
+    b.peer = &first;
+    for (int tick = 0; tick < 2; ++tick) {
+        auto const start = first.position(), end = last.position();
+        world.update(.05F, {});
+        check(a.calls == tick + 1 && b.calls == tick + 1, "each scheduled controller decides once");
+        check(a.seen == end && b.seen == start, "both controllers see pre-movement positions");
+        check(first.position().x > start.x && last.position().x > end.x,
+              "both decisions execute in their own tick");
+    }
+}
+
+static void prepare_archer(TestSaveSlot const &slot)
+{
+    using namespace lc1;
+    auto data = Save{slot.directory()}.data();
+    data.session.example = 0;
+    data.session.relations.value().diplomacy = {{1, 2, 0, DiplomaticStatus::War}};
+    std::ranges::find(data.parties, 3U, &SerializedParty::keyid)->faction = 2;
+    auto &record = *std::ranges::find(data.characters, 100025U, &SerializedCharacter::keyid);
+    record.combat_behavior = CombatBehavior::Aggressive;
+    record.courage = 1;
+    record.main_hand = game::bow.keyid;
+    record.bag = {{game::sword.keyid, 1}, {game::arrow.keyid, 2}};
+    record.body_yaw = 180;
+    record.z = 63;
+    Save::write(slot.directory(), data);
+}
+
+void sidearm_checkpoint()
+{
+    using namespace lc1;
+    TestSaveSlot slot;
+    prepare_archer(slot);
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    world.update(.05F, {});
+    check(world.character({100025}).loadout().main_hand_id() == game::sword.keyid,
+          "the archer switches to a sword before the checkpoint");
+    Save::write(slot.directory(), world.snapshot());
+    world.load(Save{slot.directory()});
+    world.character({1}).move(world.continent(), {0, 0, 20});
+    for (int i = 0; i < 32; i++)
+        world.update(.05F, {});
+    auto const &archer = world.character({100025});
+    check(archer.loadout().main_hand_id() == game::bow.keyid &&
+              archer.bag().quantity_of(game::sword.keyid) == 1 &&
+              !archer.bag().quantity_of(game::bow.keyid),
+          "the archer resumes using the stowed bow after reload without duplicating gear");
+}
+
+void deferred_weapon_change()
+{
+    using namespace lc1;
+
+    struct Observer final : CharacterController {
+        Character const *archer{};
+        bool saw_bow{};
+
+        CharacterIntent decide(float) override
+        {
+            saw_bow = archer->loadout().ranged() && archer->bag().quantity_of(game::sword.keyid);
+            return {};
+        }
+    } observer;
+
+    TestSaveSlot slot;
+    prepare_archer(slot);
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    auto &archer = world.character(CharacterId{100025});
+    observer.archer = &archer;
+    world.player(PlayerId{1}).set_controller(&observer);
+    world.update(.05F, {});
+    check(observer.saw_bow, "AI equipment changes remain invisible to other decisions");
+    check(archer.loadout().main_hand_id() == game::sword.keyid &&
+              archer.bag().quantity_of(game::bow.keyid) == 1 && archer.melee().active(),
+          "the archer equips and attacks with the sidearm in the same execution pass");
+}
+
 void follow_detour()
 {
     using namespace lc1;
@@ -98,7 +199,7 @@ void character_contacts()
     check(actor.position().x > .1F && glm::distance(actor.position(), npc.position()) >=
                                           actor.half_width() + npc.half_width(),
           "diagonal input slides around an NPC");
-    npc.take_damage(npc.max_health());
+    npc.take_damage(npc.health().maximum());
     update_world(world, .4F, forward);
     check(actor.position().z < start.z, "a fallen NPC does not block movement");
     std::array obstacles{CharacterObstacle{start, .5F, 1.8F}};
@@ -169,15 +270,15 @@ void crouch_checkpoint()
     lc1::GameWorld world{lc1::Save{checkpoint.directory()}, dialog_catalog, fixtures};
     update_world(world, 0.2F, {.player_intent = {.crouch = true}});
     auto const &player = world.player(lc1::PlayerId{1});
-    check(player.crouch_amount() > 0, "player intent reaches crouch state");
+    check(player.posture().crouch() > 0, "player intent reaches crouch state");
     auto const state = lc1::capture_world(world);
-    check(state.player(lc1::PlayerId{1}).crouch_amount == player.crouch_amount(),
+    check(state.player(lc1::PlayerId{1}).crouch_amount == player.posture().crouch(),
           "snapshot publishes the animation's simulation-owned crouch progress");
     lc1::Save::write(checkpoint.directory(), world.snapshot());
     lc1::GameWorld restored{lc1::Save{checkpoint.directory()}, dialog_catalog, fixtures};
     auto const &loaded = restored.player(lc1::PlayerId{1});
-    check(loaded.crouch_amount() == player.crouch_amount() && loaded.height() == player.height() &&
-              loaded.body().height == player.body().height,
+    check(loaded.posture().crouch() == player.posture().crouch() &&
+              loaded.height() == player.height() && loaded.body().height == player.body().height,
           "checkpoint restores crouch progress without shrinking the standing body");
 }
 
@@ -243,11 +344,11 @@ void melee_damage_and_save()
     lc1::Save::write(save.directory(), data);
     lc1::GameWorld world{lc1::Save{save.directory()}, dialog_catalog, fixtures};
     auto &target = world.character(lc1::CharacterId{100025});
-    float const maximum = target.max_health();
+    float const maximum = target.health().maximum();
     update_world(world, 0, {.player_intent = {.swing_weapon = true}});
     auto const before = lc1::capture_world(world);
     world.update(0.1F, {});
-    check(target.health() == maximum, "world attack windup causes no damage");
+    check(target.health().current() == maximum, "world attack windup causes no damage");
     world.update(0.2F, {});
     auto after = lc1::capture_world(world);
     auto const &hit = after.character(target.id());
@@ -259,7 +360,7 @@ void melee_damage_and_save()
           "hit stun prevents conversations");
     lc1::Save::write(save.directory(), world.snapshot());
     lc1::GameWorld injured{lc1::Save{save.directory()}, dialog_catalog, fixtures};
-    check(injured.character(target.id()).health() == maximum - 10,
+    check(injured.character(target.id()).health().current() == maximum - 10,
           "save round trip preserves partial damage");
     target.take_damage(maximum);
     world.update(0.7F, {});
@@ -284,7 +385,8 @@ void melee_damage_and_save()
         output << legacy;
     }
     lc1::GameWorld old_save{lc1::Save{save.directory()}, dialog_catalog, fixtures};
-    check(old_save.character(target.id()).health() == maximum, "old saves default to full health");
+    check(old_save.character(target.id()).health().current() == maximum,
+          "old saves default to full health");
     data = world.snapshot();
     auto &state =
         *std::ranges::find(data.characters, target.id().value, &lc1::SerializedCharacter::keyid);
@@ -378,7 +480,7 @@ void player_movement_and_save()
     auto const original = world.player(lc1::PlayerId{1}).id();
     auto const target = lc1::CharacterId{world.snapshot().session.example};
     world.update(0.4F, {{lc1::PlayerId{1}, {.crouch = true}}});
-    auto const crouch = world.character(original).crouch_amount();
+    auto const crouch = world.character(original).posture().crouch();
     check(crouch == 1, "original character is fully crouched before transfer");
     check(world.transfer_control(lc1::PlayerId{1}, target), "transfer to example succeeds");
     check(world.player(lc1::PlayerId{1}).id() == target && !world.character(original).controller(),
@@ -394,7 +496,7 @@ void player_movement_and_save()
           "Shift sprint reaches the newly controlled character");
     check(world.character(original).position() == original_position,
           "released character does not follow the transferred AI patrol");
-    check(world.character(original).crouch_amount() == crouch,
+    check(world.character(original).posture().crouch() == crouch,
           "released character retains its crouch pose without a controller");
     auto const running = lc1::capture_world(world);
     check(running.player(lc1::PlayerId{1}).running && running.player(lc1::PlayerId{1}).moving,

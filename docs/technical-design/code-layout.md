@@ -19,6 +19,7 @@
 | 目录 | 职责 |
 |---|---|
 | `character/` | `Character`、`CharacterIntent`、`CharacterController`、AI base 与具体 controller、装备、武器 |
+| `ai/` | 共享的 `AiContext`、选敌、交战决策、近战 Utility 评分和远程瞄准。世界侧的感知查询见 `world/perception.cpp` |
 | `player/` | 玩家动作到 intent 的解析、第一人称/斜视角状态与玩家相机跟随 |
 | `camera/` | 可复用的地图/斜视角相机算法，不读取输入、不拥有角色 |
 | `physics/` | 角色运动求解、静态碰撞查询、运动配置与重力常量；碰撞规则见[角色物理](physics.md) |
@@ -76,7 +77,7 @@
 | `GameSession` | 读取输入、按焦点/context/ImGui capture 门控、协调各阶段、向 Application 提交命名保存及读档请求、直接设置窗口标题和光标捕获，并向 Application 提供退出状态和表现数据 |
 
 `Character` 位于 `game/character/character.*`，内部唯一的 `scene::Transform` 保存脚底位置和身体朝向。
-它不保存 Scene 或模型实例借用。角色推进近战轨迹，管理拉弓和扣箭。`GameWorld` 在 `world/archery.cpp` 中处理 AI 瞄准、箭矢飞行和命中，通过 `WorldSnapshot` 发布在途箭矢和拉弓状态。`Party` 管理成员、招募、命令和[服役合同](dialog.md#士兵服役)。`GameWorld` 按模拟步长换算游戏小时，推进各队结算。
+它不保存 Scene 或模型实例借用。[角色组件](character.md#数据归属)推进近战轨迹、拉弓和扣箭。`GameWorld` 在 `world/melee.cpp` 结算近战与采集，在 `world/archery.cpp` 处理 AI 瞄准、箭矢飞行和命中，通过 `WorldSnapshot` 发布在途箭矢和拉弓状态。`Party` 管理成员、招募、命令和[服役合同](dialog.md#士兵服役)。`GameWorld` 按模拟步长换算游戏小时，推进各队结算。
 
 `GameSession` 在启动和读档时把 `game_config.presentation_root` 传给 `WorldPresentation`。配置目录默认是 [runtime/client/presentation](../../runtime/client/presentation)。每次创建会话时读取一次，运行时调整不会写回 YAML 或存档。
 
@@ -212,7 +213,14 @@ Client 持有模型、音频、字体、表现配置、画质和本地偏好。S
 启动时先用 `GameWorld::initial_snapshot()` 建立角色索引、休眠集合和第一份分页快照。此时不推进时间、不消费输入、不执行 AI。固定步长从初始化完成后开始计时。
 
 `GameSimulation` 拥有一个 `std::jthread` 和世界，使用 `steady_clock` 的绝对截止时间，
-每个 tick 调用一次 `GameWorld::update(1.F / tick_rate, controls)`。世界使用统一模拟时钟，独立的远处 NPC 由[人口调度](simulation/simulation-lod.md#当前调度)分批推进。角色名单按 keyid 排序，非跟随者先更新、跟随者后更新。GameWorld 持有 Relations 并将值复制到 WorldSnapshot，移动前消费 SocialRequest、更新战斗感知和临时敌对，所有角色移动完成后结算近战命中并记录队伍冲突，再推进交互与对话；战斗规则见[角色文档](character.md#近战命中受击与死亡)。
+每个 tick 调用一次 `GameWorld::update(1.F / tick_rate, controls)`。世界使用统一模拟时钟，独立的远处 NPC 由[人口调度](simulation/simulation-lod.md#当前调度)分批推进。
+`GameWorld` 持有 Relations 并将值复制到 WorldSnapshot。每个 tick 依次执行以下步骤。
+
+1. 消费 SocialRequest 和军令，调度到期角色，准备移动前的感知索引、编队站位和射击约束。
+2. `decide_characters()` 先收集独立远处角色的决策，随后收集玩家等非 AI controller 的请求，再按 keyid 顺序执行活动 AI 的决策。未骑乘的马也在移动前决定逃跑方向。所有角色共享移动前的姿态、装备和碰撞位置。允许读取本 tick 已提交的玩家移动请求和先前 AI 的目标分配。
+3. `execute_characters()` 按[角色控制契约](character.md#控制与视角)执行已经收集的 Intent。独立远处批次和整队行军先推进，局部物理仍按非跟随者、跟随者的顺序逐人发布碰撞体。同行护卫使用队长碰撞后的实际位移。
+4. 移动完成后，`advance_obstacles()` 推进环境碰撞体与坐骑，`update_arrows()` 按移动后的位置处理箭矢，`resolve_attacks()` 结算[近战命中](character.md#近战命中受击与死亡)与采集。随后结算交易和住宿，`process_interactions()` 按玩家顺序处理交互，最后推进水文、服役、对话和 campaign。
+
 `Game speed` 改变两次 tick 之间的现实时间，目标间隔为 `1 / (tick_rate × rate)` 秒。切换倍率时唤醒线程，保留正在等待的步内进度。若旧倍率下已过期，下一步立即执行，从切换时刻重新排期，避免退出快进后继续追赶旧进度。
 `WorldSnapshot::simulation_seconds` 按已完成的 tick 计算，表现快照和角色位姿用同一个插值系数。居民作息与日照共用 Simulation 发布的时间，每 `world.seconds_per_hour` 个游戏秒推进一小时。
 `GameSimulation` 从[存档时间](save-data.md#南田村经营状态)或 `world.initial_hour` 起按 tick 计算连续的 `world_hours`，先更新居民作息，再发布 Snapshot。插值后按 24 小时取余，跨午夜时保持连续。
@@ -306,7 +314,7 @@ GPU 渲染和窗口交互需要单独验证。动作枚举、context、默认绑
 - 新增规则或世界状态：在 `GameWorld` 及相应领域对象中实现；需要存档时同步修改记录、校验和往返测试。
 - 新增表现：让 `WorldPresentation` 或 `GameUi` 从世界读取所需数据。资源所有权留在表现层，角色不持有 GPU 对象。
 - 新增玩家操作：补 `game/actions.*` 的 `GameAction` 和绑定，由 `PlayerCharacterController` 解释为
-  `CharacterIntent`，再由 `Character::update(delta, continent)` 决定能否执行；本地输入先复制为消息提交给模拟线程。
+  `CharacterIntent`，再由 `Character::execute()` 决定能否执行；本地输入先复制为消息提交给模拟线程。
 - 新增角色规则（耐力、眩晕、攻击互斥等）：放在 `character/` 的 `Character` 或对应 gameplay
   subsystem 中，不要写进玩家或 AI 控制器；控制器只填 intent。
 - 新增 AI 行为：派生 `AiCharacterController` 并实现 `decide_behavior()`，返回 `CharacterIntent`，不要直接调用

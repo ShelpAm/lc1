@@ -75,7 +75,7 @@ void bandit_archery()
                   "the pursuit times out even with the shooter in sight");
         }
         else {
-            player.take_damage(player.health());
+            player.take_damage(player.health().current());
             auto const start = bandit.position().z;
             for (int i = 0; i < 20; ++i)
                 world.update(.05F, {});
@@ -84,10 +84,9 @@ void bandit_archery()
     }
 }
 
-void combat_focus()
+static void prepare_focus_encounter(TestSaveSlot const &slot)
 {
     using namespace lc1;
-    TestSaveSlot slot{1001};
     auto data = Save{slot.directory()}.data();
     data.session.example = 0;
     data.session.relations.value().diplomacy = {{1, 2, 0, DiplomaticStatus::War}};
@@ -110,6 +109,66 @@ void combat_focus()
         }
     }
     Save::write(slot.directory(), data);
+}
+
+void remote_morale()
+{
+    using namespace lc1;
+    TestSaveSlot slot;
+    for (float range : {800.F, 1200.F}) {
+        SimulationSettings settings;
+        settings.villager.near_distance = range;
+        GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures, {}, settings};
+        auto &actor =
+            world.spawn_npc(3, {.keyid = 200001, .name = "Resting", .morale = .2F, .routing = true},
+                            {.position = {-620, 0, -600}});
+        world.initial_snapshot();
+        for (int i = 0; i < 300; i++)
+            world.update(1.F / 15, {});
+        check(actor.morale().value() >= .55F && !actor.morale().routing(),
+              "an isolated routed soldier recovers out of danger at either simulation rate");
+        for (int i = 0; i < 300; i++)
+            world.update(1.F / 15, {});
+        check(actor.morale().value() == 1.F, "an isolated soldier recovers fully");
+    }
+}
+
+void personal_targeting()
+{
+    using namespace lc1;
+    TestSaveSlot slot{1001};
+    prepare_focus_encounter(slot);
+    auto data = Save{slot.directory()}.data();
+    auto &relations = data.session.relations.value();
+    relations.diplomacy.clear();
+    relations.grudges = {{100024, 2}};
+    Save::write(slot.directory(), data);
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    world.update(.05F, {});
+    check(world.character({100024}).velocity().x > 0 && !world.character({100025}).engaged() &&
+              !world.character({2}).engaged(),
+          "a private grudge selects the named opponent without implicating either party");
+}
+
+void staggered_reservation()
+{
+    using namespace lc1;
+    TestSaveSlot slot{1001};
+    prepare_focus_encounter(slot);
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    auto &first = world.character({100024});
+    auto &second = world.character({100025});
+    first.take_damage(1);
+    world.update(.05F, {});
+    check(first.reacting_to_hit() && first.velocity().x == 0 && second.velocity().x < 0,
+          "a stunned attacker leaves the closest approach available to the other soldier");
+}
+
+void combat_focus()
+{
+    using namespace lc1;
+    TestSaveSlot slot{1001};
+    prepare_focus_encounter(slot);
     GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
     auto &first = world.character(CharacterId{100024});
     auto &second = world.character(CharacterId{100025});
@@ -120,10 +179,58 @@ void combat_focus()
     left.move(world.continent(), {0, 0, -.3F});
     world.update(.05F, {});
     check(first.velocity().x < 0, "a small distance change does not break focus");
-    left.take_damage(left.health());
+    left.take_damage(left.health().current());
     for (int i = 0; i < 5; ++i)
         world.update(.05F, {});
     check(first.velocity().x > 0, "a dead target loses focus immediately");
+}
+
+void battle_scheduling()
+{
+    using namespace lc1;
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.example = 0;
+    data.session.relations.value().diplomacy = {{1, 2, 0, DiplomaticStatus::War}};
+    std::ranges::find(data.parties, 3U, &SerializedParty::keyid)->faction = 2;
+    for (auto &c : data.characters) {
+        c.companion_order = CompanionOrder::None;
+        c.courage = 1;
+        c.main_hand = 1001;
+        if (c.keyid == 1 || c.keyid == 2) {
+            c.x = c.keyid == 1 ? -1.F : 1.F;
+            c.z = c.keyid == 1 ? 60.F : 59.8F;
+        }
+        else if (c.keyid == 100024 || c.keyid == 100025) {
+            c.combat_behavior = CombatBehavior::Aggressive;
+            c.x = 0;
+            c.z = c.keyid == 100024 ? 64.F : 65.F;
+        }
+    }
+    Save::write(slot.directory(), data);
+    GameWorld small{Save{slot.directory()}, dialog_catalog, fixtures};
+    GameWorld large{Save{slot.directory()}, dialog_catalog, fixtures};
+    // Distant participants change batching but cannot affect this encounter.
+    for (unsigned i = 0; i < 600; ++i)
+        large.spawn_npc(1, {.keyid = 1000 + i, .name = "Reinforcement"},
+                        {.position = {-270.F + float(i % 30) * 4, 0, 10.F + float(i / 30) * 3}});
+    for (int tick = 0; tick < 80; ++tick) {
+        small.update(.05F, {});
+        large.update(.05F, {});
+        for (auto const &c : data.characters) {
+            auto const &a = small.character(CharacterId{c.keyid});
+            auto const &b = large.character(CharacterId{c.keyid});
+            check(a.position() == b.position() && a.body_yaw() == b.body_yaw() &&
+                      a.melee().sequence() == b.melee().sequence() &&
+                      a.hit_sequence() == b.hit_sequence() &&
+                      a.health().current() == b.health().current() &&
+                      a.morale().value() == b.morale().value(),
+                  "unrelated crowds cannot change focus, pursuit, damage or morale");
+        }
+    }
+    check(small.character(CharacterId{1}).hit_sequence() ||
+              small.character(CharacterId{2}).hit_sequence(),
+          "attackers actually reach the defending party");
 }
 
 void counter_checkpoint()
@@ -147,11 +254,12 @@ void counter_checkpoint()
     GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
     world.update(.05F, {});
     auto const &counter = world.character(CharacterId{100025});
-    check(counter.attack_progress() < 1 && counter.attack_direction() == AttackDirection::Overhead,
+    check(counter.melee().progress() < 1 &&
+              counter.melee().direction() == AttackDirection::Overhead,
           "a recovering opponent invites an overhead counter");
     Save::write(slot.directory(), world.snapshot());
     world.load(Save{slot.directory()});
-    check(world.character(CharacterId{100025}).attack_direction() == AttackDirection::Overhead,
+    check(world.character(CharacterId{100025}).melee().direction() == AttackDirection::Overhead,
           "reload preserves the direction of an in-flight cut");
     world.update(.3F, {});
     check(world.character(CharacterId{1}).hit_sequence() == 1 && world.relations().duels.empty(),
@@ -200,12 +308,12 @@ void distant_battle()
             simulation += std::chrono::steady_clock::now() - start;
             ++ticks;
             if (save_windup && ticks == 1) {
-                check(attacker().attack_progress() < 1 && traveller().health() == 16,
+                check(attacker().melee().progress() < 1 && traveller().health().current() == 16,
                       "raid starts with a windup");
                 Save::write(slot.directory(), world.snapshot());
                 world.load(Save{slot.directory()});
             }
-            if (!first && traveller().health() < 16) {
+            if (!first && traveller().health().current() < 16) {
                 first = ticks;
                 check(traveller().bag().quantity_of(game::moneta.keyid) == 3,
                       "first raid hit transfers one coin");
@@ -420,7 +528,7 @@ void bandit_ambush()
         }
         check(victim.hit_sequence() && victim.bag().quantity_of(1) == 2,
               "an NPC traveller suffers one theft");
-        return std::pair{ticks, victim.health()};
+        return std::pair{ticks, victim.health().current()};
     };
     auto const near = run();
     encounter.session.players.clear();
@@ -432,7 +540,7 @@ void bandit_ambush()
     check(std::abs(world.character(robber).attack_recovery() - remaining) < .001F,
           "reloading preserves attack recovery");
     world.update(.05F, {});
-    check(world.character(CharacterId{1}).health() == near.second &&
+    check(world.character(CharacterId{1}).health().current() == near.second &&
               world.character(robber).bag().quantity_of(1) == 1,
           "a resolved raid hit is not replayed");
     auto &escort = *std::ranges::find(data.characters, 2U, &SerializedCharacter::keyid);
@@ -553,12 +661,14 @@ void social_rules()
     auto const before = wanted.position();
     update_world(world, .05F, {.player_intent = {.move = {0, 1}}});
     check(wanted.position() != before, "a standing offender can move after a guard hit");
-    wanted.take_damage(wanted.health() - 1);
+    wanted.take_damage(wanted.health().current() - 1);
     for (int i = 0; i < 250 && !world.character(customer).detained(); ++i)
         world.update(0.02F, {});
     check(!wanted.dead() && world.character(customer).detained() && !world.relations().wanted(1, 2),
           "guard arrests insolvent offender");
     reload();
+    check(world.character(customer).detained() && !world.character(customer).can_act(),
+          "detention is restored before the first tick");
     world.update(0.01F, {});
     check(world.character(customer).detained(), "detention survives reload");
     auto const held = world.character(customer).position();
@@ -666,10 +776,10 @@ void neutral_accident()
     auto &leader = world.player(PlayerId{1});
     auto &escort = world.character(CharacterId{2});
     auto strike = [&] {
-        auto const health = leader.health();
+        auto const health = leader.health().current();
         apply_character_intent(attacker, 0, world.continent(), {.swing_weapon = true});
         world.update(.3F, {});
-        check(leader.health() < health, "the neutral NPC's swing hits the leader");
+        check(leader.health().current() < health, "the neutral NPC's swing hits the leader");
     };
     for (int attempt = 0; attempt < 2; ++attempt) {
         if (attempt)
@@ -733,11 +843,11 @@ void party_hostility()
           "civilian flees while both sides close in");
     for (int i = 0; i < 100 && player.hit_sequence() == 0; ++i)
         world.update(0.02F, {});
-    check(player.hit_sequence() > 0 && escort.attack_sequence() > 0,
+    check(player.hit_sequence() > 0 && escort.melee().sequence() > 0,
           "guard pursues and lands a melee hit");
     for (auto *c : world.characters())
         if (c->party() == victim.party())
-            c->take_damage(c->max_health());
+            c->take_damage(c->health().maximum());
     world.update(11, {});
     check(!world.is_hostile(player, victim), "losing contact ends the party conflict");
 
@@ -746,9 +856,9 @@ void party_hostility()
     Save::write(slot.directory(), data);
     world.load(Save{slot.directory()});
     update_world(world, 0, {.player_intent = {.swing_weapon = true}});
-    for (int i = 0; i < 80 && !world.character(CharacterId{merchant.keyid}).attack_sequence(); ++i)
+    for (int i = 0; i < 80 && !world.character(CharacterId{merchant.keyid}).melee().sequence(); ++i)
         world.update(.02F, {});
-    check(world.character(CharacterId{merchant.keyid}).attack_sequence() > 0,
+    check(world.character(CharacterId{merchant.keyid}).melee().sequence() > 0,
           "a courageous unarmed victim fights back against an armed attacker");
 
     // Both leaders participate. Their defensive members should fight even when the
@@ -771,12 +881,13 @@ void party_hostility()
     auto const &defender = world.character(CharacterId{merchant.keyid});
     auto const &support = world.character(CharacterId{ally.keyid});
     auto const &attacker = world.player(PlayerId{1});
-    for (int tick = 0; tick < 100 && (!attacker.hit_sequence() || !support.attack_sequence());
+    for (int tick = 0; tick < 100 && (!attacker.hit_sequence() || !support.melee().sequence());
          ++tick)
         world.update(0.02F, {});
-    check(support.attack_sequence() > 0, "defensive member joins the leader's attack");
-    check(defender.attack_sequence() > 0 && attacker.hit_sequence() > 0 && defender.main_hand() &&
-              defender.main_hand()->definition().keyid() == 1004,
+    check(support.melee().sequence() > 0, "defensive member joins the leader's attack");
+    check(defender.melee().sequence() > 0 && attacker.hit_sequence() > 0 &&
+              defender.loadout().main_hand() &&
+              defender.loadout().main_hand()->definition().keyid() == 1004,
           "defensive member defends a hit leader unarmed without losing equipped gear");
 
     guard.x = 4;

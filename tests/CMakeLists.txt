@@ -131,7 +131,8 @@ lc1_add_suite(terrain lc1_terrain_tests lc1_game
 lc1_add_suite(continent lc1_continent_tests lc1_game
     SOURCES continent.cpp
     UNIT
-        grid_and_terrain collision_and_sliding terrain_collision_candidates
+        grid_and_terrain collision_and_sliding blocked_motion terrain_collision_candidates
+        segment_collision_candidates
         terrain_coverage relief_across_chunks
         camera_projection perspective_camera_zoom camera_lock_and_edge_pan
     INTEGRATION
@@ -177,6 +178,7 @@ lc1_add_suite(combat lc1_combat_tests lc1_game
     UNIT
         axe_tree_hits fallen_tree_processing overhead_reaches_log_underfoot
         directional_attacks polymorphic_weapon_use damage_and_reactions
+        weapon_swap_during_swing interrupted_draw
         preparation_allows_movement attack_blocks_locomotion
         gameplay_controls_attack_duration attack_timing_and_deduplication
         frame_rates_and_multiple_targets geometry_and_occlusion
@@ -208,7 +210,7 @@ lc1_add_suite(save_data lc1_save_tests lc1_game
         ambient_patrol_bindings multiple_player_bindings
         dangling_world_references_are_rejected
         inconsistent_world_records_are_rejected saved_files_remain_editable
-        named_save_slots save_round_trip inventory_saves
+        named_save_slots save_round_trip inventory_saves invalid_stowed_bow
         interrupted_save_installation character_levels
         model_configuration_round_trip invalid_continents
 )
@@ -267,6 +269,7 @@ lc1_add_suite(game_world lc1_game_world_tests lc1_game
     SOURCES
         game-world.cpp
         game-world/controls.cpp
+        game-world/campaign.cpp
         game-world/formations.cpp
         game-world/relations.cpp
         game-world/gathering.cpp
@@ -276,14 +279,17 @@ lc1_add_suite(game_world lc1_game_world_tests lc1_game
         inventory_equipment_and_flashlight iron_helmet_salvage
         discard_and_pick_up shovel_terrain iron_production authored_tree_placements
         forest_logging prototype_logging tree_felling_and_processing crouch_checkpoint proportions_checkpoint
-        debug_flight_input melee_damage_and_save control_physics_camera_order
+        debug_flight_input melee_damage_and_save control_physics_camera_order simultaneous_decisions deferred_weapon_change sidearm_checkpoint
         independent_interactions player_party_membership snapshot_lifetime remote_population dormant_roster caravan_events marching_contact distant_battle crossing_columns
-        combat_focus counter_checkpoint bandit_archery
-        formation_layouts companion_yields companion_at_contact companion_spacing crowd_settles unformed_follow formation_depth neutral_attack_order formation_recall archer_recall formation_adherence formation_commands bow_flight archery_equipment archery_damage archery_training archery_orders archery_movement formation_fire formation_march formation_passage
+        combat_focus personal_targeting staggered_reservation remote_morale battle_scheduling counter_checkpoint bandit_archery
+        campaign_market campaign_loot campaign_horse campaign_horse_wall campaign_horse_collision
+        campaign_horse_melee campaign_horse_arrow campaign_horse_fall campaign_moving_fall campaign_horse_replacement campaign_charge campaign_escape campaign_capture
+        campaign_supply wound_and_detention campaign_news campaign_outpost campaign_capacity campaign_delivery
+        formation_layouts companion_yields companion_at_contact companion_spacing crowd_settles unformed_follow formation_depth neutral_attack_order formation_recall archer_recall formation_adherence formation_commands bow_flight archery_equipment archery_damage archery_training archer_accuracy archer_reposition archery_orders archery_movement formation_fire formation_march formation_passage
         follow_detour character_contacts movement_during_npc_dialog bandit_ambush social_rules neutral_accident party_hostility service_contracts dynamic_npc_roster world_and_save reload_world world_applies_control
         player_movement_and_save attack_animation_timing house_patrol_save
-        village_residents daily_routine southfield_services scenario_inventory processing_checkpoint
-    RUNTIME service_dialog_rules
+        village_residents daily_routine caravan_robbery robbery_reward southfield_services scenario_inventory processing_checkpoint
+    RUNTIME service_dialog_rules campaign_route
 )
 
 add_test(NAME villager_activity

@@ -17,3 +17,13 @@ input: '{item} {held}/{quantity}'
 output: '{item} ×{quantity}'
 missing: 还缺{item} ×{quantity}。
 full: 背包容量不足。
+robbery: '报信的是{source}。约 {minutes} 分钟前，{trader}在（{x}，{z}）附近碰上了{raider}一伙。商队至少被抢走了 {coins} 枚莫那塔。'
+hunt: '去（{x}，{z}）附近找{raider}。你们打败这人，回来找我领 {reward} 枚莫那塔。'
+earned: '你们击败了{raider}。赏金 {reward} 枚莫那塔，在我这儿领。'
+supply: '粮商上回说缺粮。要是还缺，送三袋粮能拿 {fee} 枚莫那塔，按 R 在「征途」交付。'
+quiet: '还没听说路上出了什么事。'
+no_jobs: '眼下没人托我找帮手。'
+grain_left: '上回听说粮摊还剩 {stock} 袋粮。'
+resolved: '这笔悬赏已经结束了。'
+eyewitness: 我自己
+unknown_source: 一位过路人

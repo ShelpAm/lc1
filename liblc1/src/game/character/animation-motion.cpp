@@ -96,11 +96,11 @@ std::optional<TimedCharacterAnimation> Character::timed_animation() const
     }
     if (!timed_motion_ || debug_flying())
         return std::nullopt;
-    if (attack_progress() < 1 && !main_hand_)
+    if (melee_.active() && !loadout_.main_hand())
         return std::nullopt; // Punches use the attack phase directly.
-    if (attack_progress() < 1)
+    if (melee_.active())
         return TimedCharacterAnimation{CharacterAnimation::Attack,
-                                       attack_progress() * attack_duration_, attack_duration_};
+                                       melee_.progress() * melee_.duration(), melee_.duration()};
     auto result = *timed_motion_;
     result.duration = (*animation_motion_)[result.clip].duration;
     return result;
@@ -119,7 +119,7 @@ void Character::update_animation_motion(float delta_seconds, WorldCollision cons
     auto const before = position();
     running_ = false;
 
-    if (dead() || reacting_to_hit() || (!preparing_attack() && attack_progress() < 1)) {
+    if (dead() || reacting_to_hit() || (!preparing_attack() && melee_.active())) {
         animation = {};
         motion_.update(delta_seconds, collision, body, transform_.position, {});
         moving_ = false;
@@ -129,11 +129,8 @@ void Character::update_animation_motion(float delta_seconds, WorldCollision cons
     glm::vec3 const move{intent.move.x, 0, intent.move.y};
     float const strength = std::min(glm::length(move), 1.0F);
     bool const wants_move = strength > 0;
-    bool const sprint = !preparing_attack() && intent.gait != Gait::Walk && crouch_amount_ == 0 &&
-                        prone_amount_ == 0;
-    float const posture_speed =
-        glm::mix(glm::mix(1.0F, settings_.crouch_speed_scale, crouch_amount_),
-                 settings_.prone_speed_scale, prone_amount_);
+    bool const sprint = !preparing_attack() && intent.gait != Gait::Walk && posture_.upright();
+    float const posture_speed = posture_.speed_scale(settings_);
     float const preparation_speed = preparing_attack() ? settings_.preparation_move_scale : 1.0F;
     auto const facing =
         wants_move && intent.face_movement ? move : intent.body_direction.value_or(glm::vec3{});

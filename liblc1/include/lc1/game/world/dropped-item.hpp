@@ -15,6 +15,7 @@ struct ArrowImpact {
     std::array<float, 3> offset;
     std::array<float, 3> direction;
     float yaw;
+    rfl::DefaultVal<unsigned> horse{0};
 };
 
 // Each entry is one independently collectible item.

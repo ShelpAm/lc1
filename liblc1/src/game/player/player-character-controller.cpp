@@ -135,8 +135,9 @@ CharacterIntent PlayerCharacterController::decide(float)
     intent.debug_flight_speed = input_->debug_flight_speed;
     intent.flight_vertical = input_->flight_vertical;
     intent.jump = input_->jump;
-    intent.fill_soil = input_->fill_soil && character.main_hand() &&
-                       character.main_hand()->definition().action() == WeaponAction::DigTerrain;
+    intent.fill_soil =
+        input_->fill_soil && character.loadout().main_hand() &&
+        character.loadout().main_hand()->definition().action() == WeaponAction::DigTerrain;
     intent.swing_weapon = (input_->swing_weapon || intent.fill_soil) && !gestures;
     intent.hold_attack = input_->hold_attack && mouse_enabled && !view_changed && !gestures;
     intent.release_attack = input_->release_attack && mouse_enabled && !gestures;
@@ -150,8 +151,7 @@ CharacterIntent PlayerCharacterController::decide(float)
             intent.attack_direction =
                 look_delta.y < 0 ? AttackDirection::Overhead : AttackDirection::Thrust;
     }
-    bool const aiming_bow =
-        character.main_hand() && character.main_hand()->definition().kind() == WeaponKind::Ranged;
+    bool const aiming_bow = character.loadout().ranged();
     if (mode == ViewMode::Oblique && aiming_bow &&
         (character.preparing_attack() || intent.swing_weapon)) {
         intent.body_direction = input_->point_direction;

@@ -358,7 +358,8 @@ void remote_population()
     actor.take_damage(1);
     world.update(.05F, {});
     auto const hit = capture_world(world, 1, &frame);
-    check(hit.character(id).health == actor.health() && frame.character(id).health > actor.health(),
+    check(hit.character(id).health == actor.health().current() &&
+              frame.character(id).health > actor.health().current(),
           "a hit immediately wakes a distant character");
     auto const saved = world.snapshot();
     auto const found = std::ranges::find(saved.characters, id.value, &SerializedCharacter::keyid);
@@ -491,7 +492,7 @@ void dynamic_npc_roster()
     auto &next = world.spawn_npc(party_id, std::move(config), next_pose);
     check(next.bag().add(helmet, 1), "give the replacement NPC a helmet");
     world.update(0, {}, {{PlayerId{1}, pending}});
-    check(!next.equipment().contains(EquipmentType::Head) &&
+    check(!next.loadout().slots().contains(EquipmentType::Head) &&
               next.bag().quantity_of(helmet.keyid) == 1,
           "an equipment request for a departed NPC cannot change its replacement");
     auto const frame = interpolate_world(spawned, capture_world(world), 0.5F);
@@ -561,11 +562,11 @@ void player_party_membership()
     world.update(0, {},
                  {{PlayerId{17}, {member.id(), helmet.keyid, true}},
                   {PlayerId{17}, {npc.id(), helmet.keyid, true}}});
-    check(!member.equipment().contains(EquipmentType::Head) &&
-              npc.equipment().at(EquipmentType::Head)->keyid() == helmet.keyid,
+    check(!member.loadout().slots().contains(EquipmentType::Head) &&
+              npc.loadout().slots().at(EquipmentType::Head)->keyid() == helmet.keyid,
           "the same leader request equips an NPC and leaves the other player's bag alone");
     world.update(0, {}, {{PlayerId{29}, {member.id(), helmet.keyid, true}}});
-    check(member.equipment().at(EquipmentType::Head)->keyid() == helmet.keyid &&
+    check(member.loadout().slots().at(EquipmentType::Head)->keyid() == helmet.keyid &&
               !member.bag().quantity_of(helmet.keyid),
           "the player can equip their own helmet");
     auto const before = member.position();
@@ -580,12 +581,12 @@ void player_party_membership()
                   restored.player(lc1::PlayerId{29}).party() &&
               !restored.player(lc1::PlayerId{29}).ai_controller(),
           "save restore preserves multiple human members in a party");
-    leader.take_damage(leader.max_health());
+    leader.take_damage(leader.health().maximum());
     auto const after_death = lc1::capture_world(world);
     check(!after_death.can_manage_equipment(PlayerId{17}, after_death.character(npc.id())),
           "a dead leader cannot manage a living NPC's equipment");
     world.update(0, {}, {{PlayerId{17}, {npc.id(), helmet.keyid, false}}});
-    check(npc.equipment().contains(EquipmentType::Head),
+    check(npc.loadout().slots().contains(EquipmentType::Head),
           "the simulation rechecks the leader's state when an older request arrives");
 }
 
@@ -600,7 +601,8 @@ void world_and_save()
           "runtime roster has stable identity order");
     check(world.player(lc1::PlayerId{1}).party()->leader() == world.player(lc1::PlayerId{1}).id(),
           "membership is linked");
-    check(find(world, 100025).equipment().size() == 1, "equipment links survive world assembly");
+    check(find(world, 100025).loadout().slots().size() == 1,
+          "equipment links survive world assembly");
 
     check(world.player(lc1::PlayerId{1}).bag().total_weight() == 0,
           "a plain world has no implicit demonstration supplies");

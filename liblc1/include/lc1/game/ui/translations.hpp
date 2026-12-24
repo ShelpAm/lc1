@@ -189,7 +189,7 @@ struct HudText {
     std::string closed;
     std::string sleeping;
     std::array<std::string, 3> occupancy;
-    std::array<std::string, 7> service_result;
+    std::array<std::string, 8> service_result;
     std::string pickup;
     std::string full;
     std::string prune;

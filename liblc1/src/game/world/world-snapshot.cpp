@@ -73,6 +73,15 @@ WorldSnapshot interpolate_world(WorldSnapshot const &previous, WorldSnapshot con
     result.world_hours = std::lerp(previous.world_hours, current.world_hours, double(alpha));
     result.simulation_seconds = std::lerp(previous.simulation_seconds, current.simulation_seconds,
                                           static_cast<double>(alpha));
+    if (result.campaign && previous.campaign)
+        for (auto &horse : result.campaign->horses) {
+            auto const &older = previous.campaign->horses;
+            auto prev = std::ranges::find(older, horse.keyid, &Horse::keyid);
+            if (prev != older.end() && !horse.rider && !prev->rider) {
+                horse.place(glm::mix(prev->position(), horse.position(), alpha),
+                            prev->yaw + alpha * std::remainder(horse.yaw - prev->yaw, 360.F));
+            }
+        }
     for (auto &arrow : result.arrows) {
         auto old = std::ranges::find_if(previous.arrows, [&](Arrow const &a) {
             return a.shooter == arrow.shooter && a.sequence == arrow.sequence;
@@ -111,6 +120,9 @@ WorldSnapshot interpolate_world(WorldSnapshot const &previous, WorldSnapshot con
         pose.relative_look_pitch = glm::mix(from.look_pitch(), to.look_pitch(), alpha);
         pose.body.height = glm::mix(from.body.height, to.body.height, alpha);
         pose.body.eye_height = glm::mix(from.body.eye_height, to.body.eye_height, alpha);
+        if (prior->fall_remaining > 0)
+            character.fall_remaining =
+                std::lerp(prior->fall_remaining, character.fall_remaining, alpha);
         character.prone_amount = glm::mix(prior->prone_amount, character.prone_amount, alpha);
         character.crouch_amount = glm::mix(prior->crouch_amount, character.crouch_amount, alpha);
         if (prior->attack_sequence == character.attack_sequence && prior->attack_progress < 1 &&
@@ -142,6 +154,7 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate, WorldSnapsh
                            .world_hours = world.local_hour(),
                            .time_rate = time_rate,
                            .definitions = world.definitions()};
+    snapshot.campaign = world.campaign();
     snapshot.relations = world.relations();
     for (auto const &[id, faction] : world.factions())
         snapshot.factions.emplace(id, faction->name());
@@ -219,7 +232,8 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate, WorldSnapsh
                 if (deferred && old && !world.schedule_[index].dormant &&
                     !world.schedule_[index].marching && !old->dialog_partner &&
                     (world.schedule_[index].asleep || world.schedule_[index].pending > 0) &&
-                    !world.dialogs().find(*character) && old->health == character->health() &&
+                    !world.dialogs().find(*character) &&
+                    old->health == character->health().current() &&
                     old->party_id == character->party()->keyid() &&
                     old->bag.quantities() == character->bag().quantities() &&
                     old->hit_sequence == character->hit_sequence() &&
@@ -235,40 +249,44 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate, WorldSnapsh
             }
             std::optional<DialogLine> speech;
             auto const *dialog = world.dialogs().find(*character);
-            if (dialog && dialog->speaker() == character)
+            if (dialog && dialog->speaker() == character) {
                 speech = dialog->line(world.dialogs().dialog_id(*character));
+                if (world.southfield_ && dialog->bulletin() != Bulletin::None)
+                    speech->details.emplace_back(
+                        world.bulletin(dialog->bulletin(), *character, *dialog->talker()));
+            }
             CharacterSnapshot view{
                 .keyid = id,
                 .name = character->name(),
                 .faction = world.faction(character->faction()).name(),
                 .pose = *character,
                 .model = character->shared_model_config(),
-                .attack_sequence = character->attack_sequence(),
+                .attack_sequence = character->melee().sequence(),
                 .nod_sequence = character->nod_sequence(),
                 .hit_sequence = character->hit_sequence(),
-                .health = character->health(),
-                .max_health = character->max_health(),
+                .health = character->health().current(),
+                .max_health = character->health().maximum(),
                 .dead = character->dead(),
-                .attack_progress = character->attack_progress(),
-                .attack_direction = character->attack_direction(),
-                .attack_phase = character->attack_phase(),
+                .attack_progress = character->melee().progress(),
+                .attack_direction = character->melee().direction(),
+                .attack_phase = character->melee().phase(),
                 .preparing_attack = character->preparing_attack(),
-                .bow_draw = character->bow_draw(),
-                .bow_aim = character->bow_aim(),
-                .stamina = character->stamina(),
-                .bow_release = character->bow_release(),
-                .archery = character->archery(),
+                .bow_draw = character->archery().draw(),
+                .bow_aim = character->archery().aim(),
+                .stamina = character->stamina().current(),
+                .bow_release = character->archery().release(),
+                .archery = character->archery().skill(),
                 .ammo = character->ammunition(),
-                .ranged = character->main_hand() &&
-                          character->main_hand()->definition().kind() == WeaponKind::Ranged,
+                .ranged = character->loadout().ranged(),
                 .pointing = character->pointing(),
                 .point_direction = character->point_direction(),
                 .running = character->running(),
                 .moving = character->moving(),
                 .horizontal_speed = character->horizontal_speed(),
-                .crouch_amount = character->crouch_amount(),
-                .prone_amount = character->prone_amount(),
+                .crouch_amount = character->posture().crouch(),
+                .prone_amount = character->posture().prone(),
                 .reaction_time = character->reaction_time(),
+                .fall_remaining = character->fall().remaining,
                 .timed_animation = character->timed_animation(),
                 .speech = std::move(speech),
                 .dialog_partner =
@@ -282,13 +300,11 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate, WorldSnapsh
                 .party_id = character->party()->keyid(),
                 .companion_order = character->companion_order(),
                 .equipment = {},
-                .main_hand = character->main_hand()
-                                 ? std::optional{character->main_hand()->definition().keyid()}
-                                 : std::nullopt,
+                .main_hand = character->loadout().main_hand_id(),
                 .bag = character->bag(),
                 .flashlight_on = character->flashlight_on(),
                 .proportions = character->proportions()};
-            for (auto const &[slot, equipment] : character->equipment())
+            for (auto const &[slot, equipment] : character->loadout().slots())
                 view.equipment.emplace(slot, equipment->keyid());
             if (deferred)
                 (*writable)[index % width] =

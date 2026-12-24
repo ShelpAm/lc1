@@ -1,9 +1,9 @@
 hello:
-  text: "Blue twine means South Bay grain. Buying or selling?"
+  text: I trade grain and timber. What have you got?
   choices:
     grain: "Let me see your grain."
     wood: "Do you trade timber?"
-    road: "Why blue twine?"
+    road: How are the roads?
     bye: "Farewell."
 grain:
   text: "One sack at a time. The last one costs a coin more."
@@ -18,22 +18,7 @@ wood:
     sell: "Sell a bundle."
     back: "One more thing."
 road:
-  text: "My brother hauls grain from the bay. Alo found his knot last night, blood on his hands."
+  text: As for the latest news…
   choices:
-    report: "I have word from Alo."
-    where: "Where is Alo?"
-    back: "One more thing."
-report:
-  text: "Did he see the driver?"
-  choices:
-    answer: "Alo cut his hand. The driver rode south."
-    back: "Let me ask again."
-relief:
-  text: "That old horse knows the way home. Thank you. I can sleep tonight."
-  choices:
-    bye: "May he come home safe."
-alo:
-  text: "South, at the tavern east of the road. Ask him whose blood it was."
-  choices:
-    back: "One more thing."
-    bye: "Farewell."
+    back: One more thing.
+    bye: Farewell.

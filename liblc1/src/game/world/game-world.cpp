@@ -5,7 +5,6 @@
 #include "lc1/error.hpp"
 #include "lc1/game/character/idle-ai-character-controller.hpp"
 #include "lc1/game/character/patrol-ai-character-controller.hpp"
-#include "lc1/game/continent/landscape.hpp"
 #include "lc1/game/debug/demo-ai-character-controller.hpp"
 #include "lc1/game/debug/world-setup.hpp"
 #include "lc1/game/party/party.hpp"
@@ -20,12 +19,22 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <numbers>
 #include <numeric>
 #include <random>
 #include <utility>
 
 namespace lc1 {
+namespace {
+constexpr std::size_t perception_batch_size = 512;
+
+CharacterObstacle obstacle(Character const &actor)
+{
+    auto body = actor.collision_body();
+    return CharacterObstacle{actor.position(), body.half_width,
+                             actor.dead() || actor.debug_flying() ? 0.F : body.height};
+}
+
+} // namespace
 
 GameWorld::~GameWorld() = default;
 
@@ -34,13 +43,14 @@ GameWorld::GameWorld(Save const &save, std::filesystem::path const &dialog_catal
                      std::span<ContinentBlock const> spawn_blocks, SimulationSettings settings)
     : motion_profiles_(server_root),
       continent_(Continent::load(save.continent(), server_root, spawn_blocks)), settings_(settings),
-      dialogs_(dialog_catalog)
+      dialogs_(dialog_catalog), ai_(*this)
 {
     load(save);
 }
 
 void GameWorld::load(Save const &save)
 {
+    campaign_ = save.campaign();
     southfield_ = save.southfield();
     local_hour_ = southfield_ ? southfield_->hour : settings_.world.initial_hour;
     auto const started = std::chrono::steady_clock::now();
@@ -48,7 +58,6 @@ void GameWorld::load(Save const &save)
                  save.directory().string());
     if (save.continent() != continent_.identity())
         throw Error("cannot load a different continent into an existing world");
-    auto lookup = [this](CharacterId id) -> Character & { return character(id); };
     std::map<std::uint32_t, std::unique_ptr<AiCharacterController>> patrol_controllers;
     std::map<std::uint32_t, std::string> patrols;
     // Resolve live bindings so a control transfer also moves the high-frequency area.
@@ -61,10 +70,9 @@ void GameWorld::load(Save const &save)
     for (auto const &binding : save.ambient_patrols()) {
         auto const &record = save.characters().at(binding.character);
         patrol_controllers.emplace(
-            binding.character,
-            demo::make_ambient_controller(continent_, binding.route, dialogs_, lookup,
-                                          {record.x, record.y, record.z}, local_hour_, near_player,
-                                          settings_.villager));
+            binding.character, demo::make_ambient_controller(
+                                   continent_, binding.route, ai_, {record.x, record.y, record.z},
+                                   local_hour_, near_player, settings_.villager));
         patrols.emplace(binding.character, binding.route);
     }
     terrain_ = save.terrain();
@@ -88,6 +96,7 @@ void GameWorld::load(Save const &save)
     schedule_time_ = 0;
     retired_character_ids_.clear();
     characters_.clear();
+    mount_motion_.clear();
     motion_profiles_.clear();
     parties_.clear();
     weapons_.clear();
@@ -128,8 +137,8 @@ void GameWorld::load(Save const &save)
     if (save.has_example()) {
         example_ = characters_.at(save.example()).get();
         if (example_->controller() == nullptr && save.characters().at(save.example()).patrol) {
-            auto &controller = controllers_.emplace_back(demo::make_example_controller(
-                continent_, dialogs_, lookup, controlled, example_->position()));
+            auto &controller = controllers_.emplace_back(
+                demo::make_example_controller(continent_, ai_, controlled, example_->position()));
             example_->set_controller(controller.get());
             spdlog::debug("[ai] character={} controller=demo", example_->id().value);
         }
@@ -146,7 +155,7 @@ void GameWorld::load(Save const &save)
                                     stop.market,
                                     stop.sell_grain});
                 auto patrol = std::make_unique<PatrolAiCharacterController>(
-                    dialogs_, lookup, std::move(path), journey->arrival_radius);
+                    ai_, std::move(path), journey->arrival_radius);
                 character->set_controller(patrol.get());
                 controllers_.push_back(std::move(patrol));
             }
@@ -159,8 +168,8 @@ void GameWorld::load(Save const &save)
                 spdlog::debug("[ai] character={} controller=patrol route={}", id, binding->second);
             }
             else {
-                auto &controller = controllers_.emplace_back(
-                    std::make_unique<IdleAiCharacterController>(dialogs_, lookup));
+                auto &controller =
+                    controllers_.emplace_back(std::make_unique<IdleAiCharacterController>(ai_));
                 character->set_controller(controller.get());
                 spdlog::debug("[ai] character={} controller=idle", id);
             }
@@ -265,8 +274,8 @@ void GameWorld::load(Save const &save)
                     buyer.bag().add(game::moneta, 80);
                     std::vector<Waypoint> route{{at, 2, false, buyer.id().value, true},
                                                 {*end, 2, false, seller.id().value, false}};
-                    auto patrol = std::make_unique<PatrolAiCharacterController>(
-                        dialogs_, lookup, std::move(route), .5F);
+                    auto patrol =
+                        std::make_unique<PatrolAiCharacterController>(ai_, std::move(route), .5F);
                     trader.set_controller(patrol.get());
                     controllers_.back() = std::move(patrol);
                     traders_.push_back(trader.id());
@@ -291,8 +300,8 @@ void GameWorld::load(Save const &save)
                     continue;
                 std::vector<Waypoint> route{{.position = at, .wait_seconds = 1},
                                             {.position = {end.x, *h, end.y}, .wait_seconds = 2}};
-                auto patrol = std::make_unique<PatrolAiCharacterController>(dialogs_, lookup,
-                                                                            std::move(route), .5F);
+                auto patrol =
+                    std::make_unique<PatrolAiCharacterController>(ai_, std::move(route), .5F);
                 npc.set_controller(patrol.get());
                 controllers_.back() = std::move(patrol);
             }
@@ -379,6 +388,7 @@ void GameWorld::build_world(Save const &save)
             .routing = record.routing.value(),
             .equipment = {},
             .main_hand = nullptr,
+            .stowed_bow = record.stowed_bow.value(),
             .model = record.model.value(),
             .animation_motion = {},
         };
@@ -403,6 +413,8 @@ void GameWorld::build_world(Save const &save)
             CharacterMotionSettings{settings_.physics.gravity, record.jump_height.value(),
                                     settings_.physics.max_step_seconds},
             record.crouch_amount.value(), record.proportions.value(), &terrain_);
+        character->set_detained(relations_.detained(record.keyid));
+        character->set_fall(record.fall.value());
         character->set_look_angles(record.look_yaw, record.look_pitch);
         character->set_flashlight_on(record.flashlight_on.value());
         character->bag() = game::Bag{record.bag_capacity};
@@ -413,6 +425,23 @@ void GameWorld::build_world(Save const &save)
     }
 
     link_party_members(save);
+    if (campaign_) {
+        for (auto &horse : campaign_->horses) {
+            if (horse.dead())
+                continue;
+            auto &drive = add_mount_motion(horse);
+            if (horse.rider) {
+                auto &rider = character({horse.rider});
+                rider.mounted_ = &drive;
+                rider.transform_.position = drive.position;
+                rider.set_body_yaw(horse.yaw);
+            }
+        }
+        for (auto w : campaign_->wounded) {
+            auto &patient = character({w.person});
+            patient.set_wounded(true);
+        }
+    }
     refresh_character_roster();
 }
 
@@ -442,8 +471,7 @@ Character &GameWorld::spawn_npc(std::uint32_t party_id, CharacterInit config, sc
                                 .max_step_seconds = settings_.physics.max_step_seconds},
         0, CharacterProportions{}, &terrain_);
     auto &npc = *character;
-    auto controller = std::make_unique<IdleAiCharacterController>(
-        dialogs_, [this](CharacterId id) -> Character & { return this->character(id); });
+    auto controller = std::make_unique<IdleAiCharacterController>(ai_);
     npc.set_controller(controller.get());
     npc.set_interactable(std::make_unique<InteractableCharacter>(&npc, &dialogs_));
     characters_.emplace(npc.id().value, std::move(character));
@@ -477,10 +505,43 @@ bool GameWorld::remove_npc(CharacterId id)
         if (id.value == v->host || id.value == v->merchant || id.value == v->traveller ||
             id.value == v->farmer)
             return false;
+        if (v->courier.value() == id.value)
+            v->courier = 0;
+        std::erase_if(v->quotes.value(), [&](auto const &q) { return q.person == id.value; });
+        for (auto &r : v->robberies.value()) {
+            if (r.finisher.value() == id.value)
+                r.finisher = 0;
+            std::erase_if(r.accounts.value(), [&](auto const &a) { return a.person == id.value; });
+            for (auto &a : r.accounts.value())
+                if (a.source == id.value)
+                    a.source = 0;
+        }
+        std::erase_if(v->robberies.value(),
+                      [&](auto const &r) { return r.trader == id.value || r.raider == id.value; });
         if (v->guest == id.value) {
             v->guest = 0;
             v->checkout = 0;
         }
+    }
+    if (campaign_) {
+        auto &state = *campaign_;
+        if (std::ranges::contains(state.markets, id.value, &Holding::vendor))
+            return false;
+        for (auto &horse : state.horses)
+            if (horse.owner == id.value)
+                horse.owner = horse.rider = 0;
+        std::erase_if(state.reports,
+                      [&](auto &r) { return r.witness == id.value || r.subject == id.value; });
+        std::erase_if(state.wounded, [&](auto &w) { return w.person == id.value; });
+        for (auto &w : state.wounded)
+            if (w.captor == id.value)
+                w.captor = 0;
+        for (auto &m : state.markets)
+            if (m.owner == id.value)
+                m.owner = m.harvest = m.fields = 0;
+        for (auto &camp : state.camps)
+            if (camp.contractor == id.value)
+                camp.contractor = camp.reward = 0;
     }
     std::erase_if(arrows_, [&](auto const &a) { return a.shooter == id; });
     retired_character_ids_.insert(id.value);
@@ -605,7 +666,7 @@ ActionResult GameWorld::apply_equipment(Character &actor, EquipmentRequest const
 {
     auto const target = characters_.find(request.character.value);
     auto const *resource = game::find_resource(request.resource);
-    if (target == characters_.end() || !resource || actor.dead() || actor.detained())
+    if (target == characters_.end() || !resource || !actor.can_act())
         return ActionResult::Unavailable;
     auto &character = *target->second;
     bool const target_is_player = std::ranges::any_of(
@@ -641,18 +702,16 @@ ActionResult GameWorld::apply_equipment(Character &actor, EquipmentRequest const
         auto &equipment = *definition->second;
         if (request.equip)
             changed = character.equip(*resource, equipment);
-        else if (auto const slot = character.equipment().find(equipment.type());
-                 slot != character.equipment().end() && slot->second->keyid() == resource->keyid)
+        else if (auto const slot = character.loadout().slots().find(equipment.type());
+                 slot != character.loadout().slots().end() &&
+                 slot->second->keyid() == resource->keyid)
             changed = character.unequip(equipment.type());
     }
     else if (auto const definition = weapons_.find(resource->keyid); definition != weapons_.end()) {
         auto &weapon = *definition->second;
-        if (auto *ai = character.ai_controller())
-            ai->stowed_bow = 0;
         if (request.equip)
             changed = character.equip(*resource, weapon);
-        else if (character.main_hand() &&
-                 character.main_hand()->definition().keyid() == resource->keyid)
+        else if (character.loadout().main_hand_id() == resource->keyid)
             changed = character.unequip_weapon();
     }
     return changed ? ActionResult::Done : ActionResult::Unavailable;
@@ -668,13 +727,17 @@ std::vector<ChunkCoord> GameWorld::edit_terrain(TerrainEdit const &edit)
     {
         WorldCollision const after{continent_, {}, {}, &candidate};
         WorldCollision const before{continent_, {}, {}, &terrain_};
-        for (auto const *character : character_roster_) {
-            auto const p = character->position();
-            auto const body = character->collision_body();
-            if (!after.can_stand(p, body.half_width, body.height) &&
-                before.can_stand(p, body.half_width, body.height))
+        auto blocked = [&](glm::vec3 p, CharacterBody body) {
+            return !after.can_stand(p, body.half_width, body.height) &&
+                   before.can_stand(p, body.half_width, body.height);
+        };
+        for (auto const *character : character_roster_)
+            if (blocked(character->position(), character->collision_body()))
                 return {};
-        }
+        if (campaign_)
+            for (auto &horse : campaign_->horses)
+                if (!horse.dead() && !horse.rider && blocked(horse.position(), Horse::body))
+                    return {};
     }
     hydrology_.reshape(continent_, candidate, terrain_);
     terrain_ = std::move(candidate);
@@ -763,7 +826,7 @@ void GameWorld::schedule_characters(float dt, bool initial)
     auto const range = std::max(800.F, settings_.villager.near_distance);
     auto const chat = std::max(8.F, dialogs_.catalog().settings().start_distance + 4.F);
     cell_size_ = std::max(24.F, chat);
-    if (count >= 4096 && !workers_) {
+    if (count >= perception_batch_size && !workers_) {
         auto const cores = std::min(8U, std::thread::hardware_concurrency());
         if (cores > 1)
             workers_ = std::make_unique<BatchWorkers>(cores - 1);
@@ -854,14 +917,18 @@ void GameWorld::schedule_characters(float dt, bool initial)
         entry.half_width = actor.half_width();
         entry.guide = i;
         entry.marching = entry.outside = entry.due = false;
-        bool const independent = actor.controller() && actor.controller()->allows_coarse_update();
+        auto const independent_walker = [](Character const &c) {
+            return !c.engaged() && !c.in_formation() && c.controller() &&
+                   c.controller()->allows_coarse_update();
+        };
+        bool const independent = independent_walker(actor);
         bool const retry = std::exchange(entry.separated, false);
         auto const *ai = independent || retry ? nullptr : actor.ai_controller();
-        if (ai && !ai->engaged() && ai->companion_order() == CompanionOrder::Follow &&
+        if (ai && !actor.engaged() && ai->companion_order() == CompanionOrder::Follow &&
             entry.party->leader() && entry.party->formations().empty() && actor.walk_speed() > 0) {
             auto const id = *entry.party->leader();
             auto const &leader = std::as_const(*this).character(id);
-            if (leader.controller() && leader.controller()->allows_coarse_update() &&
+            if (independent_walker(leader) &&
                 dynamic_cast<PatrolAiCharacterController const *>(leader.controller()) &&
                 glm::distance(p, leader.position()) <= 6.F) {
                 auto const guide = std::ranges::lower_bound(character_roster_, id, {},
@@ -874,21 +941,20 @@ void GameWorld::schedule_characters(float dt, bool initial)
             (terrain_changed && (terrain_.overlaps(p - glm::vec3{2}, p + glm::vec3{3}) ||
                                  motion_terrain_.overlaps(p - glm::vec3{2}, p + glm::vec3{3}))) ||
             (entry.guide == i && !independent) || entry.party->raid_zone() ||
-            !entry.party->formations().empty() || entry.half_width > 1.F || actor.dead() ||
-            actor.detained() || actor.reacting_to_hit() || !actor.on_ground() ||
-            actor.debug_flying() || actor.preparing_attack() || actor.attack_progress() < 1 ||
-            actor.walk_speed() > 2 || actor.running() || actor.jump_pending() ||
-            actor.animation_motion() || dialogs_.find(actor) ||
-            std::ranges::any_of(players_, [&](auto const &player) {
+            !entry.party->formations().empty() || entry.half_width > 1.F || !actor.can_act() ||
+            actor.reacting_to_hit() || !actor.on_ground() || actor.debug_flying() ||
+            actor.preparing_attack() || actor.melee().active() || actor.walk_speed() > 2 ||
+            actor.running() || actor.jump_pending() || actor.animation_motion() ||
+            dialogs_.find(actor) || std::ranges::any_of(players_, [&](auto const &player) {
                 auto const d = player.second.character->position() - p;
                 return d.x * d.x + d.z * d.z <= range * range;
             });
         entry.immediate = entry.local;
         entry.asleep = !entry.local && entry.guide == i &&
                        actor.controller()->waiting_for_event() && !actor.moving() &&
-                       actor.attack_recovery() == 0 && actor.stamina() == 1 &&
-                       actor.morale() == 1 && actor.prone_amount() == 0 &&
-                       (actor.crouch_amount() == 0 || actor.crouch_amount() == 1);
+                       actor.attack_recovery() == 0 && actor.stamina().current() == 1 &&
+                       actor.morale().value() == 1 && actor.posture().prone() == 0 &&
+                       (actor.posture().crouch() == 0 || actor.posture().crouch() == 1);
     });
     if (geometry_changed) {
         motion_terrain_ = terrain_;
@@ -975,341 +1041,97 @@ void GameWorld::schedule_characters(float dt, bool initial)
     schedule_time_ = next;
 }
 
-void GameWorld::update_combat(float delta_seconds)
+void GameWorld::decide_characters(float dt, CharacterGrid &grid,
+                                  std::span<CharacterObstacle> bodies)
 {
-    std::erase_if(warnings_, [&](auto const &entry) { return entry.second <= delta_seconds; });
-    for (auto &[pair, remaining] : warnings_)
-        remaining -= delta_seconds;
-    std::erase_if(relations_.duels, [&](auto duel) {
-        auto const &a = character(CharacterId{duel.first}),
-                   &b = character(CharacterId{duel.second});
-        return a.dead() || b.dead() || glm::distance(a.position(), b.position()) > 16;
-    });
-    for (auto &crime : relations_.crimes)
-        crime.sentence = std::max(0.F, crime.sentence - delta_seconds);
-    for (auto *actor : active_) {
-        actor->set_detained(relations_.detained(actor->id().value));
-        if (auto *ai = actor->ai_controller()) {
-            if (ai->stowed_bow && !ai->engaged() && !ai->in_formation())
-                archer_loadout(*actor, 1000.F);
-            ai->disengage();
-        }
-    }
-    constexpr float disengage_seconds = 10;
-    std::erase_if(member_threats_, [&](auto const &entry) {
-        auto [injured, attacker] = entry.first;
-        if (!characters_.contains(injured) || !characters_.contains(attacker) ||
-            entry.second >= disengage_seconds)
-            return true;
-        auto const &victim = character(CharacterId{injured});
-        auto const &enemy = character(CharacterId{attacker});
-        return victim.dead() || victim.detained() || enemy.dead() ||
-               victim.party()->has_captive(victim.id()) ||
-               (!enforces(enemy, victim) && !enforces(victim, enemy) &&
-                !relations_.resents(attacker, injured) && !relations_.resents(injured, attacker));
-    });
-    for (auto &[pair, elapsed] : member_threats_)
-        elapsed += delta_seconds;
-    bool const peace = member_threats_.empty() && conflicts_.empty() && relations_.duels.empty() &&
-                       relations_.grudges.empty() && relations_.raids.empty() &&
-                       std::ranges::none_of(relations_.crimes, [](auto c) { return c.fine > 0; }) &&
-                       std::ranges::none_of(relations_.diplomacy, [](auto r) {
-                           return r.status == DiplomaticStatus::War;
-                       });
-    bool const quiet = peace && std::ranges::none_of(parties_, [](auto const &entry) {
-                           return entry.second.raid_zone().has_value();
-                       });
-    constexpr float perception = 16;
-    for (auto &[pair, conflict] : conflicts_)
-        conflict.lost_contact += delta_seconds;
-
     WorldCollision const collision{continent_, trees_, ore_nodes_, &terrain_};
-    std::erase_if(retaliations_, [&](auto const &entry) {
-        auto const &[id, pursuit] = entry;
-        if (schedule_time_ >= pursuit.until || !characters_.contains(id) ||
-            !characters_.contains(pursuit.shooter.value))
-            return true;
-        auto const &victim = character(CharacterId{id});
-        auto const &shooter = character(pursuit.shooter);
-        return victim.dead() || victim.detained() || shooter.dead() || shooter.detained() ||
-               shooter.debug_flying() || !is_hostile(victim, shooter) ||
-               collision.segment_blocked(victim.eye_position(), shooter.eye_position(), 0);
+    prepare_combat(dt, collision);
+    update_formations(dt);
+    ai_.player_moves_.clear();
+    ai_.time_ = schedule_time_;
+    // Reuse the same storage for both batches. Sleeping and marching units have no slot.
+    intents_.resize(active_.size() + remote_steps_.size());
+    // Independent walkers never borrow the serial combat or steering scratch.
+    distribute(workers_.get(), remote_steps_.size(), 16, [&](std::size_t i) {
+        auto &step = remote_steps_[i];
+        intents_[active_.size() + i] = step.actor->decide(step.elapsed);
     });
-    if (quiet && std::ranges::none_of(active_, [](auto *actor) { return actor->morale() < 1.F; }))
-        return;
 
-    // Positions are fixed throughout perception. Keep the spatial keys and
-    // distances local instead of dereferencing the full roster in each scan.
-    struct Contact {
-        Character const *actor;
-        glm::vec3 position;
-        int row;
-        bool counts_for_morale;
-        unsigned attackers{};
-        glm::vec3 approach{};
-    };
+    WorldCollision const steering{continent_, trees_, ore_nodes_, &terrain_, {}, &grid};
+    ai_.collision_ = &collision;
+    ai_.steering_ = &steering;
+    // Publish player requests first, including a request stopped by contact. AI
+    // reservations then accumulate in roster order against unchanged poses.
+    for (std::size_t i = 0; i < active_.size(); ++i) {
+        auto &actor = *active_[i];
+        auto const elapsed = movement_steps_[i];
+        if (actor.ai_controller() || (elapsed == 0 && dt > 0))
+            continue;
+        intents_[i] = actor.decide(elapsed);
+        if (intents_[i].move != glm::vec2{} && !actor.reacting_to_hit() &&
+            actor.party()->leader() == actor.id())
+            ai_.player_moves_.emplace_back(actor.id(), intents_[i].move);
+    }
 
-    struct Candidate {
-        Contact *contact;
-        float distance;
-        float cost;
-        bool support;
-    };
-
-    // Keep party support categorical. Stable IDs resolve exact utility ties.
-    auto const worse = [](Candidate const &a, Candidate const &b) {
-        if (a.support != b.support)
-            return b.support;
-        if (a.cost != b.cost)
-            return a.cost > b.cost;
-        return a.contact->actor->id() > b.contact->actor->id();
-    };
-    std::vector<Candidate> candidates;
-    std::vector<Party const *> opposition;
-    // Search only three rows, even for a long front parallel to Z.
-    std::vector<Contact> contacts;
-    auto const row = [](float z) { return static_cast<int>(std::floor(z / perception)); };
-    auto const key = [](Contact const &c) { return std::pair{c.row, c.position.x}; };
-    if (!quiet) {
-        contacts.reserve(active_.size());
-        for (auto const *actor : active_) {
-            if (actor->dead() || actor->detained())
+    // Bound temporary storage even when the whole roster is fighting.
+    bool const parallel = workers_ && contacts_.size() >= perception_batch_size;
+    auto const width = parallel || contacts_.empty() ? perception_batch_size : 1U;
+    if (!contacts_.empty() && observations_.size() < width)
+        observations_.resize(width);
+    for (std::size_t first = 0; first < active_.size(); first += width) {
+        auto const n = std::min(width, active_.size() - first);
+        if (!contacts_.empty()) {
+            distribute(workers_.get(), n, 16, [&](std::size_t k) {
+                auto const i = first + k;
+                auto const &actor = *active_[i];
+                auto &buffer = observations_[k];
+                buffer.view = {};
+                buffer.conflicts.clear();
+                buffer.threats.clear();
+                // A player can also keep a party conflict alive.
+                if (actor.can_act() && (movement_steps_[i] > 0 || dt == 0) &&
+                    (actor.ai_controller() || !conflicts_.empty() || !member_threats_.empty()))
+                    gather(actor, buffer, collision);
+            });
+        }
+        for (std::size_t k = 0; k < n; ++k) {
+            if (!contacts_.empty()) {
+                auto const &buffer = observations_[k];
+                for (auto pair : buffer.conflicts)
+                    conflicts_.at(pair).lost_contact = 0;
+                for (auto pair : buffer.threats)
+                    member_threats_.at(pair) = 0;
+                ai_.observation_ = buffer.view;
+            }
+            auto const i = first + k;
+            auto &actor = *active_[i];
+            auto const elapsed = movement_steps_[i];
+            if (!actor.ai_controller() || (elapsed == 0 && dt > 0))
                 continue;
-            auto const position = actor->position();
-            contacts.push_back(
-                {actor, position, row(position.z),
-                 !actor->debug_flying() && !actor->party()->has_captive(actor->id())});
+            auto const height = std::exchange(bodies[i].height, 0.F);
+            intents_[i] = actor.decide(elapsed);
+            bodies[i].height = height;
         }
-        std::ranges::sort(contacts, {}, key);
     }
-    for (auto *actor : active_) {
-        auto *ai = actor->ai_controller();
-        auto const &zone = actor->party()->raid_zone();
-
-        if (actor->detained() || actor->dead() || actor->party()->has_captive(actor->id()))
-            continue;
-        auto const behavior = actor->combat_behavior();
-        Character const *target = nullptr;
-        auto const leader = actor->party()->leader();
-        auto const &groups = actor->party()->formations();
-        auto const group = std::ranges::find_if(groups, [&](auto const &g) {
-            return std::ranges::contains(g.members, actor->id().value);
-        });
-        bool const formed = group != groups.end();
-        Contact *chosen = nullptr;
-        if (zone && ai && !formed) {
-            auto const hit = retaliations_.find(actor->id().value);
-            if (hit != retaliations_.end())
-                target = &character(hit->second.shooter);
-        }
-        if (quiet || (peace && !zone) || (zone && !target && !zone->contains(actor->position()))) {
-            if (!formed)
-                actor->adjust_morale(.022F * delta_seconds);
-            continue;
-        }
-        Character const *hazard = nullptr;
-        float danger_distance = 6.F;
-        auto const leader_pos = formed && leader ? character(*leader).position() : glm::vec3{};
-        candidates.clear();
-        auto const preferred = ai ? ai->preferred_target(schedule_time_) : CharacterId{};
-        bool nearby_ally = false;
-        auto const position = actor->position();
-        unsigned allies = 0;
-        opposition.clear();
-        auto const center_row = row(position.z);
-        for (int band = center_row - 1; band <= center_row + 1; ++band) {
-            auto it = std::ranges::lower_bound(contacts, std::pair{band, position.x - perception},
-                                               {}, key);
-            for (; it != contacts.end() && it->row == band &&
-                   it->position.x <= position.x + perception;
-                 ++it) {
-                auto const *other = it->actor;
-                float const distance = glm::distance(position, it->position);
-                if (distance > perception)
-                    continue;
-                // Morale counts local numbers even behind cover or outside the raid boundary.
-                bool const hostile = other != actor && is_hostile(*actor, *other);
-                if (it->counts_for_morale) {
-                    allies += other->party() == actor->party();
-                    if (zone || hostile)
-                        opposition.push_back(other->party());
-                }
-                if (other == target)
-                    chosen = &*it;
-                if (other == actor ||
-                    (zone && (!zone->contains(it->position) || other->debug_flying())))
-                    continue;
-                if (distance < 2.5F && actor->party() == other->party())
-                    nearby_ally = true;
-                bool const witness =
-                    !formed && distance < danger_distance && other->reacting_to_hit();
-                if (!hostile && !witness)
-                    continue;
-                if (!hostile) {
-                    if (actor->party() != other->party() &&
-                        !collision.segment_blocked(actor->eye_position(), other->eye_position(),
-                                                   0)) {
-                        hazard = other;
-                        danger_distance = distance;
-                    }
-                    continue;
-                }
-                auto conflict =
-                    conflicts_.find(std::minmax(actor->party()->keyid(), other->party()->keyid()));
-                bool const direct = threatens_member(*actor->party(), *other);
-                // Even a non-combatant can renew contact. Once renewed this tick,
-                // defer expensive visibility queries until after target ranking.
-                if (direct || (conflict != conflicts_.end() && conflict->second.lost_contact > 0)) {
-                    if (collision.segment_blocked(actor->eye_position(), other->eye_position(), 0))
-                        continue;
-                    if (conflict != conflicts_.end())
-                        conflict->second.lost_contact = 0;
-                }
-                if (direct)
-                    for (auto &[pair, elapsed] : member_threats_)
-                        if (pair.second == other->id().value &&
-                            character(CharacterId{pair.first}).party() == actor->party())
-                            elapsed = 0;
-                if (formed &&
-                    (group->routing || group->adherence.value() == FormationAdherence::Strict ||
-                     group->target ||
-                     !group->allows_pursuit({other->position().x, other->position().z},
-                                            {leader_pos.x, leader_pos.z})))
-                    continue;
-                if (!ai)
-                    continue;
-                bool const support = direct || conflict != conflicts_.end();
-                if (!support && behavior == CombatBehavior::Defensive &&
-                    !relations_.dueling(actor->id().value, other->id().value) &&
-                    !relations_.resents(actor->id().value, other->id().value) &&
-                    !enforces(*actor, *other) && !raiding(*actor, *other)) {
-                    if (!formed && distance < danger_distance &&
-                        (actor->routing() || actor->courage() < .35F) &&
-                        !collision.segment_blocked(actor->eye_position(), other->eye_position(),
-                                                   0)) {
-                        hazard = other;
-                        danger_distance = distance;
-                    }
-                    continue;
-                }
-                if (target)
-                    continue;
-                float const crowd = .65F * std::min(it->attackers, 3U);
-                float const focus = other->id() == preferred ? .85F : 0.F;
-                float const opening = other->reacting_to_hit() ? .35F : 0.F;
-                candidates.push_back({&*it, distance, distance + crowd - focus - opening, support});
-            }
-        }
-        // Stop at the first visible candidate. A heap keeps ranking linear on open ground.
-        float nearest = target ? glm::distance(position, target->position()) : perception;
-        bool supporting = target != nullptr;
-        std::ranges::make_heap(candidates, worse);
-        while (!candidates.empty()) {
-            auto const &best = candidates.front();
-            if (!collision.segment_blocked(actor->eye_position(),
-                                           best.contact->actor->eye_position(), 0)) {
-                chosen = best.contact;
-                target = chosen->actor;
-                nearest = best.distance;
-                supporting = best.support;
-                break;
-            }
-            std::ranges::pop_heap(candidates, worse);
-            candidates.pop_back();
-        }
-        if (ai && (ai->stowed_bow || target) && !formed)
-            archer_loadout(*actor, target ? nearest : 1000.F);
-        if (!target) {
-            if (ai && hazard) {
-                dialogs_.interrupt(*actor);
-                ai->engage(*hazard, CombatResponse::Flee, collision);
-            }
-            else if (!formed)
-                actor->adjust_morale(.022F * delta_seconds);
-            continue;
-        }
-        ai->remember_target(target->id(), schedule_time_);
-        dialogs_.interrupt(*actor);
-        auto response = supporting ? CombatResponse::Support : CombatResponse::Fight;
-        if (enforces(*actor, *target))
-            response = CombatResponse::Arrest;
-        else if (!relations_.dueling(actor->id().value, target->id().value)) {
-            auto const enemies = std::ranges::count(opposition, target->party());
-            auto armed = [](Character const &fighter) {
-                auto *weapon = fighter.main_hand();
-                return weapon && (weapon->definition().kind() == WeaponKind::Melee ||
-                                  (weapon->definition().kind() == WeaponKind::Ranged &&
-                                   fighter.ammunition()));
-            };
-            float const disadvantage = float(enemies) / float(std::max(1U, allies)) - 1.F;
-            float const training = formed ? group->training : 0.F;
-            float const pressure =
-                .55F * disadvantage + (armed(*target) && !armed(*actor) ? .55F : 0.F);
-            float const resolve = actor->courage() + .5F * (actor->morale() - 1.F) + .2F * training;
-            actor->adjust_morale(
-                -delta_seconds * .12F * std::max(0.F, pressure) * (1.F - .5F * training), training);
-            if (actor->routing() || resolve < pressure)
-                response = CombatResponse::Flee;
-        }
-        if (formed && (response != CombatResponse::Flee || group->target) && actor->main_hand() &&
-            actor->main_hand()->definition().kind() == WeaponKind::Ranged && actor->ammunition())
-            continue; // Formation fire control resolves volleys, focus and hold fire together.
-        if (response != CombatResponse::Flee && aim_bow(*actor, *target, collision))
-            continue;
-        MeleeContext context{.training = formed ? group->training : 0.F,
-                             .nearby_ally = nearby_ally};
-        // A distant shooter can be outside the local melee neighborhood.
-        if (chosen && response != CombatResponse::Flee) {
-            context.approach = chosen->approach;
-            context.attackers = chosen->attackers++;
-            if (!context.attackers && nearest > 0)
-                chosen->approach = (chosen->position - position) / nearest;
-        }
-        ai->engage(*target, response, collision,
-                   formed && group->order == FormationOrder::Charge ? Gait::Sprint : Gait::Run,
-                   context);
-    }
+    ai_.observation_ = {};
+    if (campaign_)
+        decide_horses(dt, collision);
+    ai_.collision_ = ai_.steering_ = nullptr;
     std::erase_if(conflicts_, [&](auto const &entry) {
-        return entry.second.lost_contact >= disengage_seconds;
+        return entry.second.lost_contact >= combat_contact_seconds;
     });
 }
 
-void GameWorld::update(float delta_seconds, std::map<PlayerId, PlayerControls> const &inputs,
-                       std::multimap<PlayerId, EquipmentRequest> const &equipment_requests,
-                       std::multimap<PlayerId, DropRequest> const &drop_requests)
+void GameWorld::execute_characters(float delta_seconds, CharacterGrid &grid,
+                                   std::span<CharacterObstacle> bodies)
 {
-    for (auto const &[id, input] : inputs)
-        players_.at(id).controls = input;
-    for (auto &[id, player] : players_) {
-        player.feedback.remaining = std::max(0.F, player.feedback.remaining - delta_seconds);
-        if (auto command = std::exchange(player.controls.social, std::nullopt))
-            player.feedback.show(apply_social(*player.character, *command));
-    }
-    for (auto &[id, player] : players_) {
-        for (auto const &request : player.controls.formation_orders)
-            player.feedback.show(issue_formation(*player.character, request));
-        player.controls.formation_orders.clear();
-    }
-    schedule_characters(delta_seconds);
-    update_combat(delta_seconds);
-    update_formations(delta_seconds);
-    // Leaders move before followers, with stable keyid order inside each phase. The player
-    // participates in the first phase, so its intent is applied before followers decide.
-    auto obstacle = [](Character const &actor) {
-        auto body = actor.collision_body();
-        return CharacterObstacle{actor.position(), body.half_width,
-                                 actor.dead() || actor.debug_flying() ? 0.F : body.height};
-    };
-    std::vector<CharacterObstacle> bodies;
-    bodies.reserve(active_.size());
-    for (auto *actor : active_)
-        bodies.push_back(obstacle(*actor));
-    // Independent remote steps share only immutable geometry. Complete them
-    // before moving any player, since residents read live player positions.
+    // All controller decisions are complete. Movement still publishes each
+    // collision body in turn and escorts follow their guide's actual displacement.
     CharacterGrid const empty{{}, geometry_revision_};
     distribute(workers_.get(), remote_steps_.size(), 16, [&](std::size_t i) {
         auto const &step = remote_steps_[i];
-        step.actor->update(step.elapsed, continent_, trees_, ore_nodes_, &empty, true);
+        step.actor->execute(intents_[active_.size() + i], step.elapsed, continent_, trees_,
+                            ore_nodes_, &empty, true);
     });
     for (auto &[leader, column] : columns_) {
         if (!schedule_[leader].marching)
@@ -1320,15 +1142,15 @@ void GameWorld::update(float delta_seconds, std::map<PlayerId, PlayerControls> c
             column.positions[k] = member.position();
         }
     }
-    CharacterGrid grid{bodies, geometry_revision_};
+    if (campaign_)
+        update_horses(delta_seconds, grid, bodies);
     for (bool following : {false, true}) {
         for (std::size_t i = 0; i < active_.size(); ++i) {
             auto &actor = *active_[i];
             if ((actor.companion_order() == CompanionOrder::Follow) != following)
                 continue;
-            auto const *ai = actor.ai_controller();
-            auto const elapsed =
-                ai && (ai->engaged() || ai->in_formation()) ? delta_seconds : movement_steps_[i];
+            auto *ai = actor.ai_controller();
+            auto const elapsed = movement_steps_[i];
             if (elapsed == 0 && delta_seconds > 0)
                 continue;
             // Exclude self and publish each resolved position before the next sweep.
@@ -1341,14 +1163,31 @@ void GameWorld::update(float delta_seconds, std::map<PlayerId, PlayerControls> c
             auto const index = active_indices_[i];
             auto &entry = schedule_[index];
             std::optional<glm::vec2> march;
-            if (entry.guide != index && elapsed > 0 && !ai->engaged() && !ai->in_formation()) {
+            auto &intent = intents_[i];
+            if (entry.guide != index && elapsed > 0 && !intent.engaged && !intent.in_formation) {
                 auto const &leader = *character_roster_[entry.guide];
-                if (!leader.ai_controller()->engaged()) {
+                if (!leader.engaged()) {
                     auto const now = leader.position();
                     march = glm::vec2{now.x, now.z} - schedule_[entry.guide].position;
                 }
             }
-            actor.update(elapsed, continent_, trees_, ore_nodes_, &grid, distant, march);
+            if (intent.engaged)
+                dialogs_.interrupt(actor);
+            if (intent.equip_weapon &&
+                !actor.equip(*game::find_resource(intent.equip_weapon),
+                             *weapons_.at(intent.equip_weapon), WeaponChange::Combat))
+                intent = {};
+            auto const shots = actor.archery().shots();
+            actor.execute(intent, elapsed, continent_, trees_, ore_nodes_, &grid, distant, march);
+            if (ai && actor.archery().shots() != shots) {
+                if (auto const *order = ai_.order(actor.id())) {
+                    for (auto &group : actor.party()->formations_)
+                        if (&group == order->group)
+                            group.volley =
+                                std::max(0.F, settings_.character.attack_cooldown_seconds -
+                                                  bow_profile(game::bow.keyid).draw_time);
+                }
+            }
             if (march) {
                 auto const now = actor.position();
                 entry.separated =
@@ -1358,6 +1197,13 @@ void GameWorld::update(float delta_seconds, std::map<PlayerId, PlayerControls> c
         }
     }
 
+    ai_.orders_.clear();
+    for (auto &[key, party] : parties_)
+        std::erase_if(party.formations_, [](auto const &g) { return g.members.empty(); });
+}
+
+void GameWorld::advance_obstacles(float delta_seconds)
+{
     for (auto &tree : trees_)
         if (tree.instance.cuts == tree.definition.cuts_required)
             tree.instance.fall_time =
@@ -1376,143 +1222,131 @@ void GameWorld::update(float delta_seconds, std::map<PlayerId, PlayerControls> c
             state.remaining = 1 + (node.keyid * 1664525U + state.round * 1013904223U) % 3;
         }
     }
-    // Arrows resolve against post-movement positions, including cell crossings.
-    if (!arrows_.empty()) {
-        for (auto i : scheduled_) {
-            if (schedule_[i].pending > 0)
-                continue;
-            auto const p = character_roster_[i]->position();
-            schedule_[i].position = {p.x, p.z};
-        }
-        index_characters(false);
-    }
-    update_arrows(delta_seconds);
-    auto by_x = active_;
-    auto const x = [](Character const *character) { return character->position().x; };
-    std::ranges::sort(by_x, {}, x);
-    auto const nearby = [&](float lower, float upper) {
-        auto const first = std::ranges::lower_bound(by_x, lower, {}, x);
-        auto const last = std::ranges::upper_bound(first, by_x.end(), upper, {}, x);
-        return std::span{first, last};
-    };
-    float max_half_width = 0;
-    for (auto const *character : by_x)
-        max_half_width = std::max(max_half_width, character->half_width());
-    std::vector<Character *> attack_candidates;
-    for (auto *character : active_)
-        if (auto const bounds = character->attack_bounds()) {
-            if (auto fill = character->take_shovel_stroke()) {
-                auto const reach = character->point_direction() *
-                                   character->main_hand()->definition().property().range;
-                WorldCollision const collision{continent_, trees_, ore_nodes_, &terrain_};
-                if (auto brush = collision.shovel_stroke(character->eye_position(), reach, *fill)) {
-                    auto &bag = character->bag();
-                    auto const &soil = game::soil;
-                    bool const available =
-                        *fill ? bag.quantity_of(soil.keyid) > 0
-                              : bag.max_weight() - bag.total_weight() >= soil.weight;
-                    if (available && !edit_terrain(*brush).empty()) {
-                        if (*fill)
-                            bag.remove(soil, 1);
-                        else
-                            bag.add(soil, 1);
-                    }
-                }
+    if (campaign_)
+        for (auto &horse : campaign_->horses)
+            if (horse.rider) {
+                auto &rider = character({horse.rider});
+                horse.place(rider.mounted_->position, rider.body_yaw());
+                horse.speed = rider.horizontal_speed();
             }
-            auto const candidates =
-                nearby(bounds->min.x - max_half_width, bounds->max.x + max_half_width);
-            attack_candidates.assign(candidates.begin(), candidates.end());
-            std::ranges::sort(attack_candidates, {}, &Character::id);
-            // Let the normal blade sweep decide which nearby trunks were actually hit.
-            // Only those newly cut enter the persistent roster.
-            auto const existing = trees_.size();
-            auto const *held = character->main_hand();
-            if (held && held->definition().action() == WeaponAction::ChopTree &&
-                (character->attack_direction() == AttackDirection::Left ||
-                 character->attack_direction() == AttackDirection::Right)) {
-                std::uint32_t next = trees_.empty() ? 1 : trees_.back().keyid + 1;
-                auto candidate = [&](glm::vec3 root, float yaw, float scale, float radius) {
-                    if (terrain_.managed_tree(root))
-                        return;
-                    while (!next || std::ranges::find(trees_, next, &Tree::keyid) != trees_.end())
-                        ++next;
-                    trees_.push_back({.keyid = next++,
-                                      .definition = {.trunk_radius = radius,
-                                                     .scale = scale,
-                                                     .yaw = yaw,
-                                                     .landscape = true},
-                                      .instance = {.position = {root.x, root.y, root.z}}});
-                };
-                visit_forest(continent_, *bounds, [&](LandscapeSite const &site) {
-                    candidate(site.root(), site.a * 2.F * std::numbers::pi_v<float>, site.scale,
-                              site.radius());
-                    return false;
-                });
-                for (auto index : continent_.collision_candidates(
-                         (bounds->min + bounds->max) * .5F,
-                         .5F * std::max(bounds->max.x - bounds->min.x,
-                                        bounds->max.y - bounds->min.y))) {
-                    auto const &block = continent_.blocks()[index];
-                    if (block.shape != BlockShape::TreeTrunk || block.max.x < bounds->min.x ||
-                        block.min.x > bounds->max.x || block.max.z < bounds->min.y ||
-                        block.min.z > bounds->max.y)
-                        continue;
-                    auto root = trunk_position(block);
-                    candidate(root, trunk_yaw(root), 1.F, (block.max.x - block.min.x) * .5F);
-                }
-            }
-            character->resolve_attack(
-                attack_candidates, continent_, trees_, ore_nodes_,
-                [&](Character &victim, float damage) { resolve_hit(*character, victim, damage); });
-            auto const pending = std::span{trees_}.subspan(existing);
-            if (pending.empty())
-                continue;
-            auto const missed = std::ranges::remove_if(
-                pending, [](Tree const &tree) { return !tree.instance.cuts; });
-            trees_.resize(trees_.size() - missed.size());
-            if (trees_.size() == existing)
-                continue;
-            for (auto &tree : std::span{trees_}.subspan(existing)) {
-                auto &offsets = tree.instance.ground_offsets.value();
-                for (unsigned section = 0; section < offsets.size(); ++section) {
-                    auto const p = tree.section_position(section);
-                    if (auto ground = continent_.exterior({p.x, p.z}))
-                        offsets[section] = ground->height - tree.position().y;
-                }
-            }
-            terrain_.sync_tree_roots(trees_);
-        }
-    for (auto *character : active_)
-        if (character->dead() || character->reacting_to_hit())
-            dialogs_.interrupt(*character);
+}
 
-    settle_market_visits();
-    double skipped_hours = 0;
-    if (southfield_) {
-        for (auto &[id, p] : players_) {
-            if (!p.sleep_hit)
+std::span<Character *const> GameWorld::nearby_x(std::span<Character *const> by_x, float lower,
+                                                float upper)
+{
+    auto const x = [](Character const *c) { return c->position().x; };
+    auto const first = std::ranges::lower_bound(by_x, lower, {}, x);
+    auto const last = std::ranges::upper_bound(first, by_x.end(), upper, {}, x);
+    return {first, last};
+}
+
+std::vector<DroppedItem>::iterator GameWorld::select_pickup(WorldPlayer &player,
+                                                            WorldCollision const &collision)
+{
+    auto &actor = *player.character;
+    if (actor.dead() || actor.reacting_to_hit() || actor.debug_flying() || dialogs_.find(actor))
+        return dropped_items_.end();
+    float best_distance =
+        player.interaction_target
+            ? glm::length(player.interaction_target->position() - actor.position())
+            : settings_.interaction.pickup_distance;
+    for (auto const &tree : trees_) {
+        if (!tree.fallen())
+            continue;
+        for (unsigned i = 0; i < 3; ++i) {
+            if (tree.instance.collected.value()[i])
                 continue;
-            auto const &actor = *p.character;
-            if (actor.hit_sequence() != *p.sleep_hit || actor.dead() || actor.detained() ||
-                actor.moving() || p.controls.interact || actor.id().value != southfield_->guest) {
-                p.sleep_hit.reset();
+            auto const point =
+                tree.section_position(i) + glm::vec3{0, tree.definition.trunk_radius, 0};
+            auto const offset = point - (actor.position() + glm::vec3{0, 0.7F, 0});
+            auto const distance = glm::length(offset);
+            auto const horizontal = glm::vec3{offset.x, 0, offset.z};
+            if (distance > std::min(settings_.interaction.pickup_distance, best_distance) ||
+                glm::length(horizontal) < 0.001F ||
+                glm::dot(glm::normalize(horizontal), actor.body_heading()) <
+                    settings_.interaction.min_alignment ||
+                collision.segment_blocked(actor.position() + glm::vec3{0, 0.7F, 0}, point, 0,
+                                          tree.keyid))
                 continue;
-            }
-            skipped_hours =
-                std::clamp(southfield_->checkout - local_hour_, 0., double(delta_seconds));
-            local_hour_ += skipped_hours;
-            if (local_hour_ >= southfield_->checkout)
-                p.sleep_hit.reset();
+            best_distance = distance;
+            player.tree_target =
+                TreeInteraction{tree.keyid,
+                                tree.section_detached(i)       ? TreeInteractionAction::Collect
+                                : tree.instance.pruned.value() ? TreeInteractionAction::Cut
+                                                               : TreeInteractionAction::Prune,
+                                i};
         }
-        advance_southfield();
     }
-    // Resolve each player's actions in stable player-id order, then advance dialogue once.
+    auto pickup = dropped_items_.end();
+    float best = settings_.interaction.pickup_distance;
+    if (player.interaction_target)
+        best =
+            std::min(best, glm::length(player.interaction_target->position() - actor.position()));
+    if (player.tree_target) {
+        auto const &t = *std::ranges::find(trees_, player.tree_target->tree, &Tree::keyid);
+        best = std::min(
+            best, glm::length(t.section_position(player.tree_target->section) - actor.position()));
+    }
+    for (auto const &node : ore_nodes_)
+        for (unsigned i = 0; i < 3; ++i) {
+            if (!node.instance.drops[i])
+                continue;
+            auto point = node.drop_position(i);
+            auto offset = point - actor.position();
+            auto horizontal = glm::vec3{offset.x, 0, offset.z};
+            auto distance = glm::length(offset);
+            if (distance > best || glm::length(horizontal) < 0.001F ||
+                glm::dot(glm::normalize(horizontal), actor.body_heading()) <
+                    settings_.interaction.min_alignment ||
+                collision.segment_blocked(actor.position() + glm::vec3{0, 0.7F, 0}, point, 0))
+                continue;
+            best = distance;
+            player.ore_target = OrePickup{node.keyid, i};
+        }
+    for (auto item = dropped_items_.begin(); item != dropped_items_.end() && !player.pruning;
+         ++item) {
+        auto const &hit = item->impact.value();
+        if (hit && hit->horse.value())
+            continue;
+        if (hit && hit->attached && characters_.contains(hit->attached) &&
+            !characters_.at(hit->attached)->dead())
+            continue;
+        auto const point =
+            hit ? item->point() -
+                      glm::vec3{hit->direction[0], hit->direction[1], hit->direction[2]} * .22F
+                : item->point() + glm::vec3{0, 0.08F, 0};
+        auto const offset = point - actor.position();
+        auto const horizontal = glm::vec3{offset.x, 0, offset.z};
+        auto const distance = glm::length(offset);
+        if (distance > best || (pickup != dropped_items_.end() && distance == best) ||
+            (glm::length(horizontal) > actor.half_width() &&
+             glm::dot(glm::normalize(horizontal), actor.body_heading()) <
+                 settings_.interaction.min_alignment) ||
+            collision.segment_blocked(actor.position() + glm::vec3{0, 0.7F, 0}, point, 0))
+            continue;
+        best = distance;
+        pickup = item;
+    }
+    if (pickup != dropped_items_.end()) {
+        player.pickup_resource = pickup->resource;
+        player.ore_target.reset();
+        player.tree_target.reset();
+        player.interaction_target = nullptr;
+    }
+    return pickup;
+}
+
+std::vector<DialogPlayer>
+GameWorld::process_interactions(float delta_seconds, std::span<Character *const> by_x,
+                                std::multimap<PlayerId, EquipmentRequest> const &equipment_requests,
+                                std::multimap<PlayerId, DropRequest> const &drop_requests)
+{
     std::vector<DialogPlayer> dialog_players;
     dialog_players.reserve(players_.size());
     for (auto &[id, player] : players_) {
         auto &actor = *player.character;
         auto &input = player.controls;
-        if (actor.detained())
+        if (actor.incapacitated())
             input = {};
         if (input.proportions) {
             auto const request = *input.proportions;
@@ -1526,7 +1360,7 @@ void GameWorld::update(float delta_seconds, std::map<PlayerId, PlayerControls> c
             player.feedback.show(apply_equipment(actor, request->second));
         auto const range = dialogs_.catalog().settings().start_distance;
         player.interaction_target = find_interaction_target(
-            actor, nearby(actor.position().x - range, actor.position().x + range));
+            actor, nearby_x(by_x, actor.position().x - range, actor.position().x + range));
         player.tree_target.reset();
         player.ore_target.reset();
         player.pickup_resource.reset();
@@ -1535,8 +1369,8 @@ void GameWorld::update(float delta_seconds, std::map<PlayerId, PlayerControls> c
         for (auto request = drop_first; request != drop_last; ++request) {
             auto const &[character, stack] = request->second;
             auto const *resource = game::find_resource(stack.keyid);
-            if (character != actor.id() || actor.dead() || actor.detained() || !resource ||
-                stack.quantity == 0 || stack.quantity > actor.bag().quantity_of(stack.keyid))
+            if (character != actor.id() || !actor.can_act() || !resource || stack.quantity == 0 ||
+                stack.quantity > actor.bag().quantity_of(stack.keyid))
                 continue;
             auto const feet = actor.position();
             auto const ground = collision.support_below(feet + glm::vec3{0, 0.01F, 0},
@@ -1551,109 +1385,17 @@ void GameWorld::update(float delta_seconds, std::map<PlayerId, PlayerControls> c
                                   DroppedItem{stack.keyid, {feet.x, ground->height, feet.z}, fit});
             actor.bag().remove(*resource, stack.quantity);
         }
-        if (!actor.dead() && !actor.reacting_to_hit() && !actor.debug_flying() &&
-            !dialogs_.find(actor)) {
-            float best_distance =
-                player.interaction_target
-                    ? glm::length(player.interaction_target->position() - actor.position())
-                    : settings_.interaction.pickup_distance;
-            for (auto const &tree : trees_) {
-                if (!tree.fallen())
-                    continue;
-                for (unsigned i = 0; i < 3; ++i) {
-                    if (tree.instance.collected.value()[i])
-                        continue;
-                    auto const point =
-                        tree.section_position(i) + glm::vec3{0, tree.definition.trunk_radius, 0};
-                    auto const offset = point - (actor.position() + glm::vec3{0, 0.7F, 0});
-                    auto const distance = glm::length(offset);
-                    auto const horizontal = glm::vec3{offset.x, 0, offset.z};
-                    if (distance > std::min(settings_.interaction.pickup_distance, best_distance) ||
-                        glm::length(horizontal) < 0.001F ||
-                        glm::dot(glm::normalize(horizontal), actor.body_heading()) <
-                            settings_.interaction.min_alignment ||
-                        collision.segment_blocked(actor.position() + glm::vec3{0, 0.7F, 0}, point,
-                                                  0, tree.keyid))
-                        continue;
-                    best_distance = distance;
-                    player.tree_target = TreeInteraction{
-                        tree.keyid,
-                        tree.section_detached(i)       ? TreeInteractionAction::Collect
-                        : tree.instance.pruned.value() ? TreeInteractionAction::Cut
-                                                       : TreeInteractionAction::Prune,
-                        i};
-                }
-            }
-        }
-        auto pickup = dropped_items_.end();
-        if (!actor.dead() && !actor.reacting_to_hit() && !actor.debug_flying() &&
-            !dialogs_.find(actor)) {
-            float best = settings_.interaction.pickup_distance;
-            if (player.interaction_target)
-                best = std::min(
-                    best, glm::length(player.interaction_target->position() - actor.position()));
-            if (player.tree_target) {
-                auto const &t = *std::ranges::find(trees_, player.tree_target->tree, &Tree::keyid);
-                best = std::min(best, glm::length(t.section_position(player.tree_target->section) -
-                                                  actor.position()));
-            }
-            for (auto const &node : ore_nodes_)
-                for (unsigned i = 0; i < 3; ++i) {
-                    if (!node.instance.drops[i])
-                        continue;
-                    auto point = node.drop_position(i);
-                    auto offset = point - actor.position();
-                    auto horizontal = glm::vec3{offset.x, 0, offset.z};
-                    auto distance = glm::length(offset);
-                    if (distance > best || glm::length(horizontal) < 0.001F ||
-                        glm::dot(glm::normalize(horizontal), actor.body_heading()) <
-                            settings_.interaction.min_alignment ||
-                        collision.segment_blocked(actor.position() + glm::vec3{0, 0.7F, 0}, point,
-                                                  0))
-                        continue;
-                    best = distance;
-                    player.ore_target = OrePickup{node.keyid, i};
-                }
-            for (auto item = dropped_items_.begin();
-                 item != dropped_items_.end() && !player.pruning; ++item) {
-                auto const &hit = item->impact.value();
-                if (hit && hit->attached && characters_.contains(hit->attached) &&
-                    !characters_.at(hit->attached)->dead())
-                    continue;
-                auto const point =
-                    hit ? item->point() -
-                              glm::vec3{hit->direction[0], hit->direction[1], hit->direction[2]} *
-                                  .22F
-                        : item->point() + glm::vec3{0, 0.08F, 0};
-                auto const offset = point - actor.position();
-                auto const horizontal = glm::vec3{offset.x, 0, offset.z};
-                auto const distance = glm::length(offset);
-                if (distance > best || (pickup != dropped_items_.end() && distance == best) ||
-                    (glm::length(horizontal) > actor.half_width() &&
-                     glm::dot(glm::normalize(horizontal), actor.body_heading()) <
-                         settings_.interaction.min_alignment) ||
-                    collision.segment_blocked(actor.position() + glm::vec3{0, 0.7F, 0}, point, 0))
-                    continue;
-                best = distance;
-                pickup = item;
-            }
-            if (pickup != dropped_items_.end()) {
-                player.pickup_resource = pickup->resource;
-                player.ore_target.reset();
-                player.tree_target.reset();
-                player.interaction_target = nullptr;
-            }
-        }
+        auto pickup = select_pickup(player, collision);
         bool const pruning_blocked =
             input.movement != glm::vec2{} || input.jump || actor.moving() || input.swing_weapon ||
             input.hold_attack || input.release_attack || actor.preparing_attack() ||
-            actor.attack_progress() < 1 || actor.dead() || actor.reacting_to_hit() ||
+            actor.melee().active() || actor.dead() || actor.reacting_to_hit() ||
             actor.debug_flying() || dialogs_.find(actor);
         if (player.pruning) {
             auto &task = *player.pruning;
             auto &tree = *std::ranges::find(trees_, task.tree, &Tree::keyid);
             if (pruning_blocked || actor.position() != task.position ||
-                actor.attack_sequence() != task.attack_sequence || tree.instance.pruned.value()) {
+                actor.melee().sequence() != task.attack_sequence || tree.instance.pruned.value()) {
                 player.pruning.reset();
             }
             else {
@@ -1686,7 +1428,8 @@ void GameWorld::update(float delta_seconds, std::map<PlayerId, PlayerControls> c
             auto &tree = *std::ranges::find(trees_, target.tree, &Tree::keyid);
             if (target.action == TreeInteractionAction::Prune && !pruning_blocked &&
                 !player.pruning)
-                player.pruning = TreePruning{tree.keyid, actor.position(), actor.attack_sequence()};
+                player.pruning =
+                    TreePruning{tree.keyid, actor.position(), actor.melee().sequence()};
             else if (target.action == TreeInteractionAction::Collect &&
                      !tree.instance.collected.value()[target.section] &&
                      actor.bag().add(game::wood, 1))
@@ -1717,6 +1460,52 @@ void GameWorld::update(float delta_seconds, std::map<PlayerId, PlayerControls> c
         input.view.look_delta = {};
         input.view.view_changed = false;
     }
+    return dialog_players;
+}
+
+void GameWorld::update(float delta_seconds, std::map<PlayerId, PlayerControls> const &inputs,
+                       std::multimap<PlayerId, EquipmentRequest> const &equipment_requests,
+                       std::multimap<PlayerId, DropRequest> const &drop_requests)
+{
+    for (auto const &[id, input] : inputs)
+        players_.at(id).controls = input;
+    for (auto &[id, player] : players_) {
+        player.feedback.remaining = std::max(0.F, player.feedback.remaining - delta_seconds);
+        if (auto command = std::exchange(player.controls.social, std::nullopt))
+            player.feedback.show(apply_social(*player.character, *command));
+    }
+    for (auto &[id, player] : players_) {
+        for (auto const &request : player.controls.formation_orders)
+            player.feedback.show(issue_formation(*player.character, request));
+        player.controls.formation_orders.clear();
+    }
+    schedule_characters(delta_seconds);
+    std::vector<CharacterObstacle> bodies;
+    bodies.reserve(active_.size());
+    for (auto *actor : active_)
+        bodies.push_back(obstacle(*actor));
+    if (campaign_)
+        for (auto &horse : campaign_->horses)
+            if (!horse.rider && !horse.dead())
+                bodies.push_back({horse.position(), Horse::radius, Horse::body.height});
+    CharacterGrid grid{bodies, geometry_revision_};
+    decide_characters(delta_seconds, grid, bodies);
+
+    execute_characters(delta_seconds, grid, bodies);
+    advance_obstacles(delta_seconds);
+    update_arrows(delta_seconds);
+    auto by_x = active_;
+    auto const x = [](Character const *character) { return character->position().x; };
+    std::ranges::sort(by_x, {}, x);
+    resolve_attacks(by_x);
+    for (auto *character : active_)
+        if (character->dead() || character->reacting_to_hit())
+            dialogs_.interrupt(*character);
+
+    settle_market_visits();
+    double const skipped_hours = advance_lodging(delta_seconds);
+    auto const dialog_players =
+        process_interactions(delta_seconds, by_x, equipment_requests, drop_requests);
     hydrology_.update(continent_, terrain_, delta_seconds);
     for (auto &[id, party] : parties_)
         if (!party.contracts().empty())
@@ -1724,6 +1513,8 @@ void GameWorld::update(float delta_seconds, std::map<PlayerId, PlayerControls> c
                 delta_seconds / settings_.world.seconds_per_hour + skipped_hours,
                 [this](CharacterId id) -> Character & { return character(id); }, parties_);
     dialogs_.update(delta_seconds, active_, dialog_players, by_x);
+    if (campaign_)
+        advance_campaign(delta_seconds / settings_.world.seconds_per_hour + skipped_hours);
 }
 
 } // namespace lc1

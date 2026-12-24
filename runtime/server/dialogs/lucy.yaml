@@ -24,6 +24,7 @@ nodes:
       - {id: checkout, condition: Always, action: CheckOut, recruiter: Talker, npc_priority: 0, next: room}
       - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
   - id: news
+    bulletin: News
     speaker: Target
     respondent: Talker
     choices:
@@ -31,9 +32,11 @@ nodes:
       - {id: hire, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: hire}
       - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
   - id: job
+    bulletin: Jobs
     speaker: Target
     respondent: Talker
     choices:
+      - {id: reward, condition: Always, action: CollectBounty, recruiter: Talker, npc_priority: 0, next: job}
       - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
       - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}
   - id: hire
