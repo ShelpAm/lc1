@@ -56,6 +56,9 @@ enum class GameAction : std::uint8_t {
     DialogResponse2,
     DialogResponse3,
     QuickSave,
+    ToggleMap,
+    SwitchMapView,
+    RecenterMap,
     ToggleGuide,
     ToggleRelations,
     TogglePlayerInfo,
@@ -113,6 +116,7 @@ enum class GameInputContext : std::uint8_t {
     FormationOrders,
     Dialog,
     Service,
+    Map,
     Inventory,
     Menu,
     Modal,
@@ -123,7 +127,7 @@ enum class GameInputContext : std::uint8_t {
 using GameInputLayer = InputLayer<GameInputContext>;
 
 struct InputModes {
-    bool focused = true, text = false, modal = false, menu = false, inventory = false;
+    bool focused = true, text = false, modal = false, menu = false, inventory = false, map = false;
     bool dialog = false, service = false, orders = false, command = false, oblique = false,
          building = false;
 };

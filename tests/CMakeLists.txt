@@ -327,7 +327,7 @@ lc1_add_suite(game_ui lc1_game_ui_tests lc1_game
     SOURCES game-ui.cpp
     UNIT
         panel_input_gate escape_closes_player_info menu_overlay panel_binding quick_save_binding
-        input_contexts construction_input keyboard_orders selection_keys
+        input_contexts map_navigation map_input_capture construction_input keyboard_orders selection_keys
     RUNTIME language_settings language_fallback
 )
 

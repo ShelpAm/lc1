@@ -438,6 +438,11 @@ std::uint32_t WorldPresentation::object_capacity() const
     return static_cast<std::uint32_t>(count);
 }
 
+Continent const &WorldPresentation::continent() const
+{
+    return *continent_;
+}
+
 GameLocation WorldPresentation::location(HudText const &text) const
 {
     // Location follows the character even while the camera is panned elsewhere.
@@ -446,19 +451,10 @@ GameLocation WorldPresentation::location(HudText const &text) const
     auto const *region = continent_->region_at(position);
     auto const *place = continent_->location_at(position);
     auto const *road = continent_->road_at(position);
-    auto const localized = [&](std::string_view kind, auto const &entry) -> std::string_view {
-        if (text.places.empty())
-            return entry.name;
-        auto const key =
-            std::format("{}.{}.{}", continent_->identity().id, kind, std::to_underlying(entry.id));
-        auto const it = text.places.find(key);
-        if (it == text.places.end())
-            return entry.name;
-        return it->second;
-    };
-    return {.region = localized("region", *region),
-            .place = place  ? localized("location", *place)
-                     : road ? localized("road", *road)
+    auto const &id = continent_->identity().id;
+    return {.region = text.place(id, "region", *region),
+            .place = place  ? text.place(id, "location", *place)
+                     : road ? text.place(id, "road", *road)
                             : std::string_view{text.wilderness}};
 }
 

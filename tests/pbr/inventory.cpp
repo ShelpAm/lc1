@@ -381,12 +381,15 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
     using Page = lc1::GameUi::Page;
     state.players.at(lc1::PlayerId{1}).pruning_progress.reset();
     state.relations.crimes = {{wearer.keyid, state.party(wearer.party_id).faction(), 1, 0, 5}};
+    auto draw_page = [&] {
+        imgui.begin_frame();
+        io.DisplaySize = {1280, 900};
+        draw_ui();
+        imgui.end_frame();
+    };
     auto capture_page = [&](std::string_view file) {
         for (int frame = 0; frame < 2; ++frame) {
-            imgui.begin_frame();
-            io.DisplaySize = {1280, 900};
-            draw_ui();
-            imgui.end_frame();
+            draw_page();
             auto picture = capture_overlay(frame);
             if (frame)
                 save_capture(picture, std::format("artifacts/{}-zh-CN.ppm", file));
@@ -404,6 +407,92 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
     capture_page("factions");
     ui.toggle_player_info(Page::Factions);
     capture_page("wanted");
+
+    lc1::GameInputRouter router{lc1::default_game_bindings(), lc1::GameInputContext::Gameplay};
+    auto tap = [&](lc1::Key key) {
+        lc1::InputState event;
+        event.on_key(key, true);
+        event.on_key(key, false);
+        router.update_game(event, ui.input_modes(), true, false);
+        ui.panel_keys(router);
+    };
+    tap(lc1::Key::O);
+    capture_page(ui.map().regional() ? "map-region" : "map-world");
+    check(ui.screen_labels(state, lc1::PlayerId{1}, presentation, {1280, 900}).empty(),
+          "the map hides the gameplay HUD");
+    tap(lc1::Key::Tab);
+    capture_page(ui.map().regional() ? "map-region" : "map-world");
+    if (ui.map().regional())
+        tap(lc1::Key::Tab);
+    auto click_map = [&](ImVec2 point, ImGuiMouseButton button) {
+        io.AddMousePosEvent(point.x, point.y);
+        draw_page();
+        for (bool down : {true, false}) {
+            io.AddMouseButtonEvent(button, down);
+            draw_page();
+        }
+    };
+    ImVec2 const center{io.DisplaySize.x * .5F, io.DisplaySize.y * .5F};
+    auto const bounds = world.continent().bounds();
+    auto const span = bounds.max - bounds.min;
+    auto offset = center;
+    if (span.x >= span.y)
+        offset.x += 120;
+    else
+        offset.y += 120;
+    click_map(offset, ImGuiMouseButton_Right);
+    check(ui.map().pins().size() == 1, "a right click places one map pin");
+    auto const offset_pin = ui.map().pins().front();
+    click_map(center, ImGuiMouseButton_Right);
+    auto const pinned = ui.map().pins();
+    check(pinned.size() == 2 && pinned[0] != pinned[1] && std::ranges::contains(pinned, offset_pin),
+          "a second right click marks a different position without moving the first pin");
+    auto const center_pin = pinned[0] == offset_pin ? pinned[1] : pinned[0];
+    check(span.x >= span.y ? offset_pin.x > center_pin.x : offset_pin.y > center_pin.y,
+          "pin positions follow the map's east and south axes");
+    io.AddMousePosEvent(1, 1);
+    capture_page("map-pin");
+    click_map(center, ImGuiMouseButton_Left);
+    check(ui.map().regional() && std::ranges::contains(ui.map().pins(), center_pin),
+          "clicking a pin opens its region and keeps the marker");
+    capture_page("map-pin-region");
+    tap(lc1::Key::Tab);
+    tap(lc1::Key::O);
+    draw_page();
+    tap(lc1::Key::O);
+    if (ui.map().regional())
+        tap(lc1::Key::Tab);
+    draw_page();
+    check(std::ranges::contains(ui.map().pins(), offset_pin) &&
+              std::ranges::contains(ui.map().pins(), center_pin),
+          "map pins keep their world positions when the map is reopened");
+    click_map(center, ImGuiMouseButton_Right);
+    check(ui.map().pins().size() == 1 && ui.map().pins().front() == offset_pin,
+          "right-clicking a pin removes only that pin");
+    click_map(offset, ImGuiMouseButton_Right);
+    check(ui.map().pins().empty(), "right-clicking the last pin clears the map");
+    click_map(center, ImGuiMouseButton_Left);
+    check(ui.map().regional(), "clicking the world map opens a region");
+    io.AddMouseWheelEvent(0, 2);
+    capture_page("map-detail");
+    tap(lc1::Key::Space);
+    auto capture_zoom = [&](float steps, std::string_view file) {
+        // Zoom at the player's position on the 1280 x 900 map, then clear the hover tooltip.
+        io.AddMousePosEvent(640, 439);
+        draw_page();
+        io.AddMouseWheelEvent(0, steps);
+        draw_page();
+        io.AddMousePosEvent(1, 1);
+        capture_page(file);
+    };
+    capture_zoom(2, "map-region-zoom");
+    capture_zoom(20, "map-region-close");
+    tap(lc1::Key::Space);
+    io.AddMousePosEvent(640, 386);
+    capture_page("map-hover");
+    tap(lc1::Key::Escape);
+    check(ui.gameplay_enabled(), "leaving the map restores gameplay");
+
     auto const original_health = wearer.health;
     wearer.health = 1;
     state.relations.crimes.front().fine = 0;
@@ -412,7 +501,6 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
     wearer.health = original_health;
     state.relations.crimes.clear();
     ui.set_commanding(true);
-    lc1::GameInputRouter router{lc1::default_game_bindings(), lc1::GameInputContext::Gameplay};
     lc1::InputState input;
     lc1::PlayerControls orders;
     auto &leader = world.player(lc1::PlayerId{1});
