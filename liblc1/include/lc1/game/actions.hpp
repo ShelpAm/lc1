@@ -55,11 +55,13 @@ enum class GameAction : std::uint8_t {
     DialogResponse1,
     DialogResponse2,
     DialogResponse3,
+    DialogResponse4,
     QuickSave,
     ToggleMap,
     SwitchMapView,
     RecenterMap,
     ToggleGuide,
+    ToggleJournal,
     ToggleRelations,
     TogglePlayerInfo,
     ClosePlayerInfo,
@@ -94,12 +96,15 @@ enum class GameAction : std::uint8_t {
 
 inline constexpr std::size_t game_action_count = static_cast<std::size_t>(GameAction::Count);
 
+inline constexpr std::array dialog_responses{
+    GameAction::DialogResponse0, GameAction::DialogResponse1, GameAction::DialogResponse2,
+    GameAction::DialogResponse3, GameAction::DialogResponse4};
+
 template <typename ActionEnum, typename ContextEnum>
 inline int response_index(BasicInputRouter<ActionEnum, ContextEnum> const &input_router)
 {
-    constexpr std::array actions{GameAction::DialogResponse0, GameAction::DialogResponse1,
-                                 GameAction::DialogResponse2, GameAction::DialogResponse3};
-    for (auto const [index, action] : std::ranges::views::zip(std::views::iota(0), actions)) {
+    for (auto const [index, action] :
+         std::ranges::views::zip(std::views::iota(0), dialog_responses)) {
         if (input_router.pressed(action))
             return index;
     }

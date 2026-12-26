@@ -70,8 +70,6 @@ enum class SocialAction {
     Escape,
     BuyHorse,
     Ride,
-    Commission,
-    Collect,
     PurchaseLand,
     ExpandFarm,
     Harvest,

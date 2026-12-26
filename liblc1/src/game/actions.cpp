@@ -110,7 +110,7 @@ std::vector<GameBinding> default_game_bindings()
         {Building, GameAction::RotateBlueprint, Key::T},
         {Building, GameAction::SnapBlueprint, Key::L},
         {Building, GameAction::Dismantle, Key::X},
-        {Building, GameAction::AssignBuilders, Key::J},
+        {Building, GameAction::AssignBuilders, Key::J, true},
         {Building, GameAction::NextStoredItem, Key::K},
         {Gameplay, GameAction::ToggleWalk, Key::CapsLock},
         {Gameplay, GameAction::FreeLook, Key::LeftAlt},
@@ -133,8 +133,10 @@ std::vector<GameBinding> default_game_bindings()
         {Map, GameAction::SwitchMapView, Key::Tab},
         {Map, GameAction::RecenterMap, Key::Space},
         {Gameplay, GameAction::ToggleGuide, Key::H},
+        {Gameplay, GameAction::ToggleJournal, Key::J},
         {Gameplay, GameAction::ToggleRelations, Key::R},
         {Inventory, GameAction::ToggleGuide, Key::H},
+        {Inventory, GameAction::ToggleJournal, Key::J},
         {Inventory, GameAction::ToggleRelations, Key::R},
         {Global, GameAction::TogglePlayerInfo, Key::B},
         {Global, GameAction::ToggleMenu, Key::Escape},
@@ -164,11 +166,10 @@ std::vector<GameBinding> default_game_bindings()
     for (int i = 0; i < 10; ++i) {
         auto key = static_cast<Key>(int(Key::Digit0) + i);
         bindings.push_back({Gameplay, static_cast<GameAction>(int(GameAction::Group0) + i), key});
-        auto choice = i >= 1 && i <= 4
-                          ? static_cast<GameAction>(int(GameAction::DialogResponse0) + i - 1)
-                          : GameAction::Block;
+        auto const choice = i >= 1 && i <= std::ssize(dialog_responses) ? dialog_responses[i - 1]
+                                                                        : GameAction::Block;
         bindings.push_back({Dialog, choice, key, true});
-        if (choice != GameAction::Block)
+        if (i >= 1 && i <= 4)
             bindings.push_back({Service, choice, key, true});
     }
     for (int i = 0; i <= int(GameAction::Order8) - int(GameAction::Order1); ++i) {

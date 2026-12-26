@@ -85,6 +85,37 @@ struct Casualty {
     double hours;
 };
 
+enum class QuestKind { Bounty, Delivery, Farm };
+
+enum class QuestStage {
+    Accepted,
+    Cleared,
+    Secured,
+    Raided,
+    Lost,
+    Paid,
+    Shortage,
+    Delivered,
+    Restocked,
+    Purchased,
+    Expanded
+};
+
+struct QuestNote {
+    QuestStage stage;
+    double hour;
+};
+
+struct Quest {
+    unsigned actor;
+    QuestKind kind;
+    unsigned target, reward; // Outpost party for bounties, market vendor otherwise.
+    std::vector<QuestNote> notes;
+    unsigned issuer = 0; // Merchant responsible for this bounty, including after payment.
+
+    bool closed() const;
+};
+
 struct Campaign {
     static constexpr unsigned horse_price = 8;
     static constexpr unsigned ransom_fee = 6;
@@ -96,6 +127,9 @@ struct Campaign {
     std::vector<Report> reports;
     std::vector<Casualty> wounded;
     std::vector<Horse> horses;
+    rfl::DefaultVal<std::vector<Quest>> journal{};
+
+    Quest *latest_quest(unsigned actor, QuestKind kind, unsigned target);
 
     Holding const *market(unsigned vendor) const
     {
@@ -158,7 +192,6 @@ struct OutpostView {
     glm::vec2 center{};
     bool accepted{};
     ActionResult claim = ActionResult::Unavailable;
-    bool commission{}, collect{};
 };
 
 struct CampaignPerson {

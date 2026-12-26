@@ -137,7 +137,7 @@ void escape_closes_player_info()
     GameUi ui{Language::English, {}};
     ui.start_game();
     GameInputRouter router{default_game_bindings(), GameInputContext::Gameplay};
-    for (auto page : {Character, Relations, Factions, Guide, Campaign}) {
+    for (auto page : {Character, Relations, Factions, Guide, Journal, Campaign}) {
         ui.toggle_player_info(page);
         check(ui.input_modes().inventory, "player info is open before Escape");
         InputState input;
@@ -170,6 +170,33 @@ void menu_overlay()
     check(!ui.gameplay_enabled(), "the overlay keeps gameplay suspended");
     ui.toggle_menu();
     check(ui.gameplay_enabled(), "the overlay closes without leaving stale panels behind");
+}
+
+void journal_navigation()
+{
+    using namespace lc1;
+    GameUi ui{Language::English, {}};
+    ui.start_game();
+    GameInputRouter router{default_game_bindings(), GameInputContext::Gameplay};
+    auto tap = [&](Key key) {
+        InputState input;
+        input.on_key(key, true);
+        input.on_key(key, false);
+        router.update_game(input, ui.input_modes(), false, false);
+        ui.panel_keys(router);
+    };
+
+    tap(Key::J);
+    check(ui.input_modes().inventory && !ui.gameplay_enabled(), "J opens the journal");
+    tap(Key::B);
+    check(ui.input_modes().inventory, "B switches from the journal to the character page");
+    tap(Key::J);
+    check(ui.input_modes().inventory, "J switches back to the journal");
+    tap(Key::J);
+    check(ui.gameplay_enabled(), "J closes the journal and restores gameplay");
+    ui.toggle_player_info(GameUi::Page::Journal);
+    tap(Key::J);
+    check(ui.gameplay_enabled(), "J closes a journal opened from the panel tab");
 }
 
 void map_navigation()
@@ -249,12 +276,14 @@ void construction_input()
     using enum GameAction;
     GameInputRouter router{default_game_bindings(), GameInputContext::Gameplay};
     InputState input;
-    for (auto key : {Key::MouseLeft, Key::MouseRight, Key::F})
+    for (auto key : {Key::MouseLeft, Key::MouseRight, Key::F, Key::J})
         input.on_key(key, true);
     router.update_game(input, {.building = true}, false, false);
     check(router.pressed(PlaceOrHammer) && router.held(PlaceOrHammer) &&
               router.pressed(DeliverMaterial) && router.pressed(TakeStoredItem),
           "construction consumes placement, supply and retrieval");
+    check(router.pressed(AssignBuilders) && !router.pressed(ToggleJournal),
+          "J assigns builders without opening the journal during construction");
     check(!router.pressed(SwingWeapon) && !router.pressed(FillSoil) && !router.pressed(Interact),
           "building never attacks, edits terrain or enters dialog");
     input.begin_frame();
@@ -279,6 +308,12 @@ void input_contexts()
     };
     key(Key::Digit1, {.dialog = true, .command = true});
     check(r.pressed(DialogResponse0) && !r.pressed(Group1), "dialog owns digit before command");
+    key(Key::Digit5, {.dialog = true, .service = true});
+    check(response_index(r) == 4 && !r.pressed(Group5),
+          "a fifth reply takes priority over group selection");
+    key(Key::Digit5, {.service = true});
+    check(response_index(r) == -1 && r.pressed(Group5),
+          "service alone still leaves 5 for group selection");
     key(Key::Digit2, {.service = true});
     check(r.pressed(DialogResponse1) && !r.pressed(Group2), "service keeps choice keys");
     key(Key::Digit2, {.service = true, .command = true});

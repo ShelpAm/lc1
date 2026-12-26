@@ -264,7 +264,7 @@ lc1_add_suite(game_simulation lc1_game_simulation_tests lc1_game
     INTEGRATION
         presentation_interpolation interpolation_identity control_transfer_requests_are_consumed_once
         showcase_collision configured_gravity fixed_rate_and_messages one_shot_inputs independent_players
-        client_views selection_messages observer_interest interest_crossing interest_campaign
+        client_views journal_snapshot selection_messages observer_interest interest_crossing interest_campaign
         predicted_controls predicted_motion prediction_walk_cadence prediction_stall prediction_reconciliation
         reconnect_player simultaneous_selection temporary_patrol_control
         equipment_and_tool_messages construction_messages prepared_attack_input failure_and_shutdown
@@ -300,6 +300,7 @@ lc1_add_suite(game_world lc1_game_world_tests lc1_game
         campaign_market campaign_loot campaign_horse campaign_horse_wall campaign_horse_collision
         campaign_horse_melee campaign_horse_arrow campaign_horse_fall campaign_moving_fall campaign_horse_replacement campaign_charge campaign_escape campaign_capture
         campaign_supply wound_and_detention campaign_news campaign_outpost campaign_capacity campaign_delivery
+        bounty_dialog journal_bounty journal_legacy journal_delivery journal_farm
         formation_layouts selection_orders companion_yields companion_at_contact companion_spacing crowd_settles unformed_follow formation_depth neutral_attack_order formation_recall archer_recall formation_adherence formation_commands bow_flight archery_equipment archery_damage archery_training archer_accuracy archer_reposition archery_orders archery_movement formation_fire formation_march formation_passage
         follow_detour character_contacts movement_during_npc_dialog bandit_ambush social_rules neutral_accident party_hostility service_contracts dynamic_npc_roster world_and_save reload_world world_applies_control
         player_movement_and_save attack_animation_timing house_patrol_save
@@ -327,7 +328,7 @@ lc1_add_suite(game_ui lc1_game_ui_tests lc1_game
     SOURCES game-ui.cpp
     UNIT
         panel_input_gate escape_closes_player_info menu_overlay panel_binding quick_save_binding
-        input_contexts map_navigation map_input_capture construction_input keyboard_orders selection_keys
+        input_contexts journal_navigation map_navigation map_input_capture construction_input keyboard_orders selection_keys
     RUNTIME language_settings language_fallback
 )
 

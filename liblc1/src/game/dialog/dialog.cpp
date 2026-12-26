@@ -342,11 +342,85 @@ bool Dialog::available(DialogChoice const &choice) const
     return true;
 }
 
+void Dialog::offer_bounties(std::vector<DialogBounty> offers)
+{
+    state_.bounties = std::move(offers);
+}
+
+std::span<std::string_view const> Dialog::bounty_choices() const
+{
+    static constexpr std::string_view ask[]{"bounty_ask"};
+    static constexpr std::string_view single[]{"bounty_accept", "bounty_back"};
+    static constexpr std::string_view collect[]{"bounty_collect", "bounty_back"};
+    static constexpr std::string_view payments[]{"bounty_collect", "bounty_next", "bounty_previous",
+                                                 "bounty_back"};
+    static constexpr std::string_view browse[]{"bounty_accept", "bounty_next", "bounty_previous",
+                                               "bounty_back"};
+    static constexpr std::string_view receipt[]{"bounty_back"};
+    if (state_.bounties.empty() || respondent() != state_.talker ||
+        current_node_id() != script_->entry)
+        return {};
+    if (!state_.bounty_index)
+        return ask;
+    auto const &bounty = state_.bounties[*state_.bounty_index];
+    if (!bounty.pending())
+        return receipt;
+    if (bounty.status == DialogBounty::Status::Payable) {
+        if (state_.bounties.size() == 1)
+            return collect;
+        return payments;
+    }
+    if (state_.bounties.size() == 1)
+        return single;
+    return browse;
+}
+
+std::size_t Dialog::response_count() const
+{
+    return (state_.bounty_index ? 0 : state_.visible_choices.size()) + bounty_choices().size();
+}
+
+DialogBounty const *Dialog::bounty_request(Character const &actor, int response_index) const
+{
+    if (respondent() != &actor || !state_.bounty_index || response_index < 0)
+        return nullptr;
+    auto const choice = response_id(response_index);
+    if (choice != "bounty_accept" && choice != "bounty_collect")
+        return nullptr;
+    return &state_.bounties[*state_.bounty_index];
+}
+
+void Dialog::resolve_bounty(bool success)
+{
+    using enum DialogBounty::Status;
+    auto &status = state_.bounties[*state_.bounty_index].status;
+    status = !success ? Unavailable : status == Payable ? Paid : Accepted;
+}
+
 void Dialog::respond(Character &character, int response_index)
 {
     if (respondent() != &character || response_index < 0 ||
-        static_cast<std::size_t>(response_index) >= state_.visible_choices.size())
+        static_cast<std::size_t>(response_index) >= response_count())
         return;
+    if (state_.bounty_index) {
+        auto &index = *state_.bounty_index;
+        auto const id = response_id(response_index);
+        if (id == "bounty_next")
+            index = (index + 1) % state_.bounties.size();
+        else if (id == "bounty_previous")
+            index = (index + state_.bounties.size() - 1) % state_.bounties.size();
+        else if (id == "bounty_back") {
+            if (!state_.bounties[index].pending())
+                state_.bounties.erase(state_.bounties.begin() + index);
+            state_.bounty_index.reset();
+            refresh();
+        }
+        return;
+    }
+    if (static_cast<std::size_t>(response_index) == state_.visible_choices.size()) {
+        state_.bounty_index = 0;
+        return;
+    }
     auto const choice_index = state_.visible_choices[response_index];
     auto const &choice = script_->nodes[state_.node_index].choices[choice_index];
     auto const item_id = script_->nodes[state_.node_index].salvage_item.value();
@@ -523,21 +597,26 @@ std::string_view Dialog::current_node_id() const
 
 DialogAction Dialog::response_action(std::size_t index) const
 {
-    if (!response_available(index))
+    if (state_.bounty_index || index >= state_.visible_choices.size() || !response_available(index))
         return DialogAction::None;
     return script_->nodes[state_.node_index].choices[state_.visible_choices[index]].action;
 }
 
 bool Dialog::response_available(std::size_t index) const
 {
-    return index < state_.visible_choices.size() &&
-           available(script_->nodes[state_.node_index].choices[state_.visible_choices[index]]);
+    if (state_.bounty_index || index >= state_.visible_choices.size())
+        return index < response_count();
+    return available(script_->nodes[state_.node_index].choices[state_.visible_choices[index]]);
 }
 
 std::string_view Dialog::response_id(std::size_t index) const
 {
-    if (index >= state_.visible_choices.size())
+    if (index >= response_count())
         return {};
+    if (state_.bounty_index)
+        return bounty_choices()[index];
+    if (index == state_.visible_choices.size())
+        return bounty_choices().front();
     return script_->nodes[state_.node_index].choices[state_.visible_choices[index]].id;
 }
 
@@ -820,7 +899,9 @@ DialogLine Dialog::line(std::string_view dialog_id) const
             .talker_name = state_.talker->name(),
             .target_name = state_.target->name(),
             .salvage_reward = state_.salvage_reward,
-            .details = state_.details};
+            .details = state_.details,
+            .bounty = state_.bounty_index ? std::optional{state_.bounties[*state_.bounty_index]}
+                                          : std::nullopt};
 }
 
 } // namespace lc1

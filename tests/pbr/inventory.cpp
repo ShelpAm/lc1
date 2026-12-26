@@ -20,6 +20,7 @@
 #include <format>
 #include <imgui.h>
 #include <imgui_freetype.h>
+#include <imgui_impl_glfw.h>
 #include <imgui_impl_vulkan.h>
 #include <optional>
 #include <ranges>
@@ -209,6 +210,9 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
     ui.toggle_player_info();
     auto &io = ImGui::GetIO();
     io.IniFilename = nullptr;
+    // Simulate entering the hidden window so GLFW's focused-window fallback does not
+    // overwrite the test's mouse positions with the desktop cursor each frame.
+    ImGui_ImplGlfw_CursorEnterCallback(window.handle(), GLFW_TRUE);
     io.DisplaySize = {1280, 900};
     io.DeltaTime = 1.0F / 30.0F;
     lc1::scene::Scene backdrop;
@@ -325,6 +329,8 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
                                                     .responses = {}};
                 for (auto const &choice : entry.choices)
                     player.dialog->responses.push_back(choice.id);
+                if (market)
+                    player.dialog->responses.push_back("bounty_ask");
                 auto const saved_scale = io.DisplayFramebufferScale;
                 io.DisplayFramebufferScale = {1.875F, 1.875F};
                 auto const prompts =
@@ -353,7 +359,44 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
                               prompts, [&](auto const &label) { return label.text == expected; }),
                           "localized service choices follow dialog order");
                 }
-                if (!market) {
+                if (market) {
+                    auto const &messages = presentation.dialogs(ui.language());
+                    auto const ask = std::format("{}. {}", player.dialog->responses.size(),
+                                                 messages.response(line, "bounty_ask"));
+                    check(std::ranges::any_of(prompts,
+                                              [&](auto const &label) { return label.text == ask; }),
+                          "the merchant appends a numbered bounty inquiry after existing services");
+                    using enum lc1::DialogBounty::Status;
+                    for (auto status : {Offered, Payable}) {
+                        auto const payable = status == Payable;
+                        speaker.speech->bounty =
+                            lc1::DialogBounty{201, payable ? 0U : 5U, 15, 34, 35, status};
+                        player.dialog->responses = {payable ? "bounty_collect" : "bounty_accept",
+                                                    "bounty_next", "bounty_previous",
+                                                    "bounty_back"};
+                        auto const quote =
+                            ui.screen_labels(state, lc1::PlayerId{1}, presentation, {1280, 900});
+                        auto const speech = messages.speech(*speaker.speech);
+                        auto const choice =
+                            messages.response(*speaker.speech, player.dialog->responses.front());
+                        check(std::ranges::any_of(
+                                  quote,
+                                  [&](auto const &label) { return label.text.contains(speech); }) &&
+                                  std::ranges::any_of(quote,
+                                                      [&](auto const &label) {
+                                                          return label.text == "1. " + choice;
+                                                      }),
+                              "the merchant explains the camp and displays the appropriate reply");
+                        auto const dialog =
+                            capture(device, renderer, frames[frame % 2], camera, backdrop,
+                                    {1280, 900}, {}, vk::Format::eR8G8B8A8Unorm,
+                                    {.font = &presentation.font(), .world = {}, .screen = quote});
+                        save_capture(dialog, std::format("artifacts/bounty{}-{}.ppm",
+                                                         payable ? "-collect" : "",
+                                                         frame == 11 ? "en-US" : "zh-CN"));
+                    }
+                }
+                else {
                     auto const dialog =
                         capture(device, renderer, frames[frame % 2], camera, backdrop, {1280, 900},
                                 {}, vk::Format::eR8G8B8A8Unorm,
@@ -402,6 +445,30 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
     if (state.campaign) {
         ui.toggle_player_info(Page::Campaign);
         capture_page("campaign");
+        ui.toggle_player_info(Page::Journal);
+        capture_page("journal-leads");
+        auto &journal = state.campaign->journal.value();
+        auto const saved = journal;
+        using enum lc1::QuestStage;
+        if (!state.campaign->camps.empty() && !state.campaign->markets.empty()) {
+            auto const camp = state.campaign->camps.front().party;
+            auto const vendor = state.campaign->markets.front().vendor;
+            journal.push_back({id.value,
+                               lc1::QuestKind::Bounty,
+                               camp,
+                               15,
+                               {{Accepted, 9.25}, {Cleared, 13.4}, {Secured, 14.5}},
+                               vendor});
+            journal.push_back(
+                {id.value, lc1::QuestKind::Delivery, vendor, 7, {{Shortage, 8}, {Delivered, 9}}});
+            capture_page("journal");
+            check(!ui.character_preview(), "the journal does not request a character preview");
+            ui.set_language(lc1::Language::English);
+            draw_page();
+            save_capture(capture_overlay(0), "artifacts/journal-en-US.ppm");
+            ui.set_language(lc1::Language::SimplifiedChinese);
+            journal = saved;
+        }
     }
     ui.toggle_player_info(Page::Factions);
     capture_page("factions");
