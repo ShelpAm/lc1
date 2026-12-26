@@ -105,15 +105,15 @@ struct Writer {
             count(v.index());
             std::visit([&](auto const &value) { write(value); }, v);
         }
-        else if constexpr (requires { v.value(); }) {
-            write(v.value());
-        }
         else if constexpr (requires {
                                v.length();
                                v[0];
                            }) {
             for (int i = 0; i < v.length(); ++i)
                 write(v[i]);
+        }
+        else if constexpr (requires { v.value(); }) {
+            write(v.value());
         }
         else if constexpr (std::ranges::range<T>) {
             if constexpr (IsVector<T>::value)
@@ -233,12 +233,17 @@ struct Reader {
             for (auto n = count(); n; --n) {
                 auto key = get<typename T::key_type>();
                 using Value = typename T::mapped_type;
+                // MSVC 19.51 can evaluate get() calls in a braced constructor in reverse order.
                 if constexpr (std::same_as<Value, Equipment>) {
-                    v.emplace(key, Equipment{key, get<EquipmentType>(), get<EquipmentProperty>()});
+                    auto const type = get<EquipmentType>();
+                    auto const property = get<EquipmentProperty>();
+                    v.emplace(key, Equipment{key, type, property});
                 }
                 else if constexpr (std::same_as<Value, WeaponDefinition>) {
-                    v.emplace(key, WeaponDefinition{key, get<WeaponProperty>(), get<ModelConfig>(),
-                                                    get<WeaponAction>()});
+                    auto const property = get<WeaponProperty>();
+                    auto model = get<ModelConfig>();
+                    auto const action = get<WeaponAction>();
+                    v.emplace(key, WeaponDefinition{key, property, std::move(model), action});
                 }
                 else
                     v.emplace(key, get<Value>());
@@ -252,15 +257,15 @@ struct Reader {
                 ((index == I ? read(v.template emplace<I>()) : void()), ...);
             }(std::make_index_sequence<std::variant_size_v<T>>{});
         }
-        else if constexpr (requires { v.value(); }) {
-            read(v.value());
-        }
         else if constexpr (requires {
                                v.length();
                                v[0];
                            }) {
             for (int i = 0; i < v.length(); ++i)
                 read(v[i]);
+        }
+        else if constexpr (requires { v.value(); }) {
+            read(v.value());
         }
         else if constexpr (IsVector<T>::value) {
             v.clear();
