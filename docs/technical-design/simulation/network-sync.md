@@ -30,9 +30,11 @@ AOI 沿用 v2 的模型定义和分页格式。v3 在 `PlayerSnapshot` 增加本
 
 初次连接到收到首份 Snapshot 共用 15 秒超时。Client 超时日志标明卡在 TCP 连接、发送 `Hello`、等待 `Welcome` 或等待首份 Snapshot 的哪一步。协议不匹配时，Server 在 `Welcome` 的错误消息中给出自己的版本，Client 报出连接地址、本地版本和拒绝原因。没有收到 `Welcome` 时无法判断远端版本。
 
-[协议 v5](../../../liblc1/src/game/session/protocol.cpp)面向 64 位小端构建。按声明顺序编码字段，容器用 32 位长度，枚举用 underlying type，指针和 padding 不进入消息。修改数据布局时，两端一起更新并递增协议版本。Client 在收到第一份完整快照后才构造表现资源。
+[协议 v8](../../../liblc1/src/game/session/protocol.cpp)面向 64 位小端构建。按声明顺序编码字段，容器用 32 位长度，枚举用 underlying type，指针和 padding 不进入消息。修改数据布局时，两端一起更新并递增协议版本。Client 在收到第一份完整快照后才构造表现资源。
 
 - 每条连接各自维护 Delta Snapshot 的基准。世界字段和各角色按 ID 独立做字节 XOR，再用 Zstd 压缩。名册改变时重发名册和模型定义。装备和武器目录随第一份快照下发。
+- 从 v8 起，水面使用独立的 XOR 基准。区域水体按[存档](../save-data.md#地形编辑)中的格点顺序排列，每格为 int32 水深（mm）和两个 int16 水平速度（cm/s）。Client 从本地地图还原坐标。水面没有变化时沿用上一份快照。
+- v8 的 `PlayerControls` 分开发送右键按下和按住状态，详细角色快照同步 Server 判定的[防御状态](../character.md#近战命中受击与死亡)。
 - 远处名册使用 [Simulation LOD](simulation-lod.md) 的不可变页，按位标记变化的槽位。进入详细名单时清空远处槽位。地形编辑、废墟、动态建筑碰撞体和水面在对应记录变化时发送。
 - 每次写入结束后再取最新快照，慢连接可以跳过中间 tick。发送端用上次已发送的记录作为基准。接收端按流顺序解码，保留最近两个不同 tick 的快照，插值在 Client 完成。其他玩家的 `PlayerSnapshot` 只保留角色绑定。
 - Client 不提供存读档、调速和调试地形编辑。Server 退出时不会写回存档。[玩家建造](../construction.md)和挖掘仍走玩家输入。
@@ -44,12 +46,13 @@ AOI 沿用 v2 的模型定义和分页格式。v3 在 `PlayerSnapshot` 增加本
 - `GameClient::send` 按输入序号和本地 `steady_clock` 时间记录移动、转向和跳跃。第一、第三人称在当帧相机、模型和瞄准取样前就应用本帧鼠标位移。Alt 自由观察仍只影响镜头。
 - 收到新 Snapshot 后，Client 从本人最新的权威姿态、接地标记、竖直速度和实际移动参数开始重放。按 `input_sequence` 丢弃已确认输入，保留持续控制。实际消费边界由 Server 决定。
 - 同一倍率下，Client 按相邻 Snapshot 的 tick 差和 tick rate 推进本地重放起点。确认数量和到包间隔的波动不会改变持续行走的步长。起步或起跳尚未确认时，保留从按键时刻开始的运动。早于重放起点的输入仍更新朝向和按键状态，已经模拟的时间不重复积分。已跨过完整 tick 的待确认输入按 tick 合并。切换倍率或延迟超过预测上限时重新对齐。
-- Client 复用 `CharacterMotion`、`WorldCollision` 和控制器的方向计算，使用最近收到的地形、树木、矿点、角色和坐骑碰撞体。步态速度取 Server 当前值。姿态切换、动画驱动位移、受击和移动障碍可能产生误差。
+- Client 复用 `CharacterMotion`、`WorldCollision` 和控制器的方向计算，使用最近收到的地形、树木、矿点、角色和坐骑碰撞体。步态速度取 Server 当前值。姿态切换、受击和移动障碍可能产生误差。
+- v8 在首份 Snapshot 的 `WorldDefinitions` 中下发 Server 加载的 `movement_profile`。本人步行动画驱动移动时，`PlayerMotion` 携带 profile ID、当前 clip 和进度、转身起始 yaw、移动方向和速度限制。两端共用 [`AnimationMotionState::advance`](../../../liblc1/src/game/character/animation-motion.cpp)，按同一进度计算身体朝向、位移和骨骼采样时间。原地转身时双脚所在的位置不随按键平移，松键后仍按 clip 减速。近战动作保留 Server 发布的攻击进度。
 - 每次从权威状态最多预测 0.25 个模拟秒。小的位置误差在一个 tick 内消除，超过身高的差异直接采用校正后的位置。校正偏移只用于显示。失去行动能力或换角时清空本地预测。没有战斗 Rewind。
 
 ## 验证
 
-从项目根目录运行 `ctest --test-dir build/linux-x86_64/Release -R '^game_simulation[.]predict' --output-on-failure`，验证回包前的输入响应、运动重放、碰撞与位置校正。
+从项目根目录运行 `ctest --test-dir build/linux-x86_64/Release -R '^game_simulation[.]predict' --output-on-failure`，验证回包前的输入响应、转身与起停动画、运动重放、碰撞与位置校正。
 
 从项目根目录构建独立 benchmark，然后进入构建目录运行。
 

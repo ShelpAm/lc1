@@ -1,0 +1,19 @@
+version: 1
+settings:
+  start_distance: 4
+  end_distance: 5
+  line_seconds: 1
+  cooldown_seconds: 2
+  initial_delay: 0
+  max_duration: 30
+scripts:
+  - {id: visitor, file: greeting.yaml}
+  - {id: orders, file: companion.yaml}
+  - {id: idle, file: small-talk.yaml}
+rules:
+  - {trigger: Interaction, talker: 0, target: 0, conditions: [TargetHurt], dialog: orders, openings: [reply]}
+  - {trigger: Interaction, talker: 0, target: 0, conditions: [TargetWaiting], dialog: orders}
+  - {trigger: Interaction, talker: 0, target: 0, conditions: [TargetOutOfArrows], dialog: orders, openings: [reply]}
+  - {trigger: Interaction, talker: 0, target: 0, conditions: [TargetHasBow], dialog: orders}
+  - {trigger: Interaction, talker: 0, target: 0, conditions: [Always], dialog: visitor, openings: [greeting, news]}
+  - {trigger: Nearby, talker: 0, target: 0, conditions: [Always], dialog: idle, openings: [request, reply]}

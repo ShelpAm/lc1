@@ -1,4 +1,4 @@
 wages:
-  text: Two weeks without pay, {target_name}. Pay me before the next payday or I leave.
+  text: Two weeks and I haven't seen a coin. If I'm still owed come payday, I walk.
   choices:
-    acknowledge: I understand.
+    acknowledge: I hear you. I'll see to it.

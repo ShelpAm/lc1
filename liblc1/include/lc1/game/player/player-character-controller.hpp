@@ -56,7 +56,8 @@ struct PlayerControls {
     float flight_vertical = 0;
     bool jump = false;
     bool swing_weapon = false;
-    bool fill_soil = false;
+    bool secondary_pressed = false;
+    bool secondary_held = false;
     bool hold_attack = false;
     bool release_attack = false;
     bool cancel_attack =

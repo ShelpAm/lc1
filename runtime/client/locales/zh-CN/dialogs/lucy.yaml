@@ -1,36 +1,45 @@
 hello:
-  text: "进来暖暖吧。楼上只有一张床，想住就早些说。"
-  choices:
-    food: "吃点东西。"
-    room: "我想问问房间。"
-    news: "这儿有什么消息？"
-    bye: "告辞。"
+  text: 饿了就坐，困了可得先问我一声。楼上就一张床。
+  choices: &hello_choices
+    food: 还有吃的吗？
+    room: 问问楼上那张床。
+    news: 最近都在聊什么？
+    bye: 我等个人。
+needle:
+  text: 坐之前先摸摸凳子。艾洛老把针落在上头。
+  choices: *hello_choices
 food:
-  text: "中午我去罗莎那儿买粮。一袋正好够做两份。"
+  text: 我中午去罗莎那儿买粮。一袋做两份，卖完就得等了。
   choices:
-    meal: "给我包一份。"
-    treat: "我请艾洛吃一份。"
-    back: "再问件事。"
+    meal: 给我包一份。
+    treat: 给艾洛来一份，我请。
+    sacks: 你这儿的空粮袋呢？
+    back: 等会儿再点。
+sacks:
+  text: 放窗边。艾洛每回都说碍事，偏又不让我挪。
+  choices:
+    treat: 给他送份饭，算我的。
+    back: 我懂了。还有什么？
 room:
-  text: "楼梯在北边。明早八点退房，提前走也不退钱。"
+  text: 床钱两枚，早上八点退房。提早走也不退钱。楼梯在北边。
   choices:
-    rent: "给我留床。"
-    checkout: "我来退房。"
-    back: "再问件事。"
+    rent: 床给我留着。
+    checkout: 我来退房。
+    back: 容我想想。
 news:
-  text: 你问商路上的事啊？
+  text: 商路上的事，我得等人捎信。
   choices:
-    job: "这附近有人需要帮忙吗？"
-    hire: "我想雇几个帮手。"
-    back: "再问件事。"
+    job: 有人出钱找帮手吗？
+    hire: 我倒是想雇几个人。
+    back: 先说吃住吧。
 job:
-  text: 让我想想。
+  text: 我翻翻账本。
   choices:
-    reward: 我们有赏金可领吗？
-    back: "再问件事。"
-    bye: "告辞。"
+    reward: 我们队的赏金能领了吗？
+    back: 还有别的消息吗？
+    bye: 我去看看。
 hire:
-  text: "赫尔曼和克莱尔常在窗边等活。要是还在，价钱跟他们本人谈。"
+  text: 看看窗边。赫尔曼挑活，克莱尔挑人。价钱你自己跟他们谈。
   choices:
-    back: "再问件事。"
-    bye: "告辞。"
+    back: 还有别的消息吗？
+    bye: 我自己去谈。

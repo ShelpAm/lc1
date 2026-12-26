@@ -16,6 +16,7 @@ struct CombatPressure {
 };
 
 enum class CombatBehavior { Defensive, Aggressive };
+enum class IncomingAttack { Melee, Arrow };
 enum class AttackDirection { Overhead, Left, Right, Thrust };
 
 // A committed AI strike survives a save, including already resolved contacts.

@@ -1,10 +1,31 @@
 hello:
-  text: 我替村里送粮，常去集市。
+  text: 怪了。这袋子昨天还漏粮呢。
   choices:
-    road: 听说什么新鲜事了吗？
-    bye: 告辞。
+    stitches: 谁给你补的？
+    road: 你常来送粮，路上还好吗？
+    bye: 不漏就好。
+morning:
+  text: 我每天八点来卖粮，总有人比我还早。
+  choices:
+    stitches: 谁这么早？
+    road: 今天摊上什么行情？
+    bye: 明早我也来瞧瞧。
+stitches:
+  text: 不知道。空袋子一夜就补好了，每个破口上都绣了条小鱼。
+  choices:
+    why: 给粮袋绣鱼？
+    lucy: 酒馆也用你的袋子吗？
+fish:
+  text: 嗯。最小那条，眼睛还是个死结。拆了怪可惜的。
+  choices:
+    lucy: 这袋子都经谁的手？
+    bye: 留着吧，挺好看的。
+tavern:
+  text: 罗莎收粮，露西中午来买。空袋子从酒馆捎回来，我再拿走。
+  choices:
+    bye: 那我去酒馆瞧瞧。
 road:
-  text: 我在粮摊那边听说了些事。
+  text: 我早上在摊前听了几句。
   choices:
-    back: 再问件事。
-    bye: 告辞。
+    back: 再看看那只袋子。
+    bye: 不耽误你了。

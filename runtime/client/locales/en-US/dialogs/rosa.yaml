@@ -1,24 +1,33 @@
 hello:
-  text: I trade grain and timber. What have you got?
-  choices:
-    grain: "Let me see your grain."
-    wood: "Do you trade timber?"
+  text: Grain by the sack, wood by the bundle. Which'll it be?
+  choices: &hello_choices
+    grain: What's the price of grain?
+    wood: Let's talk timber.
     road: How are the roads?
-    bye: "Farewell."
+    bye: I'll look around.
+thread:
+  text: Mind those empty sacks. Toma needs them back.
+  choices: *hello_choices
 grain:
-  text: "One sack at a time. The last one costs a coin more."
+  text: One sack at a time. Check the price first. The last sack costs more.
   choices:
-    buy: "Buy one sack."
-    sell: "Sell one sack."
-    back: "One more thing."
+    buy: I'll buy a sack.
+    sell: I'll sell you a sack.
+    fish: Did you stitch this fish?
+    back: Let's leave the grain for now.
+fish:
+  text: Who has time for that? No fish when the sacks leave for the tavern. Plenty when they come back.
+  choices:
+    grain: Back to the price.
+    bye: I'll ask at the tavern.
 wood:
-  text: "Tied bundles only. One coin either way."
+  text: Tie it tight. I don't want to count it twice. A coin a bundle either way.
   choices:
-    buy: "Buy a bundle."
-    sell: "Sell a bundle."
-    back: "One more thing."
+    buy: I'll buy a bundle.
+    sell: I'll sell you this bundle.
+    back: What else have you got?
 road:
-  text: As for the latest news…
+  text: I hear all sorts at this stall.
   choices:
-    back: One more thing.
-    bye: Farewell.
+    back: Let's do business.
+    bye: Thanks for the tip.

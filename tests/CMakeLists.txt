@@ -127,7 +127,10 @@ target_compile_definitions(lc1_population_benchmark PRIVATE LC1_TEST_FIXTURES_DI
 lc1_add_suite(terrain lc1_terrain_tests lc1_game
     SOURCES terrain.cpp
     UNIT terrain_edits terrain_materials terrain_surface terrain_backfill tunnel_collision terrain_stability water_inertia water_cycle dry_excavation spring_source mountain_stream divert_river foundation_failure
+        regional_flow regional_shallows regional_dam regional_diversion regional_weather
+        shovel_riverbank shovel_river_edge
     INTEGRATION terrain_save terrain_generated terrain_simulation cave_traversal ridge_traversal pit_rim landscape_save
+    RUNTIME present_water present_water_sync
 )
 target_link_libraries(lc1_terrain_tests PRIVATE lc1_server)
 
@@ -180,7 +183,7 @@ lc1_add_suite(combat lc1_combat_tests lc1_game
     SOURCES combat.cpp
     UNIT
         axe_tree_hits fallen_tree_processing overhead_reaches_log_underfoot
-        directional_attacks polymorphic_weapon_use damage_and_reactions
+        directional_attacks frontal_guard shield_guard polymorphic_weapon_use damage_and_reactions
         weapon_swap_during_swing interrupted_draw
         preparation_allows_movement attack_blocks_locomotion
         gameplay_controls_attack_duration attack_timing_and_deduplication
@@ -193,7 +196,7 @@ lc1_add_suite(dialog lc1_dialog_tests lc1_game
     INPUT "${fixtures}/dialogs/catalog.yaml"
     SOURCES dialog.cpp
     INTEGRATION
-        rules_and_lifecycle npc_initiates_and_player_decides
+        rules_and_lifecycle opening_selection bounty_opening archer_opening npc_initiates_and_player_decides
         two_human_participants npc_policy_and_limits
         ambient_scheduling_and_patrol nearby_search_boundaries invalid_catalogs
         unicode_catalog
@@ -227,7 +230,7 @@ lc1_add_suite(model_animation lc1_model_animation_tests lc1_game
     UNIT
         linear_and_independent_playback steps_and_rotations
         invalid_data_and_atomic_updates mesh_expansion_and_character_content
-        definition_outlives_geometry flashlight_content boxing_pose player_nod_clip
+        definition_outlives_geometry flashlight_content boxing_pose guard_pose player_nod_clip
         first_person_visibility_mask
     INTEGRATION imported_player_and_weapon
 )
@@ -264,10 +267,12 @@ lc1_add_suite(game_simulation lc1_game_simulation_tests lc1_game
     INTEGRATION
         presentation_interpolation interpolation_identity control_transfer_requests_are_consumed_once
         showcase_collision configured_gravity fixed_rate_and_messages one_shot_inputs independent_players
-        client_views journal_snapshot selection_messages observer_interest interest_crossing interest_campaign
-        predicted_controls predicted_motion prediction_walk_cadence prediction_stall prediction_reconciliation
+        client_views journal_snapshot selection_messages observer_interest interest_crossing interest_campaign camp_reinforcement
+        predicted_controls predicted_motion prediction_animation_motion prediction_animated_controls
+        prediction_animated_look
+        prediction_walk_cadence prediction_stall prediction_reconciliation
         reconnect_player simultaneous_selection temporary_patrol_control
-        equipment_and_tool_messages construction_messages prepared_attack_input failure_and_shutdown
+        equipment_and_tool_messages construction_messages prepared_attack_input guard_input failure_and_shutdown
 )
 target_link_libraries(lc1_game_simulation_tests PRIVATE lc1_server)
 
@@ -320,7 +325,7 @@ lc1_add_suite(player_view lc1_player_view_tests lc1_game
         disabled_input_preserves_pose independent_capture_gates
         pointer_pan_and_recenter_priority first_person_pitch_axes
         animated_eye_mount long_frame_camera_pan directional_mouse_input
-        weapon_mouse_binding third_person_follow third_person_collision
+        weapon_mouse_binding guard_mouse_binding guard_attack_priority third_person_follow third_person_collision
     RUNTIME villager_eye_forward
 )
 

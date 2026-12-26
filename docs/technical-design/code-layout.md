@@ -250,7 +250,7 @@ Client 持有模型、音频、字体、表现配置、画质和本地偏好。S
 
 输入、快照指针和存档请求由短时间持有的同一个 mutex 保护；推进世界、复制快照和序列化
 在锁外执行。快照拥有动态值并共享不可变 definitions，不包含指向活动世界的借用；主线程可继续持有旧快照。
-`WorldDefinitions` 保存 equipment 与 weapon catalog，每次 `GameWorld::load()` 装配一次。
+`WorldDefinitions` 保存 equipment、weapon catalog 和[本地预测使用的运动配置](simulation/network-sync.md#本地预测与校正)，每次 `GameWorld::load()` 装配一次。
 `WorldSnapshot::definitions` 和 `CharacterSnapshot::model` 分别持有 catalog 与角色 `ModelConfig` 的 `shared_ptr<const ...>`。
 `capture_world()` 和 `interpolate_world()` 保留这些 handles，不逐 tick 复制 definitions 或合并 animation bindings。
 reload 创建新的 definitions；旧 snapshot 保留旧 definitions，直到最后一个持有者释放。

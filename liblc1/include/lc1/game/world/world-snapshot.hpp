@@ -55,6 +55,7 @@ struct CharacterSnapshot {
     AttackDirection attack_direction = AttackDirection::Overhead;
     float attack_phase = 2;
     bool preparing_attack = false;
+    bool guarding = false;
     std::optional<float> bow_draw{};
     glm::vec3 bow_aim{0, 0, -1};
     float stamina = 1, bow_release = 0;
@@ -120,6 +121,7 @@ struct WorldDefinitions {
     ConstructionSettings construction{};
     std::map<std::uint32_t, Equipment> equipments;
     std::map<std::uint32_t, WeaponDefinition> weapons;
+    std::map<std::string, AnimationMotion> motion_profiles;
 };
 
 // Values and shared immutable definitions only. Public character state and per-player state have

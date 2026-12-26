@@ -326,6 +326,59 @@ void directional_attacks()
     check(!cancelled.attacker.preparing_attack(), "being hit interrupts preparation");
 }
 
+void frontal_guard()
+{
+    using namespace lc1;
+    Continent world{terrain({})};
+    MeleeWeapon sword{game::sword.keyid, {.attack = 10, .range = 1.5F}};
+    for (bool armed : {false, true}) {
+        for (bool facing : {false, true}) {
+            Character attacker{world, {}, config(1, &sword)};
+            Character defender{
+                world, {.position = {0, 0, -1}}, config(2, armed ? &sword : nullptr)};
+            std::array targets{&defender};
+            auto strike = [&] {
+                attacker.execute({.swing_weapon = true}, combat::swing_duration, world);
+                resolve_melee(attacker, targets, world);
+            };
+            auto const health = defender.health().current();
+            defender.execute({.body_yaw = facing ? 180.F : 0.F, .guard = true}, 0, world);
+            check(!defender.blocks_attack(attacker.position(), IncomingAttack::Arrow),
+                  "a guard without a shield cannot stop an arrow");
+            strike();
+            if (!facing) {
+                check(defender.health().current() == health - 10 && !defender.guarding(),
+                      "a hit from behind bypasses and interrupts the guard");
+                continue;
+            }
+            check(defender.health().current() == health && !defender.hit_sequence(),
+                  "a frontal guard stops the blade without staggering");
+            defender.execute({}, 0, world);
+            attacker.update(combat::cooldown, world);
+            strike();
+            check(defender.health().current() == health - 10,
+                  "lowering the guard exposes the same target to the next swing");
+        }
+    }
+}
+
+void shield_guard()
+{
+    using namespace lc1;
+    Continent world{terrain({})};
+    Equipment shield{9, EquipmentType::Shield, {}};
+    Character defender{world, {}, {.keyid = 1, .equipment = {{EquipmentType::Shield, &shield}}}};
+    glm::vec3 const front{0, 0, -1}, flank{1, 0, -1};
+    for (auto attack : {IncomingAttack::Melee, IncomingAttack::Arrow}) {
+        defender.execute({}, 0, world);
+        check(defender.blocks_attack(front, attack) && !defender.blocks_attack(flank, attack),
+              "the resting shield still protects the front");
+        defender.execute({.guard = true}, 0, world);
+        check(defender.blocks_attack(flank, attack) && !defender.blocks_attack(-front, attack),
+              "raising the shield covers an oblique attack but leaves the back exposed");
+    }
+}
+
 void polymorphic_weapon_use()
 {
     static_assert(std::has_virtual_destructor_v<lc1::Weapon>);

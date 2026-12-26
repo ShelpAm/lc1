@@ -1,10 +1,31 @@
 hello:
-  text: I haul grain to the market.
+  text: That's odd. This sack was leaking grain yesterday.
   choices:
-    road: Heard any news?
-    bye: Farewell.
+    stitches: Who patched it?
+    road: How's the road on your grain run?
+    bye: Lucky you.
+morning:
+  text: I bring grain at eight. Someone always beats me here.
+  choices:
+    stitches: Who's up that early?
+    road: Any word from the stall?
+    bye: I'll look in tomorrow morning.
+stitches:
+  text: Wish I knew. Every tear gets mended overnight, with a little fish stitched over it.
+  choices:
+    why: A fish on a grain sack?
+    lucy: Do your sacks go to the tavern?
+fish:
+  text: Aye. The tiniest one has a knot for an eye. Haven't the heart to unpick it.
+  choices:
+    lucy: Who handles the sacks?
+    bye: Keep it. Suits the sack.
+tavern:
+  text: Rosa buys the grain. Lucy comes at noon. I pick up the empties when they come back from the tavern.
+  choices:
+    bye: I'll look in at the tavern.
 road:
-  text: Here’s what I heard at the market.
+  text: I caught a bit of talk by the stall.
   choices:
-    back: One more thing.
-    bye: Farewell.
+    back: Let me see that sack again.
+    bye: I'll let you work.

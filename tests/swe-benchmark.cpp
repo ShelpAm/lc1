@@ -189,6 +189,40 @@ int main(int argc, char **argv)
     auto const cfg = SimulationSettings::load("runtime/server");
     auto const land = Continent::make_present();
     Terrain terrain;
+    if (argc == 2 && std::string_view(argv[1]) == "--regional") {
+        Hydrology water;
+        water.load(land, terrain, {}, cfg.hydrology, cfg.weather, cfg.world);
+        auto const hz = cfg.world.tick_rate;
+        std::vector<double> costs;
+        auto previous = water.surface();
+        auto const start = Clock::now();
+        for (unsigned tick = 1; tick <= 600 * hz; ++tick) {
+            auto const begin = Clock::now();
+            water.update(land, terrain, 1.F / hz);
+            if (previous == water.surface())
+                continue;
+            previous = water.surface();
+            costs.push_back(
+                std::chrono::duration<double, std::milli>(Clock::now() - begin).count());
+            if (tick % (60 * hz) == 0) {
+                auto const &river = previous->regional;
+                std::cout << std::format(
+                    "t={} wet={} moving={} fine={}\n", tick / hz,
+                    std::ranges::count_if(river, [](auto r) { return r.depth_mm >= 5; }),
+                    std::ranges::count_if(river, [](auto r) { return r.x_cm_s || r.z_cm_s; }),
+                    previous->columns.size());
+            }
+        }
+        auto const time = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        check(!costs.empty(), "no water updates");
+        std::ranges::sort(costs);
+        std::cout << std::format("regional={} world_tick_mean_ms={:.3f} published={} "
+                                 "median_ms={:.3f} p95_ms={:.3f} max_ms={:.3f}\n",
+                                 previous->regional.size(), time / (600 * hz), costs.size(),
+                                 costs[costs.size() / 2], costs[costs.size() * 95 / 100],
+                                 costs.back());
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--compare") {
         for (bool mixed : {false, true}) {
             auto settings = cfg.hydrology;

@@ -75,10 +75,9 @@ class TextPass {
     ~TextPass() = default;
 
     // One draw for all items. The caller has already begun rendering with the
-    // scene's colour and depth attachments and set the matching viewport; the
-    // pushed transform is the camera's view projection.
+    // scene's colour and depth attachments and set the matching viewport.
     void draw_world(CommandBuffer &commands, FrameResources &resources, GpuFont const &font,
-                    std::span<WorldTextItem const> items, glm::mat4 const &view_projection);
+                    std::span<WorldTextItem const> items);
 
     // One draw for all items, into the caller's begun rendering of the output
     // target. `extent` is that target's; item positions are top-left-origin
@@ -89,23 +88,22 @@ class TextPass {
                      GpuFont const &font, std::span<ScreenTextItem const> items);
 
   private:
-    // Matches shaders/text.slang; the transform travels as its four columns so
-    // this pass uses no matrix type. See docs/technical-design/external-defects.md.
+    // Matches shaders/text.slang. Screen text uses a pixel scale instead of a camera.
     struct PushData {
-        glm::mat4 transform{1.0F};
+        glm::vec2 screen_scale{};
+        std::uint32_t camera_index = 0xffffffffU;
         std::uint32_t atlas_index = 0;
         std::uint32_t sampler_index = 0;
     };
 
-    static_assert(sizeof(PushData) == 72);
+    static_assert(sizeof(PushData) == 20);
 
     // Uploads `vertices_` into the slot's buffer, growing it when this frame needs
     // more room, and binds everything a draw needs. Runs after the slot fence, so
     // replacing the buffer is safe. The caller issues one or more draws over the
     // uploaded range with draw_vertices().
     void upload_vertices(CommandBuffer &commands, FrameResources &resources,
-                         std::optional<GpuBuffer> &buffer, GpuFont const &font,
-                         glm::mat4 const &transform);
+                         std::optional<GpuBuffer> &buffer, GpuFont const &font, PushData push);
 
     // Applies `state` and draws one contiguous vertex range from the bound buffer.
     void draw_vertices(CommandBuffer &commands, GraphicsState const &state, std::size_t first,
@@ -113,8 +111,8 @@ class TextPass {
 
     // Uploads, then draws the whole range once.
     void upload_and_draw(CommandBuffer &commands, FrameResources &resources,
-                         std::optional<GpuBuffer> &buffer, GpuFont const &font,
-                         glm::mat4 const &transform, GraphicsState const &state);
+                         std::optional<GpuBuffer> &buffer, GpuFont const &font, PushData push,
+                         GraphicsState const &state);
 
     // Non-owning, non-null; established by the constructor.
     Device const *device_;

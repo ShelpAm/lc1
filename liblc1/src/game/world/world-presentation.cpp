@@ -460,9 +460,7 @@ GameLocation WorldPresentation::location(HudText const &text) const
 
 float WorldPresentation::water_depth(glm::vec3 position) const
 {
-    auto const sample = continent_->geography({position.x, position.z});
-    float const regional = std::clamp(sample.x + sample.y - position.y, 0.F, sample.y);
-    return world_->water ? std::max(regional, world_->water->depth_at(position)) : regional;
+    return world_->water ? world_->water->depth_at(*continent_, position) : 0.F;
 }
 
 bool WorldPresentation::update(float delta_seconds, WorldPresentationInput const &input)

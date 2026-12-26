@@ -4,44 +4,169 @@ nodes:
   - id: greeting
     speaker: Target
     respondent: Talker
-    choices:
-      - id: chat
-        condition: Always
-        action: None
-        recruiter: Talker
-        npc_priority: 10
-        next: reply
-      - id: follow
-        condition: CanCommand
-        action: Follow
-        recruiter: Talker
-        npc_priority: -1
-        next: end
-      - id: wait
-        condition: CanCommand
-        action: Wait
-        recruiter: Talker
-        npc_priority: -1
-        next: end
-      - id: goodbye
-        condition: Always
-        action: None
-        recruiter: Talker
-        npc_priority: 0
-        next: end
+    choices: &greeting_choices
+      - {id: chat, condition: Always, action: None, recruiter: Talker, npc_priority: 10, next: reply}
+      - &follow {id: follow, condition: CanCommand, action: Follow, recruiter: Talker, npc_priority: -1, next: end}
+      - &wait {id: wait, condition: CanCommand, action: Wait, recruiter: Talker, npc_priority: -1, next: end}
+      - &goodbye {id: goodbye, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: pace
+    speaker: Target
+    respondent: Talker
+    choices: *greeting_choices
   - id: reply
     speaker: Target
     respondent: Talker
+    choices: &reply_choices
+      - &dismiss {id: dismiss, condition: CanCommand, action: Dismiss, recruiter: Talker, npc_priority: -1, next: end}
+      - *goodbye
+  - id: waiting
+    speaker: Target
+    respondent: Talker
     choices:
-      - id: dismiss
-        condition: CanCommand
-        action: Dismiss
-        recruiter: Talker
-        npc_priority: -1
-        next: end
-      - id: goodbye
-        condition: Always
-        action: None
-        recruiter: Talker
-        npc_priority: 0
-        next: end
+      - {id: chat, condition: Always, action: None, recruiter: Talker, npc_priority: 10, next: watch}
+      - *follow
+      - *wait
+      - *goodbye
+  - id: watch
+    speaker: Target
+    respondent: Talker
+    choices:
+      - *dismiss
+      - *follow
+      - *goodbye
+  - id: hurt
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: chat, condition: Always, action: None, recruiter: Talker, npc_priority: 10, next: hurt_reply}
+      - *follow
+      - *wait
+      - *goodbye
+  - id: hurt_reply
+    speaker: Target
+    respondent: Talker
+    choices:
+      - *dismiss
+      - *wait
+      - *goodbye
+  - id: owed
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: chat, condition: Always, action: None, recruiter: Talker, npc_priority: 10, next: pay}
+      - *follow
+      - *wait
+      - *goodbye
+  - id: pay
+    speaker: Target
+    respondent: Talker
+    choices: *reply_choices
+  - id: shield
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: chat, condition: Always, action: None, recruiter: Talker, npc_priority: 10, next: shield_reply}
+      - *follow
+      - *wait
+      - *goodbye
+  - id: rim
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: chat, condition: Always, action: None, recruiter: Talker, npc_priority: 10, next: rim_reply}
+      - *follow
+      - *wait
+      - *goodbye
+  - id: shield_reply
+    speaker: Target
+    respondent: Talker
+    choices: *reply_choices
+  - id: rim_reply
+    speaker: Target
+    respondent: Talker
+    choices:
+      - *dismiss
+      - {id: keep, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: keep}
+      - *goodbye
+  - id: bow
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: chat, condition: Always, action: None, recruiter: Talker, npc_priority: 10, next: bow_reply}
+      - *follow
+      - *wait
+      - *goodbye
+  - id: string
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: chat, condition: Always, action: None, recruiter: Talker, npc_priority: 10, next: string_reply}
+      - *follow
+      - *wait
+      - *goodbye
+  - id: bow_reply
+    speaker: Target
+    respondent: Talker
+    choices:
+      - *dismiss
+      - {id: lesson, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: lesson}
+      - *goodbye
+  - id: string_reply
+    speaker: Target
+    respondent: Talker
+    choices: *reply_choices
+  - id: empty
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: chat, condition: Always, action: None, recruiter: Talker, npc_priority: 10, next: empty_reply}
+      - *follow
+      - *wait
+      - *goodbye
+  - id: empty_reply
+    speaker: Target
+    respondent: Talker
+    choices: *reply_choices
+  - id: spear
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: chat, condition: Always, action: None, recruiter: Talker, npc_priority: 10, next: spear_reply}
+      - *follow
+      - *wait
+      - *goodbye
+  - id: balance
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: chat, condition: Always, action: None, recruiter: Talker, npc_priority: 10, next: balance_reply}
+      - *follow
+      - *wait
+      - *goodbye
+  - id: spear_reply
+    speaker: Target
+    respondent: Talker
+    choices: *reply_choices
+  - id: balance_reply
+    speaker: Target
+    respondent: Talker
+    choices:
+      - *dismiss
+      - {id: roof, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: roof}
+      - *goodbye
+  - id: lesson
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: try, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: roof
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: laugh, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+      - {id: tease, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: keep
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: agree, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}

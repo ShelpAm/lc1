@@ -42,6 +42,42 @@ bool before(glm::ivec3 a, glm::ivec3 b)
 
 } // namespace
 
+WaterStencil::WaterStencil(Continent const &land, glm::vec2 point)
+{
+    auto const limit = glm::ivec2(land.columns() - 1, land.rows() - 1);
+    auto const p =
+        glm::clamp((point - land.bounds().min) / land.tile_size(), glm::vec2{0}, glm::vec2(limit));
+    auto const f = glm::fract(p);
+    weights = {(1 - f.x) * (1 - f.y), f.x * (1 - f.y), (1 - f.x) * f.y, f.x * f.y};
+    for (int i = 0; i < 4; ++i)
+        indices[i] =
+            weights[i] > 0
+                ? land.water_index(glm::min(glm::ivec2(p) + glm::ivec2(i & 1, i >> 1), limit))
+                : -1;
+}
+
+glm::vec3 WaterStencil::sample(std::span<RegionalWater const> water) const
+{
+    glm::vec3 value{};
+    for (int i = 0; i < 4; ++i)
+        if (indices[i] >= 0) {
+            auto const &s = water[indices[i]];
+            value += glm::vec3(s.depth_mm, s.x_cm_s, s.z_cm_s) * weights[i];
+        }
+    return value * glm::vec3{.001F, .01F, .01F};
+}
+
+float WaterSurface::depth_at(Continent const &land, glm::vec3 point) const
+{
+    float const local = depth_at(point);
+    if (regional.empty())
+        return local;
+    glm::vec2 const p{point.x, point.z};
+    float const depth = WaterStencil{land, p}.sample(regional).x;
+    float const bed = land.geography(p).x;
+    return std::max(local, std::clamp(bed + depth - point.y, 0.F, depth));
+}
+
 float WaterSurface::depth_at(glm::vec3 p) const
 {
     auto const x = std::round(p.x / grid), z = std::round(p.z / grid);
@@ -64,7 +100,8 @@ Hydrology::Span Hydrology::interval(Continent const &land, Terrain const &terrai
     if (glm::any(glm::lessThan(xz, bounds.min)) ||
         glm::any(glm::greaterThanEqual(xz, bounds.max)) || solid(p.y))
         return spans_[p] = {p.y, p.y};
-    int top = int(std::ceil(Terrain::relief(land, xz) / grid));
+    int const base = int(std::ceil(Terrain::relief(land, xz) / grid));
+    int top = base;
     if (auto i = edited_top_.find({p.x, p.z}); i != edited_top_.end())
         top = std::max(top, i->second);
     int low = p.y, high = p.y + 1;
@@ -72,7 +109,8 @@ Hydrology::Span Hydrology::interval(Continent const &land, Terrain const &terrai
         --low;
     while (high <= top && !solid(high))
         ++high;
-    Span const span{low, high > top ? sky : high};
+    Span const span{low, high > top ? sky : high,
+                    high > top && low == base && !reaches_.empty() && land.geography(xz).y > 0};
     for (int y = low; y < high; ++y)
         spans_[{p.x, y, p.z}] = span;
     return span;
@@ -121,9 +159,67 @@ void Hydrology::load(Continent const &land, Terrain const &terrain, WaterState c
             sink = basins_[sink].outlet;
         ++basins_[sink].upstream_tiles;
     }
+    // The atlas defines the initial water volume and the sparse graph. Build
+    // each shared face once. Only coastal outlets exchange with sea level.
+    reach_size_ = land.tile_size();
+    auto const tiles = land.water_tiles();
+    if (!saved.regional_depths.empty() && saved.regional_depths.size() != tiles.size())
+        throw Error("regional water does not match the map");
+    reaches_.reserve(tiles.size());
+    faces_.reserve(2 * tiles.size());
+    for (int i = 0; i < int(tiles.size()); ++i) {
+        auto const offset = glm::vec2(tiles[i]) * land.tile_size();
+        auto const tile = *land.tile_at(bounds.min + offset);
+        auto const cell = glm::ivec2(offset / basin_side);
+        int const basin = cell.y * width_ + cell.x;
+        ++basins_[basin].water_tiles;
+        double const depth =
+            saved.regional_depths.empty() ? tile.water_depth : saved.regional_depths[i];
+        if (!std::isfinite(depth) || depth < 0)
+            throw Error("invalid regional water depth");
+        reaches_.push_back({tile.elevation, depth, basin});
+    }
+    for (int i = 0; i < int(tiles.size()); ++i) {
+        for (auto d : sides) {
+            glm::ivec2 const direction{d.x, d.z};
+            auto const adjacent = tiles[i] + direction;
+            int const j = land.water_index(adjacent);
+            if (j >= 0) {
+                if (i < j)
+                    faces_.push_back({i, j, direction});
+                continue;
+            }
+            auto const p = glm::vec2(adjacent) * land.tile_size();
+            auto const *region = land.region_at(bounds.min + p);
+            if (!region || region->type != RegionType::Sea)
+                continue;
+            // A narrow estuary may share its 64 m catchment with land.
+            // Deposit its discharge in the nearest ocean reservoir.
+            int ocean = -1;
+            auto const cell = glm::ivec2(p / basin_side);
+            for (int radius = 0; ocean < 0 && radius < std::max(size.x, size.y); ++radius) {
+                for (int z = std::max(0, cell.y - radius);
+                     z <= std::min(size.y - 1, cell.y + radius); ++z) {
+                    for (int x = std::max(0, cell.x - radius);
+                         x <= std::min(size.x - 1, cell.x + radius); ++x) {
+                        int const k = z * width_ + x;
+                        if (basins_[k].outlet == -2 && !basins_[k].water_tiles) {
+                            ocean = k;
+                            break;
+                        }
+                    }
+                    if (ocean >= 0)
+                        break;
+                }
+            }
+            if (ocean >= 0)
+                faces_.push_back({i, ~ocean, direction});
+        }
+    }
     bool const fresh = saved.runoff.empty();
     if (fresh && (saved.weather_seconds || saved.elapsed_ns || saved.step || saved.vapor ||
-                  saved.remainder || !saved.columns.empty() || !saved.reserves.empty()))
+                  saved.remainder || !saved.columns.empty() || !saved.reserves.empty() ||
+                  !saved.regional_depths.empty()))
         throw Error("missing water catchments");
     step_ = saved.step;
     elapsed_ns_ = saved.elapsed_ns;
@@ -247,10 +343,19 @@ void Hydrology::reshape(Continent const &land, Terrain const &terrain, Terrain c
                 auto &top = edited_top_[{x, z}];
                 top = std::max(top, brick.y + Terrain::brick_cells);
             }
+    // A fill or a second scoop can close the inlet on an adjacent dry column.
+    if (!reaches_.empty()) {
+        auto const edited = std::vector(changed.begin(), changed.end());
+        for (auto p : edited)
+            for (auto d : sides)
+                changed.emplace(p.x + d.x, p.y + d.z);
+    }
     auto affected = [&](glm::ivec3 p) { return changed.contains({p.x, p.z}); };
     std::erase_if(spans_, [&](auto const &entry) { return affected(entry.first); });
+    std::erase_if(intakes_, [&](auto const &inlet) { return affected(inlet.floor); });
     // Editing a single bank must not scan the catchments of the whole continent.
     std::unordered_set<int> cleared;
+    bool embankments_changed = false;
     auto collect_rain = [&](glm::ivec2 p) {
         glm::vec2 const pos = glm::vec2(p) * grid;
         auto const b = land.bounds();
@@ -261,17 +366,73 @@ void Hydrology::reshape(Continent const &land, Terrain const &terrain, Terrain c
         auto &cells = basins_[basin].rain_cells;
         if (cleared.insert(basin).second)
             std::erase_if(cells, affected);
-        int const base = int(std::ceil(Terrain::relief(land, pos) / grid));
+        float const bed = Terrain::relief(land, pos);
+        int const base = int(std::ceil(bed / grid));
         int const start = std::max(base, edited_top_.contains(p) ? edited_top_.at(p) : base);
         int y = start;
         while (terrain.sample(land, {p.x, y - 1, p.y}).density >= 0)
             --y;
+        if (y > base && !reaches_.empty() && land.geography(pos).y > 0) {
+            raised_[p] = y * grid;
+            embankments_changed = true;
+        }
+        else if (raised_.erase(p))
+            embankments_changed = true;
         if (y >= base)
             return;
         cells.push_back({p.x, y, p.y});
+        if (reaches_.empty())
+            return;
+        if (land.geography(pos).y > 0) {
+            intakes_.push_back({cells.back(), WaterStencil{land, pos}, bed, false});
+            return;
+        }
+        // The last dry column can open directly onto the side of the river.
+        // Only unmodified, sky-connected riverbeds supply the cut. A second
+        // cut on that side will instead participate in the fine solver.
+        for (auto d : sides) {
+            auto const neighbor = p + glm::ivec2{d.x, d.z};
+            auto const point = glm::vec2(neighbor) * grid;
+            auto const sample = land.geography(point);
+            if (sample.y <= 0)
+                continue;
+            int const bottom = int(std::ceil(sample.x / grid));
+            if (interval(land, terrain, {neighbor.x, bottom, neighbor.y}).regional)
+                intakes_.push_back({cells.back(), WaterStencil{land, point}, sample.x, true});
+        }
     };
     for (auto p : changed)
         collect_rain(p);
+    if (!changed.empty())
+        std::ranges::sort(intakes_, before, &Intake::floor);
+    if (embankments_changed) {
+        // Project fills onto the two crossing channel sections. Each lane
+        // retains its highest sill, so a notch reopens only its own width.
+        std::unordered_map<glm::ivec2, std::vector<float>> sections;
+        int const width = std::max(1, int(std::round(reach_size_ / grid)));
+        for (auto [p, height] : raised_) {
+            auto const t = (glm::vec2(p) * grid - land.bounds().min) / land.tile_size();
+            for (int axis = 0; axis < 2; ++axis) {
+                auto const cross = 1 - axis;
+                glm::ivec2 key;
+                key[axis] = 2 * int(std::floor(t[axis])) + 1;
+                key[cross] = 2 * int(std::floor(t[cross] + .5F));
+                auto &lanes = sections[key];
+                if (lanes.empty())
+                    lanes.resize(width, -std::numeric_limits<float>::infinity());
+                int const lane = std::min(width - 1, int(glm::fract(t[cross] + .5F) * width));
+                lanes[lane] = std::max(lanes[lane], height);
+            }
+        }
+        for (auto &face : faces_) {
+            auto const key = 2 * land.water_tiles()[face.from] + glm::ivec2(face.direction);
+            auto it = sections.find(key);
+            if (it == sections.end())
+                face.crests.clear();
+            else
+                face.crests = std::move(it->second);
+        }
+    }
     std::erase_if(rapids_, [&](glm::vec3 p) {
         return changed.contains(glm::ivec2(glm::round(glm::vec2(p.x, p.z) / grid)));
     });
@@ -421,14 +582,32 @@ void Hydrology::weather()
                                                        saturation_ratio(temperature));
         volume -= evaporated;
         vapor_ += evaporated;
-        if (b.outlet >= 0) {
+        if (b.outlet >= 0 && !b.water_tiles) {
             double const out = volume * settings_.runoff_fraction;
             incoming[b.outlet] += out;
             volume -= out;
         }
     }
-    for (std::size_t i = 0; i < count; ++i)
+    // Catchments intersecting the regional network discharge into that
+    // network instead of also passing the same volume to a lower basin.
+    double const surface_area = reach_size_ * reach_size_;
+    for (auto &r : reaches_) {
+        auto const &b = basins_[r.basin];
+        double const inflow =
+            runoff_[r.basin] * settings_.runoff_fraction / (b.water_tiles * surface_area);
+        r.depth += inflow;
+        double const temperature = sea_temperature_ - weather_.lapse_rate * (r.bed + r.depth);
+        double const evaporation =
+            std::min(r.depth, weather_.surface_evaporation * evaporation_factor_ *
+                                  saturation_ratio(temperature));
+        r.depth -= evaporation;
+        vapor_ += evaporation * surface_area;
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        if (basins_[i].water_tiles)
+            runoff_[i] *= 1 - settings_.runoff_fraction;
         runoff_[i] += incoming[i];
+    }
 }
 
 std::vector<int> Hydrology::advance_interior(double step_seconds)
@@ -571,8 +750,132 @@ std::vector<int> Hydrology::advance_interior(double step_seconds)
     return membership;
 }
 
+// Match WaterSurface and the render pages, retaining full simulation precision.
+double Hydrology::regional_depth(WaterStencil const &stencil) const
+{
+    double depth = 0;
+    for (int i = 0; i < 4; ++i)
+        if (int index = stencil.indices[i]; index >= 0)
+            depth += stencil.weights[i] * reaches_[index].depth;
+    return depth;
+}
+
+void Hydrology::return_water(WaterStencil const &stencil, double volume)
+{
+    // Dry land corners contribute no storage, even when the water is
+    // interpolated almost all the way down to zero on the shore.
+    double weight = 0;
+    for (int i = 0; i < 4; ++i)
+        if (stencil.indices[i] >= 0)
+            weight += stencil.weights[i];
+    double const depth = volume / (weight * reach_size_ * reach_size_);
+    for (int i = 0; i < 4; ++i)
+        if (int index = stencil.indices[i]; index >= 0)
+            reaches_[index].depth += depth * stencil.weights[i];
+}
+
+void Hydrology::regional_flow(double seconds)
+{
+    double const surface_area = reach_size_ * reach_size_;
+    double const travel = seconds / reach_size_;
+    double const conductance = settings_.flow_rate * travel;
+    double const fraction = std::min(.25 * settings_.max_transfer_fraction, max_speed * travel);
+    // One simultaneous, signed flux per face. Never spend incoming volume
+    // in this step. A cell can export through at most four faces.
+    for (auto &r : reaches_) {
+        r.velocity = {};
+        r.change = 0;
+    }
+    for (auto const &face : faces_) {
+        auto &a = reaches_[face.from];
+        auto *b = face.to < 0 ? nullptr : &reaches_[face.to];
+        double const left = a.bed + a.depth;
+        double const right = b ? b->bed + b->depth : 0.;
+        if (!b && left <= 0)
+            continue;
+        bool const forward = left >= right;
+        auto const &source = forward ? a : *b;
+        double const high = std::max(left, right);
+        double const low = std::min(left, right);
+        // Limit the flux by both the head difference and mobile depth.
+        // A perched reach can drain over a drop even when beds do not overlap.
+        auto transfer = [&](double sill) {
+            double const opening = std::max(0., high - sill);
+            double const mobile = std::min(source.depth, opening);
+            // Bed drag dominates in shallow reaches. Below one metre use
+            // thin-film mobility (speed proportional to depth squared).
+            // The last film can still flow, evaporate or drain into a cut.
+            constexpr double drag_depth = 1.;
+            double const relative = std::min(1., mobile / drag_depth);
+            return std::min(mobile * fraction * relative * relative,
+                            std::min(high - low, opening) * conductance);
+        };
+        double depth = 0;
+        if (face.crests.empty())
+            depth = transfer(b ? source.bed : std::max(source.bed, 0.));
+        else {
+            for (double crest : face.crests)
+                depth += transfer(b ? crest : std::max(crest, 0.));
+            depth /= face.crests.size();
+        }
+        if (depth <= 0)
+            continue;
+        if (!forward)
+            depth = -depth;
+        a.change -= depth;
+        auto const flux = face.direction * float(.5 * depth / travel);
+        a.velocity += flux;
+        if (b) {
+            b->change += depth;
+            b->velocity += flux;
+        }
+        else
+            runoff_[~face.to] += depth * surface_area;
+    }
+    for (auto &r : reaches_) {
+        r.depth = std::max(0., r.depth + r.change);
+        r.velocity /= std::max(.01F, float(r.depth));
+        float const speed2 = glm::dot(r.velocity, r.velocity);
+        if (speed2 > max_speed * max_speed)
+            r.velocity *= max_speed / std::sqrt(speed2);
+    }
+    // A cut reaching the open channel exchanges volume in both directions.
+    // Above the original bed, unedited water remains on the coarse grid.
+    double const pressure = std::min(.25, settings_.flow_rate * seconds);
+    for (auto const &[floor, source, bed, lateral] : intakes_) {
+        auto *column = find_column(floor);
+        double const bottom = floor.y * grid;
+        double const local = bottom + (column ? column->depth : 0.);
+        double const depth = regional_depth(source);
+        double const sill = std::max(double(bed), bottom);
+        double const difference = std::max(bed + depth, sill) - std::max(local, sill);
+        if (difference > 0) {
+            // Debit each wet corner in proportion to its contribution to
+            // this depth. An empty corner cannot supply a neighbouring cut.
+            double const volume = std::min(difference * pressure * area,
+                                           depth * surface_area * settings_.max_transfer_fraction);
+            double const fraction = volume / (depth * surface_area);
+            for (int i = 0; i < 4; ++i)
+                if (int index = source.indices[i]; index >= 0) {
+                    auto &stored = reaches_[index].depth;
+                    stored -= stored * source.weights[i] * fraction;
+                }
+            (column ? *column : pending_[floor]).depth += volume / area;
+        }
+        // Horizontal outflow is already handled by the shared face in flow().
+        else if (!lateral && difference < 0 && column) {
+            double const amount =
+                std::min(-difference * pressure, column->depth * settings_.max_transfer_fraction);
+            column->depth -= amount;
+            return_water(source, amount * area);
+        }
+    }
+}
+
 void Hydrology::flow(Continent const &land, Terrain const &terrain, double step_seconds)
 {
+    if (!reaches_.empty())
+        regional_flow(step_seconds);
     flowing_.clear();
     rapids_.clear();
     impacts_.clear();
@@ -718,6 +1021,24 @@ void Hydrology::flow(Continent const &land, Terrain const &terrain, double step_
                     continue;
                 }
                 bool const surface = here.ceiling == sky && other.ceiling == sky;
+                if (other.regional && !open) {
+                    // Re-enter the reservoir instead of expanding a second
+                    // quarter-metre flood across the entire lake.
+                    auto const point = glm::vec2(q.x, q.z) * grid;
+                    WaterStencil const stencil{land, point};
+                    double const level = land.geography(point).x + regional_depth(stencil);
+                    double const drop =
+                        p.y * grid + from.depth - std::max(level, double(q.y * grid));
+                    if (drop > min_drop && available > 0) {
+                        double const amount =
+                            std::min(available * settings_.max_transfer_fraction, drop * pressure);
+                        return_water(stencil, amount * area);
+                        remaining -= amount;
+                        h -= amount;
+                    }
+                    q.y = other.ceiling;
+                    continue;
+                }
                 // Dry neighbors may already have received water in pending_.
                 // Their initial depth and discharge are still zero.
                 auto const *to = surface && open ? &neighbors[open - cells] : nullptr;
@@ -830,6 +1151,13 @@ void Hydrology::flow(Continent const &land, Terrain const &terrain, double step_
 void Hydrology::publish()
 {
     auto result = std::make_shared<WaterSurface>();
+    // Sub-centimetre-per-second changes are imperceptible in the ripple
+    // shader. Quantize only the published current, leaving storage untouched.
+    result->regional.reserve(reaches_.size());
+    for (auto const &r : reaches_)
+        result->regional.push_back({std::int32_t(std::round(r.depth * 1000)),
+                                    std::int16_t(std::round(r.velocity.x * 100)),
+                                    std::int16_t(std::round(r.velocity.y * 100))});
     result->settings = settings_;
     result->raining = raining_;
     if (raining_)
@@ -859,7 +1187,8 @@ void Hydrology::publish()
     }
     for (auto const &[key, wet] : damp_)
         result->damp.emplace_back(glm::vec3(key) * grid, wet);
-    if (!surface_ || surface_->freezing_height != result->freezing_height ||
+    if (!surface_ || surface_->regional != result->regional ||
+        surface_->freezing_height != result->freezing_height ||
         surface_->velocity != result->velocity || surface_->damp != result->damp ||
         surface_->impacts != result->impacts || surface_->exposed != result->exposed ||
         surface_->rapids != result->rapids || surface_->raining != result->raining ||
@@ -908,6 +1237,9 @@ WaterState Hydrology::save() const
                      surface_->columns, reserves_, weather_seconds_};
     for (std::size_t i = 0; i < cells_.size(); ++i)
         state.columns[i].depth = cells_[i].column.depth;
+    state.regional_depths.reserve(reaches_.size());
+    for (auto const &r : reaches_)
+        state.regional_depths.push_back(r.depth);
     return state;
 }
 } // namespace lc1

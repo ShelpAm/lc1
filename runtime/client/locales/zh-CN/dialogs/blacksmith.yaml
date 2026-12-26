@@ -1,43 +1,46 @@
 greeting:
-  text: 要打点什么？我这儿能炼生铁，也能打铁盔。
-  choices:
-    ask: 能帮我打一顶铁盔吗？
-    goodbye: 再见。
+  text: 让我先把这锤落下去。好了，打点什么？
+  choices: &services
+    ask: 缺顶铁盔，能打吗？
+    goodbye: 你忙，我先走了。
     process: 帮我炼些生铁。
-    salvage: 我想拆解装备。
+    salvage: 我想拆几件旧装备。
+sparks:
+  text: 往旁边站站，火星子烫人。东西带来了？
+  choices: *services
 offer:
-  text: 这是铁盔的配方。备齐材料和工钱，包里也得留点地方。
+  text: 铁盔得用这些料。工钱另算，包里也得腾点地方。
   choices:
     forge: 材料和工钱都在这儿，开工吧。
-    cancel: 暂时不用了。
+    cancel: 我再想想。
 forged:
-  text: 铁盔打好了，已经放进你的背包了。
+  text: 拿好。里头我给你磨平了，不刮耳朵。
   choices:
-    thanks: 多谢。
+    thanks: 多谢师傅。
 process_offer:
-  text: 我一次能炼一批。
+  text: 这一炉装得下这么多。够用吗？
   choices:
     process_confirm: 就炼这一批。
-    cancel: 返回。
+    cancel: 先看看别的。
 processed:
-  text: 炼好了，铁已经放进你的背包了。
+  text: 铁炼好了。还要开一炉吗？
   choices:
     again: 再炼一批。
-    back: 返回。
+    back: 够了，说点别的。
 salvage_select:
-  text: 要拆几顶铁盔？
+  text: 铁盔挑出来。拆几顶？
   choices:
     review: 就拆这些。
-    more: 增加一顶。
-    less: 减少一顶。
-    back: 返回。
+    more: 再添一顶。
+    less: 拿回一顶。
+    back: 先不拆了。
 salvage_confirm:
-  text: 装备拆了就没法还原了。
+  text: 想好了？锤子下去可就没法戴了。
   choices:
-    confirm: 确认拆解。
-    cancel: 取消。
+    confirm: 拆吧。
+    cancel: 等等，先别动。
 salvaged:
-  text: 拆完了。你收到了 {salvage_reward} 枚莫那塔。
+  text: 拆完了。给，{salvage_reward} 枚莫那塔，数数。
   choices:
-    again: 继续拆解装备。
-    back: 返回。
+    again: 我这儿还有几件。
+    back: 再看看别的。

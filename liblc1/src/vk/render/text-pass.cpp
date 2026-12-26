@@ -40,7 +40,7 @@ TextPass::TextPass(Device const &device, vk::SampleCountFlagBits samples)
 }
 
 void TextPass::draw_world(CommandBuffer &commands, FrameResources &resources, GpuFont const &font,
-                          std::span<WorldTextItem const> items, glm::mat4 const &view_projection)
+                          std::span<WorldTextItem const> items)
 {
     if (items.empty())
         return;
@@ -60,10 +60,11 @@ void TextPass::draw_world(CommandBuffer &commands, FrameResources &resources, Gp
                               .color = item.color,
                               .center_x = true,
                               .normal = item.normal,
+                              .mipmapped = true,
                           });
     }
-    upload_and_draw(commands, resources, resources.world_text_vertices, font, view_projection,
-                    world_state_);
+    upload_and_draw(commands, resources, resources.world_text_vertices, font,
+                    {.camera_index = resources.camera_index}, world_state_);
 }
 
 void TextPass::draw_screen(CommandBuffer &commands, FrameResources &resources, vk::Extent2D extent,
@@ -89,18 +90,12 @@ void TextPass::draw_screen(CommandBuffer &commands, FrameResources &resources, v
     // Pixels with the origin at the bottom-left corner to clip space. The negative
     // height is what keeps `up` pointing up under this pass's positive viewport,
     // mirroring the scene's negative-height viewport over a y-up world.
-    glm::mat4 transform{1.0F};
-    transform[0][0] = 2.0F / static_cast<float>(extent.width);
-    transform[1][1] = -2.0F / static_cast<float>(extent.height);
-    transform[3][0] = -1.0F;
-    transform[3][1] = 1.0F;
-    upload_and_draw(commands, resources, resources.screen_text_vertices, font, transform,
-                    screen_state_);
+    upload_and_draw(commands, resources, resources.screen_text_vertices, font,
+                    {.screen_scale = {2.F / extent.width, -2.F / extent.height}}, screen_state_);
 }
 
 void TextPass::upload_vertices(CommandBuffer &commands, FrameResources &resources,
-                               std::optional<GpuBuffer> &buffer, GpuFont const &font,
-                               glm::mat4 const &transform)
+                               std::optional<GpuBuffer> &buffer, GpuFont const &font, PushData push)
 {
     auto const bytes = std::span<Vertex const>{vertices_}.size_bytes();
     if (bytes == 0)
@@ -119,11 +114,8 @@ void TextPass::upload_vertices(CommandBuffer &commands, FrameResources &resource
 
     auto &heap = *resources.descriptor_heap;
     commands.bind_descriptor_heap(heap);
-    PushData const push{
-        .transform = transform,
-        .atlas_index = resources.image_index(resources.font_atlas_index, font.texture().image()),
-        .sampler_index = resources.sampler_index(resources.font_sampler_index, font.sampler_info()),
-    };
+    push.atlas_index = resources.image_index(resources.font_atlas_index, font.texture().image());
+    push.sampler_index = resources.sampler_index(resources.font_sampler_index, font.sampler_info());
     commands.push_data(std::span{&push, 1});
 
     shaders_.bind_to_command_buffer(commands);
@@ -141,10 +133,10 @@ void TextPass::draw_vertices(CommandBuffer &commands, GraphicsState const &state
 }
 
 void TextPass::upload_and_draw(CommandBuffer &commands, FrameResources &resources,
-                               std::optional<GpuBuffer> &buffer, GpuFont const &font,
-                               glm::mat4 const &transform, GraphicsState const &state)
+                               std::optional<GpuBuffer> &buffer, GpuFont const &font, PushData push,
+                               GraphicsState const &state)
 {
-    upload_vertices(commands, resources, buffer, font, transform);
+    upload_vertices(commands, resources, buffer, font, push);
     draw_vertices(commands, state, 0, vertices_.size());
 }
 

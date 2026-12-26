@@ -323,6 +323,53 @@ int main(int argc, char **argv)
         tests::check(attenuated, "distant water covers samples");
         view.sync_water(pools, {});
     }
+    {
+        auto tiles = std::vector(4, std::vector<TileData>(4));
+        tiles[2][2].water_depth = 2;
+        Continent lake{ContinentData{.origin = {-32, -32},
+                                     .tile_size = 16,
+                                     .tiles = std::move(tiles),
+                                     .spawn = {},
+                                     .patches = {},
+                                     .blocks = {},
+                                     .locations = {},
+                                     .roads = {}}};
+        ContinentView shore{device, white, lake};
+        scene::Scene pool;
+        pool.set_sky(scene::Sky{.color = {1, 1, 1}});
+        Renderer renderer{device, {vk::Format::eR8G8B8A8Unorm}, vk::SampleCountFlagBits::e1};
+        auto frame = renderer.make_frame_resources(8);
+        scene::FpsCamera camera;
+        camera.set_position({0, 8, 1});
+        camera.look_at({0, 0, 0});
+        auto const capture = [&](int depth_mm) {
+            auto water = std::make_shared<WaterSurface>();
+            water->regional.push_back({depth_mm, 30, -10});
+            shore.sync_water(pool, water, .25F);
+            return tests::pbr::capture(device, renderer, frame, camera, pool).center().r;
+        };
+        float const deep = capture(2000);
+        float const shallow = capture(400);
+        tests::check(deep < shallow && shallow < .99F && capture(0) > .99F,
+                     "regional water follows changing depth and exposes a dry bed");
+        // A shovel can expose the last few centimetres before the dry node.
+        // High absorption makes this thin margin visible against a white sky.
+        renderer.apply_settings({.msaa = 1,
+                                 .shadows = false,
+                                 .ddgi = false,
+                                 .water_steps = 0,
+                                 .water_absorption = 100,
+                                 .water_scattering = 0,
+                                 .water_foam = 0});
+        auto bank = [&](float x) {
+            camera.set_position({x, 4, .25F});
+            camera.look_at({x, 0, 0});
+            return capture(2000);
+        };
+        tests::check(bank(15.9F) < .96F && bank(16.1F) > .99F,
+                     "the water surface reaches the shoreline without covering dry ground");
+        shore.sync_water(pool, {});
+    }
     if (water_only) {
         device.wait_idle();
         std::cout << "Water surface GPU tests passed\n";
@@ -573,6 +620,20 @@ int main(int argc, char **argv)
                                                                              !draw.casts_shadow;
                                                                   }),
                  "the regional surface uses the water pass even without local springs");
+    // Report the slowest presentation frame of each hydrology interval.
+    std::array<double, 20> regional_ms{};
+    for (auto &peak : regional_ms) {
+        water.update(present, edits, .25F);
+        for (int frame = 0; frame < 15; ++frame) {
+            auto const start = Clock::now();
+            mainland.sync_water(live, water.surface(), 1.F / 60);
+            peak = std::max(
+                peak, std::chrono::duration<double, std::milli>(Clock::now() - start).count());
+        }
+    }
+    std::ranges::sort(regional_ms);
+    std::cout << "regional sync CPU peak per tick median_ms=" << regional_ms[regional_ms.size() / 2]
+              << " max_ms=" << regional_ms.back() << std::endl;
     mainland.sync_water(live, {});
     tests::check(live.draws().size() == dry, "regional water detaches with the map");
 

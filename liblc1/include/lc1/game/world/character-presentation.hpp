@@ -66,6 +66,7 @@ class CharacterPresentation {
         std::vector<std::pair<std::size_t, scene::NodeTransform>> proportion_pose{};
         std::optional<RemielMotion> remiel_motion{};
         float sprint_weight{};
+        float guard_progress{};
 
         std::optional<std::size_t> animation(CharacterAnimation action) const
         {

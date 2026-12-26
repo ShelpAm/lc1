@@ -130,7 +130,7 @@ InputStamp GameSimulation::submit(PlayerId id, PlayerControls input,
         input.jump |= previous.jump;
         if (!input.cancel_attack) {
             input.swing_weapon |= previous.swing_weapon;
-            input.fill_soil |= previous.fill_soil;
+            input.secondary_pressed |= previous.secondary_pressed;
             input.release_attack |= previous.release_attack;
         }
         if (input.build && previous.build && input.build->action == BuildAction::None &&

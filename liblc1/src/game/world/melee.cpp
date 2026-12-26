@@ -176,7 +176,7 @@ void resolve_melee(Character &attacker, std::span<Character *const> targets,
             if (!hit || collision.segment_blocked(origin, glm::mix(origin, tip, *hit), radius))
                 continue;
             contacts.characters.push_back(target->id());
-            if (target->blocks_with_shield(attacker.position()))
+            if (target->blocks_attack(attacker.position(), IncomingAttack::Melee))
                 continue;
             if (on_hit)
                 on_hit(*target, attack.property().attack);

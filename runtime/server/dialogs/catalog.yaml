@@ -22,17 +22,37 @@ scripts:
   - {id: small_talk, file: small-talk.yaml}
 # Rules are tested in order. Zero participant IDs match any character.
 rules:
-  - {trigger: Interaction, talker: 0, target: 1204, conditions: [Always], dialog: toma}
-  - {trigger: Interaction, talker: 0, target: 1203, conditions: [Always], dialog: alo}
-  - {trigger: Interaction, talker: 0, target: 1202, conditions: [Always], dialog: lucy}
-  - {trigger: Interaction, talker: 0, target: 1201, conditions: [Always], dialog: rosa}
-  - {trigger: Interaction, talker: 0, target: 4, conditions: [Always], dialog: blacksmith}
+  - {trigger: Interaction, talker: 0, target: 1204, conditions: [Always], dialog: toma, openings: [hello, morning]}
+  - {trigger: Interaction, talker: 0, target: 1203, conditions: [Always], dialog: alo, openings: [hello, window]}
+  - {trigger: Interaction, talker: 0, target: 1202, conditions: [Always], dialog: lucy, openings: [hello, needle]}
+  - {trigger: Interaction, talker: 0, target: 1201, conditions: [Always], dialog: rosa, openings: [hello, thread]}
+  - {trigger: Interaction, talker: 0, target: 4, conditions: [Always], dialog: blacksmith, openings: [greeting, sparks]}
   - {trigger: Interaction, talker: 0, target: 5, conditions: [Always], dialog: beggar}
-  - {trigger: Interaction, talker: 0, target: 0, conditions: [CanRecruit], dialog: recruit}
-  - {trigger: Interaction, talker: 0, target: 0, conditions: [SameParty], dialog: companion}
-  - {trigger: Interaction, talker: 0, target: 0, conditions: [Always], dialog: greeting}
+  - {trigger: Interaction, talker: 0, target: 0, conditions: [CanRecruit, TargetCaptive], dialog: recruit, openings: [captive]}
+  - {trigger: Interaction, talker: 0, target: 530, conditions: [CanRecruit], dialog: recruit, openings: [ron, pack]}
+  - {trigger: Interaction, talker: 0, target: 1101, conditions: [CanRecruit], dialog: recruit, openings: [herman, pack]}
+  - {trigger: Interaction, talker: 0, target: 1102, conditions: [CanRecruit], dialog: recruit, openings: [claire, greeting]}
+  - {trigger: Interaction, talker: 0, target: 0, conditions: [CanRecruit], dialog: recruit, openings: [greeting, pack]}
+
+  # Problems the leader can act on take precedence over conversation about kit.
+  - {trigger: Interaction, talker: 0, target: 0, conditions: [TargetOwedPay], dialog: companion, openings: [owed]}
+  - {trigger: Interaction, talker: 0, target: 0, conditions: [CanCommand, TargetHurt], dialog: companion, openings: [hurt]}
+  - {trigger: Interaction, talker: 0, target: 0, conditions: [CanCommand, TargetOutOfArrows], dialog: companion, openings: [empty]}
+  - {trigger: Interaction, talker: 0, target: 0, conditions: [CanCommand, TargetWaiting], dialog: companion, openings: [waiting]}
+  - {trigger: Interaction, talker: 0, target: 0, conditions: [CanCommand, TargetHasBow], dialog: companion, openings: [string, bow]}
+  - {trigger: Interaction, talker: 0, target: 0, conditions: [CanCommand, TargetHasShield], dialog: companion, openings: [rim, shield]}
+  - {trigger: Interaction, talker: 0, target: 0, conditions: [CanCommand, TargetHasSpear], dialog: companion, openings: [balance, spear]}
+  - {trigger: Interaction, talker: 0, target: 0, conditions: [SameParty], dialog: companion, openings: [greeting, pace]}
+
+  - {trigger: Interaction, talker: 0, target: 0, conditions: [TargetHurt], dialog: greeting, openings: [hurt]}
+  - {trigger: Interaction, talker: 0, target: 0, conditions: [TalkerHurt], dialog: greeting, openings: [blood, road, rest]}
+  - {trigger: Interaction, talker: 0, target: 12, conditions: [Always], dialog: greeting, openings: [village, road]}
+  - {trigger: Interaction, talker: 0, target: 522, conditions: [Always], dialog: greeting, openings: [courier, hurry]}
+  - {trigger: Interaction, talker: 0, target: 0, conditions: [Always], dialog: greeting, openings: [greeting, count, home, hurry, boots, road, letter]}
+
   - {trigger: Nearby, talker: 0, target: 0, conditions: [WantsPay], dialog: wages}
   # Only named volunteers approach a leader to enlist.
   - {trigger: Nearby, talker: 530, target: 0, minimum_target_renown: 10, conditions: [CanBeRecruited], dialog: request_recruitment}
   - {trigger: Nearby, talker: 5, target: 0, conditions: [Always], dialog: beggar_nearby}
-  - {trigger: Nearby, talker: 0, target: 0, conditions: [Always], dialog: small_talk, idle_chat_interval: 120.0}
+  - {trigger: Nearby, talker: 0, target: 0, conditions: [TargetHurt], dialog: small_talk, idle_chat_interval: 120.0, openings: [injury, rest, sigh]}
+  - {trigger: Nearby, talker: 0, target: 0, conditions: [Always], dialog: small_talk, idle_chat_interval: 120.0, openings: [request, lost, rain, rest, salt, sleep, pace, sigh]}

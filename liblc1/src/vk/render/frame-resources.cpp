@@ -145,6 +145,7 @@ void FrameResources::upload_uniforms(Device const &device, FrameScene const &sce
             object.water_layers =
                 static_cast<std::uint32_t>(water.grid->samples.size() / WaterGrid::stride);
             object.water_layer = water.layer;
+            object.regional_water = water.grid->regional;
             object.water_blend = water.blend;
             object.water_time = water.time;
         }

@@ -266,6 +266,11 @@ class Continent {
 
     std::optional<TileData> tile_at(glm::vec2 position) const;
 
+    // Stable row-major indices shared by simulation, saves and presentation.
+    std::span<glm::ivec2 const> water_tiles() const { return water_tiles_; }
+
+    int water_index(glm::ivec2 tile) const;
+
     glm::vec3 spawn() const;
 
     auto const &foundations() const { return data_.foundations; }
@@ -334,6 +339,7 @@ class Continent {
     glm::ivec2 chunk_cell(glm::vec2 point) const;
     glm::ivec2 chunk_count_{};
     std::vector<Chunk> chunks_;
+    std::vector<glm::ivec2> water_tiles_;
     GroundBounds trail_bounds_{};
     // Geographic walkability in row-major order, independent of query algorithms.
     std::vector<std::uint8_t> walkable_tiles_;

@@ -1,12 +1,147 @@
 greeting:
-  text: 很高兴见到你，{talker_name}。
+  text: 嗯？我听着呢。
   choices:
-    chat: 谈谈你在队里的差事吧。
+    chat: 聊聊你在队里的事。
     follow: 跟我来。
     wait: 在这里等我。
-    goodbye: 回头见。
+    goodbye: 没事，你忙。
+pace:
+  text: 脚步放轻点，隔老远我就听出是你了。
+  choices:
+    chat: 在队里待得惯吗？
+    follow: 跟我来。
+    wait: 在这里等我。
+    goodbye: 没事，你忙。
 reply:
-  text: 能和你在同一个队里，我很高兴。
+  text: 挺好。以前一个人赶路，睡觉都得睁只眼。
+  choices: &reply_choices
+    dismiss: 你可以离队了。
+    goodbye: 好，回去吧。
+waiting:
+  text: 可算把你等来了。还守这儿吗？
+  choices:
+    chat: 等急了吧？
+    follow: 跟我来。
+    wait: 在这里等我。
+    goodbye: 没事，你忙。
+watch:
+  text: 就是有点闲。左脚边这窝蚂蚁，已经搬了两回家了。
   choices:
     dismiss: 你可以离队了。
-    goodbye: 保重。
+    follow: 不用守了，跟我来。
+    goodbye: 那就再守会儿。
+hurt:
+  text: 别拍这边，伤口还疼。
+  choices:
+    chat: 伤成这样，还能当差吗？
+    follow: 跟我来。
+    wait: 在这里等我。
+    goodbye: 没事，你忙。
+hurt_reply:
+  text: 能走。要是能让我歇会儿，我也不逞强。
+  choices:
+    dismiss: 你可以离队了。
+    wait: 留在这里歇歇，等我回来。
+    goodbye: 自己当心点。
+owed:
+  text: 正找你呢。咱们的账还没结清。
+  choices:
+    chat: 工钱还差多少？
+    follow: 跟我来。
+    wait: 在这里等我。
+    goodbye: 没事，你忙。
+pay:
+  text: 我记着呢，少一枚家里都得问。
+  choices: *reply_choices
+shield:
+  text: 你听，咯吱，咯吱。又是这根盾带。
+  choices:
+    chat: 这面盾很沉吧？
+    follow: 跟我来。
+    wait: 在这里等我。
+    goodbye: 没事，你忙。
+rim:
+  text: 看见盾沿这排小豁口没？
+  choices:
+    chat: 你拿这面盾当差多久了？
+    follow: 跟我来。
+    wait: 在这里等我。
+    goodbye: 没事，你忙。
+shield_reply:
+  text: 平时嫌沉，真有箭飞过来，还嫌它小呢。
+  choices: *reply_choices
+rim_reply:
+  text: 从头一回领饷起。那时候盾沿还挺圆的。
+  choices:
+    dismiss: 你可以离队了。
+    keep: 没想过换面新的？
+    goodbye: 好好收着。
+bow:
+  text: 别扯我袖子，我在听风。
+  choices:
+    chat: 射箭还用耳朵？
+    follow: 跟我来。
+    wait: 在这里等我。
+    goodbye: 没事，你忙。
+string:
+  text: 我这弓弦一响，旁边的人就缩脖子。
+  choices:
+    chat: 你俩配合得来吗？
+    follow: 跟我来。
+    wait: 在这里等我。
+    goodbye: 没事，你忙。
+bow_reply:
+  text: 草不动，树梢却在响。箭飞得高了，就得往旁边偏。
+  choices:
+    dismiss: 你可以离队了。
+    lesson: 那你怎么摸准风向？
+    goodbye: 下回我也听听。
+string_reply:
+  text: 挺好。他一低头，我正好看得见前面。
+  choices: *reply_choices
+empty:
+  text: 箭袋空了，一支也没剩。
+  choices:
+    chat: 手里还有别的箭吗？
+    follow: 跟我来。
+    wait: 在这里等我。
+    goodbye: 没事，你忙。
+empty_reply:
+  text: 连压在袋底的都找过了。得给我补点箭。
+  choices: *reply_choices
+spear:
+  text: 慢点转身，当心我的矛尖。
+  choices:
+    chat: 拿长矛最怕什么？
+    follow: 跟我来。
+    wait: 在这里等我。
+    goodbye: 没事，你忙。
+balance:
+  text: 握这里，试试。没看着那么沉吧？
+  choices:
+    chat: 你一直使长矛？
+    follow: 跟我来。
+    wait: 在这里等我。
+    goodbye: 没事，你忙。
+spear_reply:
+  text: 怕前面的人突然往后退。我得给他留一步。
+  choices: *reply_choices
+balance_reply:
+  text: 头回拿它，进门就把屋顶戳了个洞。
+  choices:
+    dismiss: 你可以离队了。
+    roof: 赔了人家多少钱？
+    goodbye: 以后进门记得放外边。
+lesson:
+  text: 看树叶。白花花的叶背一齐翻过来，风就往你这边吹了。
+  choices:
+    try: 我试试。
+roof:
+  text: 一枚也没赔。自家的屋顶，我娘让我爬上去补的。
+  choices:
+    laugh: 还不如赔钱呢。
+    tease: 好歹多学了门手艺。
+keep:
+  text: 舍不得。盾背面有我弟画的画儿，画的是我家的门。
+  choices:
+    agree: 换我也舍不得。

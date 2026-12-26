@@ -88,7 +88,7 @@ CharacterIntent melee(Character const &actor, Character const &target, Weapon co
         bool const opening = target.reacting_to_hit() || (phase >= 1 && phase < 2) ||
                              (phase >= 2 && target.attack_recovery() > 0) || facing < 0;
         bool const ready = actor.attack_recovery() <= 0;
-        bool const covered = target.blocks_with_shield(actor.position());
+        bool const covered = target.blocks_attack(actor.position(), IncomingAttack::Melee);
         bool const crowded = context.attackers && glm::dot(direction, context.approach) > -.15F;
         bool const mobile = !context.hold_position;
         bool const spear = weapon && weapon->definition().keyid() == game::spear.keyid;

@@ -4,13 +4,35 @@ nodes:
   - id: hello
     speaker: Target
     respondent: Talker
-    choices:
+    choices: &hello_choices
+      - {id: stitches, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: stitches}
       - {id: road, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: road}
       - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}
-  - id: road
-    bulletin: News
+  - id: morning
+    speaker: Target
+    respondent: Talker
+    choices: *hello_choices
+  - id: stitches
     speaker: Target
     respondent: Talker
     choices:
-      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
+      - {id: why, condition: Always, action: None, recruiter: Talker, npc_priority: 2, next: fish}
+      - {id: lucy, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: tavern}
+  - id: fish
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: lucy, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: tavern}
+      - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}
+  - id: tavern
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: road
+    speaker: Target
+    respondent: Talker
+    bulletin: News
+    choices:
+      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: hello}
       - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}

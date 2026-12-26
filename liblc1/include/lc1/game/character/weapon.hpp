@@ -23,6 +23,12 @@ enum class WeaponAction : std::uint8_t {
 };
 enum class WeaponKind : std::uint8_t { Melee, Ranged, Tool };
 
+constexpr bool can_guard(WeaponAction action)
+{
+    return action == WeaponAction::MeleeAttack || action == WeaponAction::ChopTree ||
+           action == WeaponAction::MineOre;
+}
+
 struct BowProfile {
     float speed, draw_time, recovery;
     // Maximum per-axis tangent error for a stationary novice AI.

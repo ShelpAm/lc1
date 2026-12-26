@@ -45,7 +45,8 @@ CharacterIntent AiCharacterController::decide(float delta_seconds)
     intent.engaged = plan.action.has_value();
     intent.in_formation = plan.in_formation;
     intent.pressure = plan.pressure;
-    intent.guard = intent.in_formation && directive->goal.guard;
+    intent.guard = intent.in_formation && directive->goal.guard &&
+                   actor.loadout().slots().contains(EquipmentType::Shield);
     intent.equip_weapon = plan.equip;
     return intent;
 }

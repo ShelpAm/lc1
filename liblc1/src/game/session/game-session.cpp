@@ -214,8 +214,9 @@ HostRequests GameSession::update(float delta_seconds, InputState const &input_st
         ui_.construction_panel(context, client_.continent(), input_router_, input_state.cursor(),
                                blueprint_, turns_, controls);
         controls.cancel_attack = true;
-        controls.swing_weapon = controls.hold_attack = controls.release_attack =
-            controls.fill_soil = controls.point = controls.interact = false;
+        controls.swing_weapon = controls.hold_attack = controls.release_attack = false;
+        controls.secondary_pressed = controls.secondary_held = controls.point = controls.interact =
+            false;
     }
     if (ui_.command_overlay() && controls_enabled && ui_.gameplay_enabled())
         ui_.command_panel(context, client_.continent(), input_router_, input_state.cursor(),

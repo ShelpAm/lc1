@@ -37,7 +37,7 @@ enum class GameAction : std::uint8_t {
     ToggleDebugFlight,
     Nod,
     SwingWeapon,
-    FillSoil,
+    SecondaryAction,
     SelectSoldiers,
     DeploySoldiers,
     Block,

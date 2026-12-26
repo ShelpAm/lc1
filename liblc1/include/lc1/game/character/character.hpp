@@ -44,6 +44,7 @@ struct Tree;
 struct OreNode;
 class CharacterGrid;
 struct PlayerMotion;
+glm::vec3 horizontal_direction(float degrees);
 glm::vec3 walking_direction(glm::vec3 direction);
 float turn_yaw(float yaw, glm::vec3 direction, float max_degrees);
 class Equipment;
@@ -142,7 +143,9 @@ class Character {
 
     std::uint32_t renown() const { return renown_; }
 
-    bool blocks_with_shield(glm::vec3 source) const;
+    bool guarding() const { return guarding_ && can_block(); }
+
+    bool blocks_attack(glm::vec3 source, IncomingAttack attack) const;
     ModelConfig const &model_config() const;
 
     std::shared_ptr<ModelConfig const> const &shared_model_config() const;
@@ -335,6 +338,7 @@ class Character {
     glm::vec3 walking_velocity(glm::vec3 direction, float speed, bool face_movement,
                                float delta_seconds);
     float reaction_limit() const;
+    bool can_block() const;
     void interrupt_attack();
     void set_wounded(bool value);
     void recover(float remaining_loss);
@@ -342,6 +346,8 @@ class Character {
     void set_fall(Fall fall);
     void begin_draw();
 
+    bool uses_animation_motion() const;
+    AnimationMotionState::Limits animation_motion_limits() const;
     void update_animation_motion(float delta_seconds, WorldCollision const &collision,
                                  CharacterIntent const &intent);
 
@@ -416,9 +422,7 @@ class Character {
     bool running_ = false;
     float horizontal_speed_ = 0;
     bool moving_ = false;
-    std::optional<TimedCharacterAnimation> timed_motion_;
-    glm::vec3 animation_move_direction_{};
-    float animation_turn_start_ = 0;
+    std::optional<AnimationMotionState> timed_motion_;
     float weapon_attack_cooldown_ = 0;
     float reaction_time_ = combat::death_duration;
     std::uint64_t hit_sequence_ = 0;

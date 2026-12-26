@@ -199,12 +199,15 @@ void RemielMotion::update(scene::ModelState &pose, glm::mat4 const &world, float
     initialized_ = true;
 }
 
-static void pose_arms(scene::ModelState &pose, AttackDirection direction, float phase, float draw,
-                      float release, glm::vec3 aim_direction,
+enum class ArmAction { Punch, Guard, Archery };
+
+static void pose_arms(scene::ModelState &pose, ArmAction action, AttackDirection direction,
+                      float progress, float release, glm::vec3 aim_direction,
                       std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved)
 {
-    bool const shooting = draw >= 0;
-    if (!shooting && (phase <= -1 || phase >= 2))
+    bool const shooting = action == ArmAction::Archery;
+    float const phase = action == ArmAction::Punch ? progress : 0;
+    if (phase <= -1 || phase >= 2)
         return;
     auto const &model = pose.definition();
     // Phase zero is the held guard. Reach full extension at the forward part of the hit sweep.
@@ -212,10 +215,12 @@ static void pose_arms(scene::ModelState &pose, AttackDirection direction, float 
     bool const left = direction == AttackDirection::Left;
     float const side = left ? -1.F : 1.F;
     float const peak = direction == AttackDirection::Thrust ? 1.F : hook ? .5F : .32F;
-    float const guard =
-        shooting
-            ? (release > 0 ? glm::smoothstep(0.F, .6F, release) : glm::smoothstep(0.F, .16F, draw))
-            : glm::smoothstep(-1.F, 0.F, phase) * (1 - glm::smoothstep(1.35F, 2.F, phase));
+    float weight = progress;
+    if (shooting)
+        weight =
+            release > 0 ? glm::smoothstep(0.F, .6F, release) : glm::smoothstep(0.F, .16F, progress);
+    else if (action == ArmAction::Punch)
+        weight = glm::smoothstep(-1.F, 0.F, phase) * (1 - glm::smoothstep(1.35F, 2.F, phase));
     float const strike =
         glm::smoothstep(0.F, peak, phase) * (1 - glm::smoothstep(peak, 1.42F, phase));
     auto rotate = [&](std::size_t joint, glm::quat delta) {
@@ -224,19 +229,20 @@ static void pose_arms(scene::ModelState &pose, AttackDirection direction, float 
         auto parent = model.nodes()[joint].parent_index;
         auto basis = parent ? pose.node_rotation(*parent) : glm::quat{1, 0, 0, 0};
         local.rotation =
-            glm::normalize(glm::inverse(basis) * glm::slerp(glm::quat{1, 0, 0, 0}, delta, guard) *
+            glm::normalize(glm::inverse(basis) * glm::slerp(glm::quat{1, 0, 0, 0}, delta, weight) *
                            basis * local.rotation);
         pose.set_local_transform(joint, local);
     };
-    for (auto name : {"spine_02", "Spine1", "Torso", "上半身2"})
-        if (auto torso = model.find_node(name)) {
-            rotate(*torso,
-                   glm::angleAxis(shooting ? -.35F
-                                           : side * glm::mix(-.18F, hook ? .58F : .36F, strike),
-                                  glm::vec3{0, 1, 0}) *
-                       glm::angleAxis(-.12F * strike, glm::vec3{1, 0, 0}));
-            break;
-        }
+    if (action != ArmAction::Guard)
+        for (auto name : {"spine_02", "Spine1", "Torso", "上半身2"})
+            if (auto torso = model.find_node(name)) {
+                rotate(*torso,
+                       glm::angleAxis(shooting ? -.35F
+                                               : side * glm::mix(-.18F, hook ? .58F : .36F, strike),
+                                      glm::vec3{0, 1, 0}) *
+                           glm::angleAxis(-.12F * strike, glm::vec3{1, 0, 0}));
+                break;
+            }
     // Aim each segment in character space so imported joint axes need not agree.
     auto aim = [&](std::size_t joint, glm::vec3 bone, glm::vec3 target) {
         if (glm::dot(bone, bone) > 0)
@@ -256,11 +262,16 @@ static void pose_arms(scene::ModelState &pose, AttackDirection direction, float 
         auto lower =
             glm::mix(glm::vec3{-sign * .35F, .84F, -.54F},
                      glm::vec3{sweep - sign * (hook ? .96F : .18F), lift + .06F, -1}, reach);
-        if (shooting) {
+        if (action == ArmAction::Guard) {
+            // Keep the grip forward of the face and below the eye line.
+            upper = {sign * .32F, -.80F, -.70F};
+            lower = {-sign * .20F, .46F, -.91F};
+        }
+        else if (shooting) {
             auto f = aim_direction;
             auto r = glm::cross(f, glm::vec3{0, 1, 0});
-            float pull = release > 0 ? 1.F : glm::smoothstep(.1F, 1.F, draw);
-            float nock = 1 - glm::smoothstep(0.F, .24F, draw);
+            float pull = release > 0 ? 1.F : glm::smoothstep(.1F, 1.F, progress);
+            float nock = 1 - glm::smoothstep(0.F, .24F, progress);
             upper = is_left ? f - .22F * r - glm::vec3{0, .24F, 0}
                             : r * .82F + f * (.75F - 1.5F * pull) - glm::vec3{0, nock * .8F, 0};
             lower = is_left ? f + .26F * r + glm::vec3{0, .34F, 0}
@@ -271,8 +282,9 @@ static void pose_arms(scene::ModelState &pose, AttackDirection direction, float 
         }
         if (auto arm = model.find_node(is_left ? "LeftArm" : "RightArm")) {
             aim(*arm, {0, -1, 0},
-                shooting ? upper + lower
-                         : glm::mix(glm::vec3{-sign * .28F, -.68F, -.72F}, lower, reach));
+                action != ArmAction::Punch
+                    ? upper + lower
+                    : glm::mix(glm::vec3{-sign * .28F, -.68F, -.72F}, lower, reach));
             continue;
         }
         for (auto names : {is_left ? std::array{"upperarm_l", "lowerarm_l", "hand_l"}
@@ -316,13 +328,19 @@ void apply_remiel_leg_height(scene::ModelState &pose, float scale, float prone_a
 void apply_punch(scene::ModelState &pose, AttackDirection direction, float phase,
                  std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved)
 {
-    pose_arms(pose, direction, phase, -1, 0, {}, saved);
+    pose_arms(pose, ArmAction::Punch, direction, phase, 0, {}, saved);
+}
+
+void apply_guard(scene::ModelState &pose, float weight,
+                 std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved)
+{
+    pose_arms(pose, ArmAction::Guard, AttackDirection::Thrust, weight, 0, {}, saved);
 }
 
 void apply_archery(scene::ModelState &pose, float draw, float release, glm::vec3 aim,
                    std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved)
 {
-    pose_arms(pose, AttackDirection::Thrust, 0, draw, release, aim, saved);
+    pose_arms(pose, ArmAction::Archery, AttackDirection::Thrust, draw, release, aim, saved);
 }
 
 scene::ModelDefinition::Source make_inventory_model(std::string_view name)

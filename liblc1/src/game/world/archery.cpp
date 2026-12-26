@@ -173,7 +173,7 @@ void GameWorld::update_arrows(float dt)
                     impact.yaw = victim->body_yaw();
                     auto offset = end - victim->position();
                     float const height = offset.y / victim->height();
-                    if (victim->blocks_with_shield(start)) {
+                    if (victim->blocks_attack(start, IncomingAttack::Arrow)) {
                         offset = victim->body_heading() * (victim->half_width() + .13F) -
                                  victim->right() * .12F;
                         offset.y = victim->height() * std::clamp(height, .34F, .78F);

@@ -4,16 +4,27 @@ nodes:
   - id: hello
     speaker: Target
     respondent: Talker
-    choices:
+    choices: &hello_choices
       - {id: food, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: food}
       - {id: room, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: room}
       - {id: news, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: news}
       - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}
+  - id: needle
+    speaker: Target
+    respondent: Talker
+    choices: *hello_choices
   - id: food
     speaker: Target
     respondent: Talker
     choices:
       - {id: meal, condition: Always, action: BuyMeal, recruiter: Talker, npc_priority: 0, next: food}
+      - {id: treat, condition: Always, action: TreatTraveller, recruiter: Talker, npc_priority: 0, next: food}
+      - {id: sacks, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: sacks}
+      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
+  - id: sacks
+    speaker: Target
+    respondent: Talker
+    choices:
       - {id: treat, condition: Always, action: TreatTraveller, recruiter: Talker, npc_priority: 0, next: food}
       - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
   - id: room
@@ -24,24 +35,24 @@ nodes:
       - {id: checkout, condition: Always, action: CheckOut, recruiter: Talker, npc_priority: 0, next: room}
       - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
   - id: news
-    bulletin: News
     speaker: Target
     respondent: Talker
+    bulletin: News
     choices:
       - {id: job, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: job}
       - {id: hire, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: hire}
       - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
   - id: job
-    bulletin: Jobs
     speaker: Target
     respondent: Talker
+    bulletin: Jobs
     choices:
       - {id: reward, condition: Always, action: CollectBounty, recruiter: Talker, npc_priority: 0, next: job}
-      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
-      - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}
+      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: news}
+      - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
   - id: hire
     speaker: Target
     respondent: Talker
     choices:
-      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
-      - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}
+      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: news}
+      - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}

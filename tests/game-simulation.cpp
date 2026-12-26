@@ -368,6 +368,133 @@ void predicted_motion()
           "prediction respects the other character's collision cylinder without moving it");
 }
 
+void set_turning_profile(TestSaveSlot const &slot)
+{
+    auto data = lc1::Save{slot.directory()}.data();
+    auto &player = *std::ranges::find(data.characters, data.session.players.front().character,
+                                      &lc1::SerializedCharacter::keyid);
+    player.movement_profile = "turning";
+    lc1::Save::write(slot.directory(), data);
+}
+
+void prediction_animation_motion()
+{
+    using namespace lc1;
+    using namespace std::chrono_literals;
+    TestSaveSlot slot;
+    set_turning_profile(slot);
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    constexpr PlayerId id{1};
+    world.player(id).set_body_yaw(180);
+    PlayerControls input;
+    input.view.keyboard_enabled = true;
+    input.movement.x = 1;
+    input.gait = Gait::Walk;
+    PlayerPrediction prediction;
+    auto state = capture_world(world);
+    auto const start = state.player(id).pose.position();
+    auto received = PlayerPrediction::Clock::time_point{};
+    // Eight render frames per server tick. Release partway through the first walk cycle.
+    for (unsigned tick = 1; tick <= 17; ++tick) {
+        if (tick == 11)
+            input.movement = {};
+        auto frame = state;
+        auto now = received;
+        for (unsigned i = 0; i < 8; ++i) {
+            prediction.submit((tick - 1) * 8 + i + 1, input, now);
+            now += 15625us;
+            prediction.apply(world.continent(), id, state, frame, 8, received, now);
+        }
+        world.update(.125F, {{id, input}});
+        auto next = capture_world(world);
+        next.tick = tick;
+        next.players.at(id).input_sequence = tick * 8;
+        auto const &expected = next.player(id);
+        auto const &preview = frame.player(id);
+        check(glm::distance(preview.pose.position(), expected.pose.position()) < .0001F &&
+                  std::abs(preview.pose.body_yaw() - expected.pose.body_yaw()) < .001F,
+              std::format("tick {} before ack: predicted x={}, yaw={} vs server x={}, yaw={}", tick,
+                          preview.pose.position().x, preview.pose.body_yaw(),
+                          expected.pose.position().x, expected.pose.body_yaw()));
+        check(preview.timed_animation && expected.timed_animation &&
+                  preview.timed_animation->clip == expected.timed_animation->clip &&
+                  std::abs(preview.timed_animation->seconds - expected.timed_animation->seconds) <
+                      .0001F,
+              "predicted motion and the sampled clip follow the same clock");
+        auto acknowledged = interpolate_world(state, next, 0);
+        prediction.apply(world.continent(), id, next, acknowledged, 8, now, now);
+        auto const &after = acknowledged.player(id);
+        check(after.pose.body_yaw() == preview.pose.body_yaw() && after.timed_animation &&
+                  after.timed_animation->clip == preview.timed_animation->clip &&
+                  after.timed_animation->seconds == preview.timed_animation->seconds,
+              "acknowledging the turn or step never rewinds the local pose or clip");
+        state = std::move(next);
+        received = now;
+    }
+    check(state.player(id).pose.position().x > start.x &&
+              state.player(id).timed_animation->clip == CharacterAnimation::Idle,
+          "the character turns, walks and finishes braking after release");
+}
+
+void prediction_animated_controls()
+{
+    using namespace lc1;
+    TestSaveSlot slot;
+    set_turning_profile(slot);
+    GameServer server{slot.directory(), dialog_catalog, fixtures, {}};
+    GameClient client{server.endpoint(), fixtures, dialog_catalog};
+    auto const id = client.player_id();
+    select_character(client, {1});
+    server.simulation().set_time_rate(.01F);
+    auto const initial = wait_frame(client, [](auto const &s) { return s.time_rate == .01F; });
+    PlayerControls input;
+    input.view.keyboard_enabled = true;
+    input.movement.x = -1;
+    auto const seq = client.send({input});
+    auto const frame =
+        wait_frame(client, [&](auto const &s) { return s.player(id).pose.body_yaw() > 0; });
+    auto const &actor = frame.player(id);
+    check(frame.players.at(id).input_sequence < seq &&
+              actor.pose.position() == initial.player(id).pose.position() &&
+              actor.timed_animation &&
+              actor.timed_animation->clip == CharacterAnimation::TurnLeft90,
+          "a network client previews an in-place turn before the server consumes the input");
+}
+
+void prediction_animated_look()
+{
+    using namespace lc1;
+    using namespace std::chrono_literals;
+    TestSaveSlot slot;
+    set_turning_profile(slot);
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    constexpr PlayerId id{1};
+    PlayerControls input;
+    input.view.mode = ViewMode::ThirdPerson;
+    input.view.keyboard_enabled = input.view.mouse_enabled = true;
+    input.movement.y = 1;
+    world.update(.125F, {{id, input}});
+    auto const state = capture_world(world);
+    auto frame = state;
+    auto expected = state.player(id).pose;
+    input.view.look_delta.x = 120;
+    input.view.preview(expected, input.movement);
+    PlayerPrediction prediction;
+    auto const start = PlayerPrediction::Clock::time_point{};
+    prediction.submit(1, input, start);
+    prediction.apply(world.continent(), id, state, frame, 8, start, start + 125ms);
+    world.update(.125F, {{id, input}});
+    auto const &preview = frame.player(id);
+    auto const &actor = world.player(id);
+    check(preview.pose.body_yaw() == expected.body_yaw() &&
+              actor.body_yaw() == expected.body_yaw() &&
+              glm::distance(preview.pose.position(), actor.position()) < .0001F &&
+              preview.timed_animation && actor.timed_animation() &&
+              preview.timed_animation->clip == actor.timed_animation()->clip &&
+              preview.timed_animation->seconds == actor.timed_animation()->seconds,
+          "mouse look during a running start stays aligned with the server through the transition");
+}
+
 void prediction_walk_cadence()
 {
     using namespace lc1;
@@ -887,6 +1014,43 @@ void interest_campaign()
           "a nearby mounted leader arrives with its pose, horse and party marker");
 }
 
+void camp_reinforcement()
+{
+    using namespace lc1;
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    std::ranges::find(data.parties, 3U, &SerializedParty::keyid)->raid_zone = RaidZone{0, 64, 7};
+    data.session.campaign = Campaign{.hour = 9,
+                                     .markets = {},
+                                     .camps = {{3, 0, 0, 0, 23.95}},
+                                     .reports = {},
+                                     .wounded = {},
+                                     .horses = {}};
+    Save::write(slot.directory(), data);
+    SimulationSettings settings;
+    // Connect before the first tick, then cross the camp's 24-hour boundary.
+    settings.world = {.tick_rate = 10, .time_scale = .01F, .seconds_per_hour = 1};
+    GameServer server{slot.directory(), dialog_catalog, fixtures, settings};
+    GameClient client{server.endpoint(), fixtures, dialog_catalog};
+    auto const before = client.presentation_snapshot();
+    client.transfer_control({1});
+    server.simulation().set_time_rate(1);
+    auto const updated = wait_frame(client, [&](auto const &s) {
+        return s.controlled({1}) && s.character_count() > before.character_count();
+    });
+    auto const &members = updated.party(3).members();
+    auto const recruit = std::ranges::find_if(
+        members, [&](CharacterId id) { return !before.party(3).has_member(id); });
+    check(recruit != members.end() && updated.character_count() == before.character_count() + 1 &&
+              std::ranges::contains(updated.characters, recruit->value, &CharacterSnapshot::keyid),
+          "the camp reinforcement arrives with the new roster and its nearby pose");
+    auto const next = wait_frame(client, [&](auto const &s) { return s.tick > updated.tick; });
+    check(updated.character(*recruit).model &&
+              next.character(*recruit).model == updated.character(*recruit).model &&
+              next.party(3).has_member(*recruit),
+          "the following delta keeps the reinforcement and its model");
+}
+
 void interest_crossing()
 {
     using namespace lc1;
@@ -1183,6 +1347,27 @@ void prepared_attack_input()
     check(!after.preparing_attack && after.attack_progress == 1 &&
               after.attack_sequence == actor.attack_sequence,
           "release survives subsequent frames and completes the prepared attack once");
+}
+
+void guard_input()
+{
+    using namespace lc1;
+    TestSaveSlot slot{game::sword.keyid};
+    GameServer server{slot.directory(), dialog_catalog, fixtures};
+    GameClient client{server.endpoint(), fixtures, dialog_catalog};
+    auto const id = client.player_id();
+    select_character(client, {1});
+    for (bool held : {true, false}) {
+        auto const seq = client.send({.controls = {.view = {.mouse_enabled = true},
+                                                   .secondary_pressed = held,
+                                                   .secondary_held = held}});
+        auto const state = wait_frame(client, [&](auto const &s) {
+            auto const &p = s.players.at(id);
+            return p.input_sequence == seq && s.tick > p.input_tick;
+        });
+        check(state.player(id).guarding == held && !state.player(id).attack_sequence,
+              "the server keeps the latest guard state across ticks without swinging");
+    }
 }
 
 void failure_and_shutdown()

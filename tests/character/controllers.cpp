@@ -363,7 +363,7 @@ void melee_defense()
     guard.execute(
         lc1::ai::melee(guard, enemy, &sword, collision, CombatResponse::Fight, Gait::Run, {}), .05F,
         world);
-    check(!guard.melee().sequence() && guard.blocks_with_shield(enemy.position()),
+    check(!guard.melee().sequence() && guard.blocks_attack(enemy.position(), IncomingAttack::Melee),
           "guard keeps the shield facing an incoming strike");
     duelist.execute(lc1::ai::melee(duelist, enemy, &sword, collision, CombatResponse::Fight,
                                    Gait::Run, {.training = 1}),

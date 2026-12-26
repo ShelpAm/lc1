@@ -113,7 +113,7 @@ void GameWorld::load(Save const &save)
     remote_steps_.clear();
     columns_.clear();
     march_events_.clear();
-    roster_ids_.reset();
+    buckets_.clear();
     schedule_.clear();
     schedule_time_ = 0;
     retired_character_ids_.clear();
@@ -145,6 +145,7 @@ void GameWorld::load(Save const &save)
     for (auto const &[id, weapon] : weapons_)
         definitions->weapons.emplace(id, weapon->definition());
     definitions->construction = settings_.construction;
+    definitions->motion_profiles = motion_profiles_.profiles();
     definitions_ = std::move(definitions);
     std::vector<Character *> controlled;
     for (auto const &binding : save.players()) {
@@ -505,6 +506,20 @@ void GameWorld::refresh_character_roster()
         character_roster_.push_back(character.get());
     std::ranges::sort(character_roster_, {},
                       [](Character const *character) { return character->id().value; });
+    roster_ids_ = std::make_shared<std::vector<std::uint32_t>>();
+    roster_ids_->reserve(character_roster_.size());
+    for (auto const *actor : character_roster_)
+        roster_ids_->push_back(actor->id().value);
+}
+
+std::vector<std::uint32_t> &GameWorld::edit_roster_ids()
+{
+    columns_.clear();
+    march_events_.clear();
+    buckets_.clear();
+    if (roster_ids_.use_count() != 1)
+        roster_ids_ = std::make_shared<std::vector<std::uint32_t>>(*roster_ids_);
+    return *roster_ids_;
 }
 
 Character &GameWorld::spawn_npc(std::uint32_t party_id, CharacterInit config, scene::Transform pose)
@@ -530,10 +545,11 @@ Character &GameWorld::spawn_npc(std::uint32_t party_id, CharacterInit config, sc
     party.edit_members().push_back(npc.id());
     auto const index = std::ranges::lower_bound(character_roster_, npc.id().value, {},
                                                 [](auto const *a) { return a->id().value; });
-    columns_.clear();
-    march_events_.clear();
-    roster_ids_.reset();
-    schedule_.insert(schedule_.begin() + (index - character_roster_.begin()), Schedule{});
+    auto const slot = index - character_roster_.begin();
+    auto &ids = edit_roster_ids();
+    ids.insert(ids.begin() + slot, npc.id().value);
+    // A camp can reinforce after scheduling. Let AOI see the new pose this tick.
+    schedule_.insert(schedule_.begin() + slot, Schedule{.local = true});
     character_roster_.insert(index, &npc);
     spdlog::debug("[character] spawned id={} name={} party={} controller=idle position=({},{},{})",
                   npc.id().value, npc.name(), party_id, pose.position.x, pose.position.y,
@@ -637,10 +653,10 @@ bool GameWorld::remove_npc(CharacterId id)
     for (auto &[_, caravan] : caravans_)
         std::erase_if(caravan.bids, [id](auto const &bid) { return bid.buyer == id.value; });
     auto const index = std::ranges::find(character_roster_, &npc);
-    columns_.clear();
-    march_events_.clear();
-    roster_ids_.reset();
-    schedule_.erase(schedule_.begin() + (index - character_roster_.begin()));
+    auto const slot = index - character_roster_.begin();
+    auto &ids = edit_roster_ids();
+    ids.erase(ids.begin() + slot);
+    schedule_.erase(schedule_.begin() + slot);
     character_roster_.erase(index);
     characters_.erase(found);
     spdlog::info("[character] removed id={} party={}", id.value, party.keyid());
@@ -848,6 +864,8 @@ void GameWorld::index_characters(bool rebuild)
 // Restore roster order for equal-distance targets and coincident impacts.
 std::vector<Character *> GameWorld::characters_in(GroundBounds area) const
 {
+    if (buckets_.empty())
+        return character_roster_;
     auto const min = area.min - max_half_width_, max = area.max + max_half_width_;
     auto const low = glm::ivec2(glm::floor(min / cell_size_)),
                high = glm::ivec2(glm::floor(max / cell_size_));
@@ -910,14 +928,7 @@ void GameWorld::schedule_characters(float dt, bool initial)
     }
     bool const geometry_changed = terrain_changed || boxes != motion_boxes_;
     ++schedule_generation_;
-    bool const rebuild = !roster_ids_;
-    if (rebuild) {
-        auto ids = std::make_shared<std::vector<std::uint32_t>>();
-        ids->reserve(count);
-        for (auto *actor : character_roster_)
-            ids->push_back(actor->id().value);
-        roster_ids_ = std::move(ids);
-    }
+    bool const rebuild = buckets_.empty();
     if (rebuild || geometry_changed || dt <= 0 || dt > .1F) {
         scheduled_.resize(count);
         std::iota(scheduled_.begin(), scheduled_.end(), std::size_t{});
@@ -1530,7 +1541,7 @@ GameWorld::process_interactions(float delta_seconds, std::span<Character *const>
         input.toggle_prone = false;
         input.jump = false;
         input.swing_weapon = false;
-        input.fill_soil = false;
+        input.secondary_pressed = false;
         input.release_attack = false;
         input.nod = false;
         input.interact = false;

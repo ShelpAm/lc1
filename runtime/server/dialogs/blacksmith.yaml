@@ -4,11 +4,15 @@ nodes:
   - id: greeting
     speaker: Target
     respondent: Talker
-    choices:
+    choices: &services
       - {id: ask, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: offer}
       - {id: goodbye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}
       - {id: process, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: process_offer}
       - {id: salvage, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: salvage_select}
+  - id: sparks
+    speaker: Target
+    respondent: Talker
+    choices: *services
   - id: offer
     speaker: Target
     respondent: Talker

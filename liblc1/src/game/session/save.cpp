@@ -126,7 +126,7 @@ void write_terrain(std::filesystem::path const &path, std::span<TerrainRecord co
             out.put(std::bit_cast<char>(static_cast<std::uint8_t>(bits >> (8 * i))));
     };
     out.write("LC1T", 4);
-    put(std::uint32_t{7});
+    put(std::uint32_t{8});
     put(static_cast<std::uint64_t>(records.size()));
     for (auto const &brick : records) {
         for (auto coordinate : {brick.x, brick.y, brick.z})
@@ -160,6 +160,9 @@ void write_terrain(std::filesystem::path const &path, std::span<TerrainRecord co
         put(std::bit_cast<std::uint32_t>(c.discharge_x));
         put(std::bit_cast<std::uint32_t>(c.discharge_z));
     }
+    put(static_cast<std::uint64_t>(water.regional_depths.size()));
+    for (double depth : water.regional_depths)
+        put(std::bit_cast<std::uint64_t>(depth));
     out.close();
     if (!out)
         throw Error("cannot write terrain staging file {}", path_utf8(path));
@@ -183,7 +186,7 @@ std::pair<std::vector<TerrainRecord>, WaterState> read_terrain(std::filesystem::
     std::array<char, 4> magic{};
     in.read(magic.data(), 4);
     auto const version = get(std::uint32_t{});
-    if (std::string_view{magic.data(), 4} != "LC1T" || (version < 2 || version > 7))
+    if (std::string_view{magic.data(), 4} != "LC1T" || (version < 2 || version > 8))
         throw Error("unsupported terrain file {}", path_utf8(path));
     auto const count = get(std::uint64_t{});
     std::vector<TerrainRecord> records;
@@ -226,6 +229,9 @@ std::pair<std::vector<TerrainRecord>, WaterState> read_terrain(std::filesystem::
         }
         water.columns.push_back(c);
     }
+    if (version >= 8)
+        for (auto n = get(std::uint64_t{}); n > 0; --n)
+            water.regional_depths.push_back(std::bit_cast<double>(get(std::uint64_t{})));
     if (in.peek() != std::char_traits<char>::eof() || in.bad())
         throw Error("invalid terrain file length {}", path_utf8(path));
     return {std::move(records), std::move(water)};

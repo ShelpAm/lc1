@@ -160,6 +160,7 @@ class GameWorld {
     void build_world(Save const &save);
     void link_party_members(Save const &save);
     void refresh_character_roster();
+    std::vector<std::uint32_t> &edit_roster_ids();
     ActionResult issue_formation(Character &leader, FormationRequest const &request);
     friend class AiContext;
     void prepare_combat(float delta_seconds, WorldCollision const &collision);
@@ -332,7 +333,8 @@ class GameWorld {
     std::unique_ptr<BatchWorkers> workers_;
     std::vector<Schedule> schedule_;
     std::vector<std::size_t> scheduled_, wake_queue_;
-    std::shared_ptr<std::vector<std::uint32_t> const> roster_ids_;
+    // Published snapshots share this index until the next roster edit.
+    std::shared_ptr<std::vector<std::uint32_t>> roster_ids_;
     std::uint64_t schedule_generation_{};
 
     std::vector<std::size_t> buckets_;

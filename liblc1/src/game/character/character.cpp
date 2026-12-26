@@ -30,12 +30,6 @@ bool finite(glm::vec3 value)
     return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
 }
 
-glm::vec3 horizontal_direction(float degrees)
-{
-    float const angle = glm::radians(degrees);
-    return {-std::sin(angle), 0.0F, -std::cos(angle)};
-}
-
 CharacterBody scaled_body(CharacterBody body, CharacterProportions proportions)
 {
     auto const leg_extension = body.height * 0.55F * (proportions.leg_height_scale - 1);
@@ -48,6 +42,12 @@ CharacterBody scaled_body(CharacterBody body, CharacterProportions proportions)
 }
 
 } // namespace
+
+glm::vec3 horizontal_direction(float degrees)
+{
+    float const angle = glm::radians(degrees);
+    return {-std::sin(angle), 0.0F, -std::cos(angle)};
+}
 
 Character::Character(Continent const &continent, scene::Transform transform, CharacterInit config,
                      CharacterBody body, CharacterMotionSettings motion_settings,
@@ -257,7 +257,7 @@ void Character::execute(CharacterIntent intent, float delta_seconds, Continent c
     melee_.clear_sweep();
     engaged_ = intent.engaged;
     in_formation_ = intent.in_formation;
-    guarding_ = intent.guard;
+    guarding_ = intent.guard && can_act();
     if (can_act() && !reacting_to_hit())
         morale_.update(delta_seconds, intent.pressure);
     auto const *ai = ai_controller();
@@ -330,7 +330,7 @@ void Character::execute(CharacterIntent intent, float delta_seconds, Continent c
     }
     if (sequence != melee_.sequence())
         from_yaw = body_yaw();
-    if (timed_motion_ && !mounted_ && fall_.remaining <= 0 && !debug_flying())
+    if (uses_animation_motion())
         update_animation_motion(delta_seconds, collision, intent);
     else {
         auto const gait = debug_flying() || posture_.upright() ? intent.gait : Gait::Walk;
@@ -450,14 +450,19 @@ PlayerMotion Character::player_motion() const
             base = walk_speed();
         return walking_speed(base).value_or(0.F) * scale;
     };
-    return {.motion = motion.state(),
-            .walk = speed(walk_speed()),
-            .run = speed(run_speed()),
-            .sprint = speed(stamina_.exhausted() && !debug_flying() ? run_speed() : sprint_speed()),
-            .turn_degrees_per_second = settings_.turn_degrees_per_second,
-            .can_jump = posture_.upright() && !posture_.wants_prone() && !melee_.active() &&
-                        !debug_flying(),
-            .can_act = can_act() && !reacting_to_hit()};
+    PlayerMotion result{
+        .motion = motion.state(),
+        .walk = speed(walk_speed()),
+        .run = speed(run_speed()),
+        .sprint = speed(stamina_.exhausted() && !debug_flying() ? run_speed() : sprint_speed()),
+        .turn_degrees_per_second = settings_.turn_degrees_per_second,
+        .can_jump =
+            posture_.upright() && !posture_.wants_prone() && !melee_.active() && !debug_flying(),
+        .can_act = can_act() && !reacting_to_hit()};
+    if (uses_animation_motion() && !melee_.active())
+        result.animation = PlayerMotion::Animated{animation_motion_->id, *timed_motion_,
+                                                  animation_motion_limits()};
+    return result;
 }
 
 glm::vec3 Character::walking_velocity(glm::vec3 direction, float speed, bool face_movement,
@@ -734,6 +739,7 @@ void Character::set_flashlight_on(bool on)
 
 void Character::interrupt_attack()
 {
+    guarding_ = false;
     melee_.interrupt();
     archery_.interrupt();
 }
@@ -883,14 +889,22 @@ CharacterLevel Character::level() const
     return level_;
 }
 
-bool Character::blocks_with_shield(glm::vec3 source) const
+bool Character::can_block() const
 {
-    if (!loadout_.slots().contains(EquipmentType::Shield) || dead() || reacting_to_hit() ||
-        preparing_attack() || melee_.active())
+    return !dead() && !reacting_to_hit() && !melee_.active() && !archery_.draw();
+}
+
+bool Character::blocks_attack(glm::vec3 source, IncomingAttack attack) const
+{
+    bool const shield = loadout_.slots().contains(EquipmentType::Shield);
+    if (!shield && (attack == IncomingAttack::Arrow || !guarding_))
+        return false;
+    if (!can_block())
         return false;
     auto delta = source - position();
     delta.y = 0;
-    return glm::dot(body_heading(), delta) > glm::length(delta) * (guarding_ ? .42F : .78F);
+    return glm::dot(body_heading(), delta) >
+           glm::length(delta) * (shield && guarding_ ? .42F : .78F);
 }
 
 ModelConfig const &Character::model_config() const

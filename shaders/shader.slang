@@ -66,7 +66,7 @@ struct VSOutput {
     LC1_INTERPOLATION float3 world_normal;
     LC1_INTERPOLATION float4 world_tangent;
 #ifdef LC1_WATER
-    float2 water_profile;
+    float4 water_profile;
 #endif
 };
 
@@ -85,7 +85,7 @@ VSOutput vertMain(VSInput input, uint vertex : SV_VertexID)
 #ifdef LC1_WATER
     output.water_profile = water_vertex(object_data.water, object_data.water_pitch,
                                       object_data.water_layer, object_data.water_layers,
-                                      object_data.water_blend, input.uv,
+                                      object_data.water_blend, object_data.regional_water != 0, input.uv,
                                       input.position, input.normal);
 #endif
     // Read GLM's stored columns explicitly: whole-matrix loads through heap
@@ -93,10 +93,7 @@ VSOutput vertMain(VSInput input, uint vertex : SV_VertexID)
     float4 world_position = object_data.model[0] * input.position.x +
                             object_data.model[1] * input.position.y +
                             object_data.model[2] * input.position.z + object_data.model[3];
-    float4 view_position = camera.view[0] * world_position.x + camera.view[1] * world_position.y +
-                           camera.view[2] * world_position.z + camera.view[3] * world_position.w;
-    output.pos = camera.proj[0] * view_position.x + camera.proj[1] * view_position.y +
-                 camera.proj[2] * view_position.z + camera.proj[3] * view_position.w;
+    output.pos = world_to_clip(camera, world_position);
     output.clip_xyw = output.pos.xyw;
     output.world_position = world_position.xyz;
     output.uv = input.uv;
@@ -187,18 +184,23 @@ float4 fragMain(VSOutput input, uint sample_index: SV_SampleIndex) : SV_TARGET
     float3 glints = 0;
     float foam_coverage = 0;
     float bubble_density = 0;
-    float2 flow = current_at(frame_buffer.water_field, frame_buffer.water_budget.z, input.world_position);
+    float2 flow = surface.regional_water != 0 ? input.water_profile.zw :
+        current_at(frame_buffer.water_field, frame_buffer.water_budget.z, input.world_position);
     {
         float2 p = input.world_position.xz;
         float t = surface.water_time;
         float rapid = 1.0 - smoothstep(0.64, 0.995, surface_normal.y);
-        // XZ alone collapses a vertical fall to a line. Move foam downhill
-        // in a second coordinate that follows the height of the water sheet.
-        float3 wave = moving_water(p, flow, t);
-        float2 fall = float2(dot(p, float2(0.81, -0.59)), input.world_position.y);
-        wave = lerp(wave, moving_water(fall, float2(0, -2.6), t), rapid);
+        // Filter each band as its wavelength becomes subpixel. Longer
+        // waves remain visible across the river after the fine ripples fade.
         float footprint = max(length(ddx(input.world_position)), length(ddy(input.world_position)));
-        float resolved = 1 - smoothstep(0.05, 0.38, footprint);
+        float2 detail = 1 - smoothstep(float2(0.06, 0.018), float2(0.26, 0.086), footprint);
+        float3 wave = moving_water(p, flow, t, detail);
+        if (rapid > 0) {
+            // XZ alone collapses a vertical fall to a line.
+            float2 fall = float2(dot(p, float2(0.81, -0.59)), input.world_position.y);
+            wave = lerp(wave, moving_water(fall, float2(0, -2.6), t, detail), rapid);
+        }
+        float resolved = 1 - smoothstep(0.35, 1.45, footprint);
         wave = lerp(float3(0, 0, 0.5), wave, resolved);
         float bank = input.water_profile.y * (1.0 - smoothstep(0.04, 0.5, input.water_profile.x));
         float crest = smoothstep(0.42, 0.86, wave.z);

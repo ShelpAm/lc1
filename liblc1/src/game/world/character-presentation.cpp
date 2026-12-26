@@ -444,7 +444,20 @@ void CharacterPresentation::finish_animation(float delta_seconds)
             apply_archery(models.character->state, state.bow_draw.value_or(1), state.bow_release,
                           aim, models.proportion_pose);
         }
-        if (state.hammer_phase)
+        // Blend only the pose. The simulation handles the guard immediately.
+        if (state.guarding)
+            models.guard_progress =
+                std::min(1.F, models.guard_progress + delta_seconds / combat::windup);
+        else if (state.dead || state.reaction_time < combat::hit_duration ||
+                 state.attack_progress < 1 || state.hammer_phase || state.bow_draw)
+            models.guard_progress = 0;
+        else
+            models.guard_progress =
+                std::max(0.F, models.guard_progress - delta_seconds / combat::windup);
+        if (models.guard_progress > 0)
+            apply_guard(models.character->state, glm::smoothstep(0.F, 1.F, models.guard_progress),
+                        models.proportion_pose);
+        else if (state.hammer_phase)
             apply_punch(models.character->state, AttackDirection::Overhead, *state.hammer_phase,
                         models.proportion_pose);
         else if (!state.dead && !state.main_hand && state.attack_progress < 1)
@@ -566,13 +579,15 @@ void CharacterPresentation::update_instances(scene::Scene &scene, bool first_per
             }
         }
         auto const observer = first_person && state.keyid == local.keyid;
+        auto const guard = glm::smoothstep(0.F, 1.F, models.guard_progress);
         models.character->state.use_view_indices = observer;
         models.shield->state.visible =
             nearby && !state.dead && state.equipment.contains(EquipmentType::Shield);
         models.shield->state.view_visible = !observer;
         if (models.shield->state.visible)
             models.shield->state.world_transform =
-                body * glm::translate(glm::mat4{1}, glm::vec3{-.12F, rider.height * .56F,
+                body * glm::translate(glm::mat4{1}, glm::vec3{-.12F + .08F * guard,
+                                                              rider.height * (.56F + .14F * guard),
                                                               -state.pose.body.half_width - .13F});
         models.helmet->state.view_visible = !observer;
         auto const head = state.equipment.find(EquipmentType::Head);
@@ -617,6 +632,13 @@ void CharacterPresentation::update_instances(scene::Scene &scene, bool first_per
             else
                 orientation = glm::rotate(glm::mat4{1}, glm::radians(state.pose.body_yaw()),
                                           glm::vec3{0, 1, 0});
+            if (guard > 0 && can_guard(models.weapon->action)) {
+                auto const blade = glm::normalize(glm::vec3{-.8F, .12F, -.6F});
+                auto const raised = glm::quat_cast(body) * glm::rotation(glm::vec3{0, 1, 0}, blade);
+                orientation =
+                    glm::mat4_cast(glm::slerp(glm::quat_cast(orientation), raised, guard));
+                models.weapon->model->state.reset_pose();
+            }
             if ((models.weapon->action == WeaponAction::MeleeAttack ||
                  models.weapon->action == WeaponAction::ChopTree ||
                  models.weapon->action == WeaponAction::DigTerrain ||

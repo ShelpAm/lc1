@@ -1445,6 +1445,9 @@ struct ContinentView::Stream {
     std::set<TerrainNode> dirty_nodes;
     std::optional<glm::ivec2> focus;
     std::optional<glm::ivec2> water_focus;
+    std::size_t water_batch = 0;
+    std::vector<std::size_t> water_group;
+    std::vector<bool> nearby_water;
     std::map<TerrainNode, StreamChunk> resident;
     int density = 4;
     static constexpr int flock_count = 4;
@@ -1830,7 +1833,7 @@ void ContinentView::animate_wildlife(std::span<scene::Model *> placements, glm::
     if (state.wheel && water_) {
         auto &wheel = placements[*state.wheel]->state;
         auto const hub = glm::vec3(wheel.world_transform[3]);
-        float const immersion = water_->depth_at(hub - glm::vec3{0, 2.57F, 0});
+        float const immersion = water_->depth_at(*continent_, hub - glm::vec3{0, 2.57F, 0});
         if (wheel.visible && immersion > 0) {
             state.wheel_angle -= delta_seconds * std::min(.52F, immersion);
             wheel.world_transform = glm::rotate(glm::translate(glm::mat4(1), hub),
@@ -2318,9 +2321,9 @@ void ContinentView::sync_water(scene::Scene &scene,
     delta_seconds *= float(settings.time_scale);
     water_time_ += delta_seconds;
     water_blend_ = std::min(1.F, water_blend_ + delta_seconds * settings.tick_rate);
-    // Regional water is a separate optical surface. Each page spans one terrain
-    // chunk and uses the same halo and vertex reconstruction as simulated water.
-    if (water && !water_) {
+    // Regional samples are vertices, including the dry endpoints on the bank.
+    // Cache only the corners of quads that can contain water.
+    if (water && !water_ && !water->regional.empty()) {
         constexpr int side = WaterGrid::side;
         float const span = continent_->chunk_size();
         float const spacing = span / side;
@@ -2331,43 +2334,143 @@ void ContinentView::sync_water(scene::Scene &scene,
                 auto const origin = continent_->bounds().min + glm::vec2{x, z} * span;
                 if (!continent_->chunk_at(origin).inland_water)
                     continue;
-                auto grid = std::make_shared<WaterGrid>();
-                grid->samples.resize(WaterGrid::stride, glm::vec4{0});
-                float low = std::numeric_limits<float>::max(), high = -low;
-                for (int j = -1; j <= side; ++j)
-                    for (int i = -1; i <= side; ++i) {
+                RegionalPage page{};
+                page.chunk = {x, z};
+                std::array<bool, WaterGrid::stride> active{};
+                for (int j = 0; j <= side; ++j)
+                    for (int i = 0; i <= side; ++i) {
                         auto const p = origin + glm::vec2{i, j} * spacing;
-                        auto const sample = continent_->geography(p);
-                        if (sample.y < .45F)
+                        if (continent_->geography(p).y <= 0)
                             continue;
-                        auto const level = sample.x + sample.y;
-                        grid->samples[(j + 1) * WaterGrid::pitch + i + 1] = {level, level, sample.y,
-                                                                             .5F};
-                        low = std::min(low, level);
-                        high = std::max(high, level);
+                        for (int v = std::max(0, j - 1); v <= std::min(side, j + 1); ++v)
+                            for (int u = std::max(0, i - 1); u <= std::min(side, i + 1); ++u)
+                                active[(v + 1) * WaterGrid::pitch + u + 1] = true;
                     }
-                if (low > high)
+                for (int slot = 0; slot < WaterGrid::stride; ++slot) {
+                    if (!active[slot])
+                        continue;
+                    auto const p = origin + glm::vec2{slot % WaterGrid::pitch - 1,
+                                                      slot / WaterGrid::pitch - 1} *
+                                                spacing;
+                    page.points.push_back(
+                        {slot, continent_->geography(p).x, WaterStencil{*continent_, p}});
+                }
+                if (page.points.empty())
                     continue;
-                auto *model =
+                page.model =
                     scene.add_model({.asset = water_model_.get(), .material = &water_material_});
-                model->water.grid = std::move(grid);
-                model->state.casts_shadow = false;
-                model->state.world_transform =
+                page.model->state.casts_shadow = false;
+                page.model->state.world_transform =
                     glm::scale(glm::translate(glm::mat4{1}, glm::vec3{origin.x, 0, origin.y}),
                                glm::vec3{scale, 1, scale});
-                constexpr float g = Terrain::spacing;
-                model->state.local_bounds =
-                    std::array{glm::vec3{-g, low, -g}, glm::vec3{side * g, high, side * g}};
-                regional_water_.push_back(model);
+                regional_water_.push_back(std::move(page));
             }
+        if (stream_) {
+            // Pages sharing a halo must swap levels and start blending together.
+            // Assign connected chunks to one batch, including diagonal corners.
+            std::unordered_map<glm::ivec2, std::size_t> remaining;
+            for (std::size_t i = 0; i < regional_water_.size(); ++i)
+                remaining.emplace(regional_water_[i].chunk, i);
+            auto &groups = stream_->water_group;
+            groups.resize(regional_water_.size());
+            stream_->nearby_water.clear();
+            std::vector<glm::ivec2> stack;
+            for (auto const &page : regional_water_) {
+                if (!remaining.contains(page.chunk))
+                    continue;
+                stack.push_back(page.chunk);
+                auto const group = stream_->nearby_water.size();
+                stream_->nearby_water.push_back(false);
+                while (!stack.empty()) {
+                    auto const here = stack.back();
+                    stack.pop_back();
+                    for (int z = -1; z <= 1; ++z)
+                        for (int x = -1; x <= 1; ++x) {
+                            auto it = remaining.find(here + glm::ivec2{x, z});
+                            if (it == remaining.end())
+                                continue;
+                            groups[it->second] = group;
+                            stack.push_back(it->first);
+                            remaining.erase(it);
+                        }
+                }
+            }
+        }
     }
     if (!water && water_) {
-        for (auto *model : regional_water_)
-            scene.remove_model(model);
+        for (auto const &page : regional_water_)
+            scene.remove_model(page.model);
         regional_water_.clear();
     }
-    for (auto *model : regional_water_)
-        model->water.time = water_time_;
+    // Refresh nearby pages on arrival. Distribute distant uploads across
+    // four render frames, always consuming the latest available snapshot.
+    constexpr std::size_t batches = 4;
+    if (stream_) {
+        stream_->water_batch = (stream_->water_batch + 1) % batches;
+        if (stream_->focus && (!water_ || stream_->focus != stream_->water_focus)) {
+            auto &nearby = stream_->nearby_water;
+            std::fill(nearby.begin(), nearby.end(), false);
+            for (std::size_t i = 0; i < regional_water_.size(); ++i)
+                if (glm::all(glm::lessThanEqual(
+                        glm::abs(regional_water_[i].chunk - *stream_->focus), glm::ivec2{3})))
+                    nearby[stream_->water_group[i]] = true;
+        }
+    }
+    for (std::size_t i = 0; i < regional_water_.size(); ++i) {
+        auto &page = regional_water_[i];
+        auto const &points = page.points;
+        auto *model = page.model;
+        auto &placement = model->water;
+        placement.time = water_time_;
+        placement.blend = std::min(1.F, placement.blend + delta_seconds * settings.tick_rate);
+        if (!page.pending && water != water_)
+            page.pending = std::ranges::any_of(points, [&](auto const &point) {
+                for (int index : point.stencil.indices)
+                    if (index >= 0 && water_->regional[index] != water->regional[index])
+                        return true;
+                return false;
+            });
+        if (!page.pending)
+            continue;
+        if (placement.grid && stream_ && stream_->focus) {
+            auto const group = stream_->water_group[i];
+            if (!stream_->nearby_water[group] && group % batches != stream_->water_batch)
+                continue;
+        }
+        page.pending = false;
+        auto next = std::make_shared<WaterGrid>();
+        next->regional = true;
+        next->samples.resize(WaterGrid::stride, glm::vec4{0});
+        float low = std::numeric_limits<float>::max(), high = -low;
+        bool wet = false;
+        for (auto const &[slot, bed, stencil] : points) {
+            auto const sample = stencil.sample(water->regional);
+            wet |= sample.x >= .005F;
+            float const level = bed + sample.x;
+            float previous = level;
+            if (placement.grid) {
+                auto const &old = placement.grid->samples[slot];
+                if (old.z > 0)
+                    previous = std::lerp(old.x, old.y, placement.blend);
+            }
+            // Two biased 12-bit speeds fit exactly in the float significand.
+            // The solver bounds each component to [-4, 4] m/s.
+            float const x = std::round(sample.y * 500) + 2048;
+            float const z = std::round(sample.z * 500) + 2048;
+            next->samples[slot] = {previous, level, sample.x, x + z * 4096};
+            low = std::min(low, std::min(level, previous));
+            high = std::max(high, std::max(level, previous));
+        }
+        placement.grid = std::move(next);
+        placement.blend = 0;
+        model->state.visible = wet;
+        if (model->state.visible) {
+            constexpr float g = Terrain::spacing;
+            constexpr float end = WaterGrid::side * g;
+            model->state.local_bounds =
+                std::array{glm::vec3{-g, low, -g}, glm::vec3{end, high, end}};
+        }
+    }
     if (water != water_ || (stream_ && stream_->water_focus != stream_->focus)) {
         constexpr int side = WaterGrid::side;
         constexpr int pitch = WaterGrid::pitch;

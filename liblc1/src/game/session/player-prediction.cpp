@@ -51,13 +51,20 @@ void PlayerPrediction::apply(Continent const &continent, PlayerId player,
     struct Sample {
         CharacterPose pose;
         float horizontal_speed;
+        bool moving;
         bool running;
+        std::optional<TimedCharacterAnimation> animation{};
     };
 
     auto sample = [&](Base const &base) {
-        Sample result{base.pose, authoritative.horizontal_speed, authoritative.running};
+        Sample result{base.pose, authoritative.horizontal_speed, authoritative.moving,
+                      authoritative.running};
         auto &pose = result.pose;
         auto const &limits = base.motion;
+        auto const &animated = limits.animation;
+        auto const *profile =
+            animated ? &server.definitions->motion_profiles.at(animated->profile) : nullptr;
+        auto animation = animated ? animated->state : AnimationMotionState{};
         CharacterMotion physics{limits.motion};
         if (pose.debug_flying)
             physics.set_debug_flying(true);
@@ -72,11 +79,20 @@ void PlayerPrediction::apply(Continent const &continent, PlayerId player,
             auto const dt = std::min(budget, seconds(end - cursor) * base.rate);
             cursor = end;
             budget -= dt;
-            auto const intent = input.view.preview(pose, input.movement);
+            auto intent = input.view.preview(pose, input.movement);
             if (input.jump && limits.can_jump)
                 physics.request_jump();
             if (dt <= 0)
                 return;
+            if (animated) {
+                intent.gait = input.gait;
+                auto const step =
+                    animation.advance(dt, *profile, animated->limits, intent, collision, pose.body,
+                                      physics, pose.world_transform);
+                result.moving = step.moving;
+                result.running = step.running;
+                return;
+            }
             auto const direction = walking_direction({intent.move.x, 0, intent.move.y});
             float const speed = input.gait == Gait::Sprint ? limits.sprint
                                 : input.gait == Gait::Run  ? limits.run
@@ -95,7 +111,8 @@ void PlayerPrediction::apply(Continent const &continent, PlayerId player,
             if (input.sequence) {
                 auto const delta = position - from;
                 result.horizontal_speed = std::hypot(delta.x, delta.z) / dt;
-                result.running = input.gait != Gait::Walk && speed > limits.walk;
+                result.moving = result.horizontal_speed > 0;
+                result.running = result.moving && input.gait != Gait::Walk && speed > limits.walk;
             }
         };
         // A render input is a change of held state, not a whole simulation tick.
@@ -115,6 +132,8 @@ void PlayerPrediction::apply(Continent const &continent, PlayerId player,
             }
             advance(input, i < pending_.size() ? pending_[i].sent : now);
         }
+        if (profile)
+            result.animation = animation.sample(*profile);
         return result;
     };
     auto residual = [&](Base const &base) {
@@ -155,10 +174,12 @@ void PlayerPrediction::apply(Continent const &continent, PlayerId player,
     }
     auto const predicted = sample(*base_);
     actor.pose = predicted.pose;
-    if (!actor.timed_animation) {
+    if (predicted.animation)
+        actor.timed_animation = predicted.animation;
+    if (predicted.animation || !actor.timed_animation) {
         actor.horizontal_speed = predicted.horizontal_speed;
-        actor.moving = actor.horizontal_speed > 0;
-        actor.running = actor.moving && predicted.running;
+        actor.moving = predicted.moving;
+        actor.running = predicted.running;
     }
     if (before) {
         // Smooth only presentation. Never feed the visual offset back into physics.

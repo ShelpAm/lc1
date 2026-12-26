@@ -1,9 +1,97 @@
 request:
-  text: 你好，{target_name}。有空聊聊吗？
+  text: 嘘，听见没有？
   choices:
-    accept: 当然。你过得怎么样？
-    decline: 现在没空。
+    what: 什么？
+    guess: 你肚子叫了。
+    leave: 回头再说。
 reply:
-  text: 我过得很好。见到你真高兴。
+  text: 我肚子叫了，怕你没听见。
   choices:
-    goodbye: 我也是，保重。
+    go: 那还不去吃饭？
+hungry:
+  text: 这么响啊？
+  choices:
+    loud: 隔条街都听得见。
+lost:
+  text: 打听个事。路上见过一只黄狗吗？
+  choices:
+    which: 什么样的？
+    missed: 没留神。
+dog:
+  text: 左耳朵耷拉着。你叫它麦子，它就拿头蹭你。
+  choices:
+    when: 走丢多久了？
+    bye: 我留意着。
+winter:
+  text: 去年入冬那会儿……唉，问惯了，逢人就问。
+  choices:
+    bye: 麦子。记住了。
+rain:
+  text: 我赌今晚要下雨。
+  choices:
+    bet: 赌什么？
+    clear: 我赌不下。
+    pass: 我从不打赌。
+stakes:
+  text: 谁输了，谁去打水。
+  choices:
+    fine: 下雨就把桶搁外头。
+deal:
+  text: 好，一言为定。
+  choices:
+    wait: 等等，还没说赌什么呢。
+rest:
+  text: 借个地方，挨着你歇会儿。
+  choices:
+    welcome: 坐吧，我也刚到。
+    leaving: 正好，我要走了。
+salt:
+  text: 煮粥先放盐还是后放？
+  choices:
+    after: 后放。怎么了？
+    never: 我放糖。
+    pass: 我不会煮。
+twice:
+  text: 坏了，我前后都放了。
+  choices:
+    water: 那就再加瓢水。
+sugar:
+  text: 难怪咱俩吃不到一锅去。
+  choices:
+    bye: 正好，谁也别抢。
+sleep:
+  text: 昨晚梦见老家的井了。
+  choices:
+    where: 井水还甜吗？
+    same: 想回去了吧。
+bucket:
+  text: 没喝着。桶提到一半，醒了。
+  choices:
+    bye: 今晚接着梦。
+pace:
+  text: 鞋带松了。
+  choices:
+    thanks: 哎，多谢。
+    knot: 老松，系不住。
+knot:
+  text: 多绕一圈，再打结。
+  choices:
+    bye: 我试试。
+sigh:
+  text: 唉。
+  choices:
+    sigh: 唉。
+    ask: 怎么了？
+nothing:
+  text: 没什么。叹口气，胸口就舒坦点。
+  choices:
+    sigh: 唉。
+injury:
+  text: 你流血了。
+  choices:
+    fine: 我知道，别碰。
+    seen: 看得出来？
+stain:
+  text: 嗯，都渗出来了。
+  choices:
+    thanks: 多谢提醒。

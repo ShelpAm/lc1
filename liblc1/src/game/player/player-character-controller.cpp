@@ -97,7 +97,8 @@ PlayerControls PlayerCharacterController::read_input(GameInputRouter const &inpu
                                    : 0,
             .jump = frame.keyboard_enabled && input.pressed(GameAction::Jump),
             .swing_weapon = frame.mouse_enabled && input.pressed(GameAction::SwingWeapon),
-            .fill_soil = frame.mouse_enabled && input.pressed(GameAction::FillSoil),
+            .secondary_pressed = frame.mouse_enabled && input.pressed(GameAction::SecondaryAction),
+            .secondary_held = frame.mouse_enabled && input.held(GameAction::SecondaryAction),
             .hold_attack =
                 frame.mouse_enabled && !frame.view_changed && input.held(GameAction::SwingWeapon),
             .release_attack = frame.mouse_enabled && !frame.view_changed &&
@@ -163,12 +164,17 @@ CharacterIntent PlayerCharacterController::decide(float)
     intent.debug_flight_speed = input_->debug_flight_speed;
     intent.flight_vertical = input_->flight_vertical;
     intent.jump = input_->jump;
-    intent.fill_soil =
-        input_->fill_soil && character.loadout().main_hand() &&
-        character.loadout().main_hand()->definition().action() == WeaponAction::DigTerrain;
-    intent.swing_weapon = (input_->swing_weapon || intent.fill_soil) && !gestures;
-    intent.hold_attack = input_->hold_attack && mouse_enabled && !view_changed && !gestures;
-    intent.release_attack = input_->release_attack && mouse_enabled && !gestures;
+    auto const *weapon = character.loadout().main_hand();
+    auto const action = weapon ? weapon->definition().action() : WeaponAction::MeleeAttack;
+    intent.fill_soil = !gestures && input_->secondary_pressed && action == WeaponAction::DigTerrain;
+    intent.guard =
+        !gestures && mouse_enabled && !view_changed && input_->secondary_held && can_guard(action);
+    // A guard drops the windup without releasing it. A committed swing still has to finish.
+    if (!gestures && !intent.guard) {
+        intent.swing_weapon = input_->swing_weapon || intent.fill_soil;
+        intent.hold_attack = input_->hold_attack && mouse_enabled && !view_changed;
+        intent.release_attack = input_->release_attack && mouse_enabled;
+    }
     if (mouse_enabled && !view_changed &&
         (intent.swing_weapon || intent.hold_attack || intent.release_attack) &&
         std::max(std::abs(look_delta.x), std::abs(look_delta.y)) >= 2.0F) {

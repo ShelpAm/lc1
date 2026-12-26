@@ -15,7 +15,7 @@
 
 namespace lc1::net {
 namespace {
-// Protocol v5 uses little-endian scalars, 32-bit lengths and declaration order.
+// Protocol v8 uses little-endian scalars, 32-bit lengths and declaration order.
 // Never copy aggregate memory, padding, handles or the object behind a raw pointer.
 static_assert(std::endian::native == std::endian::little && sizeof(std::size_t) == 8);
 
@@ -489,8 +489,11 @@ Bytes SnapshotStream::encode(std::shared_ptr<WorldSnapshot const> current, Playe
     }
     bool const water = !previous || s.water != previous->water;
     out(water);
-    if (water)
-        out(s.water);
+    if (water) {
+        Writer surface;
+        surface(s.water);
+        out.delta(water_baseline, surface.bytes);
+    }
 
     out(reset);
     if (reset) {
@@ -597,8 +600,13 @@ std::shared_ptr<WorldSnapshot const> SnapshotStream::decode(Bytes const &packet,
     }
     else if (previous)
         s.terrain = previous->terrain;
-    if (in.get<bool>())
-        in(s.water);
+    if (in.get<bool>()) {
+        auto surface = in.delta(water_baseline);
+        surface(s.water);
+        surface.finish();
+        if (s.water && s.water->regional.size() != continent.water_tiles().size())
+            throw Error("regional water does not match the client map");
+    }
     else if (previous)
         s.water = previous->water;
 

@@ -183,6 +183,102 @@ void rules_and_lifecycle(std::filesystem::path const &path)
     check(!system.can_start(world.player, world.leader), "starting range is enforced");
 }
 
+void opening_selection(std::filesystem::path const &path)
+{
+    using namespace lc1;
+    DialogSystem system{path.parent_path() / "openings.yaml"};
+    World world{system};
+    auto visit = [&](Character &resident) {
+        check(system.start(world.player, resident), "open a conversation");
+        auto const *dialog = system.find(world.player);
+        auto line = dialog->line(system.dialog_id(world.player));
+        check(dialog->speaker() == &resident && dialog->respondent() == &world.player &&
+                  dialog->response_count() > 0 && dialog->current_node_id() == line.node_id,
+              "the selected opening owns the published line and replies");
+        system.interrupt(world.player);
+        return line;
+    };
+    auto const first = visit(world.worker);
+    check(first.node_id != visit(world.passerby).node_id,
+          "consecutive residents have different initial topics");
+    check(system.can_start(world.player, world.worker), "a preview is eligible");
+    check(visit(world.worker).node_id != first.node_id &&
+              visit(world.worker).node_id == first.node_id,
+          "only actual starts with this resident advance the two topics");
+    system.reset();
+    check(visit(world.worker).node_id == first.node_id, "reloading clears the rotation");
+
+    auto const chat = [&](Character &listener) {
+        tick(system, world, system.catalog().settings().cooldown_seconds);
+        check(system.start(world.worker, listener, DialogTrigger::Nearby), "start idle chat");
+        auto const opening = system.find(listener)->line(system.dialog_id(listener));
+        system.interrupt(listener);
+        return opening.node_id;
+    };
+    auto const topic = chat(world.player);
+    check(topic != chat(world.leader), "idle topics follow the initiator across listeners");
+
+    world.worker.ai_controller()->set_order(CompanionOrder::Wait);
+    auto const waiting = visit(world.worker);
+    check(waiting.dialog_id == "orders" && waiting.node_id == "greeting",
+          "a rule without overrides uses the original script entry");
+    world.worker.take_damage(1, false);
+    check(visit(world.worker).node_id == "reply",
+          "the first matching state overrides a lower priority opening on the next visit");
+}
+
+void bounty_opening(std::filesystem::path const &path)
+{
+    using namespace lc1;
+    DialogSystem system{path.parent_path() / "openings.yaml"};
+    World world{system};
+    for (auto const opening : {"greeting", "news"}) {
+        check(system.start(world.player, world.worker), "start a merchant conversation");
+        auto *dialog = system.find(world.player);
+        check(dialog->current_node_id() == opening, "rotate the merchant's greeting");
+        auto const count = dialog->response_count();
+        dialog->offer_bounties({{1, 2, 10, 0, 0}});
+        check(dialog->response_id(count) == "bounty_ask",
+              "each opening appends the bounty after the merchant's own replies");
+        if (dialog->current_node_id() == "greeting") {
+            check(dialog->response_id(0) == "chat", "the original reply stays first");
+            dialog->respond(world.player, 0);
+            tick(system, world);
+            check(dialog->current_node_id() == "news" && dialog->response_count() == 1 &&
+                      dialog->response_id(0) == "goodbye",
+                  "the same node reached as a follow-up does not offer bounties");
+        }
+        system.interrupt(world.player);
+    }
+}
+
+void archer_opening(std::filesystem::path const &path)
+{
+    using namespace lc1;
+    RangedWeapon bow{game::bow.keyid, {.attack = 10, .range = 20}};
+    MeleeWeapon sword{game::sword.keyid, {.attack = 5, .range = 1}};
+    DialogSystem system{path.parent_path() / "openings.yaml"};
+    World world{system};
+    auto &archer = world.worker;
+    auto const visit = [&] {
+        check(system.start(world.leader, archer), "start an equipment conversation");
+        auto line = system.find(archer)->line(system.dialog_id(archer));
+        system.interrupt(archer);
+        return line;
+    };
+    check(archer.bag().add(game::bow, 1) && archer.equip(game::bow, bow) &&
+              archer.bag().add(game::bodkin, 1),
+          "equip a bow with one non-default arrow");
+    check(visit().node_id == "greeting", "usable special arrows count as ammunition");
+    check(archer.bag().remove(game::bodkin, 1) && visit().node_id == "reply",
+          "the last arrow changes the opening");
+    check(archer.bag().add(game::sword, 1) &&
+              archer.equip(game::sword, sword, WeaponChange::Combat) && visit().node_id == "reply",
+          "switching to a sidearm in combat preserves the shortage");
+    check(archer.bag().add(game::arrow, 1) && visit().dialog_id == "visitor",
+          "a resupplied swordsman no longer asks for arrows");
+}
+
 void npc_initiates_and_player_decides(std::filesystem::path const &path)
 {
     lc1::DialogSystem system{path};
@@ -451,6 +547,8 @@ void invalid_catalogs(std::filesystem::path const &path)
               "absolute script paths fail");
     malformed(replaced("id: greeting", "id: recruit"), "duplicate script ids fail");
     malformed(replaced("dialog: recruit", "dialog: missing"), "dangling rule references fail");
+    malformed(replaced("dialog: recruit", "dialog: recruit, openings: [greeting, missing]"),
+              "all openings must belong to the selected script");
     malformed(replaced("conditions: [CanRecruit]", "conditions: []"), "empty rule conditions fail");
     malformed(replaced("trigger: Interaction", "trigger: Unknown"), "unknown triggers fail");
     malformed(replaced("line_seconds: 1.5", "line_seconds: 0"), "zero line duration fails");

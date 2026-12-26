@@ -181,6 +181,8 @@ Continent::Continent(ContinentData data, std::span<ContinentBlock const> spawn_b
     for (std::size_t z = 0; z < rows(); ++z)
         for (std::size_t x = 0; x < columns(); ++x) {
             auto const &tile = data_.tiles[z][x];
+            if (tile.water_depth > 0)
+                water_tiles_.emplace_back(x, z);
             if (tile.elevation == 0 && tile.water_depth == 0)
                 continue;
             for (auto j = (z ? z - 1 : 0) / chunk_tiles; j <= z / chunk_tiles; ++j)
@@ -393,6 +395,13 @@ std::optional<TileData> Continent::tile_at(glm::vec2 position) const
     auto const x = std::min(static_cast<std::size_t>(grid.x), columns() - 1);
     auto const z = std::min(static_cast<std::size_t>(grid.y), rows() - 1);
     return data_.tiles[z][x];
+}
+
+int Continent::water_index(glm::ivec2 tile) const
+{
+    auto const it = std::ranges::lower_bound(
+        water_tiles_, tile, [](auto a, auto b) { return a.y < b.y || (a.y == b.y && a.x < b.x); });
+    return it != water_tiles_.end() && *it == tile ? int(it - water_tiles_.begin()) : -1;
 }
 
 glm::vec2 Continent::geography(glm::vec2 point) const

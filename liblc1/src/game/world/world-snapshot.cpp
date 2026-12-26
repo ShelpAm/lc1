@@ -198,7 +198,7 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate, WorldSnapsh
     using Remote = WorldSnapshot::Remote;
     constexpr auto width = Remote::page_size;
     // Never apply a delta across a reload, a roster edit or a skipped tick.
-    auto remote = previous && world.roster_ids_ ? std::make_shared<Remote>() : nullptr;
+    auto remote = previous ? std::make_shared<Remote>() : nullptr;
     bool const incremental = remote && previous->remote &&
                              previous->remote->ids == world.roster_ids_ &&
                              previous->remote->generation + 1 == world.schedule_generation_;
@@ -303,6 +303,7 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate, WorldSnapsh
                 .attack_direction = character->melee().direction(),
                 .attack_phase = character->melee().phase(),
                 .preparing_attack = character->preparing_attack(),
+                .guarding = character->guarding(),
                 .bow_draw = character->archery().draw(),
                 .bow_aim = character->archery().aim(),
                 .stamina = character->stamina().current(),

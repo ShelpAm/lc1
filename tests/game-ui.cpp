@@ -370,11 +370,12 @@ void construction_input()
           "construction consumes placement, supply and retrieval");
     check(router.pressed(AssignBuilders) && !router.pressed(ToggleJournal),
           "J assigns builders without opening the journal during construction");
-    check(!router.pressed(SwingWeapon) && !router.pressed(FillSoil) && !router.pressed(Interact),
+    check(!router.pressed(SwingWeapon) && !router.pressed(SecondaryAction) &&
+              !router.pressed(Interact),
           "building never attacks, edits terrain or enters dialog");
     input.begin_frame();
     router.update_game(input, {}, false, false);
-    check(!router.held(SwingWeapon) && !router.held(PlaceOrHammer),
+    check(!router.held(SwingWeapon) && !router.held(SecondaryAction) && !router.held(PlaceOrHammer),
           "leaving construction while hammering does not start combat");
     input.begin_frame();
     input.on_key(Key::MouseLeft, false);
@@ -411,7 +412,8 @@ void input_contexts()
     key(Key::MouseLeft, {.command = true});
     check(r.pressed(SelectSoldiers) && !r.pressed(SwingWeapon), "box select never attacks");
     key(Key::MouseRight, {.command = true});
-    check(r.pressed(DeploySoldiers) && !r.pressed(FillSoil), "deployment never fills soil");
+    check(r.pressed(DeploySoldiers) && !r.pressed(SecondaryAction),
+          "deployment never guards or fills soil");
     key(Key::Escape, {.dialog = true});
     check(r.pressed(Interact) && !r.pressed(ToggleMenu),
           "escape dismisses a dialog without opening menu");
@@ -518,7 +520,7 @@ void keyboard_orders()
     input.on_key(Key::MouseRight, true);
     route();
     check(ui.commanding() && !ui.command_details() && r.pressed(GameAction::DeploySoldiers) &&
-              !r.pressed(GameAction::FillSoil) && r.cancelled(GameAction::SwingWeapon),
+              !r.pressed(GameAction::SecondaryAction) && r.cancelled(GameAction::SwingWeapon),
           "G takes mouse ownership on the press frame and cancels combat");
     input.on_key(Key::MouseLeft, false);
     route();
@@ -529,7 +531,7 @@ void keyboard_orders()
     input.on_key(Key::G, false);
     route();
     check(!ui.commanding() && ui.command_group() == 2 && !r.held(GameAction::SwingWeapon) &&
-              !r.held(GameAction::FillSoil) && r.cancelled(GameAction::DeploySoldiers),
+              !r.held(GameAction::SecondaryAction) && r.cancelled(GameAction::DeploySoldiers),
           "release cancels drags without changing group or attacking");
     input.on_key(Key::MouseLeft, false);
     input.on_key(Key::MouseRight, false);

@@ -1,9 +1,9 @@
 request:
-  text: '{target_name}，我能加入你的队伍吗？'
+  text: 我靠替人扛包吃饭。听过你的名头，能跟着你干吗？
   choices:
-    accept: 好，加入我们吧。
-    decline: 暂时不行。
+    accept: 行，跟我们走。
+    decline: 眼下不缺人。
 joined:
-  text: 谢谢。以后我就是你们的一员了。
+  text: 好嘞。走多远我都跟得上。
   choices:
-    goodbye: 欢迎加入。
+    goodbye: 那就出发。

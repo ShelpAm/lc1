@@ -30,6 +30,7 @@ void fog_test(lc1::Device const &device, vk::SampleCountFlagBits samples);
 void cluster_test(lc1::Device const &device);
 void village_test(lc1::Device const &device);
 void shop_signs_test(lc1::Device const &device);
+void world_text_test(lc1::Device const &device);
 void horizon_test(lc1::Device const &device);
 void showcase_test(lc1::Device const &device);
 } // namespace tests::pbr

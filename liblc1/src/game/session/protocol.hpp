@@ -8,7 +8,7 @@
 namespace lc1::net {
 using Bytes = std::vector<std::byte>;
 using Command = std::variant<ClientInput, CharacterId>;
-inline constexpr std::uint32_t protocol_version = 5;
+inline constexpr std::uint32_t protocol_version = 8;
 inline constexpr std::size_t max_snapshot = 128 * 1024 * 1024;
 inline constexpr std::size_t max_command = 1024 * 1024;
 
@@ -35,6 +35,7 @@ Command read_command(Bytes const &message);
 struct SnapshotStream {
     std::shared_ptr<WorldSnapshot const> previous;
     Bytes world;
+    Bytes water_baseline;
     // Server-side AOI in the same slot order as Remote::ids, independent of simulation LOD.
     std::vector<std::uint64_t> detailed_pages;
     std::unordered_map<std::uint32_t, Bytes> characters;

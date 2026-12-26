@@ -44,12 +44,14 @@ struct CameraData {
 };
 
 // A layer spans the grid plus a one-cell border. Each sample stores the previous
-// and current surface level, current depth and the floor in grid coordinates.
+// and current surface level, current depth and either the fine floor in grid
+// coordinates or the regional velocity packed as two biased 12-bit values.
 struct WaterGrid {
     static constexpr int side = 32;
     static constexpr int pitch = side + 2;
     static constexpr int stride = pitch * pitch;
     std::vector<glm::vec4> samples;
+    bool regional = false;
 };
 
 // Open-addressed table keyed by quarter-metre XZ. One pair of vectors per layer.
@@ -78,7 +80,7 @@ struct ObjectData {
     float water_blend{};
     float water_time{};
     std::uint32_t water_layers{};
-    std::uint32_t padding{};
+    std::uint32_t regional_water{};
 };
 
 static_assert(sizeof(CameraData) == 176 && offsetof(CameraData, position) == 128 &&

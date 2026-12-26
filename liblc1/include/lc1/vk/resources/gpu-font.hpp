@@ -27,8 +27,7 @@ class GpuFont {
 
     GpuTexture const &texture() const;
 
-    // Clamped, with mip levels out of reach: the atlas cells only stay separate
-    // while sampling stays at level 0, and one texel of padding separates them.
+    // Only the mip levels isolated by the atlas padding may be sampled.
     vk::SamplerCreateInfo const &sampler_info() const;
 
   private:

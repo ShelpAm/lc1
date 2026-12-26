@@ -1,43 +1,46 @@
 greeting:
-  text: Need some smithing? I can process pig iron or forge an Iron Helmet.
-  choices:
-    ask: Can you forge an Iron Helmet for me?
-    goodbye: Goodbye.
-    process: Process pig iron.
-    salvage: Salvage equipment.
+  text: Just one more blow. There. What do you need?
+  choices: &services
+    ask: Can you forge me an iron helmet?
+    goodbye: I'll let you work.
+    process: I've got pig iron to refine.
+    salvage: Can you break down some old gear?
+sparks:
+  text: Stand clear of the sparks. Brought your gear?
+  choices: *services
 offer:
-  text: Here is the Iron Helmet recipe. I need the materials, fee and room in your bag.
+  text: Here's what I need for a helmet, plus my fee. Leave some room in your pack.
   choices:
-    forge: Here are the materials and fee. Forge it.
-    cancel: Not now.
+    forge: Here's the lot. Get started.
+    cancel: I'll think it over.
 forged:
-  text: Your Iron Helmet is ready. It is in your bag.
+  text: There you go. Smoothed the inside so it won't catch your ears.
   choices:
-    thanks: Thank you.
+    thanks: Much obliged.
 process_offer:
-  text: I can process one batch.
+  text: This much fits in one firing. Enough for you?
   choices:
-    process_confirm: Confirm processing.
-    cancel: Back.
+    process_confirm: Go ahead with that batch.
+    cancel: What else can you do?
 processed:
-  text: Processing complete. The iron is in your bag.
+  text: There's your iron. Another batch?
   choices:
-    again: Process another batch.
-    back: Back.
+    again: Yes, one more.
+    back: That's enough. What else?
 salvage_select:
-  text: Choose how many helmets to salvage.
+  text: Pick out the helmets. How many am I breaking down?
   choices:
-    review: Salvage selected.
+    review: Just these.
     more: Add one.
-    less: Remove one.
-    back: Back.
+    less: Take one back.
+    back: Leave them for now.
 salvage_confirm:
-  text: Salvaged equipment cannot be recovered.
+  text: Sure about this? Once the hammer comes down, there's no wearing them again.
   choices:
-    confirm: Confirm salvage.
-    cancel: Cancel.
+    confirm: Break them down.
+    cancel: Wait, hold off.
 salvaged:
-  text: Salvage complete. You received {salvage_reward} Moneta.
+  text: Done. Here's your {salvage_reward} Moneta. Count it out.
   choices:
-    again: Salvage more equipment.
-    back: Back.
+    again: I've got more.
+    back: What else can you do?

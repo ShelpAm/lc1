@@ -19,7 +19,23 @@ namespace lc1 {
 class Character;
 
 enum class DialogRole { Talker, Target };
-enum class DialogCondition { Always, CanRecruit, CanBeRecruited, SameParty, WantsPay, CanCommand };
+enum class DialogCondition {
+    Always,
+    CanRecruit,
+    CanBeRecruited,
+    SameParty,
+    WantsPay,
+    CanCommand,
+    TalkerHurt,
+    TargetHurt,
+    TargetWaiting,
+    TargetHasShield,
+    TargetHasSpear,
+    TargetHasBow,
+    TargetOutOfArrows,
+    TargetCaptive,
+    TargetOwedPay
+};
 enum class DialogAction {
     None,
     Recruit,
@@ -81,6 +97,7 @@ struct DialogRule {
     std::string dialog;
     rfl::DefaultVal<std::uint32_t> minimum_target_renown{0};
     rfl::DefaultVal<float> idle_chat_interval{0};
+    rfl::DefaultVal<std::vector<std::string>> openings{};
 };
 
 struct DialogSettings {
@@ -156,6 +173,9 @@ class Dialog {
     void clear();
 
   private:
+    friend class DialogSystem;
+    // Only the catalog can supply a validated alternative to the script entry.
+    bool start(Character &talker, Character &target, std::string_view opening);
     std::span<std::string_view const> bounty_choices() const;
     Character *participant(DialogRole role) const;
     bool available(DialogChoice const &choice) const;
@@ -163,7 +183,7 @@ class Dialog {
     void refresh(bool quantity_changed = false);
 
     struct DialogState {
-        std::size_t node_index{};
+        std::size_t node_index{}, opening_index{};
         std::vector<std::size_t> visible_choices;
         std::optional<std::size_t> pending_choice;
         float elapsed{};
@@ -233,6 +253,8 @@ class DialogSystem {
     // Stable list nodes; remove both entries before erasing their session.
     std::unordered_map<Character const *, Session *> participant_sessions_;
     std::unordered_map<std::uint32_t, float> cooldowns_;
+    // Rules are borrowed from the immutable catalog_. Each speaker advances independently.
+    std::unordered_map<DialogRule const *, std::unordered_map<std::uint32_t, std::size_t>> visits_;
     float initial_delay_;
     double ambient_seconds_ = 0;
     // Scratch buffers only: roster borrows are released before update returns.

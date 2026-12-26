@@ -79,7 +79,21 @@ class ContinentView {
     scene::Model *rubble_draw_ = nullptr;
     std::shared_ptr<WaterSurface const> water_;
     std::unique_ptr<scene::GpuModel> water_model_;
-    std::vector<scene::Model *> regional_water_; // Borrowed from the scene until water detaches.
+
+    struct RegionalPage {
+        struct Point {
+            int slot;
+            float bed;
+            WaterStencil stencil;
+        };
+
+        std::vector<Point> points;
+        scene::Model *model; // Borrowed from the scene until water detaches.
+        glm::ivec2 chunk;
+        bool pending = true;
+    };
+
+    std::vector<RegionalPage> regional_water_;
     std::vector<scene::Model *> water_draws_;
     std::map<std::pair<int, int>, std::shared_ptr<WaterGrid const>> water_grids_;
     float water_time_ = 0;
