@@ -2,7 +2,7 @@
 
 ## 资源产出
 
-砍伐树木。
+玩家可以砍伐树木。[林场](../world-simulation.md#聚落生产和消费)按日工生产木材，独立于玩家砍伐的地图树。
 
 ### 斧头、砍伐与倒木
 
@@ -46,4 +46,4 @@ Simulation 推进状态，snapshot 传递值，presentation 选择模型；保�
 
 ## 资源消耗
 
-烧炼；作为打造辅料，打造配方见[IronHelmet](iron-helmet.md#资源产出)。
+居民买作燃料，作坊用来打造斧头和长矛。玩家打造配方见[IronHelmet](iron-helmet.md#资源产出)。

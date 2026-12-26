@@ -2,6 +2,7 @@
 #include "character-lookup.hpp"
 #include "character/fixture.hpp"
 #include "lc1/game/actions.hpp"
+#include "lc1/game/ai/melee.hpp"
 #include "lc1/game/character/ai-character-controller.hpp"
 #include "lc1/game/character/idle-ai-character-controller.hpp"
 #include "lc1/game/character/patrol-ai-character-controller.hpp"
@@ -11,6 +12,7 @@
 #include "lc1/game/party/party.hpp"
 #include "lc1/game/physics/world-collision.hpp"
 #include "lc1/game/player/player-character-controller.hpp"
+#include "lc1/game/world/melee.hpp"
 #include "support/fixtures.hpp"
 #include <algorithm>
 #include <array>
@@ -152,10 +154,11 @@ void sprint_stamina()
                                        .stamina_recovery_per_second = 1.F}}};
     lc1::CharacterIntent const sprint{.move = {0, -1}, .gait = lc1::Gait::Sprint};
     apply_character_intent(actor, .25F, world, sprint);
-    check(near(actor.stamina(), .5F) && near(actor.horizontal_speed(), actor.sprint_speed()),
+    check(near(actor.stamina().current(), .5F) &&
+              near(actor.horizontal_speed(), actor.sprint_speed()),
           "sprinting spends stamina");
     apply_character_intent(actor, .25F, world, sprint);
-    check(near(actor.stamina(), 0), "sprinting depletes stamina");
+    check(near(actor.stamina().current(), 0), "sprinting depletes stamina");
     for (int i = 0; i < 2; ++i) {
         apply_character_intent(actor, .25F, world, sprint);
         check(near(actor.horizontal_speed(), actor.run_speed()),
@@ -164,7 +167,7 @@ void sprint_stamina()
     apply_character_intent(actor, .25F, world, sprint);
     check(near(actor.horizontal_speed(), actor.sprint_speed()), "sprinting resumes after recovery");
     apply_character_intent(actor, 1.F, world, {.gait = lc1::Gait::Sprint});
-    check(near(actor.stamina(), 1), "holding sprint at rest recovers up to full stamina");
+    check(near(actor.stamina().current(), 1), "holding sprint at rest recovers up to full stamina");
 }
 
 void charge_stamina()
@@ -180,19 +183,21 @@ void charge_stamina()
                                          .sprint_resume_fraction = .5F,
                                          .stamina_recovery_per_second = .25F}}};
     lc1::Character target{world, {.position = world.spawn() + glm::vec3{0, 0, -12}}, {.keyid = 2}};
-    lc1::IdleAiCharacterController ai{dialogs, character_lookup({&soldier, &target})};
+    lc1::AiContext bindings{dialogs, character_lookup({&soldier, &target})};
+    lc1::IdleAiCharacterController ai{bindings};
     soldier.set_controller(&ai);
     lc1::WorldCollision const collision{world};
     auto charge = [&] {
-        ai.engage(target, lc1::CombatResponse::Fight, collision, lc1::Gait::Sprint);
-        soldier.update(.25F, world);
+        auto const intent = lc1::ai::melee(soldier, target, nullptr, collision,
+                                           lc1::CombatResponse::Fight, lc1::Gait::Sprint, {});
+        soldier.execute(intent, .25F, world);
     };
     charge();
     check(near(soldier.horizontal_speed(), soldier.sprint_speed()),
           "a rested soldier charges at Sprint");
     charge();
     charge();
-    check(near(soldier.horizontal_speed(), soldier.run_speed()) && soldier.stamina() > 0,
+    check(near(soldier.horizontal_speed(), soldier.run_speed()) && soldier.stamina().current() > 0,
           "repeated charge orders cannot bypass exhaustion");
 }
 
@@ -249,8 +254,9 @@ void controller_intent_boundary()
     auto const world = make_world();
     lc1::Character npc{world, {.position = world.spawn()}, {}};
     lc1::Character player{world, {.position = world.spawn()}, {}};
+    lc1::AiContext bindings{dialogs, character_lookup({&player})};
     lc1::DemoAiCharacterController controller{
-        dialogs, character_lookup({&player}), std::array{&player},
+        bindings, std::array{&player},
         std::vector<lc1::Waypoint>{{.position = world.spawn()},
                                    {.position = world.spawn() + glm::vec3{4, 0, 0}}},
         0.5F};
@@ -275,9 +281,9 @@ void patrol_round_trip()
     auto const turn = home + glm::vec3{0, 0, -8};
     lc1::Character npc{world, {.position = home}, {.keyid = 101}};
     constexpr float arrival = 0.5F;
+    lc1::AiContext bindings{dialogs, character_lookup({&npc})};
     lc1::PatrolAiCharacterController patrol{
-        dialogs,
-        character_lookup({&npc}),
+        bindings,
         {{.position = home, .wait_seconds = 1}, {.position = turn, .wait_seconds = 1}},
         arrival};
     npc.set_controller(&patrol);
@@ -299,8 +305,9 @@ void patrol_swing_requests()
     auto const world = make_world();
     lc1::Character npc{world, {.position = world.spawn()}, {}};
     lc1::Character player{world, {.position = world.spawn()}, {}};
+    lc1::AiContext bindings{dialogs, character_lookup({&player})};
     lc1::DemoAiCharacterController moving{
-        dialogs, character_lookup({&player}), std::array{&player},
+        bindings, std::array{&player},
         std::vector<lc1::Waypoint>{{.position = world.spawn()},
                                    {.position = world.spawn() + glm::vec3{4, 0, 0}}},
         0.5F};
@@ -313,12 +320,12 @@ void patrol_swing_requests()
     player.move(world, {-4, 0, 0});
     check(moving.decide(0.1F).swing_weapon, "reentering range requests a new swing");
     lc1::DemoAiCharacterController stationary{
-        dialogs, character_lookup({&player}), std::array{&player},
+        bindings, std::array{&player},
         std::vector<lc1::Waypoint>{{.position = world.spawn(), .wait_seconds = 2}}, 0.5F};
     stationary.possess(npc);
     check(stationary.decide(0.1F).swing_weapon, "single waypoint patrols can request a swing");
     lc1::DemoAiCharacterController waiting{
-        dialogs, character_lookup({&player}), std::array{&player},
+        bindings, std::array{&player},
         std::vector<lc1::Waypoint>{{.position = world.spawn()},
                                    {.position = world.spawn(), .wait_seconds = 2}},
         0.5F};
@@ -346,27 +353,31 @@ void melee_defense()
         {.position = world.spawn()},
         {.keyid = 1, .equipment = {{EquipmentType::Shield, &shield}}, .main_hand = &sword}};
     Character duelist{world, {.position = world.spawn()}, {.keyid = 2, .main_hand = &sword}};
-    IdleAiCharacterController defense{dialogs, character_lookup({&enemy})};
-    IdleAiCharacterController evade{dialogs, character_lookup({&enemy})};
+    lc1::AiContext bindings{dialogs, character_lookup({&enemy})};
+    IdleAiCharacterController defense{bindings};
+    IdleAiCharacterController evade{bindings};
     guard.set_controller(&defense);
     duelist.set_controller(&evade);
     apply_character_intent(enemy, .05F, world,
                            {.swing_weapon = true, .attack_direction = AttackDirection::Thrust});
-    defense.engage(enemy, CombatResponse::Fight, collision);
-    guard.update(.05F, world);
-    check(!guard.attack_sequence() && guard.blocks_with_shield(enemy.position()),
+    guard.execute(
+        lc1::ai::melee(guard, enemy, &sword, collision, CombatResponse::Fight, Gait::Run, {}), .05F,
+        world);
+    check(!guard.melee().sequence() && guard.blocks_attack(enemy.position(), IncomingAttack::Melee),
           "guard keeps the shield facing an incoming strike");
-    evade.engage(enemy, CombatResponse::Fight, collision, Gait::Run, {.training = 1});
-    duelist.update(.05F, world);
-    check(!duelist.attack_sequence() && std::abs(duelist.velocity().x) > 0,
+    duelist.execute(lc1::ai::melee(duelist, enemy, &sword, collision, CombatResponse::Fight,
+                                   Gait::Run, {.training = 1}),
+                    .05F, world);
+    check(!duelist.melee().sequence() && std::abs(duelist.velocity().x) > 0,
           "unshielded duelist steps across the thrust");
     enemy.update(.3F, world);
     std::array<Character *, 1> targets{&guard};
-    enemy.resolve_attack(targets, world);
+    lc1::resolve_melee(enemy, targets, world);
     check(!guard.hit_sequence(), "shield stops the incoming blade");
-    defense.engage(enemy, CombatResponse::Fight, collision);
-    guard.update(.05F, world);
-    check(guard.attack_sequence() && guard.attack_direction() == AttackDirection::Overhead,
+    guard.execute(
+        lc1::ai::melee(guard, enemy, &sword, collision, CombatResponse::Fight, Gait::Run, {}), .05F,
+        world);
+    check(guard.melee().sequence() && guard.melee().direction() == AttackDirection::Overhead,
           "guard counters an exposed opponent during recovery");
 }
 
@@ -381,11 +392,12 @@ void melee_footwork()
                     {.position = world.spawn() + glm::vec3{0, 0, -1}, .rotation = {0, 180, 0}},
                     {.keyid = 3}};
     Character fighter{world, {.position = world.spawn()}, {.keyid = 1, .main_hand = &sword}};
-    IdleAiCharacterController ai{dialogs, character_lookup({&enemy})};
+    lc1::AiContext bindings{dialogs, character_lookup({&enemy})};
+    IdleAiCharacterController ai{bindings};
     fighter.set_controller(&ai);
     auto decide = [&](MeleeContext context) {
-        ai.engage(enemy, CombatResponse::Fight, collision, Gait::Run, context);
-        return ai.decide(.05F);
+        return lc1::ai::melee(fighter, enemy, &sword, collision, CombatResponse::Fight, Gait::Run,
+                              context);
     };
     auto const flank = decide({.approach = {0, 0, -1}, .attackers = 1});
     auto const other = decide({.approach = {0, 0, -1}, .attackers = 2});
@@ -393,7 +405,7 @@ void melee_footwork()
           "two reinforcements split around a teammate attacking from the front");
     auto const hold = decide({.approach = {0, 0, -1}, .attackers = 1, .hold_position = true});
     check(hold.swing_weapon && hold.move == glm::vec2{}, "strict orders preclude flanking");
-    fighter.update(.6F, world);
+    fighter.execute(hold, .6F, world);
     auto const space = decide({});
     check(space.move.y > 0 && space.body_direction->z < 0,
           "a longer weapon backs out of punching range while recovering");
@@ -407,18 +419,20 @@ void melee_crossing()
     DialogSystem dialogs{dialog_catalog};
     MeleeWeapon sword{1001, {.attack = 10, .range = 1.5F}};
     Character fighter{world, {.position = world.spawn()}, {.keyid = 1, .main_hand = &sword}};
-    IdleAiCharacterController ai{dialogs, character_lookup({})};
+    lc1::AiContext bindings{dialogs, character_lookup({})};
+    IdleAiCharacterController ai{bindings};
     fighter.set_controller(&ai);
     for (float side : {-1.F, 1.F}) {
         Character enemy{world, {.position = world.spawn() + glm::vec3{0, 0, -1}}, {.keyid = 2}};
         apply_character_intent(enemy, .05F, world, {.move = {side, 0}});
-        ai.engage(enemy, CombatResponse::Fight, collision);
-        auto const strike = ai.decide(.05F);
+        auto const strike =
+            lc1::ai::melee(fighter, enemy, &sword, collision, CombatResponse::Fight, Gait::Run, {});
         check(strike.swing_weapon && strike.attack_direction == (side > 0 ? AttackDirection::Left
                                                                           : AttackDirection::Right),
               "a lateral cut follows the direction of a crossing target");
-        ai.engage(enemy, CombatResponse::Fight, collision, Gait::Run, {.nearby_ally = true});
-        check(ai.decide(.05F).attack_direction == AttackDirection::Thrust,
+        auto const safe = lc1::ai::melee(fighter, enemy, &sword, collision, CombatResponse::Fight,
+                                         Gait::Run, {.nearby_ally = true});
+        check(safe.attack_direction == AttackDirection::Thrust,
               "a nearby ally rules out a wide swing");
     }
 }
@@ -436,34 +450,33 @@ void concrete_ai_behaviors()
     lc1::Character npc{world, {.position = world.spawn() + glm::vec3{1, 0, 0}}, config};
     party.restore_roster(&leader, {&npc}, {});
     auto const lookup = character_lookup({&leader, &npc});
-    lc1::IdleAiCharacterController idle{dialogs, lookup};
+    lc1::AiContext bindings{dialogs, lookup};
+    lc1::IdleAiCharacterController idle{bindings};
     npc.set_controller(&idle);
     lc1::WorldCollision const collision{world};
     lc1::Character far{world, {.position = npc.position() + glm::vec3{0, 0, -6}}, {}};
-    idle.engage(far, lc1::CombatResponse::Fight, collision);
-    check(idle.decide(.1F).gait == lc1::Gait::Run, "pursuit uses Run");
-    idle.engage(far, lc1::CombatResponse::Fight, collision, lc1::Gait::Sprint);
-    check(idle.decide(.1F).gait == lc1::Gait::Sprint, "charge uses Sprint");
+    auto pursue = [&](lc1::Character const &target, lc1::Gait gait = lc1::Gait::Run) {
+        return lc1::ai::melee(npc, target, nullptr, collision, lc1::CombatResponse::Fight, gait,
+                              {});
+    };
+    check(pursue(far).gait == lc1::Gait::Run, "pursuit uses Run");
+    check(pursue(far, lc1::Gait::Sprint).gait == lc1::Gait::Sprint, "charge uses Sprint");
     lc1::Character close{
         world,
         {.position =
              npc.position() + glm::vec3{0, 0, -npc.unarmed_reach() - far.half_width() - .2F}},
         {}};
-    idle.engage(close, lc1::CombatResponse::Fight, collision, lc1::Gait::Sprint);
-    auto const approach = idle.decide(.1F);
+    auto const approach = pursue(close, lc1::Gait::Sprint);
     check(approach.move != glm::vec2{} && approach.gait == lc1::Gait::Sprint &&
               approach.remaining_distance && *approach.remaining_distance < 1.F,
           "charge supplies braking distance without forcing a walk");
-    idle.engage(far, lc1::CombatResponse::Fight, collision);
     for (int i = 0; i < 30; ++i)
-        npc.update(1.F / 60, world);
+        npc.execute(pursue(far), 1.F / 60, world);
     auto const forward_speed = npc.velocity().z;
     lc1::Character behind{world, {.position = npc.position() + glm::vec3{0, 0, 6}}, {}};
-    idle.engage(behind, lc1::CombatResponse::Fight, collision);
-    npc.update(1.F / 60, world);
+    npc.execute(pursue(behind), 1.F / 60, world);
     check(forward_speed < npc.velocity().z && npc.velocity().z < 0,
           "reversing brakes before moving backwards");
-    idle.disengage();
     npc.update(1.F / 60, world);
     check(npc.moving() && npc.horizontal_speed() < -forward_speed,
           "stopping retains some momentum");
@@ -478,7 +491,7 @@ void concrete_ai_behaviors()
 
     auto const path = std::vector<lc1::Waypoint>{{.position = npc.position()},
                                                  {.position = npc.position() + glm::vec3{4, 0, 0}}};
-    lc1::PatrolAiCharacterController patrol{dialogs, lookup, path, 0.5F};
+    lc1::PatrolAiCharacterController patrol{bindings, path, 0.5F};
     npc.set_controller(&patrol);
     intent = patrol.decide(0.1F);
     check(intent.move != glm::vec2{} && !intent.swing_weapon && patrol.patrolling(),
@@ -491,13 +504,13 @@ void concrete_ai_behaviors()
               patrol.decide(0.1F).move == glm::vec2{},
           "clearing an order stays idle rather than restoring a discarded patrol");
 
-    lc1::DemoAiCharacterController demo{dialogs, lookup, std::array{&leader}, path, 0.5F};
+    lc1::DemoAiCharacterController demo{bindings, std::array{&leader}, path, 0.5F};
     npc.set_controller(&demo);
     check(demo.decide(0.1F).swing_weapon, "demo attacks use explicit targets");
     demo.forget_action_target(leader);
     check(!demo.decide(0.1F).swing_weapon,
           "removing the last demo target does not fall back to attacking the leader");
-    lc1::DemoAiCharacterController recruited{dialogs, lookup, std::array{&leader}, path, 0.5F};
+    lc1::DemoAiCharacterController recruited{bindings, std::array{&leader}, path, 0.5F};
     npc.set_controller(&recruited);
     party.command(leader, npc, lc1::CompanionOrder::Follow);
     check(!recruited.decide(0.1F).swing_weapon && !recruited.patrolling(),
@@ -505,7 +518,7 @@ void concrete_ai_behaviors()
 
     bool unimplemented = false;
     try {
-        lc1::ScriptedAiCharacterController scripted{dialogs, lookup};
+        lc1::ScriptedAiCharacterController scripted{bindings};
     }
     catch (lc1::Error const &error) {
         unimplemented =

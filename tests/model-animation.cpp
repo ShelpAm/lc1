@@ -392,6 +392,27 @@ void boxing_pose()
           "a single-joint resident arm also punches forward");
 }
 
+void guard_pose()
+{
+    // A long forearm and a shoulder set behind the eyes can put a raised grip in the camera.
+    ModelDefinition::Source const rig{
+        std::vector<Mesh>{},
+        {{.name = "Spine1"},
+         {.name = "Eyes", .parent_index = 0, .transform = {.translation = {0, 1.3F, 0}}},
+         {.name = "R_Shoulder", .parent_index = 0, .transform = {.translation = {.45F, 1.1F, .3F}}},
+         {.name = "R_Elbow", .parent_index = 2, .transform = {.translation = {0, -.4F, 0}}},
+         {.name = "R_Hand", .parent_index = 3, .transform = {.translation = {0, -.55F, 0}}}}};
+    ModelState pose{rig.definition()};
+    auto const eyes = pose.model_matrices()[1];
+    std::vector<std::pair<std::size_t, NodeTransform>> saved;
+    lc1::apply_guard(pose, 1, saved);
+    auto const matrices = pose.model_matrices();
+    auto const hand = matrices[4][3];
+    check(matrices[1] == eyes && hand.z < eyes[3].z && hand.y < eyes[3].y &&
+              hand.y > matrices[3][3].y,
+          "the guard raises the grip in front of and below the eyes without turning the camera");
+}
+
 void player_nod_clip()
 {
     auto const model = lc1::make_character_model(lc1::CharacterBody{});

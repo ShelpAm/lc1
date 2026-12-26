@@ -4,6 +4,7 @@
 #include "lc1/game/player/equipment-request.hpp"
 #include "lc1/game/player/player-character-controller.hpp"
 #include "lc1/game/ui/translations.hpp"
+#include "lc1/game/ui/travel-map.hpp"
 #include "lc1/game/world/world-snapshot.hpp"
 #include "lc1/platform/window.hpp"
 #include "lc1/vk/render/text-pass.hpp"
@@ -17,6 +18,7 @@
 
 namespace lc1 {
 class MusicBrowser;
+class WorldNames;
 struct FogSettings;
 class PlayerView;
 class WorldPresentation;
@@ -65,13 +67,17 @@ struct CharacterPreviewRequest {
 
 class GameUi {
   public:
-    explicit GameUi(std::filesystem::path settings_file);
+    explicit GameUi(std::filesystem::path settings_file, bool local_host = true);
     // In-memory session with supplied UI text and no persisted settings.
     GameUi(Language language, Translations text);
 
+    GameUiActions choose_character(WorldSnapshot const &world, WorldNames const &names,
+                                   std::optional<CharacterId> pending);
     GameUiActions update(GameUiContext const &context);
 
     bool gameplay_enabled() const;
+
+    TravelMap const &map() const;
 
     bool settings_open() const { return state_ == State::InSettings; }
 
@@ -86,8 +92,9 @@ class GameUi {
 
     void start_game();
 
-    enum class Page { Character, Relations, Factions, Guide };
+    enum class Page { Character, Relations, Factions, Guide, Campaign, Journal };
     void toggle_player_info(Page page = Page::Character);
+    void panel_keys(GameInputRouter const &router);
 
     bool commanding() const { return quick_ || details_; }
 
@@ -98,6 +105,7 @@ class GameUi {
         return {.modal = save_open_ || load_open_,
                 .menu = state_ != State::InGame,
                 .inventory = player_info_opened_,
+                .map = map_.open(),
                 .orders = orders_open_,
                 .command = details_};
     }
@@ -105,6 +113,8 @@ class GameUi {
     bool command_details() const { return details_; }
 
     unsigned command_group() const { return group_; }
+
+    void select_soldiers(Party const &party, std::vector<std::uint32_t> members);
 
     void command_keys(GameInputRouter const &router, std::span<Formation const> groups,
                       glm::vec3 position, glm::vec3 heading, PlayerControls &controls,
@@ -121,9 +131,13 @@ class GameUi {
         selection_start_.reset();
         line_start_.reset();
         selected_soldiers_.clear();
+        selection_.reset();
         group_ = 0;
     }
 
+    void construction_panel(GameUiContext const &info, Continent const &continent,
+                            GameInputRouter const &router, glm::vec2 cursor, BuildKind kind,
+                            unsigned turns, PlayerControls &controls);
     void command_panel(GameUiContext const &info, Continent const &continent,
                        GameInputRouter const &router, glm::vec2 cursor, PlayerControls &controls,
                        bool mouse, glm::vec2 delta = {});
@@ -152,6 +166,7 @@ class GameUi {
     std::optional<glm::vec2> pointer_;
     unsigned group_ = 0;
     std::vector<std::uint32_t> selected_soldiers_;
+    std::optional<Formation> selection_;
     std::optional<glm::vec2> selection_start_, line_start_;
     std::optional<std::chrono::steady_clock::time_point> hold_start_;
     bool picking_point_ = false;
@@ -167,14 +182,18 @@ class GameUi {
     std::vector<CommandOption> command_options(std::span<Formation const> groups,
                                                glm::vec3 position, glm::vec3 heading) const;
     void select_group(unsigned number, std::span<Formation const> groups);
+    Formation const *command_target(std::span<Formation const> groups) const;
+    void send_command(PlayerControls &controls, FormationRequest request) const;
 
     void gameplay_feedback(GameUiContext const &info);
     void player_info(GameUiContext const &info, GameUiActions &actions);
+    void journal(GameUiContext const &info);
     void load_language(Language language);
     void persist_settings() const;
 
     enum class State { MainMenu, InSettings, InGame };
     std::filesystem::path settings_file_;
+    bool local_host_ = true;
     State state_ = State::MainMenu;
     float ui_scale_ = 1.3F;
     float volume_ = 50.0F;
@@ -189,10 +208,14 @@ class GameUi {
     std::array<char, 129> save_name_{};
     bool save_open_ = false;
     bool load_open_ = false;
+    TravelMap map_;
     bool player_info_opened_ = false;
     Page page_ = Page::Character;
+    std::array<char, 96> character_search_{};
+    std::optional<std::size_t> selected_quest_;
     std::array<char, 96> guide_search_{};
     unsigned topic_ = 0;
+    std::uint32_t chest_item_ = 0;
     std::uint32_t observer_ = 0;
     float last_health_ = 0, notice_seconds_ = 0, hit_seconds_ = 0;
     bool detained_ = false;

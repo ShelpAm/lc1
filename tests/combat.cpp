@@ -2,6 +2,8 @@
 #include "lc1/game/character/character-model.hpp"
 #include "lc1/game/party/party.hpp"
 #include "lc1/game/physics/world-collision.hpp"
+#include "lc1/game/resources/catalog.hpp"
+#include "lc1/game/world/melee.hpp"
 #include "support/check.hpp"
 
 #include <array>
@@ -73,7 +75,7 @@ struct Arena {
         for (auto *character : characters)
             character->update(delta, world);
         for (auto *character : characters)
-            character->resolve_attack(characters, world);
+            lc1::resolve_melee(*character, characters, world);
     }
 };
 
@@ -92,7 +94,7 @@ void axe_tree_hits()
                                {.swing_weapon = true, .attack_direction = direction});
         for (int i = 0; i < 20; ++i) {
             user.update(0.02F, world);
-            user.resolve_attack({}, world, trees);
+            lc1::resolve_melee(user, {}, world, trees);
         }
         auto const horizontal =
             direction == AttackDirection::Left || direction == AttackDirection::Right;
@@ -114,7 +116,7 @@ void axe_tree_hits()
         apply_character_intent(user, 0, world,
                                {.swing_weapon = true, .attack_direction = AttackDirection::Left});
         user.update(1, world);
-        user.resolve_attack({}, world, trees);
+        lc1::resolve_melee(user, {}, world, trees);
         check(trees[0].instance.cuts == 0, "a sword or an out-of-range axe cannot cut trees");
     }
     auto wall = ContinentBlock{.min = {-2, 0, -0.6F}, .max = {2, 3, -0.5F}};
@@ -125,7 +127,7 @@ void axe_tree_hits()
     apply_character_intent(user, 0, world,
                            {.swing_weapon = true, .attack_direction = AttackDirection::Left});
     user.update(1, world);
-    user.resolve_attack({}, world, trees);
+    lc1::resolve_melee(user, {}, world, trees);
     check(trees[0].instance.cuts == 0, "walls block axe hits on trees");
 }
 
@@ -147,7 +149,7 @@ void fallen_tree_processing()
                                    {.swing_weapon = true, .attack_direction = direction});
             for (int tick = 0; tick < 30; ++tick) {
                 user.update(.02F, world, trees);
-                user.resolve_attack({}, world, trees);
+                lc1::resolve_melee(user, {}, world, trees);
             }
             check(trees[0].section_detached(0) ==
                       (pruned && direction == AttackDirection::Overhead),
@@ -165,7 +167,7 @@ void fallen_tree_processing()
                 user, 0, world,
                 {.swing_weapon = true, .attack_direction = AttackDirection::Overhead});
             user.update(combat::cooldown, world, trees);
-            user.resolve_attack({}, world, trees);
+            lc1::resolve_melee(user, {}, world, trees);
             check(trees[0].section_detached(cut),
                   "the first strike detaches the section immediately");
         }
@@ -217,7 +219,7 @@ void overhead_reaches_log_underfoot()
             user, 0, world, {.swing_weapon = true, .attack_direction = AttackDirection::Overhead});
         for (int tick = 0; tick < 20; ++tick) {
             user.update(.02F, world, trees);
-            user.resolve_attack({}, world, trees);
+            lc1::resolve_melee(user, {}, world, trees);
         }
         check(trees[0].section_detached(0),
               "overhead axe swing reaches the log supporting the character's feet");
@@ -230,7 +232,7 @@ void directional_attacks()
     for (auto direction : {AttackDirection::Overhead, AttackDirection::Left, AttackDirection::Right,
                            AttackDirection::Thrust}) {
         Arena arena;
-        auto const health = arena.target.health();
+        auto const health = arena.target.health().current();
         lc1::CharacterIntent intent{
             .swing_weapon = true, .hold_attack = true, .attack_direction = direction};
         apply_character_intent(arena.attacker, 0.1F, arena.world, intent);
@@ -238,22 +240,23 @@ void directional_attacks()
         intent.attack_direction =
             direction == AttackDirection::Left ? AttackDirection::Right : AttackDirection::Left;
         apply_character_intent(arena.attacker, 3, arena.world, intent);
-        check(arena.attacker.attack_direction() == direction,
+        check(arena.attacker.melee().direction() == direction,
               "initial direction survives later preparation input");
-        arena.attacker.resolve_attack(arena.characters, arena.world);
-        check(arena.attacker.preparing_attack() && arena.target.health() == health,
+        lc1::resolve_melee(arena.attacker, arena.characters, arena.world);
+        check(arena.attacker.preparing_attack() && arena.target.health().current() == health,
               "holding an attack never deals damage, even beyond the cooldown");
         intent.hold_attack = false;
         intent.release_attack = true;
         apply_character_intent(arena.attacker, 0.2F, arena.world, intent);
-        arena.attacker.resolve_attack(arena.characters, arena.world);
-        check(!arena.attacker.preparing_attack() && arena.target.health() == health - 10,
+        lc1::resolve_melee(arena.attacker, arena.characters, arena.world);
+        check(!arena.attacker.preparing_attack() && arena.target.health().current() == health - 10,
               "releasing each direction hits a target in front exactly once");
         arena.attacker.update(0, arena.world);
-        check(!arena.attacker.attack_bounds(),
+        check(!arena.attacker.melee().bounds(),
               "a zero-time update does not generate an empty blade sweep");
         arena.step(1);
-        check(arena.target.health() == health - 10, "recovery cannot repeat a released hit");
+        check(arena.target.health().current() == health - 10,
+              "recovery cannot repeat a released hit");
     }
     {
         Arena arena;
@@ -264,20 +267,20 @@ void directional_attacks()
         apply_character_intent(
             arena.attacker, 0.1F, arena.world,
             {.body_yaw = 45, .hold_attack = true, .attack_direction = AttackDirection::Thrust});
-        check(arena.attacker.attack_direction() == AttackDirection::Left &&
+        check(arena.attacker.melee().direction() == AttackDirection::Left &&
                   arena.attacker.body_yaw() == 45,
               "first deliberate preparation direction locks while subsequent aim still turns");
         apply_character_intent(
             arena.attacker, 0.1F, arena.world,
             {.release_attack = true, .attack_direction = AttackDirection::Right});
-        check(arena.attacker.attack_direction() == AttackDirection::Left,
+        check(arena.attacker.melee().direction() == AttackDirection::Left,
               "release cannot replace the locked swing type");
         arena.step(3);
         apply_character_intent(arena.attacker, 0.01F, arena.world,
                                {.swing_weapon = true,
                                 .hold_attack = true,
                                 .attack_direction = AttackDirection::Thrust});
-        check(arena.attacker.attack_direction() == AttackDirection::Thrust,
+        check(arena.attacker.melee().direction() == AttackDirection::Thrust,
               "new attack selects its own direction");
     }
     for (auto direction : {AttackDirection::Left, AttackDirection::Right}) {
@@ -285,41 +288,95 @@ void directional_attacks()
         Arena arena{{}, {side, 0, -0.4F}};
         lc1::Character opposite{arena.world, {.position = {-side, 0, -0.4F}}, config(3)};
         std::array targets{&arena.target, &opposite};
-        auto const health = arena.target.health();
+        auto const health = arena.target.health().current();
         apply_character_intent(arena.attacker, 0.16F, arena.world,
                                {.swing_weapon = true, .attack_direction = direction});
-        arena.attacker.resolve_attack(targets, arena.world);
-        check(arena.target.health() == health - 10 && opposite.health() == health,
+        lc1::resolve_melee(arena.attacker, targets, arena.world);
+        check(arena.target.health().current() == health - 10 &&
+                  opposite.health().current() == health,
               "horizontal attacks first hit the selected side, not the opposite side");
     }
     Arena thrust{{}, {1, 0, -0.4F}};
-    auto const health = thrust.target.health();
+    auto const health = thrust.target.health().current();
     apply_character_intent(thrust.attacker, 0.55F, thrust.world,
                            {.swing_weapon = true, .attack_direction = AttackDirection::Thrust});
-    thrust.attacker.resolve_attack(thrust.characters, thrust.world);
-    check(thrust.target.health() == health, "a thrust does not sweep sideways");
+    lc1::resolve_melee(thrust.attacker, thrust.characters, thrust.world);
+    check(thrust.target.health().current() == health, "a thrust does not sweep sideways");
 
     Arena full_window;
     auto setup = config(4, &full_window.weapon);
     setup.animation_motion =
         lc1::AnimationMotion{.attack_start = 0, .attack_end = lc1::combat::swing_duration};
     lc1::Character actor{full_window.world, {}, std::move(setup)};
-    check(actor.attack_phase() == 2, "an attack with no recovery has a finite resting phase");
+    check(actor.melee().phase() == 2, "an attack with no recovery has a finite resting phase");
     apply_character_intent(actor, 0.55F, full_window.world, {.swing_weapon = true});
-    check(actor.attack_phase() == 2, "an attack with no recovery finishes in the resting phase");
+    check(actor.melee().phase() == 2, "an attack with no recovery finishes in the resting phase");
 
     Arena cancelled;
     apply_character_intent(cancelled.attacker, 0.2F, cancelled.world,
                            {.swing_weapon = true, .hold_attack = true});
     apply_character_intent(cancelled.attacker, 1, cancelled.world, {});
-    cancelled.attacker.resolve_attack(cancelled.characters, cancelled.world);
-    check(cancelled.attacker.attack_progress() == 1 && !cancelled.attacker.preparing_attack() &&
-              cancelled.target.health() == cancelled.target.max_health(),
+    lc1::resolve_melee(cancelled.attacker, cancelled.characters, cancelled.world);
+    check(cancelled.attacker.melee().progress() == 1 && !cancelled.attacker.preparing_attack() &&
+              cancelled.target.health().current() == cancelled.target.health().maximum(),
           "losing held input without a release cancels preparation without attacking");
     apply_character_intent(cancelled.attacker, 0.2F, cancelled.world,
                            {.swing_weapon = true, .hold_attack = true});
     cancelled.attacker.take_damage(1);
     check(!cancelled.attacker.preparing_attack(), "being hit interrupts preparation");
+}
+
+void frontal_guard()
+{
+    using namespace lc1;
+    Continent world{terrain({})};
+    MeleeWeapon sword{game::sword.keyid, {.attack = 10, .range = 1.5F}};
+    for (bool armed : {false, true}) {
+        for (bool facing : {false, true}) {
+            Character attacker{world, {}, config(1, &sword)};
+            Character defender{
+                world, {.position = {0, 0, -1}}, config(2, armed ? &sword : nullptr)};
+            std::array targets{&defender};
+            auto strike = [&] {
+                attacker.execute({.swing_weapon = true}, combat::swing_duration, world);
+                resolve_melee(attacker, targets, world);
+            };
+            auto const health = defender.health().current();
+            defender.execute({.body_yaw = facing ? 180.F : 0.F, .guard = true}, 0, world);
+            check(!defender.blocks_attack(attacker.position(), IncomingAttack::Arrow),
+                  "a guard without a shield cannot stop an arrow");
+            strike();
+            if (!facing) {
+                check(defender.health().current() == health - 10 && !defender.guarding(),
+                      "a hit from behind bypasses and interrupts the guard");
+                continue;
+            }
+            check(defender.health().current() == health && !defender.hit_sequence(),
+                  "a frontal guard stops the blade without staggering");
+            defender.execute({}, 0, world);
+            attacker.update(combat::cooldown, world);
+            strike();
+            check(defender.health().current() == health - 10,
+                  "lowering the guard exposes the same target to the next swing");
+        }
+    }
+}
+
+void shield_guard()
+{
+    using namespace lc1;
+    Continent world{terrain({})};
+    Equipment shield{9, EquipmentType::Shield, {}};
+    Character defender{world, {}, {.keyid = 1, .equipment = {{EquipmentType::Shield, &shield}}}};
+    glm::vec3 const front{0, 0, -1}, flank{1, 0, -1};
+    for (auto attack : {IncomingAttack::Melee, IncomingAttack::Arrow}) {
+        defender.execute({}, 0, world);
+        check(defender.blocks_attack(front, attack) && !defender.blocks_attack(flank, attack),
+              "the resting shield still protects the front");
+        defender.execute({.guard = true}, 0, world);
+        check(defender.blocks_attack(flank, attack) && !defender.blocks_attack(-front, attack),
+              "raising the shield covers an oblique attack but leaves the back exposed");
+    }
 }
 
 void polymorphic_weapon_use()
@@ -341,16 +398,68 @@ void polymorphic_weapon_use()
 
     lc1::Continent world{terrain({})};
     lc1::Character user{world, {.position = {0, 0, 0}}, config(1, &weapon)};
-    auto const health = user.health();
+    auto const health = user.health().current();
     apply_character_intent(user, 0, world, {.swing_weapon = true});
-    check(user.health() == health - 2 && user.attack_sequence() == 0,
+    check(user.health().current() == health - 2 && user.melee().sequence() == 0,
           "main-hand use dispatches to the derived behavior rather than its saved discriminator");
 
     lc1::RangedWeapon ranged{1004, {.attack = 10, .range = 20}};
     lc1::Character archer{world, {.position = {2, 0, 0}}, config(2, &ranged)};
     apply_character_intent(archer, 0, world, {.swing_weapon = true});
-    check(archer.attack_sequence() == 0 && !archer.flashlight_on(),
+    check(archer.melee().sequence() == 0 && !archer.flashlight_on(),
           "ranged fire without ammunition does not dispatch melee or flashlight behavior");
+}
+
+void weapon_swap_during_swing()
+{
+    using namespace lc1;
+    Continent world{terrain({})};
+    MeleeWeapon sword{game::sword.keyid, {.attack = 10, .range = 1.5F}};
+    RangedWeapon bow{game::bow.keyid, {.attack = 10, .range = 20}};
+    auto init = config(1, &sword);
+    init.settings.attack_cooldown_seconds = 2 * combat::swing_duration;
+    Character actor{world, {}, init};
+    Character target{world, {.position = {0, 0, -1}}, config(2)};
+    std::array targets{&target};
+    check(actor.bag().add(game::arrow, 1), "carry ammunition");
+    apply_character_intent(actor, combat::swing_duration, world, {.swing_weapon = true});
+    check(actor.melee().bounds().has_value(), "swing awaits world resolution");
+    check(!actor.equip(game::bow, bow) && actor.melee().bounds().has_value() &&
+              actor.loadout().main_hand() == &sword,
+          "failed swap preserves the pending strike");
+    auto const recovery = actor.attack_recovery();
+    check(actor.bag().add(game::bow, 1) && actor.equip(game::bow, bow), "swap to the bow");
+    resolve_melee(actor, targets, world);
+    check(!target.health().lost() && !actor.melee().bounds(),
+          "changing weapons discards the pending strike");
+    CharacterIntent draw{.swing_weapon = true, .hold_attack = true};
+    apply_character_intent(actor, 0, world, draw);
+    check(recovery > 0 && actor.attack_recovery() == recovery && !actor.archery().draw(),
+          "changing weapons preserves shared recovery");
+    apply_character_intent(actor, recovery, world, draw);
+    check(actor.archery().draw().has_value(), "bow becomes available at the end of recovery");
+}
+
+void interrupted_draw()
+{
+    using namespace lc1;
+    Continent world{terrain({})};
+    RangedWeapon bow{game::bow.keyid, {.attack = 10, .range = 20}};
+    Character actor{world, {}, config(1, &bow)};
+    check(actor.bag().add(game::arrow, 1), "carry ammunition");
+    apply_character_intent(actor, .1F, world, {.swing_weapon = true, .hold_attack = true});
+    check(actor.archery().draw().value_or(0) > 0, "start drawing");
+    auto const morale = actor.morale().value();
+    actor.take_damage(0);
+    check(actor.preparing_attack() && actor.morale().value() == morale,
+          "zero damage preserves the draw");
+    actor.take_damage(1, false);
+    check(!actor.preparing_attack() && actor.morale().value() < morale &&
+              actor.health().lost() == 1,
+          "even a non-staggering hit interrupts the draw and reduces morale");
+    apply_character_intent(actor, 0, world, {.release_attack = true});
+    check(!actor.take_arrow() && actor.bag().quantity_of(game::arrow.keyid) == 1,
+          "a cancelled draw cannot fire or consume ammunition");
 }
 
 void damage_and_reactions()
@@ -358,12 +467,12 @@ void damage_and_reactions()
     Arena arena;
     auto &target = arena.target;
     target.take_damage(10);
-    check(target.health() == target.max_health() - 10 && target.hit_sequence() == 1,
+    check(target.health().current() == target.health().maximum() - 10 && target.hit_sequence() == 1,
           "ten damage removes ten health and records one hit");
     target.take_damage(0);
     rejects([&] { target.take_damage(-1); });
     rejects([&] { target.take_damage(std::numeric_limits<float>::quiet_NaN()); });
-    check(target.health() == target.max_health() - 10 && target.hit_sequence() == 1,
+    check(target.health().current() == target.health().maximum() - 10 && target.hit_sequence() == 1,
           "zero and invalid damage do not change health or restart recoil");
     lc1::CharacterIntent move{};
     move.move = {1, 0};
@@ -380,7 +489,7 @@ void damage_and_reactions()
     target.update(0.1F, arena.world);
     check(target.position().x > before.x, "movement resumes when hit stun ends");
     target.take_damage(1000);
-    check(target.dead() && target.health() == 0, "lethal damage clamps health at zero");
+    check(target.dead() && target.health().current() == 0, "lethal damage clamps health at zero");
     auto const death_sequence = target.hit_sequence();
     target.take_damage(1);
     check(target.hit_sequence() == death_sequence, "a corpse cannot be hit again");
@@ -443,7 +552,7 @@ void attack_blocks_locomotion()
     attack.jump = true;
     attack.swing_weapon = true;
     apply_character_intent(arena.attacker, 0.1F, arena.world, attack);
-    check(arena.attacker.attack_sequence() == 1, "movement input still allows an attack");
+    check(arena.attacker.melee().sequence() == 1, "movement input still allows an attack");
     check(arena.attacker.position() == start && !arena.attacker.running() &&
               !arena.attacker.moving(),
           "an attack immediately blocks movement, sprinting and jumping");
@@ -490,19 +599,19 @@ void gameplay_controls_attack_duration()
         // The weapon sets the minimum swing duration.
         float const expected = std::max(duration, lc1::combat::swing_duration);
         apply_character_intent(actor, expected * 0.75F, arena.world, intent);
-        check(actor.position().x == 0 && std::abs(actor.attack_progress() - 0.75F) < 0.0001F,
+        check(actor.position().x == 0 && std::abs(actor.melee().progress() - 0.75F) < 0.0001F,
               "movement lock and progress follow the slower gameplay duration");
-        check(actor.attack_sequence() == 1, "held attack cannot restart an unfinished animation");
+        check(actor.melee().sequence() == 1, "held attack cannot restart an unfinished animation");
         intent.swing_weapon = false;
         apply_character_intent(actor, expected * 0.25F + 0.001F, arena.world, intent);
         apply_character_intent(actor, 0.01F, arena.world, intent);
-        check(actor.position().x > 0 && actor.attack_progress() == 1,
+        check(actor.position().x > 0 && actor.melee().progress() == 1,
               "movement resumes after the complete animation, independent of its duration");
     }
     lc1::MeleeWeapon quick{1002, {.attack = 10, .range = 1.5F, .attack_duration = 0.2F}};
     lc1::Character actor{arena.world, {}, config(4, &quick)};
     apply_character_intent(actor, 0.1F, arena.world, {.swing_weapon = true});
-    check(std::abs(actor.attack_progress() - 0.5F) < 0.0001F,
+    check(std::abs(actor.melee().progress() - 0.5F) < 0.0001F,
           "short weapon attacks do not inherit a fixed minimum attack time");
 }
 
@@ -511,33 +620,34 @@ void attack_timing_and_deduplication()
     Arena arena;
     arena.swing();
     arena.step(0.1F);
-    check(arena.target.health() == arena.target.max_health(), "windup does not deal damage");
+    check(arena.target.health().current() == arena.target.health().maximum(),
+          "windup does not deal damage");
     arena.step(0.15F);
-    check(arena.target.health() == arena.target.max_health() - 10,
+    check(arena.target.health().current() == arena.target.health().maximum() - 10,
           "active sword sweep damages its target");
     arena.step(0.02F);
-    arena.attacker.resolve_attack(arena.characters, arena.world);
-    check(arena.target.health() == arena.target.max_health() - 10,
+    lc1::resolve_melee(arena.attacker, arena.characters, arena.world);
+    check(arena.target.health().current() == arena.target.health().maximum() - 10,
           "one swing hits each target at most once");
     arena.swing();
-    check(arena.attacker.attack_sequence() == 1, "cooldown rejects repeated attack requests");
+    check(arena.attacker.melee().sequence() == 1, "cooldown rejects repeated attack requests");
     arena.step(2);
     arena.swing();
     arena.step(0.3F);
-    check(arena.target.health() == arena.target.max_health() - 20 &&
-              arena.attacker.attack_sequence() == 2,
+    check(arena.target.health().current() == arena.target.health().maximum() - 20 &&
+              arena.attacker.melee().sequence() == 2,
           "a later swing can hit the same target again");
 
     Arena long_tick;
     long_tick.swing();
     long_tick.step(1);
-    check(long_tick.target.health() == long_tick.target.max_health() - 10,
+    check(long_tick.target.health().current() == long_tick.target.health().maximum() - 10,
           "a tick spanning the complete active window still detects the swing");
     Arena interrupted;
     interrupted.swing();
     interrupted.attacker.take_damage(1);
     interrupted.step(1);
-    check(interrupted.target.health() == interrupted.target.max_health(),
+    check(interrupted.target.health().current() == interrupted.target.health().maximum(),
           "being hit cancels pending damage");
 
     auto punch = [](float distance) {
@@ -553,9 +663,9 @@ void attack_timing_and_deduplication()
             {.swing_weapon = true, .attack_direction = lc1::AttackDirection::Thrust});
         for (int i = 0; i < 12; ++i) {
             attacker.update(0.05F, world);
-            attacker.resolve_attack(targets, world);
+            lc1::resolve_melee(attacker, targets, world);
         }
-        return target.max_health() - target.health();
+        return target.health().maximum() - target.health().current();
     };
     check(punch(0.9F) == 4, "an unarmed strike deals configured damage once at close range");
     check(punch(1.5F) == 0, "an unarmed strike misses beyond arm's reach");
@@ -568,7 +678,7 @@ void frame_rates_and_multiple_targets()
         arena.swing();
         for (float elapsed = 0; elapsed < 0.6F; elapsed += delta)
             arena.step(delta);
-        check(arena.target.health() == arena.target.max_health() - 10,
+        check(arena.target.health().current() == arena.target.health().maximum() - 10,
               "30, 60 and 144 Hz all produce one hit for the same swing");
     }
     Arena arena;
@@ -578,9 +688,9 @@ void frame_rates_and_multiple_targets()
     for (auto *character : targets)
         character->update(0.3F, arena.world);
     for (auto *character : targets)
-        character->resolve_attack(targets, arena.world);
-    check(arena.target.health() == arena.target.max_health() - 10 &&
-              other.health() == other.max_health() - 10,
+        lc1::resolve_melee(*character, targets, arena.world);
+    check(arena.target.health().current() == arena.target.health().maximum() - 10 &&
+              other.health().current() == other.health().maximum() - 10,
           "one swing can hit several intersecting characters");
     lc1::Party party{1, 1};
     auto friendly_attacker_config = config(4, &arena.weapon);
@@ -594,15 +704,15 @@ void frame_rates_and_multiple_targets()
     lc1::CharacterIntent attack{};
     attack.swing_weapon = true;
     apply_character_intent(friendly_attacker, 0.3F, arena.world, attack);
-    friendly_attacker.resolve_attack(friends, arena.world);
-    check(friendly_target.health() == friendly_target.max_health() - 10,
+    lc1::resolve_melee(friendly_attacker, friends, arena.world);
+    check(friendly_target.health().current() == friendly_target.health().maximum() - 10,
           "same-party characters can be damaged by friendly fire");
     arena.attacker.take_damage(1000);
-    auto const sequence = arena.attacker.attack_sequence();
+    auto const sequence = arena.attacker.melee().sequence();
     arena.swing();
     arena.step(3);
-    check(arena.attacker.attack_sequence() == sequence &&
-              arena.target.health() == arena.target.max_health() - 10,
+    check(arena.attacker.melee().sequence() == sequence &&
+              arena.target.health().current() == arena.target.health().maximum() - 10,
           "a dead armed character cannot accept or resolve an attack");
 }
 
@@ -613,24 +723,24 @@ void geometry_and_occlusion()
         Arena arena{{}, position};
         arena.swing();
         arena.step(0.3F);
-        check(arena.target.health() == arena.target.max_health(),
+        check(arena.target.health().current() == arena.target.health().maximum(),
               "out-of-range, behind, side and other-floor targets are not hit");
     }
     Arena wall{{{{-2, 0, -0.65F}, {2, 3, -0.55F}}}};
     wall.swing();
     wall.step(0.3F);
-    check(wall.target.health() == wall.target.max_health(),
+    check(wall.target.health().current() == wall.target.health().maximum(),
           "a thin solid wall blocks sword damage");
     Arena decoration{{{{-2, 0, -0.65F}, {2, 3, -0.55F}, lc1::ContinentSurface::Stone, false}}};
     decoration.swing();
     decoration.step(0.3F);
-    check(decoration.target.health() == decoration.target.max_health() - 10,
+    check(decoration.target.health().current() == decoration.target.health().maximum() - 10,
           "non-solid decoration does not block a sword");
     Arena turned{{}, {1, 0, 0}};
     turned.attacker.set_body_yaw(-90);
     turned.swing();
     turned.step(0.3F);
-    check(turned.target.health() == turned.target.max_health() - 10,
+    check(turned.target.health().current() == turned.target.health().maximum() - 10,
           "sword sweep follows the attacker's body heading");
 }
 

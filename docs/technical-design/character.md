@@ -23,14 +23,18 @@
 |---|---|
 | 世界位置与身体朝向 | `Character` 内部的 `transform_`，只保存一份 |
 | 相对身体的观察角度 | `Character` |
-| 身体宽高、眼睛高度 | 每个角色的 `CharacterBody` |
+| 身体宽高、眼睛高度 | 每个角色的 `CharacterBody`，`Posture` 根据下蹲和趴下进度计算当前碰撞体 |
+| 生命值 | `Health` 保存累计损失，`CharacterLevel` 决定上限。升级保留已损失的点数 |
+| 体力、士气 | `Stamina` 管理消耗、恢复和耗尽状态，`Morale` 管理勇气、士气和溃退 |
+| 防具、主手和灯光开关 | [`Loadout`](equipment.md#穿戴与卸下) |
+| 攻击 | `MeleeAttack` 管理蓄力、攻击轨迹与命中记录，`Archery` 管理射术、拉弓、选箭和发射。两者共用 `Character` 的攻击冷却 |
 | 移动速度 | `Character::walk_speed()` / `run_speed()` / `sprint_speed()`，由基础速度配置与敏捷计算 |
 | 模型原点、单位、坐标轴的校正 | `ModelDefinition` 的根节点变换，随实例姿态参与绘制 |
 | CPU 顶点和索引 | `ModelDefinition::Source` |
 | GPU 顶点、索引和 BLAS | `WorldPresentation` 拥有共享 `GpuModel`；蒙皮变形缓冲与 BLAS 由每个帧槽独立拥有 |
 | 绘制资源引用 | `WorldPresentation` 生成的 `DrawItem`，借用资源 |
 | 玩家输入和控制决策 | `PlayerCharacterController` 解释输入并产生 `CharacterIntent`；角色不包含 `GameInputRouter`、`Window` 或相机 |
-| 动作请求、期望速度与朝向 | `Character::update(delta, continent)` 及其 gameplay 规则 |
+| 动作请求、期望速度与朝向 | `Character::execute()` 及其 gameplay 规则 |
 | 竖直速度、接地与碰撞求解 | 角色独占的 `CharacterMotion`，借用角色位置完成本次计算 |
 | AI 巡逻目标与等待 | `PatrolAiCharacterController`，只通过 `CharacterIntent` 影响角色 |
 | 队员跟随/等待 | `AiCharacterController` 的 `CompanionOrder` 模式，由队伍校验权限并下达命令 |
@@ -43,11 +47,12 @@
 `heading()` 是不包含俯仰的观察方向，`body_heading()` 是身体朝向，
 `look_direction()` 是包含俯仰的完整观察方向。它们在抬头或向侧面观察时有意不同。
 
+`Character` 以值成员组合这些对象。`CharacterInit` 只传递构造参数。调用方通过只读接口查询各自的状态，例如 `character.melee().progress()` 和 `character.stamina().exhausted()`。`health()` 返回本次查询的值，`health().current()` 和 `health().maximum()` 使用同一等级上限。
+
+涉及多个对象的操作由 `Character` 协调。`take_damage()` 按实际扣血量降低士气、打断攻击并记录受击，零伤害不会打断动作。成功更换或卸下主手、被拘留、重伤或落马都会取消蓄力、拉弓和待结算的挥击，保留已有冷却。可写的 `bag()` 会唤醒休眠角色。
+
 ## 身份与队伍关系
 
-`CharacterInit` 只是构造参数，不作为 runtime aggregate 留在 `Character` 内。
-角色直接拥有各自的身份、属性、装备槽、health、motion 和 action state；当前没有需要共享的 Character definition，因此不增加 `CharacterDefinition` / `CharacterState`。
-调用方通过 `id()`、`level()`、`health()`、`equipment()` 等查询读取，通过 gameplay 操作修改状态。
 `ModelConfig` 是资源选择与导入配置；构造时补齐已解析的 animation bindings，再以不可变对象保存。
 `model_config()` 返回只读借用，`shared_model_config()` 提供同一对象的 shared ownership，供 snapshot 保持生命周期。
 这只共享只读外观配置；每个角色的动作、健康值和模型播放 state 仍独立。
@@ -121,18 +126,19 @@ character.move(continent, {0.0F, 0.0F, -0.5F});
 `walk()` 和 `move()` 保留为角色自身的低层移动 API，供测试和特殊的世界级调整使用。
 
 `move()` 不自动转身；`walk()` 按 `face_movement` 决定是否转身。第一人称可以侧移、后退；斜视角控制器通过 `face_movement`
-请求身体朝向移动方向，由角色决定是否执行。移动和 AI 面向目标的转向以每秒 540° 沿最短圆弧推进，
+请求身体朝向移动方向，由角色决定是否执行。普通移动和 AI 面向目标的转向以每秒 540° 沿最短圆弧推进，
 到达目标即停止；移动方向不等待身体转完。第一人称鼠标朝向和显式姿态设置仍直接生效。
+使用 `movement_profile` 的步行角色按动作进度转身、起步和停步。Server 和 [Client 本地预测](simulation/network-sync.md#本地预测与校正)共用这套规则。
 
 ## 跳跃与接地
 
-控制器通过 `CharacterIntent::jump` 发出一次跳跃请求，由 `Character::update()` 内部的
+控制器通过 `CharacterIntent::jump` 发出一次跳跃请求，由 `Character::execute()` 内部的
 `apply_intent()` 转成 `request_jump()`，再由 `CharacterMotion` 根据接地状态更新竖直速度、高度和接地状态。
 应用层使用按下事件而不是持续按住事件，避免落地后自动连跳；第一人称和斜视角控制器均支持
 该请求。非飞行时 Space 在斜视角回中，在第一、第三人称请求跳跃。
 
 “只有着地才能起跳”这条规则在角色侧：控制器的 `jump` 只是期望，空中请求会被丢弃。
-日后加入眩晕、攻击状态或跳跃缓冲时，也应在 `Character::update()`/`apply_intent()` 一侧增加判断，
+日后加入眩晕、攻击状态或跳跃缓冲时，也应在 `Character::execute()`/`apply_intent()` 一侧增加判断，
 而不是让每个控制器各自复制。
 
 地面高度来自 `WorldCollision::support_below()`，不再固定为 y=0。构造时若脚下有支撑面，
@@ -165,11 +171,12 @@ XZ 坐标上重叠。[实体 Box 的顶面](physics.md#碰撞与重力)都能落
 
 ## 控制与视角
 
-`AiCharacterController` 是 abstract base，统一处理活动对话与 Follow/Wait 命令，具体 subclass 通过
-`decide_behavior()` 产生自主行为的 `CharacterIntent`：
+所有角色 controller 的决策入口都是 `decide(float delta_seconds)`。玩家 controller 持有 `PlayerControls` 的借用。每个 AI controller 在构造时借用同一个 `AiContext`，由 `GameWorld` 持有，生命周期覆盖 controller。对话、角色查询、感知、站位和弹道查询都通过这个绑定访问。目标记忆、巡逻进度和绕行方向属于各自的 controller。
+
+`AiCharacterController::decide()` 在军令约束下选择战斗行为，未交战时依次处理活动对话、队员命令或自主行为。强制归队和 Strict 限制个人追击，授权射击仍需有可用弹道。具体 subclass 通过 `decide_behavior()` 产生自主行为的 `CharacterIntent`：
 
 - `IdleAiCharacterController` 默认待机，可接受对话和队员命令。
-- `PatrolAiCharacterController` 保存 route、waypoint 和等待时间，负责普通巡逻。
+- `PatrolAiCharacterController` 保存 route、waypoint 和等待时间，负责普通巡逻。行人或随行护卫挡路时，巡逻者和行商复用跟随者的短距离绕行。水平探测遇到静态台阶时仍沿原路点前进，由角色物理处理上下楼。绕行不跳过停靠点，也不替代全程寻路。
 - `DemoAiCharacterController` 位于 `game/debug/`，在巡逻期间向显式 `action_targets` 请求近距离挥砍。
   世界装配时为 example 传入玩家角色；目标距离不超过 3 米时持续请求，等待或抵达路点也执行该判断。
   移除角色前须清除目标借用，清除最后一个目标后停止请求。普通 NPC 与巡逻 NPC 没有自动攻击队长的规则。
@@ -186,12 +193,12 @@ base 在每次决策时查询绑定的只读 `DialogSystem`；对话期间只朝
 `Party` 校验权限并向现有 AI 下令，不创建或清空 controller。
 
 控制流程是 `PlayerCharacterController / AiCharacterController -> CharacterIntent -> Character`。
-控制器只表达“想做什么”，不直接移动角色、扣状态或决定最终速度。
+控制器只表达“想做什么”，不直接移动角色、扣状态或决定最终速度。`CharacterIntent` 同时携带本次交战、编队状态和士气压力。`Character::execute()` 应用这些结果，后续碰撞、对话和下一 tick 调度读取角色已执行的状态。
 
 `PlayerView` 在主线程管理视角切换并持有相机，读取 `CharacterPose` 值副本。
 它准备 `PlayerCharacterInput`，主线程通过 `PlayerCharacterController::read_input()`
 把 `GameInputRouter` 的动作复制为 `PlayerControls`。输入消息不借用路由器、窗口或相机。
-模拟线程把消息写入已绑定的输入值，玩家控制器在 `Character::update()` 中读取它：
+模拟线程把消息写入已绑定的输入值，玩家控制器在 `decide()` 中读取它：
 
 - 第一、第三人称共用鼠标 yaw/pitch 和移动规则。鼠标水平转身，W 前进，S 后退，A/D 横移。按住 Left Alt 时，只有本地相机跟随鼠标，移动和射击仍以角色朝向为准。松开后镜头平滑回正。
 - 第三人称沿观察方向从人物半身高处向后退 10 米，显示完整人物，不继承眼睛节点动画。人物中心到期望镜头位置之间按 0.25 米半宽扫掠，
@@ -202,9 +209,8 @@ base 在每次决策时查询绑定的只读 `DialogSystem`；对话期间只朝
 `ObliqueCameraController` 管理斜俯视的跟随、锁定、回中优先级和缩放，`ThirdPersonCameraController` 处理跟随距离和遮挡，
 `FirstPersonCameraController` 保存切回第一人称时要恢复的观察角，并根据角色姿态和可选的 `Eyes` 挂点计算镜头。
 M 切换只改变视角状态，身体/观察角由下一个模拟 tick 的 intent 更新；
-切换帧丢弃观察位移。主线程从已完成 tick 的快照跟随角色，不直接修改模拟中的玩家。
-`GameWorld::update()` 对所有角色统一调用 `Character::update(elapsed, continent)`；
-角色通过 `CharacterController::decide(delta_seconds)` 取得 intent，执行角色规则和物理。
+切换帧丢弃观察位移。主线程从[本地预测与校正](simulation/network-sync.md#本地预测与校正)后的表现快照跟随角色，不直接修改模拟中的玩家。
+每个到期角色在决策阶段最多调用一次 controller。模拟层暂存返回的 Intent，等全部决定完成后才处理换装请求、执行 `Character::execute()` 和移动。受击硬直期间保留已有目标偏好的原到期时间，仍可维持视线接触，AI 不预订接战位置、不发出换装或攻击请求。远处固定刺击也直接消费本次 Intent。独立角色测试可用 `Character::update()` 连续完成一次决策和执行。
 控制器通过 `controller.possess(character)` 绑定只读角色借用，随后调用 `decide(delta_seconds)`，不再逐帧传入角色。
 `GameWorld` 统一拥有控制器，`Character` 仅保存可空的非拥有指针。
 `Character::set_controller(pointer)` 完成绑定，传入 `nullptr` 可解除角色的控制器借用，不销毁控制器；
@@ -291,22 +297,32 @@ knight 与 bandit 的 Walk 和 Sprint 都从左脚着地开始。按模型比例
 
 命中区域按角色碰撞体内的相对高度和左右偏移估算。头部伤害为 2 倍，躯干为 1 倍，四肢为 0.6 倍。按命中区域读取 Head、Body 或 Foot 护甲，扣除穿透后计算减伤。破甲箭和弩提供额外穿透，宽刃箭对未着甲部位伤害更高。箭种和补给见[装备](equipment.md)。
 
+## 骑乘受击
+
+`Character` 和 `Horse` 各自持有 `Health`，按各自的生命上限扣血。近战和箭矢通过 `Hitbox` 计算线段与局部包围盒的交点。骑手受击范围从鞍座处起，马有躯干、头颈和前后腿的受击范围。箭矢比较本段最先命中的目标，并检查环境遮挡。骑手与坐骑在一次挥砍中只结算一次，出手进度分别记录已接触的角色和坐骑编号。
+
+`GameWorld` 在命中当步解除死亡坐骑的骑乘关系，打断骑手当前动作。落马时保留水平速度，碰撞和重力仍生效。跌落与重伤、执法拘留分别计时。`detained()` 只表示执法拘留。`incapacitated()` 表示仍在拘留、重伤或落马恢复中，三者全部解除且角色存活时 `can_act()` 才为真。受击硬直和各动作的冷却另行判断。详见[移动](physics.md#骑乘)、[存档](save-data.md#征途)和[玩法](../game-design/campaign.md#骑乘与落马)。
+
 ## 近战命中、受击与死亡
 
 远处 AI 正面静止刺击时，若支撑面、位置和体型未变，直接推进出手、命中窗口和恢复计时。固定握点和朝向的刺击只向前延伸，本 tick 最长的线段覆盖先前各次采样。沿用相同命中半径、遮挡、盾牌、伤害和受害者去重规则。移动、转向、玩家靠近或遭受打断时沿用当前攻击进度，恢复普通求解。存档见[角色记录](save-data.md)。
 
-`Character` 保存攻击时间、该刀命中的角色 ID、血量损失和受击时间；不读取模型实例。
-`GameWorld::update()` 在所有角色移动后，按稳定 keyid 顺序调用 `resolve_attack()` 消费本 tick 的攻击轨迹，
-再处理交互和对话。同 tick 中先结算的命中可以打断后续角色的攻击。
+`MeleeAttack` 按 tick 生成攻击轨迹，命中记录跨 tick 保留到下一次挥击。
+所有角色移动后，`GameWorld::update()` 按稳定 keyid 顺序调用 [`resolve_melee()`](../../liblc1/src/game/world/melee.cpp)，每条轨迹只消费一次。世界在这里检查遮挡、结算角色和坐骑命中，并处理斧头与矿镐对树木和矿点的作用。先结算的命中可以打断同一 tick 中尚未结算的挥击。
 
 近战支持上劈、左横斩、右横斩和刺击。挥砍类型与攻击朝向的锁定约定见[输入](input.md)。默认时间轴为 0–0.12 秒蓄力，0.12–0.28 秒有效，0.28–0.55 秒收招，攻击冷却 2 秒。
 玩家按住左键时，准备动作停留在有效期起点，不结算命中；松开后继续出招，并从松开时开始计算冷却。
 失去输入门控会取消准备，受击、死亡和更换武器也会取消。AI 的单次请求直接完成整次攻击，未指定方向时使用上劈。
-按住蓄力时可以慢速水平移动，速度使用 `character.preparation_move_scale`，期间禁止冲刺和起跳。
-松开出招后直到收招结束禁止主动水平移动；AI 的单次攻击请求从开始到收招结束也禁止移动、冲刺和起跳。重力与碰撞继续执行。
+步战按住蓄力时可以慢速水平移动，速度使用 `character.preparation_move_scale`，期间禁止冲刺和起跳。
+步战松开出招后直到收招结束禁止主动水平移动，[骑乘](../game-design/campaign.md#战斗与队员)时可继续移动；AI 的单次攻击请求从开始到收招结束也禁止移动、冲刺和起跳。重力与碰撞继续执行。
 武器的 `attack_duration` 默认 0.55 秒。角色配置了 `movement_profile` 时，完整攻击取该配置的 `Attack.duration` 和武器时长的较大值。
 蓄力、有效期与收招按 `attack_window` 划分，未指定时沿用默认比例。Client 按同一进度分别采样身体和武器动画。
 攻击未完成时禁止再次攻击，即使 2 秒冷却已过；受击、死亡和原有换武器操作仍可中断攻击。
+
+按住[防御键](input.md)可以格挡正面近战，背后仍可受击。格挡成功后，同一刀不会再次命中该目标，也不会扣血或触发受击动作。
+只有盾牌能挡箭。盾牌平时自动保护正面，主动举盾和盾墙前排的防护角度更宽。失去行动能力时无法主动防御，受击硬直、拉弓和挥击期间无法格挡。
+已经出手的挥击会完成收招，届时若仍按住防御键才进入防御。Server 按当前 tick 的朝向和状态判定，`CharacterSnapshot::guarding` 驱动抬臂、横持武器和举盾动作。防御不写入存档。
+
 时间常量统一在 `character/combat.hpp`。剑刃是从角色胸前出发、长度等于 `WeaponProperty::range` 的线段，
 上劈轨迹从斜上方经过身体前方，结束于接近垂直向下（25° 到 −180°），使默认身高角色能命中脚下的倒木；
 斧头上劈时持握位置随出招下降身高的 15%，收招恢复；显示与命中共用这一下压量，
@@ -361,7 +377,7 @@ Scene 独立拥有武器实例，表现层按角色 ID 保存关联；`Weapon` �
 Character 继续独立维护位置与碰撞，第一人称相机使用自己的眼睛挂点。
 玩家鼠标左键按下生成 `CharacterIntent::swing_weapon`，持续状态和松开请求分别经 `hold_attack`、`release_attack` 传入；
 `attack_direction` 传递选定方向。AI 控制器也可填写单次请求。
-`Character::update()` 在冷却允许且空手或装备近战武器时增加攻击序号，无需加载模型即可执行；
+`Character::execute()` 在冷却允许且空手或装备近战武器时增加攻击序号，无需加载模型即可执行；
 玩家和 NPC 使用相同规则。表现层检测快照中的序号变化后播放配置的单次动作动画，
 没有显示模型或动作片段时不播放。Scene 推进一般动画，CharacterPresentation 在采样时用 Gameplay 进度同步身体和武器。
 空手时左键徒手攻击，沿用四向近战轨迹、蓄力、冷却、遮挡和每次出招去重规则，由 `apply_punch` 在基础姿态上按 `attack_phase` 叠加专用拳击动作。蓄力时抬臂防守，左右方向出对应侧勾拳，前刺出直拳，上劈出下砸拳。躯干和双臂随出招转动，收招后恢复基础姿态。单关节居民只转动整臂。
@@ -518,13 +534,16 @@ Peace 为默认状态。War 使两方敌对。Alliance 让直接盟友参加对�
 
 普通感知范围 16 米。每个 tick 按 CharacterId 顺序分配目标，支援本队优先。同一优先级下，Utility AI 偏向近处、受击中、上次选中的目标，降低已有多人接战的目标的优先级，平分时选较小的 CharacterId。目标偏好保留 0.8 秒，只影响仍然符合条件的可见候选，读档后重新选择。
 
-移动前按 Z 分行、行内按 X 排序，感知和士气共用一次邻域扫描。候选按优先级建 heap，用 WorldCollision 依次检查视线，找到可见目标即停止。队伍冲突和个人威胁的接触计时仍单独确认视线。
+感知和士气共用一次[邻域扫描](simulation/simulation-lod.md#空间查询)。同一次扫描可复用 Party 冲突和外交结果。私怨按持有人和目标建立有向索引，决斗登记双方，个人威胁按受害队伍和攻击者查询。俘虏、执法和劫掠仍按角色判断。worker 确认视线后只记录关系双方的 ID，汇合后由 simulation 线程重置接触时间。
+
+`AiContext::observe()` 返回的候选和兵力数据只在[当前角色的决策](simulation/simulation-lod.md#并行边界)内有效。候选按优先级建 heap。批内已接战人数只增不减，所以初始 cost 是下界。取出堆顶前按最新接战人数复算，若 cost 增加就重新入堆。堆顶分数未变时可确认它仍是当前最优候选，再用 WorldCollision 检查视线，找到可见目标即停止。
+
 Defensive 在队伍遭袭或本人有直接目标时参战。Aggressive 还会主动攻击交战势力。守卫优先追捕通缉犯。
 
 - 避险。没有作战目标的未编队 AI 看见 6 米内其他队伍的角色受击时会远离现场，不因此加入冲突。
 - 交战。除决斗和追捕外，AI 根据个人勇气、当前士气、编队训练、双方武器和 16 米内双方人数决定迎战或撤离。缺少武器、寡不敌众会持续消耗士气。撤离不解除敌对。
 - 士气。受伤按损失的生命比例降低个人士气，勇气减轻损失。队长阵亡影响全队，普通队员阵亡影响附近队友，同编队的伤亡按减员比例和训练结算，指挥官阵亡额外扣减。
-- 溃退。个人和编队共用溃退、恢复阈值。编队按存活成员的平均士气决定集体溃退，纪律降低溃退阈值。脱离危险后逐渐恢复，指挥官在场和 Regroup 加快恢复。恢复至 55% 后结束溃退，编队自动集结。
+- 溃退。个人和编队共用溃退、恢复阈值。编队按存活成员的平均士气决定集体溃退，纪律降低溃退阈值。脱离危险后，独立角色由 `Morale` 按实际经过的模拟时间恢复，包含低频更新和远途行军。编队统一结算恢复，指挥官在场和 Regroup 加快恢复。恢复至 55% 后结束溃退，编队自动集结。
 
 ### 近战决策
 
@@ -534,5 +553,9 @@ Defensive 在队伍遭袭或本人有直接目标时参战。Aggressive 还会�
 
 ### 远程与追击
 
-弓手依据目标上一模拟步的速度迭代估算拦截点，补偿重力，检查飞行路径。敌人进入 5 米时弓手尝试后撤；进入 2.8 米或箭用完时，有备用近战武器就换装。敌人离开 6 米且有箭时换回弓。空手可以近战，无法射击又持有非近战物品时可以徒手反击。AI 会尝试从低矮障碍两侧选择可达的中间点，
+AI 弓手按目标上一模拟步的速度估算提前量。射术从 0 提升到 100 时，速度估计从实测值的 70% 提高到 100%。弓手补偿重力并检查预期弹道，未编队的弓手在射程内受阻时会尝试横移寻找射位。编队弓手服从原有站位和射击命令。
+
+AI 在离弦时按角色编号和射击序号采样水平、垂直偏差。同一射手的连续射击各自采样，和更新频率无关。`BowProfile::aim_spread` 决定弓型的基础散布，短弓、普通弓、反曲弓、长弓、弩依次减小。射术满级时散布缩至初学者的 28%，自身移动和目标横移会增加误差。偏差改变发射方向，箭矢仍按实际轨迹与地形、角色和盾牌碰撞。玩家手动瞄准只保留原有摆动。
+
+敌人进入 5 米时弓手尝试后撤；进入 2.8 米或箭用完时，有备用近战武器就换装。敌人离开 6 米且有箭时换回[战斗中收起的弓](equipment.md#穿戴与卸下)。空手可以近战，无法射击又持有非近战物品时可以徒手反击。AI 会尝试从低矮障碍两侧选择可达的中间点，
 不做跨区域寻路。战斗期间暂停对话、巡逻、作息和队伍命令，失去目标恢复原行为。

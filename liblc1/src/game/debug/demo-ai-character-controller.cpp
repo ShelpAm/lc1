@@ -5,14 +5,12 @@
 #include <utility>
 
 namespace lc1 {
-DemoAiCharacterController::DemoAiCharacterController(DialogSystem const &dialogs,
-                                                     CharacterLookup characters,
+DemoAiCharacterController::DemoAiCharacterController(AiContext const &context,
                                                      std::span<Character *const> action_targets,
                                                      std::vector<Waypoint> path,
                                                      float arrival_radius,
                                                      std::optional<glm::vec3> resume_near)
-    : PatrolAiCharacterController(dialogs, std::move(characters), std::move(path), arrival_radius,
-                                  resume_near),
+    : PatrolAiCharacterController(context, std::move(path), arrival_radius, resume_near),
       action_targets_(action_targets.begin(), action_targets.end())
 {
 }

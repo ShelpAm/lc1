@@ -38,10 +38,6 @@ scene::ModelDefinition::Source make_resident_model(std::string_view role)
         {"shepherd", linen, rust, chestnut, pale, Hat::Hood, false, false, false},
         {"smith", {0.20F, 0.22F, 0.25F}, leather, chestnut, tan, Hat::Bare, false, true, false},
         {"courier", {0.60F, 0.25F, 0.045F}, indigo, black, pale, Hat::Cap, false, false, true}};
-    auto const it = std::ranges::find(styles, role, &Outfit::name);
-    if (it == std::end(styles))
-        throw Error("unknown resident outfit {}", role);
-    auto const &o = *it;
     std::vector<scene::Mesh> meshes;
     std::vector<scene::ModelNode> nodes;
     std::vector<Vertex> vertices;
@@ -68,6 +64,18 @@ scene::ModelDefinition::Source make_resident_model(std::string_view role)
         }
     };
     auto oval = [&](V center, V radius, V color) {
+        if (role == "horse") {
+            for (int i = 0; i < 8; ++i) {
+                auto const a = glm::pi<float>() * (float(i) / 8.F - .5F);
+                auto const b = a + glm::pi<float>() / 8;
+                float const bottom = std::max(.01F, std::cos(a)), top = std::max(.01F, std::cos(b));
+                section(center + V{0, radius.y * (std::sin(a) + std::sin(b)) * .5F, 0},
+                        {radius.x * bottom, radius.y * (std::sin(b) - std::sin(a)) * .5F,
+                         radius.z * bottom},
+                        top / bottom, color);
+            }
+            return;
+        }
         section(center - V{0, radius.y * 0.5F, 0},
                 {radius.x * 0.01F, radius.y * 0.5F, radius.z * 0.01F}, 100.F, color);
         section(center + V{0, radius.y * 0.5F, 0}, {radius.x, radius.y * 0.5F, radius.z}, 0.01F,
@@ -84,6 +92,50 @@ scene::ModelDefinition::Source make_resident_model(std::string_view role)
         indices.clear();
         return id;
     };
+    if (role == "horse") {
+        // The saddle lies above the origin. Forward is local -Z.
+        oval({0, 1.09F, 0}, {.34F, .38F, .99F}, chestnut);
+        for (float side : {-1.F, 1.F}) {
+            oval({0, 1.07F, .53F * side}, {.35F, .39F, .42F}, chestnut);
+            oval({.12F * side, 2.03F, -.98F}, {.05F, .155F, .055F}, chestnut);
+            oval({.158F * side, 1.84F, -1.08F}, {.033F, .035F, .036F}, black);
+        }
+        oval({0, 1.4F, -.72F}, {.25F, .5F, .32F}, chestnut);
+        oval({0, 1.66F, -.88F}, {.2F, .33F, .28F}, chestnut);
+        oval({0, 1.82F, -1.06F}, {.18F, .22F, .32F}, chestnut);
+        oval({0, 1.67F, -1.29F}, {.145F, .15F, .22F}, brown);
+        oval({0, 1.64F, -1.43F}, {.14F, .11F, .115F}, black);
+        for (int i = 0; i < 7; ++i) {
+            float t = float(i) / 6;
+            oval({0, 1.44F + .47F * t, -.5F - .39F * t}, {.088F, .14F, .12F}, black);
+            oval({0, 1.21F - .73F * t, .88F + .23F * t}, {.079F, .23F, .11F}, black);
+        }
+        oval({0, 1.36F, 0}, {.38F, .15F, .46F}, leather);
+        oval({0, 1.44F, .26F}, {.33F, .12F, .15F}, brown);
+        auto trunk = part("Horse", {}, {});
+        scene::AnimationClip trot{.name = "Trot", .channels = {}};
+        for (float side : {-1.F, 1.F})
+            for (float end : {-1.F, 1.F}) {
+                oval({0, -.13F, 0}, {.133F, .34F, .16F}, chestnut);
+                section({0, -.62F, 0}, {.059F, .29F, .066F}, 1.5F, brown);
+                oval({0, -.53F, 0}, {.086F, .093F, .09F}, chestnut);
+                section({0, -.94F, -.022F}, {.09F, .06F, .118F}, .8F, black);
+                auto leg =
+                    part(std::string{side < 0 ? "Left" : "Right"} + (end < 0 ? "Fore" : "Hind"),
+                         {side * .205F, 1, end * .57F}, trunk);
+                auto rotation = glm::angleAxis(side * end * .39F, V{1, 0, 0});
+                trot.channels.push_back(
+                    {.node = leg,
+                     .path = scene::AnimationChannel::Path::Rotation,
+                     .times = {0, .5F, 1},
+                     .values = std::vector{rotation, glm::inverse(rotation), rotation}});
+            }
+        return {std::move(meshes), std::move(nodes), {std::move(trot)}};
+    }
+    auto const it = std::ranges::find(styles, role, &Outfit::name);
+    if (it == std::end(styles))
+        throw Error("unknown resident outfit {}", role);
+    auto const &o = *it;
     float const hem = o.robe ? -0.56F : -0.18F;
     section({0, hem * 0.5F + 0.07F, 0},
             {o.robe ? 0.30F : 0.23F, (0.14F - hem) * 0.5F, o.robe ? 0.235F : 0.17F},

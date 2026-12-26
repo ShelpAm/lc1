@@ -4,23 +4,17 @@
 构建目录的整个 `runtime/` 链接到源码树。同一个 checkout 的各个构建目录共用 `runtime/server/saves/`，
 其中 `01` 是随游戏提供的可编辑槽位。游戏保存时会直接写入源码树，覆盖该槽位会修改 Git 跟踪的文件。
 
-游戏中按 F12 直接保存到专用槽位 `quicksave`，再次按下会覆盖上一次快速存档。快速保存不会切换当前手动存档槽位。
-调试面板里的 Save game 按钮打开命名保存窗口，输入名称后点击 Save；
-同名存档显示覆盖提示和 Overwrite save 按钮，保存成功后当前槽位切换到该名称。
-通过主菜单 Load Game 或调试面板 Load game 打开存档列表，选择一项 Load 即可读档。
-窗口打开时屏蔽玩法输入并释放第一人称光标，世界仍继续模拟。HUD 和窗口显示操作结果，详细错误写入日志。
-列表包含七个基础文件齐全的槽位，按名称排序，Refresh 重新扫描。
-不符合存档命名规则的目录通过普通条件过滤，不以异常控制列表扫描；显式提交非法名称时仍报告错误。
-七个文件齐全的槽位可在列表中选择，文件内容损坏时，读档会报告具体错误。
+Server 启动时读取指定的槽位。Client 暂不支持 F12 快速保存、命名保存或游戏内读档。要切换存档，修改 `default_save` 后重启 Server。
+
 [Server 配置](../../runtime/server/config.yaml) 中的 `save_root` 指定存档根目录，`default_save` 指定默认槽位名。
 默认配置下 `01` 加载 `runtime/server/saves/01/`，新建 `Trip` 将七个 YAML 和 `terrain.bin` 写入 `runtime/server/saves/Trip/`。
 名称为 1–128 字节，不能包含路径分隔符、控制字符、跨平台保留标点，也不能以空格开头或以空格、句点结尾；
 不允许通过名称写到上级或嵌套目录。退出不会自动保存。
 
-`Application` 用临时 `Save` 构造自己拥有的 `GameSimulation`，再将模拟借给 `GameSession`；模拟拥有 `GameWorld`，后者在构造或调用 `load(Save const&)` 时消费 Save，
+`GameServer` 用临时 `Save` 构造自己拥有的 `GameSimulation`。模拟拥有 `GameWorld`，后者在构造或调用 `load(Save const&)` 时消费 Save，
 按依赖顺序装配势力、装备、武器、队伍和角色，不保留对 Save 的引用。
 Save 负责 YAML 与 binary 记录、文件读写及引用校验；GameWorld 负责运行对象和快照。
-两者都可以脱离 device、窗口和音频单独构造与测试。`session.yaml` 保存玩家到角色的绑定及 AI 示例；本地观察者由应用配置选择，见[玩家与多人模拟](players.md)。
+两者都可以脱离 device、窗口和音频单独构造与测试。Server 按连接分配玩家身份，角色归属见[玩家与多人模拟](players.md)。
 
 ## 文件与记录
 
@@ -61,11 +55,17 @@ Save 负责 YAML 与 binary 记录、文件读写及引用校验；GameWorld 负
 
 设计里的“独立势力”是分类而不是势力，因此每个具体势力各自一条记录、各自一个编号。
 
+### 世界时间
+
+`session.yaml` 记录已结算到的连续游戏小时，跨午夜不归零。读档依次取 `southfield.hour`、`campaign.hour`、`world_hours`，都缺省时使用 `world.initial_hour`。旧档两处时间有差异时，以居民作息和日照原来使用的南田村时间为准。读档只同步时间，不重放旧事件。
+
+保存时，已启用的南田村和征途都写入同一个世界时间。两者都未启用且时间已偏离初始值时，才单独写入 `world_hours`。
+
 ### 南田村经营状态
 
 现世 `session.yaml` 的可选 `southfield` 绑定四个不同的角色编号 `merchant`、`host`、`traveller`、`farmer`。钱货只保存在角色背包。省略整个字段的存档不启用经营，不自动插入 NPC。
 
-`hour` 是已结算到的连续游戏小时，跨午夜不归零。`guest` 指向住客，`checkout` 是到期小时，空床时两者为零。存档不保存服务提示和休息操作。规则见[南田村第一版](../game-design/settlement-life.md#南田村第一版)。
+`guest` 指向住客，`checkout` 是到期小时，空床时两者为零。`courier` 可指定往返市场和旅店的信使，行程由角色的 `journey` 保存。`quotes` 保存每个人获知的库存、报酬和报价时刻。`robberies` 保存案发位置与时间、商人、匪徒、损失、战果和付款状态。每案的 `accounts` 分别记录知情人、直接来源、获知的损失和是否得知战果。只有店主拥有记录时，`arrival` 才表示当面获知消息的时间。旧存档缺少知情人时不会靠预计时间生成消息。读档不会重新触发抢劫或重复支付。存档不保存服务提示和休息操作。规则见[南田村第一版](../game-design/settlement-life.md#南田村第一版)。
 
 ### 关系与执法
 
@@ -142,11 +142,11 @@ instance 保存 `position`、`cuts`、`fall_time` 和 `log_offset`。位置和�
 
 一份合同记录普通成员 `member`、离队后返回的其他队伍 `home_party`、签约时的 `type` 和 `weekly_wage`、距发薪剩余的游戏小时 `hours_remaining`（大于 0 且不超过 168）与连续欠薪周数 `missed_weeks`（0 至 2）。一个成员最多一份合同。读档不重新签约或扣签约金。
 
-队伍保存的是具体角色的编号，不保存“士兵数量”；每个角色仍然只保存自己那一份数据。
+队伍保存具体角色的编号，每个角色只保存一份数据。框选及其临时命令不写入存档，读档后按原编队执行保存的命令。
 队长单独放在 `leader` 中，不得同时出现在 `members` 或 `captives`。
 两个列表各自无重复且互不重叠，列表内角色及队长的 `party` 必须指回本队。
 每个角色必须且只能作为所属队伍的队长、普通成员或俘虏出现；不再允许未部署状态，也不会推断或自动补齐成员。
-默认存档 01 的队伍 1 包含普通成员 3 和 6 名开局即 Follow 的士兵（1301–1306，盾兵、长矛兵、弓手各两名）。这些士兵没有雇佣合同，默认按盾兵、长矛兵、弓手编为三队，可直接用于[编队测试](../game-design/party.md#编队操作)。已有自定义种子／旧进度若存在未列出的角色，需显式修正其队伍记录。
+默认存档 01 的队伍 1 包含普通成员 3 和开局即 Follow 的士兵（1301–1330）。这些士兵没有雇佣合同，初始编队见[编队操作](../game-design/party.md#编队操作)。已有自定义种子／旧进度若存在未列出的角色，需显式修正其队伍记录。
 运行期通过一次性的 `Party::restore_roster()` 整体链接，先校验所属队伍、队长重叠、空指针和重复成员，
 成功才提交；失败不提交部分名单，成功后不能再次装配覆盖。运行期变更见[角色](character.md#身份与队伍关系)。
 
@@ -166,16 +166,20 @@ instance 保存 `position`、`cuts`、`fall_time` 和 `log_offset`。位置和�
 | `level` | 整数等级，最小为 1；`CharacterLevel` 默认值为 1，读取或赋值小于 1 的值会报错 |
 | `equipment` | 装备槽位，每项为 `[装备类型, 装备编号]` 对 |
 | `main_hand` | 唯一主手的资源编号，`0` 表示空 |
+| `stowed_bow` | 战斗中临时收起的远程武器编号。非零时该武器必须在背包中，当前主手必须是近战武器。旧档缺省为 0，不从背包猜测 |
 | `movement_profile` | 可选，Server 动作配置 ID。省略时使用普通角色移动逻辑 |
 | `control_style` | 默认 `Combat`，选择 `Gestures` 启用指向与趴下 |
 | `model` | 模型节点、动画、局部变换和材质，见下文 |
 
-玩家 ID 与角色编号独立。`session.yaml` 的每条绑定指定一个玩家及其受控角色，
-玩家可绑定任意已有角色；种子绑定玩家 1 → 角色 1，并指定角色 2 为 AI 示例。
-角色 1、2 都不是引擎特殊编号。
+玩家 ID 与角色编号独立。默认世界没有预先绑定的角色，角色 2 是 AI 示例，也可以被选中。
 
 自主巡逻的 assignment 保存在对应角色的 `characters.yaml` 记录中：`patrol_route` 引用当前 scenario 的命名路线，空字符串或省略表示未绑定。路线的 waypoint 定义继续归 map/scenario 所有。命中 [地图 routines](map/README.md) 的居民由日程控制器驱动。日程居民读档后从当前位置走到当前时段的目的地。
 普通 waypoint 巡逻可选保存 `journey`。其中 `target` 是从 0 开始的目标站序号，`wait_remaining` 是当前站剩余秒数，`arrival_radius` 是到达半径。命名路线的 `stops` 为空，未命名路线保存各站 x、y、z、wait_seconds、sprint、market 和 sell_grain。market 为交易对象 CharacterId，0 表示无交易。旧档无进度时沿用原路线初始化逻辑。停站计时扣除上次低频更新后已过的时间。路线事件队列、碰撞缓存和队伍包围范围在读档时重建。
+
+未命名路线可在 `journey.caravan` 启用[自主贸易](../game-design/world-simulation.md#商队)。首站位于出发地，`market` 指定供货人。初始行程可只写首站和聚落入口，`target` 为 0。出发后 `stops` 保存本次往返的实际路线。省略 `caravan` 继续使用原定行程和 `sell_grain`。
+
+- `max_lots` 是两种在途货物合计的批数上限。`bids` 按买家 `buyer` 和商品 `item` 记录每批件数 `quantity` 和开局整批估价 `price`。买家为首站供货人时表示回程订单。可选的 `observed` 记录最近当面获知的整批价 `price` 与连续游戏小时 `hour`，价格为 0 表示暂不收货。
+- 可选的 `cargo` 和 `backhaul` 分别保存去程与返程商品 `item`、每批件数 `quantity`、每批进价 `cost` 和剩余批数 `lots`。货物和钱仍保存在人物背包，护卫合同保存在队伍中。读档沿用当前行程和合同。
 
 NPC 的 `attack_recovery` 保存剩余攻击冷却。受击中的 `hit_reaction` 记录反应计时器距其上限的秒数。普通 AI 已出手的近战攻击沿用 `thrust` 字段，保存方向 `direction`、归一化时间轴上的秒数、是否空手和已命中的角色编号。缺少方向的旧记录按 Thrust 恢复。伤害和射程从角色及武器定义恢复。旧档缺省为无冷却、无受击、无待结算攻击。玩家动作和带位移动画不使用该字段。
 
@@ -269,19 +273,15 @@ Save 在入口校验配置数值、显式节点和动画，不加载外部素材
 
 ### 会话 `session.yaml`
 
-`SerializedSession` 保存持久身份绑定，不指定谁是本地观察者：
+默认存档的玩家列表为空。角色由连接成功后的玩家选择。
 
 ```yaml
-players:
-  - keyid: 1
-    character: 1
-  - keyid: 2
-    character: 100024
+players: []
 example: 2
 ```
 
-`players[].keyid` 是非零且唯一的玩家编号，`character` 必须指向已有角色，
-同一角色不能重复绑定。`players: []` 是合法的纯 NPC 世界。
+`GameServer` 读档时以空列表覆盖旧的 `players`。运行中的连接不写入世界存档。玩家暂时接管的 NPC 仍保留原先的巡逻路线、商队进度或队员命令。
+独立加载 `Save` 的离线测试仍可显式指定绑定。`players[].keyid` 必须非零且唯一，`character` 必须指向已有角色，同一角色不能重复绑定。
 `example` 是 AI 演示角色编号，`0` 表示没有。
 旧 `session.yaml` 中显式的 `ambient_patrols` 在读取时迁入角色记录；若两处指定不同路线则拒绝读取。下一次保存只写角色中的 `patrol_route`。缺失的 assignment 不从模型文件名推断。
 
@@ -297,18 +297,13 @@ example: 2
    步已经保证引用成立，这里的查表不会再失败。
 4. `GameWorld::link_party_members` 最后通过 `Party::restore_roster()` 一次性链接每队的队长、成员和俘虏。该装配接口使用入口已校验的归属和唯一性，不再次遍历检查。
 5. `GameWorld` 从玩家绑定表装配各自的控制器，用 `save.example()` 取出 AI 示例（`0` 时跳过）。
-   `GameSession` 根据应用选定的玩家建立 Connection，并以该角色的位置构造本地 `PlayerView`。
+   `GameServer` 在选角成功后绑定角色。`GameSession` 从包含本人绑定的快照中读取角色位置，构造本地 `PlayerView`。
 
 `GameWorld::load(Save const&)` 先清空对话、冷却和交互目标，释放角色名单借用，再按依赖的
 逆序销毁旧角色、队伍及其资源，随后执行与构造相同的完整装配和状态恢复。
 大陆和对话目录保持不变，NPC 主动对话的初始等待重新计时；不保留对 Save 的引用。
 旧角色、队伍、装备、武器、势力及活动对话的指针和引用均失效，调用方必须重新查询。
 这是先清空再构建的接口：构建失败不恢复旧世界，必须成功重试 `load()` 后才能查询或更新世界。
-游戏内读档由 Application 在下一帧开始、取得交换链图像前执行：先等待 GPU 空闲，
-再构造完整候选 GameSimulation、GameSession 和对应容量的帧资源。候选成功后先释放旧帧资源，再替换会话及模拟，
-最后安装新帧资源；相机恢复默认斜视角并设置当前窗口宽高比，字体按新角色名单重建。
-因此 UI 读档也支持不同大陆，不使用同大陆限定的世界层 `load()`。
-解析、世界装配或候选资源构造失败时保留旧会话并显示错误；Vulkan 系统错误沿现有异常路径退出。
 
 角色借用模拟侧队伍，队伍名册只保存角色 ID；队伍先建、成员后装配，`Party` 因此允许暂时没有队长。
 
@@ -320,11 +315,7 @@ example: 2
 存档记录与 runtime 对象分开：载入记录先构造 `CharacterInit`，再创建独立的 `Character`；不把存档 aggregate 留作可变的配置对象。YAML 文件布局和字段保持原约定。
 
 `GameWorld::snapshot()` 在 `game/world/world-save.cpp` 把运行中的角色、AI 和队伍转换为 `SerializedWorld`。`Save::write()` 接收这些记录，校验后写入 YAML。
-运行中的保存由主线程提交请求，模拟线程在完整 tick 结束后生成该快照，再由主线程写盘；
-不从表现快照拼装存档，也不跨线程遍历运行对象。tick 和输入确认编号属于本次会话，不写入存档。
-`GameSession` 在按下 F12 或确认命名保存时向宿主 Application 提交槽位路径。Application 请求完整快照并交给 `Save::write`，
-并把成功或失败反馈给界面。
-会话持有存档目录的副本，不借用 `Save`。
+`GameSimulation::save_data()` 在完整 tick 结束后生成快照，调用方取得结果后可写盘。tick 和输入确认编号属于本次会话，不写入存档。当前 Server 的运行循环没有调用这个接口。
 
 `characters.yaml` 的每条角色记录还包含以下运行状态字段：
 
@@ -388,20 +379,25 @@ example: 2
 `runtime_save_data` 另行检查构建树中的 `runtime/server/saves/01/` 能否完整加载。
 `character` 检查运行对象招募后的序列化结果。以上均为 CPU 测试，不能替代窗口内保存按钮和重启画面的实机验证。
 
+## 玩家建筑
+
+`session.yaml` 中的 `construction` 保存下一可用 ID 和工地列表。旧档缺少这个字段时从空列表开始。记录内容与恢复顺序见[动态建筑](construction.md#存档与恢复)。预置建筑继续使用下节的 `ruins`。
+
 ## 地形编辑
 
 新存档在 `session.yaml` 中设置 `terrain_binary: true`，同目录的 `terrain.bin` 保存所有已修改的 Brick 和水循环状态。`session.yaml` 中的 `ruins` 保存已经坍塌的建筑 ID。
-未编辑且尚未推进时间的初始世界使用空水文记录，按地图生成初始河水。每次保存都会重写该文件，覆盖存档时会清除上次的地形修改。
+未编辑且尚未推进时间的初始世界使用空水文记录，按地图生成初始河湖。每次保存都会重写该文件，覆盖存档时会清除上次的地形修改。
 旧存档缺少该标记时仍读取 YAML 中的 `terrain`，下次保存自动转为 binary。
 标记为 true 时，文件缺失、截断、版本不支持或同时存在非空 YAML 地形记录都会导致读档失败。
 
-所有整数采用 little-endian。文件头依次为 ASCII `LC1T`、uint32 格式版本 7、uint64 Brick 数量。读取版本 2 时按每步 0.25 秒恢复已推进时间。开发期版本 1 的 binary 文件不再读取。
+所有整数采用 little-endian。文件头依次为 ASCII `LC1T`、uint32 格式版本 8、uint64 Brick 数量。读取版本 2 时按每步 0.25 秒恢复已推进时间。开发期版本 1 的 binary 文件不再读取。
 每个 Brick 依次存储三个 int32 全局坐标、uint16 采样数和交错排列的 int16 density、uint8 material。
 均匀 Brick 存 1 组，其他 Brick 存 512 组，X 变化最快，其次是 Y、Z。
 Brick 之后依次为 uint64 水文步数、uint64 已推进的水流纳秒数（版本 3 新增）、float64 天气累计世界秒数（版本 6 新增）、float64 水流剩余秒数、float64 大气水量、uint64 流域数及各流域的 float64 径流体积，
 版本 5 起依次写每个流域的地下水和积雪水当量（两个 float64，单位 m³）。版本 2 至 5 的天气时间从已推进的水流时间与剩余秒数之和恢复。
 版本 2 至 4 没有独立储量。装配旧世界时，从泉眼流域原有径流中划出不超过初始含水量的部分作为地下水，积雪从零开始。
 再写 uint64 水柱数，每列为三个 int32 格点坐标、float64 水深（版本 2 至 6 为 float32）和两个 float32 水平单位宽流量（X、Z，m²/s）。版本 2 和 3 的初始流量按零恢复。浮点值按原始位模式以 little-endian 保存。
+版本 8 在水柱后追加 uint64 区域河湖格数和每格的 float64 水深（米）。只包含底图初始有水的格点，按行从北到南、行内从西到东排列，干涸后仍保留零水深。旧版和空记录按底图初始化区域水深。区域流量由水位和地形求出。
 `GameWorld` 在装配角色前恢复地形、建筑坍塌记录和水循环状态。未修改区域由基础地图生成，Mesh 和 GPU 资源在运行时重建。
 
 ## 大陆选择与内容版本
@@ -410,11 +406,11 @@ Brick 之后依次为 uint64 水文步数、uint64 已推进的水流纳秒数�
 
 ```yaml
 id: present
-version: 3
+version: 4
 ```
 
 保存进度时仍写入 `continent.yaml`。`id` 是内容标识，不是显示名称；
-内容版本不依赖存档文件布局。`prototype` 保留 version 1，`present` 只接受 version 3。
+内容版本不依赖存档文件布局。`prototype` 保留 version 1，`present` 只接受 version 4。v4 扩展了大陆路网、聚落地基和居民作息，并重新导出了地形。
 新版使用 `present.yaml` 和 `present-terrain.png`，配套角色位置在 `runtime/server/saves/01/`。
 旧地图上的建筑编号、角色高度、流域和挖填记录不适用于新地图，不提供旧版迁移。
 未知标识、不支持的内容版本和缺失字段明确报错，不回退到默认地图。
@@ -444,3 +440,23 @@ version: 3
 ## 主动丢弃物品
 
 `session.yaml` 的可选字段 `dropped_items` 保存尚未拾取的物品。每条记录包含资源编号 `resource` 和世界坐标 `position`，代表一件独立物品。铁盔条目可用 `fit_half_width` 保存丢弃者的半身宽，字段缺失时使用默认体型。旧存档缺少 `dropped_items` 时按空列表读取。
+
+## 征途
+
+`session.yaml` 的可选 `campaign` 由 GameWorld 持有，随 WorldSnapshot 发布。未写入此字段的旧存档沿用原规则。随附存档 `01` 启用[征途](../game-design/campaign.md)。玩家通过 SocialRequest 提交动作，目标为角色编号或据点的 Party 编号，物品用资源编号表示。
+
+`markets` 保存商人、粮价基数、田主、产量和收获计时。可选的 `sign` 用名称绑定[地图上的招牌](continent.md#商人招牌)，所属商人由 `vendor` 指定，和农田的 `owner` 无关。一个招牌只能绑定一位商人。读档时拒绝未知或重复绑定，旧存档没有绑定时保留原有交易功能。
+
+市场可选的 `economy` 关联[聚落生产和消费](../game-design/world-simulation.md#聚落生产和消费)。`industry` 为 `Farm`、`Mill`、`Pasture`、`Forest`、`Mine` 或 `Town`，`land` 为可耕地块数，`residents` 指向居民 Party。店主可以属于另一支队伍。结算进度共用世界日历，读档不会再次发放工钱。旧档未指定此字段时保留原市场规则。
+
+市场可选的 `materials` 为额外的材料报价。每项指定资源编号 `item`、每笔件数 `quantity` 和从玩家角度计算的整笔买价 `buy`、卖价 `sell`。同一商人在此处只能为一种材料报价一次，数量和价格均为正数，回收价不能高于售价。启用聚落生产后，本地供需报价优先。其余粮袋、木材和装备沿用[市场规则](../game-design/campaign.md#贸易与农田)。库存和货款来自 `characters.yaml` 中商人自己的背包，读档不自动补货。
+
+`camps` 引用带 raid_zone 的 Party，保存控制方、接单者、赏金和补员计时。`reports` 记录见证人、当事人、最近获知的据点事件、时间和好感。`wounded` 保存伤者、俘获者和剩余恢复时间。
+
+可选的 `campaign.journal` 按[任务笔记](../game-design/campaign.md#任务笔记)保存每次委托。每条记录包含角色 `actor`、类别 `kind`、目标 `target`、约定报酬 `reward`、据点悬赏发单商人 `issuer` 和按发生顺序排列的 `notes`。目标为据点 Party 或市场商人。笔记只存阶段和连续世界小时，界面根据当前语言和角色姓名生成正文。最后一条笔记决定是否结案。
+
+旧档没有笔记时，装配世界按当前时刻补记已有田产和未结悬赏的现状，不推测此前的交易。旧悬赏没有发单人，首次加载时指定距据点中心最近的存活 NPC 商人（排除接单人），保存后沿用。没有合适商人时暂不能领赏。
+
+`horses` 按马匹保存 keyid、owner、rider、位置和朝向。`health.lost` 是已损失的生命值，`ai` 记录逃跑时间和威胁位置，`reaction`、`speed` 用于恢复表现。旧马匹记录缺少这些字段时按满血静止加载。死亡的马不能有骑手。骑乘时以马的位置为准，读档重建对运动状态的借用。角色记录的 `fall` 保存起身前剩余秒数及惯性速度。箭矢的 `impact.horse` 和 `impact.attached` 分别引用马和人，两个编号空间互相独立。
+
+玩家和 NPC 的等级、钱货、装备、商路进度和俘虏归属仍由角色及队伍记录负责。

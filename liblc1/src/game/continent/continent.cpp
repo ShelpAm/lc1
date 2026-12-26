@@ -1,4 +1,5 @@
 #include "lc1/game/continent/continent.hpp"
+#include "lc1/game/continent/landscape.hpp"
 #include "lc1/game/terrain/terrain.hpp"
 
 #include "lc1/error.hpp"
@@ -7,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <ranges>
 #include <unordered_set>
 #include <utility>
 
@@ -179,6 +181,8 @@ Continent::Continent(ContinentData data, std::span<ContinentBlock const> spawn_b
     for (std::size_t z = 0; z < rows(); ++z)
         for (std::size_t x = 0; x < columns(); ++x) {
             auto const &tile = data_.tiles[z][x];
+            if (tile.water_depth > 0)
+                water_tiles_.emplace_back(x, z);
             if (tile.elevation == 0 && tile.water_depth == 0)
                 continue;
             for (auto j = (z ? z - 1 : 0) / chunk_tiles; j <= z / chunk_tiles; ++j)
@@ -250,7 +254,7 @@ Continent::Continent(ContinentData data, std::span<ContinentBlock const> spawn_b
             for (int x = first.x; x <= last.x; ++x)
                 blocks_by_tile_[z * columns() + x].push_back(index);
     }
-    for (auto const &place : data_.locations) {
+    for (auto const &[index, place] : std::views::enumerate(data_.locations)) {
         if (!valid(place.bounds) || glm::any(glm::lessThan(place.bounds.min, bounds().min)) ||
             glm::any(glm::greaterThan(place.bounds.max, bounds().max)) || !finite(place.entrance) ||
             glm::any(glm::lessThan(place.entrance, place.bounds.min)) ||
@@ -258,6 +262,28 @@ Continent::Continent(ContinentData data, std::span<ContinentBlock const> spawn_b
             region_at(place.entrance) != region(place.region) || place.type < LocationType::City ||
             place.type > LocationType::Wilderness)
             throw Error("invalid location layout or obstructed entrance: {}", place.name);
+        insert(&Chunk::locations, index, place.bounds.min, place.bounds.max);
+    }
+    for (auto const &[index, path] : std::views::enumerate(data_.roads)) {
+        auto const *from = location(path.from);
+        auto const *to = location(path.to);
+        if (!from || !to || from == to || !std::isfinite(path.width) || path.width <= 0.0F ||
+            path.points.size() < 2 || path.points.front() != from->entrance ||
+            path.points.back() != to->entrance)
+            throw Error("invalid road endpoints or width: {}", path.name);
+        auto low = path.points.front(), high = low;
+        for (auto point : path.points) {
+            if (!finite(point))
+                throw Error("road leaves passable ground: {} at ({}, {})", path.name, point.x,
+                            point.y);
+            low = glm::min(low, point);
+            high = glm::max(high, point);
+        }
+        auto const margin = LandscapeSite::road_clearance(path.width);
+        insert(&Chunk::roads, index, low - margin, high + margin);
+    }
+    // Collision visits procedural trees, which need all settlement and road exclusions.
+    for (auto const &place : data_.locations) {
         auto const entrance_height = ground_height(place.entrance);
         if (!entrance_height ||
             !WorldCollision{*this}.can_stand({place.entrance.x, *entrance_height, place.entrance.y},
@@ -265,12 +291,6 @@ Continent::Continent(ContinentData data, std::span<ContinentBlock const> spawn_b
             throw Error("invalid location layout or obstructed entrance: {}", place.name);
     }
     for (auto const &path : data_.roads) {
-        auto const *from = location(path.from);
-        auto const *to = location(path.to);
-        if (!from || !to || from == to || !std::isfinite(path.width) || path.width <= 0.0F ||
-            path.points.size() < 2 || path.points.front() != from->entrance ||
-            path.points.back() != to->entrance)
-            throw Error("invalid road endpoints or width: {}", path.name);
         // Conservative square clearance guarantees the full road width is on passable
         // ground, including bends. There are no bridges or tunnels in this ground layer.
         float const half_width = path.width * 0.5F;
@@ -317,10 +337,13 @@ Region const *Continent::region_at(glm::vec2 position) const
 
 Location const *Continent::location_at(glm::vec2 position) const
 {
+    if (!finite(position))
+        return nullptr;
     // Overlapping sites select the most local footprint; equal sizes keep author order.
     Location const *result = nullptr;
     float smallest_area = std::numeric_limits<float>::infinity();
-    for (auto const &place : data_.locations) {
+    for (auto index : chunk_at(position).locations) {
+        auto const &place = data_.locations[index];
         auto const size = place.bounds.max - place.bounds.min;
         float const area = size.x * size.y;
         if (contains(place.bounds, position) && area < smallest_area) {
@@ -333,8 +356,11 @@ Location const *Continent::location_at(glm::vec2 position) const
 
 Road const *Continent::road_at(glm::vec2 position) const
 {
+    if (!finite(position))
+        return nullptr;
     // Intersections return the first authored road. Use roads_from for graph adjacency.
-    for (auto const &path : data_.roads) {
+    for (auto index : chunk_at(position).roads) {
+        auto const &path = data_.roads[index];
         if (path.contains(position))
             return &path;
     }
@@ -369,6 +395,13 @@ std::optional<TileData> Continent::tile_at(glm::vec2 position) const
     auto const x = std::min(static_cast<std::size_t>(grid.x), columns() - 1);
     auto const z = std::min(static_cast<std::size_t>(grid.y), rows() - 1);
     return data_.tiles[z][x];
+}
+
+int Continent::water_index(glm::ivec2 tile) const
+{
+    auto const it = std::ranges::lower_bound(
+        water_tiles_, tile, [](auto a, auto b) { return a.y < b.y || (a.y == b.y && a.x < b.x); });
+    return it != water_tiles_.end() && *it == tile ? int(it - water_tiles_.begin()) : -1;
 }
 
 glm::vec2 Continent::geography(glm::vec2 point) const

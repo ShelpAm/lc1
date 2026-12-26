@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 from statistics import median
 import subprocess
 import tempfile
@@ -59,17 +60,20 @@ def capture(build, output, seconds, size, graphics):
         settings["logging"].update(level="debug", performance=True, file="")
         config.write_text(yaml.safe_dump(settings))
         with display(work, size) as env, output.open("w") as log:
-            with subprocess.Popen(["bash", "-c", '. "$1" && exec "$2"', "profile",
-                                   build / "generators/conanrun.sh", build / "lc1"],
-                                  cwd=work, env=env, stdout=log,
+            launcher = Path(__file__).resolve().parents[1] / "tools/run-cs.py"
+            command = ["bash", "-c", '. "$1" && shift && exec "$@"', "profile",
+                       build / "generators/conanrun.sh", "python3", launcher,
+                       os.environ.get("ADDR", "127.0.0.1:24680"),
+                       build / "lc1-server", build / "lc1-client", "--", "--character", "1"]
+            with subprocess.Popen(command, cwd=work, env=env, stdout=log,
                                   stderr=subprocess.STDOUT) as game:
                 try:
                     game.wait(timeout=seconds)
-                except subprocess.TimeoutExpired:
+                except (subprocess.TimeoutExpired, KeyboardInterrupt):
                     game.terminate()
-                except KeyboardInterrupt:
-                    game.terminate()
-                if game.wait():
+                    if game.wait() == 128 + signal.SIGTERM:
+                        return
+                if game.returncode:
                     raise SystemExit(f"lc1 exited with {game.returncode}, see {output}")
 
 

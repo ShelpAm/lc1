@@ -7,12 +7,14 @@
 #include "lc1/game/resources/catalog.hpp"
 #include "lc1/game/resources/crafting.hpp"
 
+#include <rfl/enums.hpp>
 #include <rfl/yaml.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <limits>
+#include <ranges>
 #include <unordered_set>
 #include <utility>
 
@@ -41,10 +43,8 @@ bool valid_role(DialogRole role)
 
 bool valid_condition(DialogCondition condition)
 {
-    return condition == DialogCondition::Always || condition == DialogCondition::CanRecruit ||
-           condition == DialogCondition::CanBeRecruited ||
-           condition == DialogCondition::SameParty || condition == DialogCondition::WantsPay ||
-           condition == DialogCondition::CanCommand;
+    constexpr auto conditions = rfl::get_enumerator_array<DialogCondition>();
+    return std::ranges::contains(conditions | std::views::values, condition);
 }
 
 bool can_recruit(Character const &recruiter, Character const &candidate)
@@ -71,6 +71,28 @@ bool matches(DialogCondition condition, Character const &talker, Character const
         return talker.party() && talker.party()->can_command(talker, target);
     case DialogCondition::SameParty:
         return talker.party() && talker.party() == target.party();
+    case DialogCondition::TalkerHurt:
+        return talker.health().lost() > 0;
+    case DialogCondition::TargetHurt:
+        return target.health().lost() > 0;
+    case DialogCondition::TargetWaiting:
+        return target.companion_order() == CompanionOrder::Wait;
+    case DialogCondition::TargetHasShield:
+        return target.loadout().slots().contains(EquipmentType::Shield);
+    case DialogCondition::TargetHasSpear:
+        return target.loadout().main_hand_id() == game::spear.keyid;
+    case DialogCondition::TargetHasBow:
+        return target.loadout().ranged();
+    case DialogCondition::TargetOutOfArrows:
+        return (target.loadout().ranged() || target.loadout().stowed_bow(target.bag())) &&
+               !target.ammunition();
+    case DialogCondition::TargetCaptive:
+        return talker.party() && talker.party()->has_captive(target.id());
+    case DialogCondition::TargetOwedPay: {
+        auto const *party = talker.party();
+        auto const *contract = party ? party->contract(target.id()) : nullptr;
+        return contract && contract->arrears() && party->can_command(talker, target);
+    }
     }
     return false;
 }
@@ -159,7 +181,8 @@ void DialogScript::validate() const
                 choice.action != DialogAction::BuyWood && choice.action != DialogAction::SellWood &&
                 choice.action != DialogAction::BuyMeal && choice.action != DialogAction::RentBed &&
                 choice.action != DialogAction::CheckOut &&
-                choice.action != DialogAction::TreatTraveller && !salvage_action)
+                choice.action != DialogAction::TreatTraveller &&
+                choice.action != DialogAction::CollectBounty && !salvage_action)
                 throw Error("unknown dialog action in node '{}'", node.id);
             if (salvage_action && node.salvage_item.value() == 0)
                 throw Error("salvage action in dialog node '{}' requires salvage_item", node.id);
@@ -209,7 +232,10 @@ DialogCatalog::DialogCatalog(std::filesystem::path const &path)
         if (scripts_.empty())
             throw Error("dialog catalog must contain scripts");
         for (auto const &rule : file.rules) {
-            script(rule.dialog);
+            auto const &nodes = script(rule.dialog).nodes;
+            for (auto const &opening : rule.openings.value())
+                if (std::ranges::find(nodes, opening, &DialogNode::id) == nodes.end())
+                    throw Error("unknown opening '{}' in dialog '{}'", opening, rule.dialog);
             validate_time(rule.idle_chat_interval.value());
             if (rule.idle_chat_interval.value() > 0 && rule.trigger != DialogTrigger::Nearby)
                 throw Error("idle chat requires a Nearby rule");
@@ -267,11 +293,17 @@ Dialog::Dialog(DialogScript const &script) : script_(&script)
 
 bool Dialog::start(Character &talker, Character &target)
 {
+    return start(talker, target, script_->entry);
+}
+
+bool Dialog::start(Character &talker, Character &target, std::string_view opening)
+{
     if (state_.target || &target == &talker)
         return false;
     state_.target = &target;
     state_.talker = &talker;
-    enter(script_->entry);
+    enter(opening);
+    state_.opening_index = state_.node_index;
     return true;
 }
 
@@ -341,11 +373,85 @@ bool Dialog::available(DialogChoice const &choice) const
     return true;
 }
 
+void Dialog::offer_bounties(std::vector<DialogBounty> offers)
+{
+    state_.bounties = std::move(offers);
+}
+
+std::span<std::string_view const> Dialog::bounty_choices() const
+{
+    static constexpr std::string_view ask[]{"bounty_ask"};
+    static constexpr std::string_view single[]{"bounty_accept", "bounty_back"};
+    static constexpr std::string_view collect[]{"bounty_collect", "bounty_back"};
+    static constexpr std::string_view payments[]{"bounty_collect", "bounty_next", "bounty_previous",
+                                                 "bounty_back"};
+    static constexpr std::string_view browse[]{"bounty_accept", "bounty_next", "bounty_previous",
+                                               "bounty_back"};
+    static constexpr std::string_view receipt[]{"bounty_back"};
+    if (state_.bounties.empty() || respondent() != state_.talker ||
+        (state_.node_index != state_.opening_index && current_node_id() != script_->entry))
+        return {};
+    if (!state_.bounty_index)
+        return ask;
+    auto const &bounty = state_.bounties[*state_.bounty_index];
+    if (!bounty.pending())
+        return receipt;
+    if (bounty.status == DialogBounty::Status::Payable) {
+        if (state_.bounties.size() == 1)
+            return collect;
+        return payments;
+    }
+    if (state_.bounties.size() == 1)
+        return single;
+    return browse;
+}
+
+std::size_t Dialog::response_count() const
+{
+    return (state_.bounty_index ? 0 : state_.visible_choices.size()) + bounty_choices().size();
+}
+
+DialogBounty const *Dialog::bounty_request(Character const &actor, int response_index) const
+{
+    if (respondent() != &actor || !state_.bounty_index || response_index < 0)
+        return nullptr;
+    auto const choice = response_id(response_index);
+    if (choice != "bounty_accept" && choice != "bounty_collect")
+        return nullptr;
+    return &state_.bounties[*state_.bounty_index];
+}
+
+void Dialog::resolve_bounty(bool success)
+{
+    using enum DialogBounty::Status;
+    auto &status = state_.bounties[*state_.bounty_index].status;
+    status = !success ? Unavailable : status == Payable ? Paid : Accepted;
+}
+
 void Dialog::respond(Character &character, int response_index)
 {
     if (respondent() != &character || response_index < 0 ||
-        static_cast<std::size_t>(response_index) >= state_.visible_choices.size())
+        static_cast<std::size_t>(response_index) >= response_count())
         return;
+    if (state_.bounty_index) {
+        auto &index = *state_.bounty_index;
+        auto const id = response_id(response_index);
+        if (id == "bounty_next")
+            index = (index + 1) % state_.bounties.size();
+        else if (id == "bounty_previous")
+            index = (index + state_.bounties.size() - 1) % state_.bounties.size();
+        else if (id == "bounty_back") {
+            if (!state_.bounties[index].pending())
+                state_.bounties.erase(state_.bounties.begin() + index);
+            state_.bounty_index.reset();
+            refresh();
+        }
+        return;
+    }
+    if (static_cast<std::size_t>(response_index) == state_.visible_choices.size()) {
+        state_.bounty_index = 0;
+        return;
+    }
     auto const choice_index = state_.visible_choices[response_index];
     auto const &choice = script_->nodes[state_.node_index].choices[choice_index];
     auto const item_id = script_->nodes[state_.node_index].salvage_item.value();
@@ -465,7 +571,7 @@ void Dialog::refresh(bool quantity_changed)
             continue;
         DialogRecruitment offer{terms, candidate.level().value(), leader.renown(),
                                 leader.party()->can_afford(leader, candidate)};
-        if (auto const *weapon = candidate.main_hand()) {
+        if (auto const *weapon = candidate.loadout().main_hand()) {
             auto const &definition = weapon->definition();
             if (game::find_resource(definition.keyid()))
                 offer.weapon =
@@ -507,6 +613,13 @@ void Dialog::refresh(bool quantity_changed)
     }
 }
 
+Bulletin Dialog::bulletin() const
+{
+    return state_.target && !state_.pending_choice
+               ? script_->nodes[state_.node_index].bulletin.value()
+               : Bulletin::None;
+}
+
 std::string_view Dialog::current_node_id() const
 {
     return state_.target ? std::string_view{script_->nodes[state_.node_index].id}
@@ -515,21 +628,26 @@ std::string_view Dialog::current_node_id() const
 
 DialogAction Dialog::response_action(std::size_t index) const
 {
-    if (!response_available(index))
+    if (state_.bounty_index || index >= state_.visible_choices.size() || !response_available(index))
         return DialogAction::None;
     return script_->nodes[state_.node_index].choices[state_.visible_choices[index]].action;
 }
 
 bool Dialog::response_available(std::size_t index) const
 {
-    return index < state_.visible_choices.size() &&
-           available(script_->nodes[state_.node_index].choices[state_.visible_choices[index]]);
+    if (state_.bounty_index || index >= state_.visible_choices.size())
+        return index < response_count();
+    return available(script_->nodes[state_.node_index].choices[state_.visible_choices[index]]);
 }
 
 std::string_view Dialog::response_id(std::size_t index) const
 {
-    if (index >= state_.visible_choices.size())
+    if (index >= response_count())
         return {};
+    if (state_.bounty_index)
+        return bounty_choices()[index];
+    if (index == state_.visible_choices.size())
+        return bounty_choices().front();
     return script_->nodes[state_.node_index].choices[state_.visible_choices[index]].id;
 }
 
@@ -588,10 +706,8 @@ DialogRule const *DialogSystem::eligible_rule(Character const &talker, Character
                                               DialogTrigger trigger) const
 {
     auto const available = [trigger](Character const &actor) {
-        auto const *ai = actor.ai_controller();
-        return !actor.detained() && !actor.dead() && !actor.reacting_to_hit() &&
-               (!ai ||
-                (!ai->engaged() && (trigger != DialogTrigger::Nearby || !ai->in_formation())));
+        return actor.can_act() && !actor.reacting_to_hit() && !actor.engaged() &&
+               (trigger != DialogTrigger::Nearby || !actor.in_formation());
     };
     if (&talker == &target || !available(talker) || !available(target) || find(talker) ||
         find(target) ||
@@ -621,15 +737,24 @@ bool DialogSystem::start(Character &talker, Character &target, DialogTrigger tri
     if (!rule)
         return false;
     auto const &id = rule->dialog;
-    sessions_.push_back({.id = std::string{id},
-                         .talker = &talker,
-                         .target = &target,
-                         .dialog = Dialog{catalog_.script(id)}});
+    auto const &script = catalog_.script(id);
+    sessions_.push_back(
+        {.id = std::string{id}, .talker = &talker, .target = &target, .dialog = Dialog{script}});
     auto &session = sessions_.back();
     try {
         participant_sessions_.emplace(&talker, &session);
         participant_sessions_.emplace(&target, &session);
-        session.dialog.start(talker, target);
+        auto const &openings = rule->openings.value();
+        std::size_t index = 0;
+        if (openings.size() > 1) {
+            bool const nearby = trigger == DialogTrigger::Nearby;
+            auto const actor = nearby ? talker.id() : target.id();
+            // Generic rules stagger neighbours. Named characters start with the authored first
+            // line.
+            auto const offset = (nearby ? rule->talker : rule->target) ? 0U : actor.value;
+            index = (offset + visits_[rule][actor.value]++) % openings.size();
+        }
+        session.dialog.start(talker, target, openings.empty() ? script.entry : openings[index]);
     }
     catch (...) {
         participant_sessions_.erase(&talker);
@@ -666,6 +791,7 @@ void DialogSystem::clear() noexcept
     participant_sessions_.clear();
     sessions_.clear();
     cooldowns_.clear();
+    visits_.clear();
     ordered_.clear();
     by_x_.clear();
 }
@@ -814,7 +940,9 @@ DialogLine Dialog::line(std::string_view dialog_id) const
             .talker_name = state_.talker->name(),
             .target_name = state_.target->name(),
             .salvage_reward = state_.salvage_reward,
-            .details = state_.details};
+            .details = state_.details,
+            .bounty = state_.bounty_index ? std::optional{state_.bounties[*state_.bounty_index]}
+                                          : std::nullopt};
 }
 
 } // namespace lc1

@@ -1,3 +1,15 @@
+find_package(asio CONFIG REQUIRED)
+find_package(zstd CONFIG REQUIRED)
+find_package(glm CONFIG REQUIRED)
+find_package(spdlog CONFIG REQUIRED)
+find_package(stb CONFIG REQUIRED)
+find_package(reflectcpp CONFIG REQUIRED)
+find_package(Threads REQUIRED)
+
+if(LC1_SERVER_ONLY)
+    return()
+endif()
+
 # Download VMA-Hpp release
 include(FetchContent)
 
@@ -21,16 +33,12 @@ FetchContent_Declare(
 # links a loader at all.
 find_package(glfw3 CONFIG REQUIRED)
 find_package(VulkanHeaders CONFIG REQUIRED)
-find_package(glm CONFIG REQUIRED)
-find_package(spdlog CONFIG REQUIRED)
-find_package(stb CONFIG REQUIRED)
 FetchContent_MakeAvailable(vmahpp)
 find_package(tinyobjloader CONFIG REQUIRED)
 find_package(TinyGLTF CONFIG REQUIRED)
 find_package(Ktx CONFIG REQUIRED)
 find_package(mikktspace CONFIG REQUIRED)
 find_package(imgui CONFIG REQUIRED)
-find_package(reflectcpp CONFIG REQUIRED)
 find_package(freetype CONFIG REQUIRED)
 find_package(OpenAL CONFIG REQUIRED)
 find_package(drmp3 CONFIG REQUIRED)

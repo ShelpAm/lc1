@@ -4,7 +4,7 @@ set -eo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 build=$root/build/linux-x86_64/Release
-cmake --build "$build" --target lc1
+cmake --build "$build" --target lc1-server lc1-client
 cd "$build"
 source generators/conanrun.sh
 mkdir -p population-preview/runtime/server/saves
@@ -20,4 +20,4 @@ if [[ ! -d runtime/server/saves/100k ]]; then
     cp -R "$root/runtime/server/saves/01" runtime/server/saves/100k
     touch runtime/server/saves/100k/population-demo
 fi
-exec "$build/lc1" "$@"
+exec python3 "$root/tools/run-cs.py" "${ADDR:-127.0.0.1:24680}" "$build/lc1-server" "$build/lc1-client" -- "$@"

@@ -21,6 +21,12 @@ struct LandscapeSite {
     static constexpr float oak_scale = .85F, variation = .37F;
     static constexpr float max_radius = TreeDefinition::default_radius * (oak_scale + variation);
 
+    // Road clearance sweeps a square along the centreline, including bends.
+    static constexpr float road_clearance(float width)
+    {
+        return (width * .5F + max_radius) * std::numbers::sqrt2_v<float>;
+    }
+
     float radius() const { return TreeDefinition::default_radius * scale; }
 
     glm::vec3 root() const { return base - glm::vec3{0, .1F * scale, 0}; }
@@ -72,12 +78,10 @@ bool visit_landscape(Continent const &continent, GroundBounds chunk, GroundBound
             float const cover = ground_noise(p / (alpine ? 9.F : 57.F), 4096);
             float const density = highland ? .36F : dry ? 0.1F : island ? 0.32F : 1.35F;
             if ((!alpine && seed > density * cover) || continent.location_at(p) ||
-                std::ranges::any_of(continent.roads(), [&](Road const &road) {
-                    // Road clearance sweeps a square along the centreline, including bends.
-                    float const half = road.width * .5F;
-                    return road.contains(
-                        p,
-                        (half + LandscapeSite::max_radius) * std::numbers::sqrt2_v<float> - half);
+                std::ranges::any_of(continent.chunk_at(p).roads, [&](auto index) {
+                    auto const &road = continent.roads()[index];
+                    return road.contains(p, LandscapeSite::road_clearance(road.width) -
+                                                road.width * .5F);
                 }))
                 continue;
             auto const sample = continent.exterior(p);

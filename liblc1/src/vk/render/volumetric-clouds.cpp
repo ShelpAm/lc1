@@ -22,24 +22,32 @@ namespace {
 // edge; identical to Renderer::hdr_format, which the HDR chain already requires.
 constexpr auto cloud_hdr_format = vk::Format::eR16G16B16A16Sfloat;
 
-struct CloudPushData {
-    std::uint32_t cloud;
+struct CloudInputs {
+    std::uint32_t data;
     std::uint32_t depth;
     std::uint32_t shape_noise;
     std::uint32_t noise_sampler;
     std::uint32_t detail_noise;
 };
 
-static_assert(sizeof(CloudPushData) == 20);
+static_assert(sizeof(CloudInputs) == 20);
+
+CloudInputs cloud_inputs(FrameResources const &resources)
+{
+    return {.data = resources.cloud_index,
+            .depth = *resources.cloud_depth_index,
+            .shape_noise = *resources.cloud_noise_index,
+            .noise_sampler = *resources.cloud_noise_sampler,
+            .detail_noise = *resources.cloud_detail_index};
+}
 
 struct CompositePushData {
+    CloudInputs inputs;
     std::uint32_t cloud;
     std::uint32_t hdr;
-    std::uint32_t data;
-    std::uint32_t depth;
 };
 
-static_assert(sizeof(CompositePushData) == 16);
+static_assert(sizeof(CompositePushData) == 28);
 
 void validate(CloudSettings const &settings)
 {
@@ -239,6 +247,13 @@ void VolumetricCloudRenderer::record_march(CommandBuffer &cmd, FrameResources &r
                                            FrameScene const &scene, vk::AttachmentStoreOp store)
 {
     ensure_shape_noise();
+    // Once a layer thickness above the deck, share the full cloud column between
+    // neighbouring pixels. The composite still clips against full-resolution depth.
+    float const above = scene.camera.position().y - settings.top;
+    bool const distant =
+        above >= settings.top - settings.bottom && settings.debug == CloudSettings::Debug::Off;
+    if (distant)
+        extent = vk::Extent2D{(extent.width + 1) / 2, (extent.height + 1) / 2};
     auto &cloud = resources.cloud_image;
     if (!cloud || cloud->extent() != extent) {
         // The caller waited for this frame slot's fence before reusing it.
@@ -248,7 +263,7 @@ void VolumetricCloudRenderer::record_march(CommandBuffer &cmd, FrameResources &r
     }
     auto &scene_depth = *resources.depth_image;
     auto &heap = *resources.descriptor_heap;
-    auto const depth_index = resources.image_index(resources.cloud_depth_index, scene_depth);
+    resources.image_index(resources.cloud_depth_index, scene_depth);
     if (!resources.cloud_noise_index)
         resources.cloud_noise_index =
             heap.allocate_image(*shape_noise_, vk::ImageLayout::eShaderReadOnlyOptimal);
@@ -281,7 +296,6 @@ void VolumetricCloudRenderer::record_march(CommandBuffer &cmd, FrameResources &r
         glm::mat4{glm::transpose(rotation)} * glm::inverse(scene.camera.projection_matrix());
     // The fade begins at half range. Above the deck, keep rays at least 30 degrees
     // below the horizon clear of that fade until they reach the cloud top.
-    float const above = scene.camera.position().y - settings.top;
     float const trace_distance = std::max(settings.max_trace_distance, 4.F * above);
     CloudData const data{
         .inverse_view_projection = {inverse_view_projection[0], inverse_view_projection[1],
@@ -295,20 +309,14 @@ void VolumetricCloudRenderer::record_march(CommandBuffer &cmd, FrameResources &r
         .detail = {settings.detail_scale, settings.detail_strength, 0.0F, 0.0F},
         .march = {trace_distance, settings.light_march_distance, settings.radiance_scale, 0.0F},
         .steps = {settings.view_steps, settings.light_steps,
-                  static_cast<std::uint32_t>(settings.debug), 0U},
+                  static_cast<std::uint32_t>(settings.debug), distant ? 2U : 1U},
         .sky_color = {scene.sky_color, 0.0F},
         .horizon = scene.fog ? glm::vec4{scene.fog->radiance, 1} : glm::vec4{0},
     };
     resources.cloud_buffer.upload(std::as_bytes(std::span{&data, 1}));
 
     cmd.bind_descriptor_heap(heap);
-    CloudPushData const push{
-        .cloud = resources.cloud_index,
-        .depth = depth_index,
-        .shape_noise = *resources.cloud_noise_index,
-        .noise_sampler = *resources.cloud_noise_sampler,
-        .detail_noise = *resources.cloud_detail_index,
-    };
+    auto const push = cloud_inputs(resources);
     cmd.push_data(std::span{&push, 1});
 
     cloud->transition_layout(
@@ -338,10 +346,8 @@ void VolumetricCloudRenderer::record_composite(CommandBuffer &cmd, FrameResource
     resources.image_index(resources.hdr_cloud_index, *composited);
 
     cmd.bind_descriptor_heap(heap);
-    CompositePushData const push{.cloud = cloud_index,
-                                 .hdr = *resources.hdr_index,
-                                 .data = resources.cloud_index,
-                                 .depth = *resources.cloud_depth_index};
+    CompositePushData const push{
+        .inputs = cloud_inputs(resources), .cloud = cloud_index, .hdr = *resources.hdr_index};
     cmd.push_data(std::span{&push, 1});
 
     composited->transition_layout(

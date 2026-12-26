@@ -1,12 +1,12 @@
 #pragma once
 
-#include "lc1/game/player/player-character-controller.hpp"
+#include "lc1/game/session/game-client.hpp"
 #include "lc1/game/world/game-world.hpp"
-#include "lc1/game/world/world-snapshot.hpp"
 
 #include <chrono>
 #include <condition_variable>
 #include <exception>
+#include <functional>
 #include <future>
 #include <mutex>
 #include <thread>
@@ -23,7 +23,7 @@ class GameSimulation {
   public:
     explicit GameSimulation(Save const &save, std::filesystem::path const &dialog_catalog,
                             std::filesystem::path const &server_root,
-                            SimulationSettings settings = {});
+                            SimulationSettings settings = {}, std::function<void()> on_change = {});
 
     GameSimulation(GameSimulation const &) = delete;
     GameSimulation &operator=(GameSimulation const &) = delete;
@@ -34,10 +34,13 @@ class GameSimulation {
 
     class Connection {
       public:
+        std::uint64_t send(ClientInput input) const;
+        // Local callers can also inspect the fixed-step scheduler's input stamp.
         InputStamp submit(PlayerControls input, std::optional<EquipmentRequest> equipment = {},
                           std::optional<DropRequest> drop = {}) const;
         void transfer_control(CharacterId target) const;
         PlayerId player_id() const;
+        void disconnect() const;
 
       private:
         friend class GameSimulation;
@@ -46,14 +49,16 @@ class GameSimulation {
         PlayerId id_;
     };
 
-    // Bind an already identified player. No authentication or network transport here.
+    // Access a player already known to the simulation.
     Connection connect(PlayerId id);
+    // New TCP connections start without a character.
+    Connection connect();
+    // Host diagnostics and checkpoints see every player, without interpolation.
     std::shared_ptr<WorldSnapshot const> snapshot() const;
-    // One tick behind simulation; all presentation consumers share this sampled pose.
-    WorldSnapshot presentation_snapshot() const;
     std::future<SerializedWorld> save_data();
     void edit_terrain(TerrainEdit edit);
     void set_time_rate(float rate);
+    float time_rate() const;
     Continent const &continent() const;
 
     DialogCatalog const &dialog_catalog() const;
@@ -76,6 +81,8 @@ class GameSimulation {
     mutable std::mutex mutex_;
     std::condition_variable_any wake_;
     std::map<PlayerId, PlayerInput> inputs_;
+    std::uint32_t next_player_ = 1;
+    std::vector<PlayerId> departures_;
     std::multimap<PlayerId, EquipmentRequest> equipment_requests_;
     std::multimap<PlayerId, DropRequest> drop_requests_;
     std::map<PlayerId, CharacterId> transfer_requests_;
@@ -84,11 +91,10 @@ class GameSimulation {
     std::vector<TerrainEdit> terrain_edits_;
     std::vector<std::promise<SerializedWorld>> save_requests_;
     std::shared_ptr<WorldSnapshot const> snapshot_;
-    std::shared_ptr<WorldSnapshot const> previous_snapshot_;
+    std::function<void()> on_change_;
     using Deadline =
         std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>>;
     Deadline next_tick_{};
-    Deadline presentation_end_{};
     std::exception_ptr failure_;
     // Last: all state is initialized before the worker starts, and joined before teardown.
     std::jthread thread_;

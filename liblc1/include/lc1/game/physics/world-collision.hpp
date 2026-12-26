@@ -86,8 +86,12 @@ class WorldCollision {
     std::optional<float> ceiling_above(glm::vec3 head, float max_distance,
                                        float footprint_radius) const;
 
+    // Resolve a newly fallen trunk or regrown ore before the first movement sweep.
+    glm::vec3 lift_above_obstacles(glm::vec3 feet, float half_width, float height) const;
+
     // Validates the upright body against static obstacles at its current feet height.
     bool can_stand(glm::vec3 feet, float half_width, float height) const;
+    bool can_fit(glm::vec3 feet, glm::vec2 half_extent, float height) const;
 
     // Sweeps an upright box, then slides along contact planes. The result preserves the
     // input feet height; vertical support is queried separately by the character.

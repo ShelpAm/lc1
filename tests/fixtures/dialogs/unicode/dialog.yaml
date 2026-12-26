@@ -17,3 +17,24 @@ input: '{item} {held}/{quantity}'
 output: '{item} {quantity}'
 missing: '{item} {quantity}'
 full: Full
+robbery: 'Source: {source}. About {minutes} minutes ago, {raider} and their gang robbed the caravan of {trader} near ({x}, {z}). At least {coins} Moneta were taken.'
+hunt: 'Defeat {raider}, last seen near ({x}, {z}). Your party can collect {reward} Moneta here.'
+earned: 'Your party brought down {raider}. You can collect {reward} Moneta here.'
+supply: 'The merchant was looking for grain. Deliver three sacks to the merchant for {fee} Moneta through Campaign [R].'
+quiet: 'No word of trouble on the road.'
+no_jobs: 'Nobody has asked for help lately.'
+grain_left: 'Last I heard, the stall had {stock} sacks of grain.'
+resolved: 'That bounty is closed.'
+eyewitness: I saw it myself
+unknown_source: A traveller
+bounty_ask: "Let's talk about bounties."
+bounty_offer: 'Camp #{camp} is at X {x}, Z {z}. It has {defenders} defenders. Take the camp and come back to me for {reward} Moneta.'
+bounty_accept: "I'll take this one."
+bounty_next: 'What about the next camp?'
+bounty_previous: 'Tell me about the previous camp.'
+bounty_back: "Let's talk about something else."
+bounty_accepted: "Camp #{camp} is yours to take. I'll have {reward} Moneta waiting for you."
+bounty_payable: "You've taken camp #{camp}. I've got your {reward} Moneta here."
+bounty_collect: 'Collect bounty'
+bounty_paid: "Here are your {reward} Moneta for taking camp #{camp}. Safe travels."
+bounty_unavailable: "We can't settle that one right now."

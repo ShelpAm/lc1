@@ -1,4 +1,5 @@
 #include "lc1/game/physics/world-collision.hpp"
+#include "lc1/game/physics/hitbox.hpp"
 
 #include "../terrain/surface.hpp"
 #include "lc1/error.hpp"
@@ -11,12 +12,44 @@
 #include <limits>
 
 namespace lc1 {
+std::optional<float> Hitbox::intersect(glm::vec3 from, glm::vec3 to, float radius) const
+{
+    auto const half = extent + glm::vec3{radius};
+    if (yaw == 0)
+        return segment_box_fraction(from, to, center - half, center + half);
+    auto angle = glm::radians(yaw);
+    auto c = std::cos(angle), s = std::sin(angle);
+    auto local = [&](glm::vec3 p) {
+        p -= center;
+        return glm::vec3{c * p.x - s * p.z, p.y, s * p.x + c * p.z};
+    };
+    return segment_box_fraction(local(from), local(to), -half, half);
+}
+
 namespace {
 
 GroundBounds segment_area(glm::vec3 from, glm::vec3 to, float radius)
 {
     glm::vec2 const a{from.x, from.z}, b{to.x, to.z};
     return {glm::min(a, b) - radius, glm::max(a, b) + radius};
+}
+
+// The tile index covers a square. Enclose both endpoints and the query radius,
+// including the longer half if rounding puts the midpoint off centre.
+std::span<std::size_t const> segment_candidates(Continent const &continent, GroundBounds area)
+{
+    auto const center = (area.min + area.max) * .5F;
+    auto const half = glm::max(area.max - center, center - area.min);
+    auto const radius = std::max(half.x, half.y);
+    auto const candidates = continent.collision_candidates(center, radius);
+    // Longer shots often fit in one chunk even when they span several tiles.
+    // Its list also includes decoration, so use it only when it is smaller.
+    if (radius > continent.tile_size() * .5F) {
+        auto const &chunk = continent.chunk_at(area.min);
+        if (chunk.blocks.size() < candidates.size() && &chunk == &continent.chunk_at(area.max))
+            return chunk.blocks;
+    }
+    return candidates;
 }
 
 // A sweep may include fresh candidates before the first successful cut is published.
@@ -41,6 +74,10 @@ bool any_environment_box(Continent const &continent, Terrain const &terrain,
                          GroundBounds query, Predicate predicate, std::uint32_t ignored_tree = 0,
                          std::uint32_t ignored_ore = 0)
 {
+    for (auto const &box : terrain.structures())
+        if (box.max.x >= query.min.x && box.min.x <= query.max.x && box.max.z >= query.min.y &&
+            box.min.z <= query.max.y && predicate(box.min, box.max))
+            return true;
     for (auto const &tree : trees) {
         if (tree.keyid == ignored_tree)
             continue;
@@ -81,10 +118,11 @@ bool finite(glm::vec3 value)
     return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
 }
 
-bool overlaps(glm::vec2 position, float half_width, GroundBounds obstacle)
+bool overlaps(glm::vec2 position, glm::vec2 half_width, GroundBounds obstacle)
 {
-    return position.x + half_width > obstacle.min.x && position.x - half_width < obstacle.max.x &&
-           position.y + half_width > obstacle.min.y && position.y - half_width < obstacle.max.y;
+    return position.x + half_width.x > obstacle.min.x &&
+           position.x - half_width.x < obstacle.max.x &&
+           position.y + half_width.y > obstacle.min.y && position.y - half_width.y < obstacle.max.y;
 }
 
 // Continuous separating-axis test: intersect the time intervals in which the
@@ -340,6 +378,13 @@ std::uint64_t body_cell(CharacterObstacle const &body)
 {
     return cell_key(cell({body.feet.x, body.feet.z}));
 }
+
+bool intersects(CharacterObstacle const &body, GroundBounds area)
+{
+    return body.height > 0 && body.feet.x + body.radius >= area.min.x &&
+           body.feet.x - body.radius <= area.max.x && body.feet.z + body.radius >= area.min.y &&
+           body.feet.z - body.radius <= area.max.y;
+}
 } // namespace
 
 CharacterGrid::CharacterGrid(std::span<CharacterObstacle> bodies, std::uint64_t revision)
@@ -366,18 +411,24 @@ void CharacterGrid::publish(std::size_t index, CharacterObstacle body)
 
 void CharacterGrid::query(GroundBounds area, std::vector<CharacterObstacle> &result) const
 {
+    result.clear();
+    if (bodies_.empty())
+        return;
     auto const low = cell(area.min - radius_);
     auto const high = cell(area.max + radius_);
     std::vector<std::size_t> indices;
     for (int x = low.x; x <= high.x; ++x)
         for (int z = low.y; z <= high.y; ++z)
             if (auto it = cells_.find(cell_key({x, z})); it != cells_.end())
-                indices.insert(indices.end(), it->second.begin(), it->second.end());
+                for (auto i : it->second) {
+                    if (intersects(bodies_[i], area))
+                        indices.push_back(i);
+                }
+    // Only actual overlaps need the stable roster tie break.
     std::ranges::sort(indices);
-    result.clear();
+    result.reserve(indices.size());
     for (auto i : indices)
-        if (bodies_[i].height > 0)
-            result.push_back(bodies_[i]);
+        result.push_back(bodies_[i]);
 }
 
 WorldCollision::WorldCollision(Continent const &continent, std::span<Tree const> trees,
@@ -438,12 +489,11 @@ std::optional<GroundSample> WorldCollision::support_below(glm::vec3 feet, float 
         consider(*support);
     for (auto index : continent_->collision_candidates({feet.x, feet.z}, footprint_radius)) {
         auto const &block = continent_->blocks()[index];
-        if (removed(block, terrain_, trees_))
-            continue;
         if (!block.walkable_top && !(block.solid && block.shape == BlockShape::Box))
             continue;
         if (feet.x + footprint_radius <= block.min.x || feet.x - footprint_radius >= block.max.x ||
-            feet.z + footprint_radius <= block.min.z || feet.z - footprint_radius >= block.max.z)
+            feet.z + footprint_radius <= block.min.z || feet.z - footprint_radius >= block.max.z ||
+            removed(block, terrain_, trees_))
             continue;
         consider({.height = block.max.y, .normal = {0.0F, 1.0F, 0.0F}});
     }
@@ -473,11 +523,10 @@ std::optional<float> WorldCollision::ceiling_above(glm::vec3 head, float max_dis
         lowest = head.y + max_distance * hit->time;
     for (auto index : continent_->collision_candidates({head.x, head.z}, footprint_radius)) {
         auto const &block = continent_->blocks()[index];
-        if (removed(block, terrain_, trees_))
-            continue;
         if (!block.solid || block.min.y < head.y || block.min.y - head.y > max_distance ||
             head.x + footprint_radius <= block.min.x || head.x - footprint_radius >= block.max.x ||
-            head.z + footprint_radius <= block.min.z || head.z - footprint_radius >= block.max.z)
+            head.z + footprint_radius <= block.min.z || head.z - footprint_radius >= block.max.z ||
+            removed(block, terrain_, trees_))
             continue;
         if (!lowest || block.min.y < *lowest)
             lowest = block.min.y;
@@ -497,10 +546,36 @@ std::optional<float> WorldCollision::ceiling_above(glm::vec3 head, float max_dis
     return lowest;
 }
 
+glm::vec3 WorldCollision::lift_above_obstacles(glm::vec3 feet, float half_width, float height) const
+{
+    auto candidate = feet;
+    auto lift = [&](glm::vec3 low, glm::vec3 high) {
+        if (candidate.x + half_width > low.x && candidate.x - half_width < high.x &&
+            candidate.z + half_width > low.z && candidate.z - half_width < high.z &&
+            candidate.y < high.y && candidate.y + height > low.y)
+            candidate.y = high.y;
+    };
+    for (auto &tree : trees_)
+        if (tree.fallen())
+            for (auto &box : tree.collision_boxes())
+                lift(box.min, box.max);
+    for (auto &ore : ores_) {
+        auto size = ore.size();
+        auto low = ore.position() - glm::vec3{size.x / 2, 0, size.z / 2};
+        lift(low, low + size);
+    }
+    return candidate != feet && can_stand(candidate, half_width, height) ? candidate : feet;
+}
+
 bool WorldCollision::can_stand(glm::vec3 feet, float half_width, float height) const
 {
-    if (!finite(feet) || !std::isfinite(half_width) || !std::isfinite(height) ||
-        half_width <= 0.0F || height <= 0.0F)
+    return can_fit(feet, glm::vec2{half_width}, height);
+}
+
+bool WorldCollision::can_fit(glm::vec3 feet, glm::vec2 half_width, float height) const
+{
+    if (!finite(feet) || !finite(half_width) || !std::isfinite(height) || half_width.x <= 0.0F ||
+        half_width.y <= 0.0F || height <= 0.0F)
         return false;
     glm::vec2 const position{feet.x, feet.z};
     auto const area = continent_->bounds();
@@ -509,7 +584,7 @@ bool WorldCollision::can_stand(glm::vec3 feet, float half_width, float height) c
         return false;
     bool blocked = false;
     glm::vec3 const center = feet + glm::vec3(0, height * 0.5F, 0);
-    glm::vec3 const radius{half_width, height * 0.5F, half_width};
+    glm::vec3 const radius{half_width.x, height * 0.5F, half_width.y};
     if (terrain_sweep({*continent_, terrain_}, center, {}, radius * 0.999F, true, &body_cache_))
         return false;
     if (terrain_.sample(*continent_, glm::ivec3(glm::round(center / Terrain::spacing))).density < 0)
@@ -520,13 +595,13 @@ bool WorldCollision::can_stand(glm::vec3 feet, float half_width, float height) c
                             });
     if (blocked)
         return false;
-    for (auto index : continent_->collision_candidates(position, half_width)) {
+    for (auto index :
+         continent_->collision_candidates(position, std::max(half_width.x, half_width.y))) {
         auto const &block = continent_->blocks()[index];
-        if (removed(block, terrain_, trees_))
-            continue;
         if (block.solid && block.max.y > feet.y && block.min.y < feet.y + height &&
             overlaps(position, half_width,
-                     {{block.min.x, block.min.z}, {block.max.x, block.max.z}}))
+                     {{block.min.x, block.min.z}, {block.max.x, block.max.z}}) &&
+            !removed(block, terrain_, trees_))
             return false;
     }
     if (any_environment_box(
@@ -650,6 +725,7 @@ glm::vec3 WorldCollision::move(glm::vec3 feet, glm::vec2 displacement, float hal
     glm::vec2 remaining = displacement;
     GroundBounds const limits{continent_->bounds().min + half_width,
                               continent_->bounds().max - half_width};
+    std::vector<CharacterObstacle> nearby;
     for (int iteration = 0; iteration < 4 && glm::dot(remaining, remaining) > 1e-12F; ++iteration) {
         Contact contact;
         for (int axis = 0; axis < 2; ++axis) {
@@ -685,14 +761,10 @@ glm::vec3 WorldCollision::move(glm::vec3 feet, glm::vec2 displacement, float hal
                                       glm::max(position, position + remaining) + half_width};
         // Sweep the centre against the combined radii. Existing overlaps can separate
         // freely, but moving deeper into an occupied body is blocked at time zero.
-        std::vector<CharacterObstacle> nearby;
         if (grid_)
             grid_->query(sweep_area, nearby);
         for (auto const &other : grid_ ? std::span<CharacterObstacle const>(nearby) : characters_) {
-            if (other.feet.x + other.radius < sweep_area.min.x ||
-                other.feet.x - other.radius > sweep_area.max.x ||
-                other.feet.z + other.radius < sweep_area.min.y ||
-                other.feet.z - other.radius > sweep_area.max.y || other.height == 0 ||
+            if ((!grid_ && !intersects(other, sweep_area)) ||
                 feet.y >= other.feet.y + other.height || feet.y + height <= other.feet.y)
                 continue;
             auto const offset = position - glm::vec2{other.feet.x, other.feet.z};
@@ -713,9 +785,8 @@ glm::vec3 WorldCollision::move(glm::vec3 feet, glm::vec2 displacement, float hal
         for (auto index :
              continent_->collision_candidates(position, half_width + glm::length(remaining))) {
             auto const &block = continent_->blocks()[index];
-            if (removed(block, terrain_, trees_))
-                continue;
-            if (block.solid && block.max.y > feet.y && block.min.y < feet.y + height)
+            if (block.solid && block.max.y > feet.y && block.min.y < feet.y + height &&
+                !removed(block, terrain_, trees_))
                 consider({{block.min.x, block.min.z}, {block.max.x, block.max.z}});
         }
         any_environment_box(*continent_, terrain_, trees_, ores_, sweep_area,
@@ -776,16 +847,16 @@ float WorldCollision::camera_fraction(glm::vec3 from, glm::vec3 to, float radius
     if (!finite(from) || !finite(to) || !std::isfinite(radius) || radius <= 0)
         throw Error("invalid camera sweep");
     float fraction = 1;
-    for (auto const &block : continent_->blocks()) {
-        if (removed(block, terrain_, trees_))
-            continue;
-        if (!block.solid)
+    auto const area = segment_area(from, to, radius);
+    for (auto id : segment_candidates(*continent_, area)) {
+        auto const &block = continent_->blocks()[id];
+        if (!block.solid || removed(block, terrain_, trees_))
             continue;
         if (auto hit = segment_box_fraction(from, to, block.min - glm::vec3{radius},
                                             block.max + glm::vec3{radius}))
             fraction = std::min(fraction, *hit);
     }
-    any_environment_box(*continent_, terrain_, trees_, ores_, segment_area(from, to, radius),
+    any_environment_box(*continent_, terrain_, trees_, ores_, area,
                         [&](glm::vec3 min, glm::vec3 max) {
                             if (auto hit = segment_box_fraction(from, to, min - glm::vec3{radius},
                                                                 max + glm::vec3{radius}))
@@ -828,13 +899,16 @@ bool WorldCollision::segment_blocked(glm::vec3 from, glm::vec3 to, float radius,
     if (auto hit = terrain_sweep({*continent_, terrain_}, from, to - from, glm::vec3(radius));
         hit && hit->time < 1.F)
         return true;
-    for (auto const &block : continent_->blocks())
-        if (!removed(block, terrain_, trees_) && block.solid &&
+    auto const area = segment_area(from, to, radius);
+    for (auto id : segment_candidates(*continent_, area)) {
+        auto const &block = continent_->blocks()[id];
+        if (block.solid && !removed(block, terrain_, trees_) &&
             segment_box_fraction(from, to, block.min - glm::vec3{radius},
                                  block.max + glm::vec3{radius}))
             return true;
+    }
     return any_environment_box(
-        *continent_, terrain_, trees_, ores_, segment_area(from, to, radius),
+        *continent_, terrain_, trees_, ores_, area,
         [&](glm::vec3 min, glm::vec3 max) {
             return segment_box_fraction(from, to, min - glm::vec3{radius}, max + glm::vec3{radius})
                 .has_value();

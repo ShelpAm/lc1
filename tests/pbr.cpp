@@ -51,6 +51,7 @@ void default_suite(lc1::Device const &device)
         fog_test(device, count);
     ddgi_tests(device);
     materials(device);
+    world_text_test(device);
     model_animation_test(device);
     showcase_test(device);
 }
@@ -63,6 +64,7 @@ struct Group {
 constexpr Group groups[]{
     {"--clusters", cluster_test},
     {"--materials", materials},
+    {"--construction", construction_test},
     {"--shovel", shovel_test},
     {"--trees", tree_test},
     {"--model-animation", model_animation_test},
@@ -72,6 +74,8 @@ constexpr Group groups[]{
     {"--particles", particles},
     {"--first-person", first_person_test},
     {"--village", village_test},
+    {"--shop-signs", shop_signs_test},
+    {"--world-text", world_text_test},
     {"--horizon", horizon_test},
     {"--fog", fog},
     {"--ddgi", ddgi_tests},

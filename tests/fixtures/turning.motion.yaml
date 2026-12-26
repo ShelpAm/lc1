@@ -1,0 +1,8 @@
+actions:
+  Idle: {duration: 2}
+  TurnLeft90: {duration: 0.5, turn: 90}
+  WalkStart: {duration: 0.5, speed_to: 2, next: Walk}
+  Walk: {duration: 1, speed_from: 2, speed_to: 2}
+  WalkStopRight: {duration: 0.5, speed_from: 2}
+  Sprint: {duration: 1, speed_from: 4, speed_to: 4}
+  SprintStart: {duration: 0.5, speed_to: 4, next: Sprint}

@@ -20,6 +20,7 @@
 #include <format>
 #include <imgui.h>
 #include <imgui_freetype.h>
+#include <imgui_impl_glfw.h>
 #include <imgui_impl_vulkan.h>
 #include <optional>
 #include <ranges>
@@ -209,6 +210,9 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
     ui.toggle_player_info();
     auto &io = ImGui::GetIO();
     io.IniFilename = nullptr;
+    // Simulate entering the hidden window so GLFW's focused-window fallback does not
+    // overwrite the test's mouse positions with the desktop cursor each frame.
+    ImGui_ImplGlfw_CursorEnterCallback(window.handle(), GLFW_TRUE);
     io.DisplaySize = {1280, 900};
     io.DeltaTime = 1.0F / 30.0F;
     lc1::scene::Scene backdrop;
@@ -289,6 +293,7 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
                 player.service = lc1::ServiceView{.point = point,
                                                   .stock = 1,
                                                   .price = 3,
+                                                  .buyback = 2,
                                                   .coins = 10,
                                                   .grain = 0,
                                                   .open = true,
@@ -324,6 +329,8 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
                                                     .responses = {}};
                 for (auto const &choice : entry.choices)
                     player.dialog->responses.push_back(choice.id);
+                if (market)
+                    player.dialog->responses.push_back("bounty_ask");
                 auto const saved_scale = io.DisplayFramebufferScale;
                 io.DisplayFramebufferScale = {1.875F, 1.875F};
                 auto const prompts =
@@ -352,7 +359,44 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
                               prompts, [&](auto const &label) { return label.text == expected; }),
                           "localized service choices follow dialog order");
                 }
-                if (!market) {
+                if (market) {
+                    auto const &messages = presentation.dialogs(ui.language());
+                    auto const ask = std::format("{}. {}", player.dialog->responses.size(),
+                                                 messages.response(line, "bounty_ask"));
+                    check(std::ranges::any_of(prompts,
+                                              [&](auto const &label) { return label.text == ask; }),
+                          "the merchant appends a numbered bounty inquiry after existing services");
+                    using enum lc1::DialogBounty::Status;
+                    for (auto status : {Offered, Payable}) {
+                        auto const payable = status == Payable;
+                        speaker.speech->bounty =
+                            lc1::DialogBounty{201, payable ? 0U : 5U, 15, 34, 35, status};
+                        player.dialog->responses = {payable ? "bounty_collect" : "bounty_accept",
+                                                    "bounty_next", "bounty_previous",
+                                                    "bounty_back"};
+                        auto const quote =
+                            ui.screen_labels(state, lc1::PlayerId{1}, presentation, {1280, 900});
+                        auto const speech = messages.speech(*speaker.speech);
+                        auto const choice =
+                            messages.response(*speaker.speech, player.dialog->responses.front());
+                        check(std::ranges::any_of(
+                                  quote,
+                                  [&](auto const &label) { return label.text.contains(speech); }) &&
+                                  std::ranges::any_of(quote,
+                                                      [&](auto const &label) {
+                                                          return label.text == "1. " + choice;
+                                                      }),
+                              "the merchant explains the camp and displays the appropriate reply");
+                        auto const dialog =
+                            capture(device, renderer, frames[frame % 2], camera, backdrop,
+                                    {1280, 900}, {}, vk::Format::eR8G8B8A8Unorm,
+                                    {.font = &presentation.font(), .world = {}, .screen = quote});
+                        save_capture(dialog, std::format("artifacts/bounty{}-{}.ppm",
+                                                         payable ? "-collect" : "",
+                                                         frame == 11 ? "en-US" : "zh-CN"));
+                    }
+                }
+                else {
                     auto const dialog =
                         capture(device, renderer, frames[frame % 2], camera, backdrop, {1280, 900},
                                 {}, vk::Format::eR8G8B8A8Unorm,
@@ -380,12 +424,15 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
     using Page = lc1::GameUi::Page;
     state.players.at(lc1::PlayerId{1}).pruning_progress.reset();
     state.relations.crimes = {{wearer.keyid, state.party(wearer.party_id).faction(), 1, 0, 5}};
+    auto draw_page = [&] {
+        imgui.begin_frame();
+        io.DisplaySize = {1280, 900};
+        draw_ui();
+        imgui.end_frame();
+    };
     auto capture_page = [&](std::string_view file) {
         for (int frame = 0; frame < 2; ++frame) {
-            imgui.begin_frame();
-            io.DisplaySize = {1280, 900};
-            draw_ui();
-            imgui.end_frame();
+            draw_page();
             auto picture = capture_overlay(frame);
             if (frame)
                 save_capture(picture, std::format("artifacts/{}-zh-CN.ppm", file));
@@ -395,10 +442,159 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
     capture_page("guide");
     ui.toggle_player_info(Page::Relations);
     capture_page("relations");
+    if (state.campaign) {
+        ui.toggle_player_info(Page::Campaign);
+        capture_page("campaign");
+        ui.toggle_player_info(Page::Journal);
+        capture_page("journal-leads");
+        auto &journal = state.campaign->journal.value();
+        auto const saved = journal;
+        using enum lc1::QuestStage;
+        if (!state.campaign->camps.empty() && !state.campaign->markets.empty()) {
+            auto const camp = state.campaign->camps.front().party;
+            auto const vendor = state.campaign->markets.front().vendor;
+            journal.push_back({id.value,
+                               lc1::QuestKind::Bounty,
+                               camp,
+                               15,
+                               {{Accepted, 9.25}, {Cleared, 13.4}, {Secured, 14.5}},
+                               vendor});
+            journal.push_back(
+                {id.value, lc1::QuestKind::Delivery, vendor, 7, {{Shortage, 8}, {Delivered, 9}}});
+            capture_page("journal");
+            check(!ui.character_preview(), "the journal does not request a character preview");
+            ui.set_language(lc1::Language::English);
+            draw_page();
+            save_capture(capture_overlay(0), "artifacts/journal-en-US.ppm");
+            ui.set_language(lc1::Language::SimplifiedChinese);
+            journal = saved;
+        }
+    }
     ui.toggle_player_info(Page::Factions);
     capture_page("factions");
     ui.toggle_player_info(Page::Factions);
     capture_page("wanted");
+
+    lc1::GameInputRouter router{lc1::default_game_bindings(), lc1::GameInputContext::Gameplay};
+    auto tap = [&](lc1::Key key) {
+        lc1::InputState event;
+        event.on_key(key, true);
+        event.on_key(key, false);
+        router.update_game(event, ui.input_modes(), true, false);
+        ui.panel_keys(router);
+    };
+    tap(lc1::Key::O);
+    capture_page(ui.map().regional() ? "map-region" : "map-world");
+    check(ui.screen_labels(state, lc1::PlayerId{1}, presentation, {1280, 900}).empty(),
+          "the map hides the gameplay HUD");
+    tap(lc1::Key::Tab);
+    capture_page(ui.map().regional() ? "map-region" : "map-world");
+    if (ui.map().regional())
+        tap(lc1::Key::Tab);
+    auto click_map = [&](ImVec2 point, ImGuiMouseButton button) {
+        io.AddMousePosEvent(point.x, point.y);
+        draw_page();
+        for (bool down : {true, false}) {
+            io.AddMouseButtonEvent(button, down);
+            draw_page();
+        }
+    };
+    ImVec2 const center{io.DisplaySize.x * .5F, io.DisplaySize.y * .5F};
+    auto const bounds = world.continent().bounds();
+    auto const span = bounds.max - bounds.min;
+    auto offset = center;
+    if (span.x >= span.y)
+        offset.x += 120;
+    else
+        offset.y += 120;
+    click_map(offset, ImGuiMouseButton_Right);
+    check(ui.map().pins().size() == 1, "a right click places one map pin");
+    auto const offset_pin = ui.map().pins().front();
+    click_map(center, ImGuiMouseButton_Right);
+    auto const pinned = ui.map().pins();
+    check(pinned.size() == 2 && pinned[0] != pinned[1] && std::ranges::contains(pinned, offset_pin),
+          "a second right click marks a different position without moving the first pin");
+    auto const center_pin = pinned[0] == offset_pin ? pinned[1] : pinned[0];
+    check(span.x >= span.y ? offset_pin.x > center_pin.x : offset_pin.y > center_pin.y,
+          "pin positions follow the map's east and south axes");
+    io.AddMousePosEvent(1, 1);
+    capture_page("map-pin");
+    click_map(center, ImGuiMouseButton_Left);
+    check(ui.map().regional() && std::ranges::contains(ui.map().pins(), center_pin),
+          "clicking a pin opens its region and keeps the marker");
+    capture_page("map-pin-region");
+    tap(lc1::Key::Tab);
+    tap(lc1::Key::O);
+    check(ui.gameplay_enabled(), "closing the map with pins returns to the gameplay HUD");
+    auto const original_position = wearer.pose.position();
+    auto capture_guidance = [&](glm::vec2 point, std::string_view file) {
+        wearer.pose.world_transform.position = {point.x, original_position.y, point.y};
+        capture_page(file);
+    };
+    // Stand between the flags, then step past one so both arrows share the same bearing.
+    capture_guidance(glm::mix(center_pin, offset_pin, .3F), "map-guidance");
+    capture_guidance(center_pin - glm::normalize(offset_pin - center_pin) * 150.F,
+                     "map-guidance-turn");
+    capture_guidance(center_pin, "map-guidance-arrival");
+    wearer.pose.world_transform.position = original_position;
+    {
+        auto const saved_view = player_view;
+        player_view.set_aspect_ratio(1280.F / 900);
+        auto pose = wearer.pose;
+        pose.relative_look_pitch = -22;
+        player_view.toggle(pose);
+        player_view.toggle(pose);
+        auto view = player_view.camera();
+        presentation.update(0, {.camera_position = view.position()});
+        auto view_frame = renderer.make_frame_resources(presentation.object_capacity());
+        draw_page();
+        auto output = presentation.output();
+        output.encoding = lc1::OutputEncoding::Srgb;
+        auto picture = capture(
+            device, renderer, view_frame, view, presentation.scene(), {1280, 900}, output,
+            vk::Format::eR8G8B8A8Unorm,
+            {.font = &presentation.font(),
+             .world = {},
+             .screen = ui.screen_labels(state, lc1::PlayerId{1}, presentation, {1280, 900})},
+            nullptr, overlay);
+        save_capture(picture, "artifacts/map-guidance-view-zh-CN.ppm");
+        player_view = saved_view;
+        presentation.update(0, {.first_person = true});
+    }
+    tap(lc1::Key::O);
+    if (ui.map().regional())
+        tap(lc1::Key::Tab);
+    draw_page();
+    check(std::ranges::contains(ui.map().pins(), offset_pin) &&
+              std::ranges::contains(ui.map().pins(), center_pin),
+          "map pins keep their world positions when the map is reopened");
+    click_map(center, ImGuiMouseButton_Right);
+    check(ui.map().pins().size() == 1 && ui.map().pins().front() == offset_pin,
+          "right-clicking a pin removes only that pin");
+    click_map(offset, ImGuiMouseButton_Right);
+    check(ui.map().pins().empty(), "right-clicking the last pin clears the map");
+    click_map(center, ImGuiMouseButton_Left);
+    check(ui.map().regional(), "clicking the world map opens a region");
+    io.AddMouseWheelEvent(0, 2);
+    capture_page("map-detail");
+    tap(lc1::Key::Space);
+    auto capture_zoom = [&](float steps, std::string_view file) {
+        // Zoom at the player's position on the 1280 x 900 map, then clear the hover tooltip.
+        io.AddMousePosEvent(640, 439);
+        draw_page();
+        io.AddMouseWheelEvent(0, steps);
+        draw_page();
+        io.AddMousePosEvent(1, 1);
+        capture_page(file);
+    };
+    capture_zoom(2, "map-region-zoom");
+    capture_zoom(20, "map-region-close");
+    tap(lc1::Key::Space);
+    io.AddMousePosEvent(640, 386);
+    capture_page("map-hover");
+    tap(lc1::Key::Escape);
+    check(ui.gameplay_enabled(), "leaving the map restores gameplay");
+
     auto const original_health = wearer.health;
     wearer.health = 1;
     state.relations.crimes.front().fine = 0;
@@ -407,7 +603,6 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
     wearer.health = original_health;
     state.relations.crimes.clear();
     ui.set_commanding(true);
-    lc1::GameInputRouter router{lc1::default_game_bindings(), lc1::GameInputContext::Gameplay};
     lc1::InputState input;
     lc1::PlayerControls orders;
     auto &leader = world.player(lc1::PlayerId{1});
@@ -525,6 +720,66 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
     }
     state.world_hours = 12;
     auto const viewport = window.window_size();
+    {
+        ui.set_commanding(false);
+        lc1::GameInputRouter commands{lc1::default_game_bindings(),
+                                      lc1::GameInputContext::Gameplay};
+        lc1::PlayerControls request;
+        lc1::InputState keys;
+        keys.on_key(lc1::Key::G, true);
+        auto step = [&](lc1::WorldSnapshot const &snapshot, lc1::Key key, bool down, glm::vec2 at) {
+            keys.on_key(key, down);
+            commands.update_game(keys, ui.input_modes(), true, false);
+            ui.command_keys(commands, snapshot.party(party->keyid()).formations(),
+                            leader.position(), player_view.camera().heading(), request);
+            imgui.begin_frame();
+            io.DisplaySize = {1280, 900};
+            ui.command_panel({.world = snapshot,
+                              .player_id = lc1::PlayerId{1},
+                              .presentation = presentation,
+                              .player_view = player_view,
+                              .window = window,
+                              .music = music,
+                              .saves = {},
+                              .current_save = "01"},
+                             world.continent(), commands, viewport * at, request, true);
+            imgui.end_frame();
+            keys.begin_frame();
+        };
+        step(state, lc1::Key::MouseRight, true, {.5F, .45F});
+        save_capture(capture_overlay(0), "artifacts/command-deployment.ppm");
+        step(state, lc1::Key::MouseRight, false, {.5F, .45F});
+        request.formation_orders.clear();
+        auto selected = troops;
+        auto member = party->formations().front().members.front();
+        for (auto &c : selected.characters) {
+            if (c.party_id != party->keyid() || c.keyid == id.value)
+                continue;
+            auto pixel = viewport * glm::vec2{c.keyid == member ? .25F : .75F, .5F};
+            c.pose.world_transform.position =
+                player_view.camera().position() + player_view.screen_ray(pixel, viewport) * 10.F;
+        }
+        step(selected, lc1::Key::MouseLeft, true, {.2F, .4F});
+        step(selected, lc1::Key::MouseLeft, false, {.3F, .6F});
+        step(selected, lc1::Key::MouseRight, true, {.4F, .45F});
+        step(selected, lc1::Key::MouseRight, false, {.65F, .45F});
+        auto const &sent = request.formation_orders;
+        check(sent.size() == 1 && sent.front().order == lc1::FormationOrder::Move &&
+                  sent.front().members == std::vector{member} && !sent.front().number,
+              "box selection and a right drag deploy only the selected soldier");
+        auto &enemy =
+            *std::ranges::find(selected.characters, target.keyid, &lc1::CharacterSnapshot::keyid);
+        glm::vec2 const aim{.72F, .4F};
+        enemy.pose.world_transform.position =
+            player_view.camera().position() +
+            player_view.screen_ray(viewport * aim, viewport) * 10.F -
+            glm::vec3{0, enemy.pose.body.height * .5F, 0};
+        step(selected, lc1::Key::MouseRight, true, aim);
+        step(selected, lc1::Key::MouseRight, false, aim);
+        check(sent.size() == 2 && sent.back().target == enemy.keyid &&
+                  sent.back().members == std::vector{member},
+              "right-click attack keeps the selected soldier without reassigning the group");
+    }
     for (bool first : {true, false}) {
         // Aim down the street from above the player in third person.
         pose.relative_look_pitch = first ? 0.F : -25.F;

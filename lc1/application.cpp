@@ -1,5 +1,7 @@
 #include "application.hpp"
+#include "config.hpp"
 #include "logging.hpp"
+#include "main.hpp"
 
 #include "lc1/error.hpp"
 #include "lc1/stop-watch.hpp"
@@ -7,13 +9,12 @@
 #include "lc1/vk/presentation/swapchain-policy.hpp"
 #include "lc1/vk/render/render-graph.hpp"
 
-#include <rfl/yaml.hpp>
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
-#include <fstream>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -24,21 +25,39 @@ namespace {
 ApplicationConfig read_config(int argc, char const *const *argv)
 {
     std::filesystem::path path = "runtime/client/config.yaml";
-    if (argc > 1) {
-        if (std::string_view{argv[1]} != "--config-file")
-            throw Error("unknown argument: {}; expected --config-file PATH", argv[1]);
-        if (argc < 3 || std::string_view{argv[2]}.empty() ||
-            std::string_view{argv[2]}.starts_with("--"))
-            throw Error("--config-file requires a path");
-        if (argc > 3)
-            throw Error("unexpected argument: {}; expected --config-file PATH", argv[3]);
-        path = argv[2];
+    std::optional<Endpoint> remote;
+    std::optional<CharacterId> character;
+    bool has_config = false;
+    for (int i = 1; i < argc; i += 2) {
+        std::string_view option = argv[i];
+        if (i + 1 >= argc || std::string_view{argv[i + 1]}.empty() ||
+            std::string_view{argv[i + 1]}.starts_with("--"))
+            throw Error("{} requires a value", option);
+        std::string_view value = argv[i + 1];
+        if (option == "--config-file" && !has_config) {
+            path = argv[i + 1];
+            has_config = true;
+        }
+        else if (option == "--connect" && !remote) {
+            remote = Endpoint::parse(value);
+        }
+        else if (option == "--character" && !character) {
+            auto end = value.data() + value.size();
+            auto parsed = std::from_chars(value.data(), end, character.emplace().value);
+            if (parsed.ec != std::errc{} || parsed.ptr != end || !character->value)
+                throw Error("invalid character {}", value);
+        }
+        else
+            throw Error("unknown or repeated argument: {}", option);
     }
+
+    if (!remote)
+        throw Error("expected --connect IP:PORT (use make cs to start both)");
 
     struct ConfigFile {
         LoggingConfig logging;
         std::string enable_validation;
-        std::int64_t local_player;
+        rfl::DefaultVal<std::int64_t> local_player{}; // Accept and ignore the legacy setting.
         std::string device_filter;
 
         struct GameConfig {
@@ -48,28 +67,7 @@ ApplicationConfig read_config(int argc, char const *const *argv)
         } game_config;
     };
 
-    struct ServerFile {
-        std::string dialog_root;
-        std::string save_root;
-        std::string default_save;
-    };
-
-    auto const read = []<typename T>(std::filesystem::path const &file) {
-        std::ifstream stream{file};
-        if (!stream)
-            throw Error("cannot open config file {}", file.string());
-        auto result = rfl::yaml::read<T, rfl::NoOptionals, rfl::NoExtraFields>(stream);
-        if (!result)
-            throw Error("cannot read config file {}: {}", file.string(), result.error().what());
-        return std::move(*result);
-    };
-    auto const config = read.operator()<ConfigFile>(path);
-    std::filesystem::path const server_root = "runtime/server";
-    auto const server = read.operator()<ServerFile>(server_root / "config.yaml");
-    if (config.local_player <= 0 || !std::in_range<std::uint32_t>(config.local_player))
-        throw Error("config file {}: local_player must be a nonzero 32-bit unsigned ID",
-                    path.string());
-
+    auto const config = read_yaml<ConfigFile>(path);
     bool enable_validation;
     if (config.enable_validation == "auto") {
 #ifdef NDEBUG
@@ -89,28 +87,19 @@ ApplicationConfig read_config(int argc, char const *const *argv)
     if (game.asset_root.empty() || game.presentation_root.empty() || game.ui_settings_file.empty())
         throw Error("config file {}: game_config paths must not be empty", path.string());
 
-    if (server.dialog_root.empty() || server.save_root.empty())
-        throw Error("runtime/server/config.yaml: dialog_root and save_root must not be empty");
     configure_logging(config.logging);
-    spdlog::info("[app] config={} validation={} local_player={} save={}", path.string(),
-                 enable_validation, config.local_player, server.default_save);
+    spdlog::info("[app] config={} validation={} remote={}:{}", path.string(), enable_validation,
+                 remote->address, remote->port);
     return {
         .enable_validation = enable_validation,
         .performance = config.logging.performance,
-        .local_player = PlayerId{static_cast<std::uint32_t>(config.local_player)},
+        .character = character,
+        .remote = *remote,
         .client =
             {
                 .asset_root = path_from_utf8(game.asset_root),
                 .presentation_root = path_from_utf8(game.presentation_root),
                 .ui_settings_file = path_from_utf8(game.ui_settings_file),
-            },
-        .server =
-            {
-                .server_root = server_root,
-                .simulation = SimulationSettings::load(server_root),
-                .dialog_root = path_from_utf8(server.dialog_root),
-                .initial_save_directory =
-                    Save::slot_directory(path_from_utf8(server.save_root), server.default_save),
             },
         .device_filter = config.device_filter,
     };
@@ -273,6 +262,12 @@ OutputSettings output_settings(vk::Format format)
 
 } // namespace
 
+void run(int argc, char const *const *argv, std::function<bool()> const &stop_requested)
+{
+    Application application{argc, argv};
+    application.run(stop_requested);
+}
+
 Application::Application(int argc, char const *const *argv)
     : config_(read_config(argc, argv)),
       graphics_settings_file_(config_.client.ui_settings_file.parent_path() /
@@ -291,28 +286,8 @@ Application::Application(int argc, char const *const *argv)
                 {surface_format_.format},
                 std::min(device_.max_sample_count(), vk::SampleCountFlagBits::e4)},
       preview_renderer_{device_, output_settings(surface_format_.format).encoding},
-      simulation_{
-          std::make_unique<GameSimulation>(Save{config_.server.initial_save_directory},
-                                           config_.server.dialog_root / "catalog.yaml",
-                                           config_.server.server_root, config_.server.simulation),
-      },
-      game_{
-          std::make_unique<GameSession>(
-              device_, config_.client.asset_root, config_.client.presentation_root, *simulation_,
-              config_.server.initial_save_directory, output_settings(surface_format_.format),
-              &window_, config_.local_player, renderer_.cloud_settings(),
-              config_.client.ui_settings_file),
-      },
-      frame_object_capacity_(game_->world_presentation().object_capacity()),
-      frame_loop_(std::make_unique<FrameLoop<ApplicationFrame>>(
-          device_, config_.performance,
-          [this] {
-              return ApplicationFrame{renderer_.make_frame_resources(frame_object_capacity_), {}};
-          })),
       imgui_(window_, loader_, instance_, device_, config_.client.asset_root)
 {
-    if (std::filesystem::is_regular_file(config_.server.initial_save_directory / "population-demo"))
-        game_->resume_loaded();
     renderer_.apply_settings(graphics_settings_);
     spdlog::info("[graphics] gpu={} settings_file={} render_scale={} msaa={} sample_shading={} "
                  "shadows={} ddgi={} "
@@ -359,71 +334,97 @@ bool Application::prepare_swapchain()
                                  static_cast<std::uint32_t>(swapchain_->images().size())))
         preview_texture_ = imgui_.register_texture(*preview_renderer_.image().view());
     recreate_requested_ = false;
-    game_->set_aspect_ratio(static_cast<float>(extent.width) / static_cast<float>(extent.height));
+    if (game_)
+        game_->set_aspect_ratio(static_cast<float>(extent.width) /
+                                static_cast<float>(extent.height));
     return true;
 }
 
-void Application::save_game(std::filesystem::path const &directory)
+std::unique_ptr<GameSession> Application::make_session(std::function<bool()> const &stop_requested)
 {
-    try {
-        Save::write(directory, simulation_->save_data().get());
-        game_->save_completed(directory);
+    GameClient client{config_.remote, "runtime/server", "runtime/server/dialogs/catalog.yaml"};
+    GameUi ui(config_.client.ui_settings_file, false);
+    WorldNames names{locale_path(ui.language())};
+    window_.set_cursor_captured(false);
+    window_.set_title(ui.text().menu.choose_character);
+    selection_frames_ = std::make_unique<FrameLoop<std::monostate>>(
+        device_, false, [] { return std::monostate{}; });
+    std::optional<CharacterId> pending;
+    if (config_.character) {
+        auto first = client.presentation_snapshot();
+        auto const &chosen = first.character(*config_.character);
+        if (!chosen.dead && !first.controlled(*config_.character)) {
+            pending = config_.character;
+            client.transfer_control(*pending);
+        }
     }
-    catch (Error const &error) {
-        spdlog::error("[save] {}", error.diagnostic());
-        game_->save_failed(error.what());
+    bool joined = false;
+    while (!stop_requested() && !window_.should_close()) {
+        auto start = std::chrono::steady_clock::now();
+        window_.poll_events();
+        auto frame = client.presentation_snapshot();
+        if (frame.players.contains(client.player_id())) {
+            joined = true;
+            break;
+        }
+        if (pending && (frame.controlled(*pending) || frame.character(*pending).dead))
+            pending.reset();
+        if (!prepare_swapchain())
+            continue;
+        imgui_.begin_frame();
+        auto actions = ui.choose_character(frame, names, pending);
+        imgui_.end_frame();
+        if (actions.quit || window_.input().pressed(Key::Escape))
+            break;
+        if (actions.control_target) {
+            pending = actions.control_target;
+            client.transfer_control(*pending);
+        }
+        frame_result(selection_frames_->draw_frame(
+            *swapchain_, [](CommandBuffer &commands, std::monostate &, RenderTarget const &target) {
+                ImGuiLayer::draw(commands, target, vk::AttachmentLoadOp::eClear);
+            }));
+        std::this_thread::sleep_until(start + std::chrono::milliseconds{16});
     }
-    catch (std::exception const &error) {
-        spdlog::error("[save] {}", error.what());
-        game_->save_failed(error.what());
-    }
+    device_.wait_idle();
+    selection_frames_.reset();
+    if (!joined)
+        return {};
+    auto session = std::make_unique<GameSession>(
+        device_, config_.client.asset_root, config_.client.presentation_root, std::move(client),
+        std::nullopt, output_settings(surface_format_.format), &window_, renderer_.cloud_settings(),
+        std::move(ui));
+    auto const extent = window_.framebuffer_extent();
+    if (extent.height != 0)
+        session->set_aspect_ratio(static_cast<float>(extent.width) / extent.height);
+    session->resume_loaded();
+    return session;
 }
 
-void Application::load_game(std::filesystem::path const &directory)
+void Application::frame_result(FrameResult result)
 {
-    // Drain all slots before creating uploads or releasing any resources borrowed by a frame.
-    device_.wait_idle();
-    try {
-        auto simulation = std::make_unique<GameSimulation>(
-            Save{directory}, config_.server.dialog_root / "catalog.yaml",
-            config_.server.server_root, config_.server.simulation);
-        auto next = std::make_unique<GameSession>(
-            device_, config_.client.asset_root, config_.client.presentation_root, *simulation,
-            directory, game_->world_presentation().output(), &window_, config_.local_player,
-            renderer_.cloud_settings(), config_.client.ui_settings_file);
-        auto const capacity = next->world_presentation().object_capacity();
-        auto frames =
-            std::make_unique<FrameLoop<ApplicationFrame>>(device_, config_.performance, [&] {
-                return ApplicationFrame{renderer_.make_frame_resources(capacity), {}};
-            });
-        auto const extent = window_.framebuffer_extent();
-        if (extent.height != 0)
-            next->set_aspect_ratio(static_cast<float>(extent.width) /
-                                   static_cast<float>(extent.height));
-        next->resume_loaded();
-        renderer_.reset_history();
-        // Old per-frame snapshots must die before the session resources they borrow.
-        frame_loop_.reset();
-        game_ = std::move(next);
-        simulation_ = std::move(simulation);
-        frame_loop_ = std::move(frames);
-        frame_object_capacity_ = capacity;
-    }
-    catch (Error const &error) {
-        spdlog::error("[load] {}", error.diagnostic());
-        game_->load_failed(error.what());
-    }
-    catch (vk::SystemError const &) {
-        throw;
-    }
-    catch (std::exception const &error) {
-        spdlog::error("[load] {}", error.what());
-        game_->load_failed(error.what());
+    switch (result) {
+    case FrameResult::Ok:
+        break;
+    case FrameResult::RecreateRequested:
+        recreate_requested_ = true;
+        break;
+    case FrameResult::SurfaceLost:
+        throw Error("VK_ERROR_SURFACE_LOST_KHR: the presentation surface is gone "
+                    "and is not recoverable in this milestone");
     }
 }
 
 void Application::run_loop(std::function<bool()> const &stop_requested)
 {
+    game_ = make_session(stop_requested);
+    if (!game_)
+        return;
+    frame_object_capacity_ = game_->world_presentation().object_capacity();
+    frame_loop_ =
+        std::make_unique<FrameLoop<ApplicationFrame>>(device_, config_.performance, [this] {
+            return ApplicationFrame{renderer_.make_frame_resources(frame_object_capacity_), {}};
+        });
     Stopwatch stopwatch;
     bool preview_was_open = false;
     auto log_settings = [&] {
@@ -474,15 +475,6 @@ void Application::run_loop(std::function<bool()> const &stop_requested)
         auto const frame_started = std::chrono::steady_clock::now();
         window_.poll_events();
 
-        if (auto directory = game_->take_save_request()) {
-            save_game(*directory);
-            stopwatch.tick();
-        }
-        if (auto directory = game_->take_load_request()) {
-            load_game(*directory);
-            stopwatch.tick(); // Do not feed loading time to camera/presentation.
-        }
-
         // Recreate only at the top of a frame, before acquiring an image.
         if (!prepare_swapchain()) {
             game_->release_controls();
@@ -492,7 +484,7 @@ void Application::run_loop(std::function<bool()> const &stop_requested)
         imgui_.begin_frame();
 
         auto const delta_seconds = stopwatch.tick();
-        game_->update(delta_seconds, window_.input(), preview_texture_);
+        static_cast<void>(game_->update(delta_seconds, window_.input(), preview_texture_));
         if (game_->quit_requested())
             break;
         bool const preview_open = game_->ui().character_preview().has_value();
@@ -543,16 +535,7 @@ void Application::run_loop(std::function<bool()> const &stop_requested)
 
         imgui_.end_frame();
 
-        switch (frame_loop_->draw_frame(*swapchain_, record)) {
-        case FrameResult::Ok:
-            break;
-        case FrameResult::RecreateRequested:
-            recreate_requested_ = true;
-            break;
-        case FrameResult::SurfaceLost:
-            throw Error("VK_ERROR_SURFACE_LOST_KHR: the presentation surface is gone "
-                        "and is not recoverable in this milestone");
-        }
+        frame_result(frame_loop_->draw_frame(*swapchain_, record));
         if (graphics_settings_.fps_limit != 0)
             std::this_thread::sleep_until(
                 frame_started + std::chrono::duration<double>(1.0 / graphics_settings_.fps_limit));

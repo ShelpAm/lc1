@@ -119,19 +119,26 @@ lc1_add_suite(world_map lc1_world_map_tests lc1_game
 )
 
 lc1_add_test_executable(lc1_swe_benchmark lc1_game EXCLUDE_FROM_ALL swe-benchmark.cpp)
+lc1_add_test_executable(lc1_economy_benchmark lc1_game EXCLUDE_FROM_ALL economy-benchmark.cpp)
 lc1_add_test_executable(lc1_population_benchmark lc1_game EXCLUDE_FROM_ALL population-benchmark.cpp)
+target_link_libraries(lc1_population_benchmark PRIVATE lc1_server)
 target_compile_definitions(lc1_population_benchmark PRIVATE LC1_TEST_FIXTURES_DIR="${fixtures}")
 
 lc1_add_suite(terrain lc1_terrain_tests lc1_game
     SOURCES terrain.cpp
     UNIT terrain_edits terrain_materials terrain_surface terrain_backfill tunnel_collision terrain_stability water_inertia water_cycle dry_excavation spring_source mountain_stream divert_river foundation_failure
+        regional_flow regional_shallows regional_dam regional_diversion regional_weather
+        shovel_riverbank shovel_river_edge
     INTEGRATION terrain_save terrain_generated terrain_simulation cave_traversal ridge_traversal pit_rim landscape_save
+    RUNTIME present_water present_water_sync
 )
+target_link_libraries(lc1_terrain_tests PRIVATE lc1_server)
 
 lc1_add_suite(continent lc1_continent_tests lc1_game
     SOURCES continent.cpp
     UNIT
-        grid_and_terrain collision_and_sliding terrain_collision_candidates
+        grid_and_terrain collision_and_sliding blocked_motion terrain_collision_candidates
+        segment_collision_candidates
         terrain_coverage relief_across_chunks
         camera_projection perspective_camera_zoom camera_lock_and_edge_pan
     INTEGRATION
@@ -176,7 +183,8 @@ lc1_add_suite(combat lc1_combat_tests lc1_game
     SOURCES combat.cpp
     UNIT
         axe_tree_hits fallen_tree_processing overhead_reaches_log_underfoot
-        directional_attacks polymorphic_weapon_use damage_and_reactions
+        directional_attacks frontal_guard shield_guard polymorphic_weapon_use damage_and_reactions
+        weapon_swap_during_swing interrupted_draw
         preparation_allows_movement attack_blocks_locomotion
         gameplay_controls_attack_duration attack_timing_and_deduplication
         frame_rates_and_multiple_targets geometry_and_occlusion
@@ -188,7 +196,7 @@ lc1_add_suite(dialog lc1_dialog_tests lc1_game
     INPUT "${fixtures}/dialogs/catalog.yaml"
     SOURCES dialog.cpp
     INTEGRATION
-        rules_and_lifecycle npc_initiates_and_player_decides
+        rules_and_lifecycle opening_selection bounty_opening archer_opening npc_initiates_and_player_decides
         two_human_participants npc_policy_and_limits
         ambient_scheduling_and_patrol nearby_search_boundaries invalid_catalogs
         unicode_catalog
@@ -208,7 +216,7 @@ lc1_add_suite(save_data lc1_save_tests lc1_game
         ambient_patrol_bindings multiple_player_bindings
         dangling_world_references_are_rejected
         inconsistent_world_records_are_rejected saved_files_remain_editable
-        named_save_slots save_round_trip inventory_saves
+        named_save_slots save_round_trip inventory_saves invalid_stowed_bow invalid_material_trades
         interrupted_save_installation character_levels
         model_configuration_round_trip invalid_continents
 )
@@ -222,7 +230,7 @@ lc1_add_suite(model_animation lc1_model_animation_tests lc1_game
     UNIT
         linear_and_independent_playback steps_and_rotations
         invalid_data_and_atomic_updates mesh_expansion_and_character_content
-        definition_outlives_geometry flashlight_content boxing_pose player_nod_clip
+        definition_outlives_geometry flashlight_content boxing_pose guard_pose player_nod_clip
         first_person_visibility_mask
     INTEGRATION imported_player_and_weapon
 )
@@ -257,33 +265,52 @@ lc1_add_suite(tangent_space lc1_tangent_tests lc1_engine
 lc1_add_suite(game_simulation lc1_game_simulation_tests lc1_game
     SOURCES game-simulation.cpp
     INTEGRATION
-        presentation_interpolation control_transfer_requests_are_consumed_once
+        presentation_interpolation interpolation_identity control_transfer_requests_are_consumed_once
         showcase_collision configured_gravity fixed_rate_and_messages one_shot_inputs independent_players
-        equipment_and_tool_messages prepared_attack_input failure_and_shutdown
+        client_views journal_snapshot selection_messages observer_interest interest_crossing interest_campaign camp_reinforcement
+        predicted_controls predicted_motion prediction_animation_motion prediction_animated_controls
+        prediction_animated_look
+        prediction_walk_cadence prediction_stall prediction_reconciliation
+        reconnect_player simultaneous_selection temporary_patrol_control
+        equipment_and_tool_messages construction_messages prepared_attack_input guard_input failure_and_shutdown
 )
+target_link_libraries(lc1_game_simulation_tests PRIVATE lc1_server)
 
 lc1_add_suite(game_world lc1_game_world_tests lc1_game
     CUSTOM_MAIN
     SOURCES
         game-world.cpp
         game-world/controls.cpp
+        game-world/campaign.cpp
+        game-world/caravan.cpp
         game-world/formations.cpp
         game-world/relations.cpp
         game-world/gathering.cpp
+        game-world/construction.cpp
         game-world/inventory.cpp
         game-world/villager.cpp
     INTEGRATION
         inventory_equipment_and_flashlight iron_helmet_salvage
+        construction_resume construction_collision construction_helpers construction_storage construction_foundation construction_occupied
         discard_and_pick_up shovel_terrain iron_production authored_tree_placements
         forest_logging prototype_logging tree_felling_and_processing crouch_checkpoint proportions_checkpoint
-        debug_flight_input melee_damage_and_save control_physics_camera_order
-        independent_interactions player_party_membership snapshot_lifetime remote_population dormant_roster caravan_events marching_contact distant_battle crossing_columns
-        combat_focus counter_checkpoint bandit_archery
-        formation_layouts companion_yields companion_at_contact companion_spacing crowd_settles unformed_follow formation_depth neutral_attack_order formation_recall archer_recall formation_adherence formation_commands bow_flight archery_equipment archery_damage archery_training archery_orders archery_movement formation_fire formation_march formation_passage
+        debug_flight_input melee_damage_and_save control_physics_camera_order simultaneous_decisions deferred_weapon_change sidearm_checkpoint
+        independent_interactions player_party_membership snapshot_lifetime remote_population dormant_roster caravan_events blocked_waypoint_approach marching_contact distant_battle crossing_columns
+        combat_focus personal_targeting staggered_reservation remote_morale battle_scheduling counter_checkpoint bandit_archery
+        rejected_load protected_vendor campaign_clock calendar_without_services campaign_catchup market_recovery_clock
+        market_entry_points competing_buyers fallen_defenders shop_sign shop_sign_catalog shop_sign_binding
+        material_trade material_capacity
+        caravan_choice caravan_limits caravan_requote caravan_partial_sale caravan_wait caravan_hiring caravan_risk
+        caravan_backhaul caravan_recovery caravan_credit caravan_reserves local_industries settlement_production household_order town_workshops settlement_prices
+        campaign_market campaign_loot campaign_horse campaign_horse_wall campaign_horse_collision
+        campaign_horse_melee campaign_horse_arrow campaign_horse_fall campaign_moving_fall campaign_horse_replacement campaign_charge campaign_escape campaign_capture
+        campaign_supply wound_and_detention campaign_news campaign_outpost campaign_capacity campaign_delivery
+        bounty_dialog journal_bounty journal_legacy journal_delivery journal_farm
+        formation_layouts selection_orders companion_yields companion_at_contact companion_spacing crowd_settles unformed_follow formation_depth neutral_attack_order formation_recall archer_recall formation_adherence formation_commands bow_flight archery_equipment archery_damage archery_training archer_accuracy archer_reposition archery_orders archery_movement formation_fire formation_march formation_passage
         follow_detour character_contacts movement_during_npc_dialog bandit_ambush social_rules neutral_accident party_hostility service_contracts dynamic_npc_roster world_and_save reload_world world_applies_control
         player_movement_and_save attack_animation_timing house_patrol_save
-        village_residents daily_routine southfield_services scenario_inventory processing_checkpoint
-    RUNTIME service_dialog_rules
+        village_residents daily_routine caravan_robbery robbery_reward southfield_services scenario_inventory processing_checkpoint
+    RUNTIME service_dialog_rules campaign_route merchant_signs
 )
 
 add_test(NAME villager_activity
@@ -298,14 +325,16 @@ lc1_add_suite(player_view lc1_player_view_tests lc1_game
         disabled_input_preserves_pose independent_capture_gates
         pointer_pan_and_recenter_priority first_person_pitch_axes
         animated_eye_mount long_frame_camera_pan directional_mouse_input
-        weapon_mouse_binding third_person_follow third_person_collision
+        weapon_mouse_binding guard_mouse_binding guard_attack_priority third_person_follow third_person_collision
     RUNTIME villager_eye_forward
 )
 
 lc1_add_suite(game_ui lc1_game_ui_tests lc1_game
     SOURCES game-ui.cpp
     UNIT
-        panel_input_gate menu_overlay panel_binding quick_save_binding input_contexts keyboard_orders
+        panel_input_gate escape_closes_player_info menu_overlay panel_binding quick_save_binding
+        input_contexts journal_navigation map_navigation map_input_capture construction_input keyboard_orders selection_keys
+        pin_cardinal_directions pin_turn_and_movement pin_viewport_aspect pin_separation pin_arrival
     RUNTIME language_settings language_fallback
 )
 
@@ -329,7 +358,7 @@ lc1_add_suite(environment lc1_environment_tests lc1_game
 lc1_add_suite(runtime_data lc1_runtime_data_tests lc1_game
     SOURCES runtime-data.cpp
     RUNTIME
-        presentation blacksmith_services dialog_glyphs
+        presentation regional_travel caravan_dispatch blacksmith_services dialog_glyphs
 )
 
 lc1_add_test_executable(lc1_soundscape_tests lc1_game soundscape.cpp)

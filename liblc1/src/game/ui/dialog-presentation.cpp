@@ -5,6 +5,7 @@
 #include "lc1/game/world/world-snapshot.hpp"
 #include "lc1/text/utf8.hpp"
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <fstream>
 #include <rfl/yaml.hpp>
@@ -135,6 +136,20 @@ DialogPresentation::DialogPresentation(DialogCatalog const &catalog,
     for (auto *label : {&t.end_conversation, &t.mercenary, &t.volunteer, &t.poor, &t.empty,
                         &t.no_room, &t.changed, &t.required, &t.receive, &t.full})
         prepare(*label, {}, codepoints_, label_path);
+    prepare(t.robbery, {"minutes", "trader", "raider", "x", "z", "coins", "source"}, codepoints_,
+            label_path);
+    prepare(t.bounty_offer, {"camp", "x", "z", "defenders", "reward"}, codepoints_, label_path);
+    for (auto *label : {&t.bounty_accepted, &t.bounty_payable, &t.bounty_paid})
+        prepare(*label, {"camp", "reward"}, codepoints_, label_path);
+    for (auto *label : {&t.bounty_ask, &t.bounty_accept, &t.bounty_next, &t.bounty_previous,
+                        &t.bounty_back, &t.bounty_collect, &t.bounty_unavailable})
+        prepare(*label, {}, codepoints_, label_path);
+    prepare(t.hunt, {"raider", "x", "z", "reward"}, codepoints_, label_path);
+    prepare(t.earned, {"raider", "reward"}, codepoints_, label_path);
+    prepare(t.supply, {"fee"}, codepoints_, label_path);
+    prepare(t.grain_left, {"stock"}, codepoints_, label_path);
+    for (auto *label : {&t.quiet, &t.no_jobs, &t.resolved, &t.eyewitness, &t.unknown_source})
+        prepare(*label, {}, codepoints_, label_path);
     prepare(t.talk, {"target_name"}, codepoints_, label_path);
     prepare(t.wages, {"weekly", "arrears"}, codepoints_, label_path);
     prepare(t.offer, {"role", "level", "bonus", "weekly"}, codepoints_, label_path);
@@ -183,11 +198,39 @@ std::string DialogPresentation::talk(std::string_view target) const
 
 std::string DialogPresentation::response(DialogLine const &line, std::string const &choice) const
 {
+    if (choice == "bounty_ask")
+        return labels_.bounty_ask;
+    if (line.bounty) {
+        if (choice == "bounty_accept")
+            return labels_.bounty_accept;
+        if (choice == "bounty_collect")
+            return labels_.bounty_collect;
+        if (choice == "bounty_next")
+            return labels_.bounty_next;
+        if (choice == "bounty_previous")
+            return labels_.bounty_previous;
+        return labels_.bounty_back;
+    }
     return expand(scripts_.at(line.dialog_id).at(line.node_id).choices.at(choice), line);
 }
 
 std::string DialogPresentation::speech(DialogLine const &line) const
 {
+    if (line.bounty) {
+        auto const &offer = *line.bounty;
+        if (offer.status == DialogBounty::Status::Unavailable)
+            return labels_.bounty_unavailable;
+        if (offer.status != DialogBounty::Status::Offered) {
+            auto const &text =
+                offer.status == DialogBounty::Status::Payable ? labels_.bounty_payable
+                : offer.status == DialogBounty::Status::Paid  ? labels_.bounty_paid
+                                                              : labels_.bounty_accepted;
+            return std::vformat(text, std::make_format_args(offer.camp, offer.reward));
+        }
+        auto const x = std::lround(offer.x), z = std::lround(offer.z);
+        return std::vformat(labels_.bounty_offer,
+                            std::make_format_args(offer.camp, x, z, offer.defenders, offer.reward));
+    }
     if (!line.choice_id.empty())
         return response(line, line.choice_id);
     auto result = expand(scripts_.at(line.dialog_id).at(line.node_id).text, line);
@@ -200,7 +243,41 @@ std::string DialogPresentation::speech(DialogLine const &line) const
         std::visit(
             [&](auto const &d) {
                 using T = std::remove_cvref_t<decltype(d)>;
-                if constexpr (std::same_as<T, DialogWages>)
+                if constexpr (std::same_as<T, DialogBulletin>) {
+                    if (d.topic == Bulletin::News) {
+                        if (d.incident) {
+                            auto const &r = *d.incident;
+                            append(t.robbery, r.minutes_ago,
+                                   names_.character(r.trader, r.trader_name),
+                                   names_.character(r.raider, r.raider_name), std::lround(r.x),
+                                   std::lround(r.z), r.stolen,
+                                   r.source == line.target_id ? t.eyewitness
+                                   : r.source.value ? names_.character(r.source, r.source_name)
+                                                    : t.unknown_source);
+                            if (!r.bounty)
+                                append(t.resolved);
+                        }
+                        else
+                            append(t.quiet);
+                        if (d.grain)
+                            append(t.grain_left, *d.grain);
+                    }
+                    else {
+                        if (d.incident) {
+                            auto const &r = *d.incident;
+                            auto const &name = names_.character(r.raider, r.raider_name);
+                            if (r.earned)
+                                append(t.earned, name, r.bounty);
+                            else
+                                append(t.hunt, name, std::lround(r.x), std::lround(r.z), r.bounty);
+                        }
+                        if (d.delivery_fee)
+                            append(t.supply, d.delivery_fee);
+                        else if (!d.incident)
+                            append(t.no_jobs);
+                    }
+                }
+                else if constexpr (std::same_as<T, DialogWages>)
                     append(t.wages, d.weekly, d.arrears);
                 else if constexpr (std::same_as<T, DialogRecruitment>) {
                     auto const &terms = d.terms;

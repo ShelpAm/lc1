@@ -375,6 +375,32 @@ template <typename Function> void rejects_write(Function &&function, std::string
     check(message.contains(expected), std::format("expected '{}', got '{}'", expected, message));
 }
 
+void invalid_material_trades()
+{
+    using namespace lc1;
+    ScratchSave slot{"invalid-lots"};
+    auto data = save_data();
+    auto &campaign = data.session.campaign.emplace();
+    campaign.markets.push_back({100025, 0, 0, 0, 0});
+    auto &lots = campaign.markets.front().materials.value();
+    auto reject = [&] {
+        rejects_write([&] { Save::write(slot.directory(), data); }, "invalid material trade");
+    };
+    for (MaterialTrade lot : {MaterialTrade{12, 0, 2, 1},
+                              {12, 1, 2, 0},
+                              {12, 1, 1, 2},
+                              {1, 1, 1, 1},
+                              {1001, 1, 6, 5},
+                              {10, 1, 3, 2},
+                              {2, 1, 1, 1},
+                              {999999, 1, 3, 2}}) {
+        lots = {lot};
+        reject();
+    }
+    lots = {{12, 10, 2, 1}, {12, 7, 2, 1}};
+    reject();
+}
+
 void saved_files_remain_editable()
 {
     ScratchSave scratch{"editable-records"};
@@ -547,6 +573,19 @@ void save_round_trip()
     check_rejected_in(scratch, "cannot read save file");
 }
 
+void invalid_stowed_bow()
+{
+    ScratchSave scratch{"stowed-bow"};
+    auto data = save_data();
+    auto &actor = data.characters.front();
+    actor.main_hand = 1001;
+    actor.bag = {{1001, 1}};
+    for (auto id : {1001U, 1004U, 99999U}) {
+        actor.stowed_bow = id;
+        rejects_write([&] { lc1::Save::write(scratch.directory(), data); }, "invalid stowed bow");
+    }
+}
+
 void inventory_saves()
 {
     ScratchSave scratch{"inventory"};
@@ -671,7 +710,7 @@ void model_configuration_round_trip()
     check(snapshot.characters.front().model.value() == *character &&
               snapshot.weapons.front().model.value() == *weapon,
           "runtime objects retain model configuration for saving without a device");
-    check(world.characters().front()->attack_sequence() == 0,
+    check(world.characters().front()->melee().sequence() == 0,
           "headless characters start without attacks");
 
     data.characters.back().main_hand = data.weapons.front().keyid;
@@ -752,8 +791,10 @@ int main(int argc, char **argv)
     if (argc == 2 && !std::string_view{argv[1]}.starts_with("--"))
         return tests::run_case("runtime_save_data", [&] {
             lc1::Save const save{argv[1]};
-            tests::check(save.characters().contains(save.player(lc1::PlayerId{1})),
-                         "the runtime player must be a character record");
+            tests::check(save.players().empty(),
+                         "the default world must not reserve any characters");
+            tests::check(save.characters().size() >= 2,
+                         "the default world needs enough characters for two clients");
         });
     return tests::run(tests::cases, argc, argv);
 }

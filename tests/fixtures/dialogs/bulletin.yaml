@@ -1,0 +1,6 @@
+version: 1
+settings: {start_distance: 4, end_distance: 5, line_seconds: 0.01, cooldown_seconds: 30, initial_delay: 8, max_duration: 90}
+scripts:
+  - {id: notice, file: notice.yaml}
+rules:
+  - {trigger: Interaction, talker: 0, target: 100026, conditions: [Always], dialog: notice}

@@ -5,25 +5,172 @@ nodes:
     speaker: Target
     respondent: Talker
     choices:
-      - id: chat
-        condition: Always
-        action: None
-        recruiter: Talker
-        npc_priority: 10
-        next: news
-      - id: goodbye
-        condition: Always
-        action: None
-        recruiter: Talker
-        npc_priority: 0
-        next: end
-  - id: news
+      - {id: bread, condition: Always, action: None, recruiter: Talker, npc_priority: 3, next: burnt}
+      - {id: smoke, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: crust}
+      - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: burnt
     speaker: Target
     respondent: Talker
     choices:
-      - id: goodbye
-        condition: Always
-        action: None
-        recruiter: Talker
-        npc_priority: 0
-        next: end
+      - {id: laugh, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: crust
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: teeth, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: boots
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: stone, condition: Always, action: None, recruiter: Talker, npc_priority: 3, next: trick}
+      - {id: listen, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: footsteps}
+      - {id: leave, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: trick
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: why, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: point}
+      - {id: laugh, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: point
+    speaker: Target
+    respondent: Talker
+    choices: &point_choices
+      - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: footsteps
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: wise, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: count
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: right, condition: Always, action: None, recruiter: Talker, npc_priority: 3, next: again}
+      - {id: wrong, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: cheat}
+      - {id: sorry, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: again
+    speaker: Target
+    respondent: Talker
+    choices: *point_choices
+  - id: cheat
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: caught, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: home
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: bed, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: bed}
+      - {id: food, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: pot}
+      - {id: none, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: quiet}
+  - id: bed
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: leave, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: pot
+    speaker: Target
+    respondent: Talker
+    choices: *point_choices
+  - id: quiet
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: news, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: news}
+      - {id: leave, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: hurry
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: leave, condition: Always, action: None, recruiter: Talker, npc_priority: 2, next: end}
+      - {id: road, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: news}
+  - id: letter
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: who, condition: Always, action: None, recruiter: Talker, npc_priority: 2, next: brother}
+      - {id: direct, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: ink}
+  - id: brother
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: food, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: pickles}
+      - {id: sorry, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: ink}
+  - id: pickles
+    speaker: Target
+    respondent: Talker
+    choices: *point_choices
+  - id: ink
+    speaker: Target
+    respondent: Talker
+    choices: *point_choices
+  - id: road
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: word, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: news}
+      - {id: pass, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: news
+    speaker: Target
+    respondent: Talker
+    bulletin: News
+    choices: *point_choices
+  - id: hurt
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: sorry, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: sore}
+      - {id: leave, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: sore
+    speaker: Target
+    respondent: Talker
+    choices: *point_choices
+  - id: blood
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: mine, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: limp}
+      - {id: leave, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: limp
+    speaker: Target
+    respondent: Talker
+    choices: *point_choices
+  - id: village
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: where, condition: Always, action: None, recruiter: Talker, npc_priority: 2, next: inn}
+      - {id: work, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: hire}
+      - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: inn
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: who, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: alo}
+      - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: alo
+    speaker: Target
+    respondent: Talker
+    choices: *point_choices
+  - id: hire
+    speaker: Target
+    respondent: Talker
+    choices: *point_choices
+  - id: courier
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: word, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: report}
+      - {id: leave, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: report
+    speaker: Target
+    respondent: Talker
+    bulletin: News
+    choices: *point_choices
+  - id: rest
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: stay, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}
+      - {id: road, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: news}

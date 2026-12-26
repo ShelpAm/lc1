@@ -100,19 +100,23 @@ bool GameWorld::is_hostile(Character const &observer, Character const &target) c
     if (conflicts_.contains(std::minmax(a->keyid(), b->keyid())) || raiding(observer, target) ||
         (b->raid_zone() && raiding(target, observer)))
         return true;
-    auto const status = relations_.relation(a->faction(), b->faction()).status;
+    return relations_.at_war(a->faction(), b->faction());
+}
+
+bool Relations::at_war(std::uint32_t a, std::uint32_t b) const
+{
+    auto const status = relation(a, b).status;
     if (status != DiplomaticStatus::Peace)
         return status == DiplomaticStatus::War;
     // A direct ally joins a war, but its own allies do not inherit that obligation.
-    for (auto pact : relations_.diplomacy) {
+    for (auto pact : diplomacy) {
         if (pact.status != DiplomaticStatus::Alliance)
             continue;
         for (auto [member, opponent] : {std::pair{a, b}, std::pair{b, a}}) {
-            auto const f = member->faction();
-            if (f != pact.first && f != pact.second)
+            if (member != pact.first && member != pact.second)
                 continue;
-            auto const ally = f == pact.first ? pact.second : pact.first;
-            if (relations_.relation(ally, opponent->faction()).status == DiplomaticStatus::War)
+            auto const ally = member == pact.first ? pact.second : pact.first;
+            if (relation(ally, opponent).status == DiplomaticStatus::War)
                 return true;
         }
     }
@@ -122,7 +126,9 @@ bool GameWorld::is_hostile(Character const &observer, Character const &target) c
 ActionResult GameWorld::apply_social(Character &actor, SocialRequest request)
 {
     using enum SocialAction;
-    if (actor.dead() || relations_.detained(actor.id().value) ||
+    if (request.action >= Loot)
+        return apply_campaign(actor, request);
+    if (!actor.can_act() || relations_.detained(actor.id().value) ||
         actor.party()->has_captive(actor.id()))
         return ActionResult::Unavailable;
     auto const x = actor.id().value, f = actor.party()->faction(), y = request.target;
@@ -151,47 +157,39 @@ ActionResult GameWorld::apply_social(Character &actor, SocialRequest request)
             std::erase_if(state.grudges, [&](auto g) { return g.holder == x && g.target == y; });
             return ActionResult::Done;
         }
-        if (other.dead() || other.detained() || other.party()->has_captive(other.id()))
+        if (!other.can_act() || other.party()->has_captive(other.id()))
             return ActionResult::Target;
         if (action == Grudge) {
             if (!state.resents(x, y))
                 state.grudges.push_back({x, y});
             return ActionResult::Done;
         }
-        auto const g = other.party()->faction();
-        if (is_hostile(actor, other) || is_hostile(other, actor))
-            return ActionResult::Hostile;
-        if (!other.ai_controller() || glm::distance(actor.position(), other.position()) > 4 ||
-            WorldCollision{continent_, trees_, ore_nodes_, &terrain_}.segment_blocked(
-                actor.eye_position(), other.eye_position(), 0))
-            return ActionResult::Distance;
-        if (action == Duel) {
-            if (std::ranges::any_of(state.duels, [&](auto d) {
-                    return d.first == x || d.second == x || d.first == y || d.second == y;
-                }))
-                return ActionResult::Busy;
-            state.duels.push_back({x, y});
-        }
-        else {
-            auto relation = state.relation(f, g);
-            if (relation.opinion <= -50 || state.wanted(x, g))
-                return ActionResult::Embargo;
-            if (southfield_ && y == southfield_->merchant && !southfield_->market_open())
-                return ActionResult::Unavailable;
-            auto buyer = actor.bag(), seller = other.bag();
-            if (!buyer.remove(game::moneta, 1))
-                return ActionResult::Funds;
-            if (!seller.remove(game::wood, 1))
-                return ActionResult::Stock;
-            if (!buyer.add(game::wood, 1) || !seller.add(game::moneta, 1))
-                return ActionResult::Capacity;
-            actor.bag() = std::move(buyer);
-            other.bag() = std::move(seller);
+        WorldCollision collision{continent_, trees_, ore_nodes_, &terrain_};
+        if (action == Trade) {
+            auto access = market_access(actor, other, collision);
+            if (access != ActionResult::Done)
+                return access;
+            auto result = trade(actor, other, game::wood, true);
+            if (result != ServiceResult::Done)
+                return trade_result(result);
+            auto const g = other.party()->faction();
             if (f != g) {
+                auto relation = state.relation(f, g);
                 ++relation.opinion;
                 change_relation(relation);
             }
+            return ActionResult::Done;
         }
+        if (is_hostile(actor, other) || is_hostile(other, actor))
+            return ActionResult::Hostile;
+        if (!other.ai_controller() || glm::distance(actor.position(), other.position()) > 4 ||
+            collision.segment_blocked(actor.eye_position(), other.eye_position(), 0))
+            return ActionResult::Distance;
+        if (std::ranges::any_of(state.duels, [&](auto d) {
+                return d.first == x || d.second == x || d.first == y || d.second == y;
+            }))
+            return ActionResult::Busy;
+        state.duels.push_back({x, y});
         return ActionResult::Done;
     }
     if (!factions_.contains(y) || y == f)
@@ -246,18 +244,18 @@ void GameWorld::resolve_hit(Character &attacker, Character &victim, float damage
         if (player.character == &victim)
             player.feedback.hit_from = attacker.position() - victim.position();
     if (state.dueling(x, y)) {
-        victim.take_damage(std::min(damage, std::max(0.F, victim.health() - 1.F)));
+        victim.take_damage(std::min(damage, std::max(0.F, victim.health().current() - 1.F)));
         std::erase_if(state.duels, [&](auto d) { return pair_matches(x, y, d.first, d.second); });
         return;
     }
     // A guard's swing or arrow can outlast the warrant.
     if (attacker.ai_controller() && std::ranges::contains(state.guards, x) &&
-        (victim.detained() || !is_hostile(attacker, victim)))
+        (victim.incapacitated() || !is_hostile(attacker, victim)))
         return;
     if (enforces(attacker, victim)) {
         dialogs_.interrupt(victim);
-        bool const down = damage >= victim.health();
-        victim.take_damage(std::min(damage, std::max(0.F, victim.health() - 1.F)), false);
+        bool const down = damage >= victim.health().current();
+        victim.take_damage(std::min(damage, std::max(0.F, victim.health().current() - 1.F)), false);
         if (!down && a != b)
             member_threats_[{y, x}] = 0;
         if (down) {
@@ -273,7 +271,18 @@ void GameWorld::resolve_hit(Character &attacker, Character &victim, float damage
         }
         return;
     }
+    if (victim.wounded())
+        return;
+    if (campaign_)
+        campaign_hit(attacker, victim, damage);
     victim.take_damage(damage);
+    if (southfield_ && (victim.dead() || victim.wounded()) && a != b) {
+        for (auto &r : southfield_->robberies.value())
+            if (r.raider == y && !r.victor) {
+                r.victor = a->keyid();
+                r.finisher = x;
+            }
+    }
     if (a->has_captive(attacker.id()) || b->has_captive(victim.id()))
         return;
     // Only surviving free members can lose morale or witness this death.
@@ -289,10 +298,12 @@ void GameWorld::resolve_hit(Character &attacker, Character &victim, float damage
             consider(*leader);
         for (auto id : b->members())
             consider(id);
+        auto const *order = b->order_for(y);
         for (auto *member : survivors) {
             if (b->leader() == victim.id())
                 member->adjust_morale(-.3F);
             else if (glm::distance(member->position(), victim.position()) <= 16 &&
+                     !(order && order == b->order_for(member->id().value)) &&
                      !std::ranges::any_of(b->formations(), [&](auto const &group) {
                          return std::ranges::contains(group.members, y) &&
                                 std::ranges::contains(group.members, member->id().value);
@@ -311,9 +322,8 @@ void GameWorld::resolve_hit(Character &attacker, Character &victim, float damage
     bool const lawful = (defense && !(raid && a->raid_zone())) ||
                         (is_hostile(attacker, victim) && !intervention && !feud && !raid);
     // An explicit attack order is deliberate, even against a neutral character.
-    bool const ordered = std::ranges::any_of(a->formations(), [&](auto const &group) {
-        return group.target == y && std::ranges::contains(group.members, x);
-    });
+    auto const *order = a->order_for(x);
+    bool const ordered = order && order->target == y;
     if (!ordered && !lawful && !raid && !victim.dead() && !feud &&
         ((attacker.ai_controller() && !intervention) ||
          state.relation(f, g).status == DiplomaticStatus::Alliance ||
@@ -337,8 +347,12 @@ void GameWorld::resolve_hit(Character &attacker, Character &victim, float damage
         auto &conflict = conflicts_[std::minmax(a->keyid(), b->keyid())];
         conflict.lost_contact = 0;
     }
-    if (raid && victim.bag().quantity_of(game::moneta.keyid) && attacker.bag().add(game::moneta, 1))
+    if (raid && victim.bag().quantity_of(game::moneta.keyid) &&
+        attacker.bag().add(game::moneta, 1)) {
         victim.bag().remove(game::moneta, 1);
+        if (southfield_ && a->raid_zone())
+            record_robbery(attacker, victim);
+    }
     auto crime = std::ranges::find_if(state.crimes,
                                       [&](auto c) { return c.offender == x && c.faction == g; });
     if (lawful && !(victim.dead() && crime != state.crimes.end() && crime->fine > 0))

@@ -26,121 +26,77 @@ std::optional<float> intersect(Character const &actor, glm::vec3 from, glm::vec3
         actor.position().z < std::min(from.z, to.z) - w ||
         actor.position().z > std::max(from.z, to.z) + w)
         return {};
-    return segment_box_fraction(from, to, actor.position() - glm::vec3{w, radius, w},
-                                actor.position() + glm::vec3{w, actor.height() + radius, w});
+    return actor.hitbox().intersect(from, to, radius);
 }
 } // namespace
 
-void GameWorld::archer_loadout(Character &actor, float distance)
+bool AiContext::clear_shot(Character const &shooter, Character const &target, glm::vec3 launch,
+                           float flight, bool lob) const
 {
-    auto &ai = *actor.ai_controller();
-    if (actor.dead() || actor.detained() || actor.attack_progress() < 1)
-        return;
-    if (ai.stowed_bow) {
-        if (distance > 6 && actor.ammunition()) {
-            auto const id = ai.stowed_bow;
-            if (actor.equip(*game::find_resource(id), *weapons_.at(id)))
-                ai.stowed_bow = 0;
-        }
-        return;
-    }
-    auto *weapon = actor.main_hand();
-    if (!weapon || weapon->definition().kind() != WeaponKind::Ranged ||
-        (distance > 2.8F && actor.ammunition()) || distance > 16)
-        return;
-    std::uint32_t backup = 0;
-    for (auto const &[id, option] : weapons_)
-        if (option->definition().kind() == WeaponKind::Melee && actor.bag().quantity_of(id) &&
-            (!backup || id < backup))
-            backup = id;
-    if (backup && actor.equip(*game::find_resource(backup), *weapons_.at(backup)))
-        ai.stowed_bow = weapon->definition().keyid();
-}
-
-bool GameWorld::aim_bow(Character &shooter, Character const &target,
-                        WorldCollision const &collision, bool lob)
-{
-    auto const *weapon = shooter.main_hand();
-    if (!weapon || weapon->definition().kind() != WeaponKind::Ranged || !shooter.ammunition() ||
-        shooter.reacting_to_hit())
-        return false;
-    auto const &def = weapon->definition();
     auto const from = shooter.eye_position();
-    auto const to = target.position() + glm::vec3{0, target.height() * .71F, 0};
-    float const range = def.property().range;
-    float const distance = glm::distance(from, to);
-    if (distance <= 0 || distance > range)
-        return false;
-    auto const g = settings_.physics.gravity;
-    float const speed = bow_profile(def.keyid()).speed;
-    float flight = distance / speed;
-    glm::vec3 launch{};
-    // Iterate the intercept time using the last measured target velocity. Lob at reduced speed.
-    lob = lob && distance > 5 && g > 0 && def.keyid() != game::crossbow.keyid;
-    for (int pass = 0; pass < 5; ++pass) {
-        auto delta = to + target.velocity() * flight - from;
-        float const d2 = glm::dot(delta, delta);
-        if (d2 < .001F || d2 > range * range)
-            return false;
-        if (lob) {
-            auto const flat = glm::length(glm::vec2{delta.x, delta.z});
-            float const rise = .85F * flat - delta.y;
-            if (rise <= 0)
-                return false;
-            flight = std::sqrt(2 * rise / g);
-        }
-        else {
-            float const b = speed * speed - g * delta.y;
-            float const det = b * b - g * g * d2;
-            if (det < 0 || b <= 0)
-                return false;
-            flight = std::sqrt(2 * d2 / (b + std::sqrt(det)));
-        }
-        delta.y += .5F * g * flight * flight;
-        launch = delta / flight;
-    }
-    if (lob && glm::length(launch) > speed)
-        return false;
+    auto const g = gravity;
     auto start = from;
     // Gravity changes only Y. All segments share the same XZ corridor.
-    auto const candidates = characters_in(flight_bounds(from, from + launch * flight));
+    auto const candidates = world_->characters_in(flight_bounds(from, from + launch * flight));
     int const segments = lob ? 12 : 3;
     for (int i = 1; i <= segments; ++i) {
         float const t = flight * float(i) / float(segments);
         auto const end = from + launch * t - glm::vec3{0, .5F * g * t * t, 0};
-        if (collision.segment_blocked(start, end, radius))
+        if (collision_->segment_blocked(start, end, radius))
             return false;
+        if (world_->campaign_)
+            for (auto const &horse : world_->campaign_->horses) {
+                if (horse.rider != shooter.id().value && horse.rider != target.id().value &&
+                    horse.intersect(start, end, radius))
+                    return false;
+            }
         for (auto const *other : candidates)
             if (other != &shooter && other != &target && intersect(*other, start, end))
                 return false;
         start = end;
     }
-    glm::vec2 retreat{};
-    auto flat = glm::vec2{from.x - to.x, from.z - to.z};
-    if (distance < 5 && glm::length(flat) > .01F) {
-        flat = glm::normalize(flat);
-        if (!collision.segment_blocked(from, from + glm::vec3{flat.x, 0, flat.y},
-                                       shooter.half_width()))
-            retreat = flat;
-    }
-    shooter.ai_controller()->draw_bow(glm::normalize(launch), lob ? glm::length(launch) / speed : 0,
-                                      retreat);
     return true;
 }
 
 void GameWorld::update_arrows(float dt)
 {
+    // Arrows resolve against post-movement positions, including cell crossings.
+    if (!arrows_.empty()) {
+        for (auto i : scheduled_) {
+            if (schedule_[i].pending > 0)
+                continue;
+            auto const p = character_roster_[i]->position();
+            schedule_[i].position = {p.x, p.z};
+        }
+        index_characters(false);
+    }
     for (auto &item : dropped_items_) {
         auto &impact = item.impact.value();
-        if (!impact || !impact->attached)
+        if (!impact || (!impact->attached && !impact->horse.value()))
             continue;
-        auto it = characters_.find(impact->attached);
-        if (it == characters_.end()) {
-            impact->attached = 0;
-            continue;
+        float yaw, height;
+        glm::vec3 pos;
+        bool dead;
+        if (impact->horse.value()) {
+            auto horse = std::ranges::find(campaign_->horses, impact->horse.value(), &Horse::keyid);
+            yaw = horse->yaw;
+            height = Horse::body.height;
+            pos = horse->position();
+            dead = horse->dead();
         }
-        auto const &actor = *it->second;
-        float const angle = glm::radians(actor.body_yaw() - impact->yaw);
+        else {
+            auto it = characters_.find(impact->attached);
+            if (it == characters_.end()) {
+                impact->attached = 0;
+                continue;
+            }
+            auto &actor = *it->second;
+            yaw = actor.body_yaw();
+            height = actor.height();
+            pos = actor.position();
+            dead = actor.dead();
+        }
+        float const angle = glm::radians(yaw - impact->yaw);
         auto rotate = [&](std::array<float, 3> &v) {
             auto const x = v[0], z = v[2];
             v[0] = std::cos(angle) * x + std::sin(angle) * z;
@@ -148,11 +104,11 @@ void GameWorld::update_arrows(float dt)
         };
         rotate(impact->direction);
         rotate(impact->offset);
-        impact->yaw = actor.body_yaw();
-        auto const pos = actor.position();
-        item.position = {pos.x + impact->offset[0], pos.y + impact->offset[1] * actor.height(),
+        impact->yaw = yaw;
+        item.position = {pos.x + impact->offset[0], pos.y + impact->offset[1] * height,
                          pos.z + impact->offset[2]};
-        if (actor.dead()) {
+        if (dead) {
+            impact->horse = 0;
             impact->attached = 0;
             item.position[1] = pos.y + .18F;
         }
@@ -178,9 +134,21 @@ void GameWorld::update_arrows(float dt)
                     victim = other;
                 }
             }
+            Horse *mount = nullptr;
+            if (campaign_)
+                for (auto &horse : campaign_->horses) {
+                    if (horse.rider == arrow.shooter.value)
+                        continue;
+                    if (auto hit = horse.intersect(start, end, radius)) {
+                        end = glm::mix(start, end, *hit);
+                        victim = nullptr;
+                        mount = &horse;
+                    }
+                }
             bool const blocked = collision.segment_blocked(start, end, radius);
-            if (blocked || victim) {
+            if (blocked || victim || mount) {
                 if (blocked) {
+                    mount = nullptr;
                     victim = nullptr;
                     auto low = start;
                     for (int i = 0; i < 9; ++i) {
@@ -193,12 +161,19 @@ void GameWorld::update_arrows(float dt)
                 }
                 auto const dir = length > 0 ? displacement / length : glm::vec3{0, -1, 0};
                 ArrowImpact impact{++impact_serial_, 0, {}, {dir.x, dir.y, dir.z}, 0};
-                if (victim) {
+                if (mount) {
+                    auto offset = end - mount->position();
+                    impact.horse = mount->keyid;
+                    impact.yaw = mount->yaw;
+                    impact.offset = {offset.x, offset.y / Horse::body.height, offset.z};
+                    hit_horse(character(arrow.shooter), *mount, arrow.damage);
+                }
+                else if (victim) {
                     impact.attached = victim->id().value;
                     impact.yaw = victim->body_yaw();
                     auto offset = end - victim->position();
                     float const height = offset.y / victim->height();
-                    if (victim->blocks_with_shield(start)) {
+                    if (victim->blocks_attack(start, IncomingAttack::Arrow)) {
                         offset = victim->body_heading() * (victim->half_width() + .13F) -
                                  victim->right() * .12F;
                         offset.y = victim->height() * std::clamp(height, .34F, .78F);
@@ -213,8 +188,8 @@ void GameWorld::update_arrows(float dt)
                         auto const slot = head            ? EquipmentType::Head
                                           : height < .43F ? EquipmentType::Foot
                                                           : EquipmentType::Body;
-                        auto const gear = victim->equipment().find(slot);
-                        float const armor = gear == victim->equipment().end()
+                        auto const gear = victim->loadout().slots().find(slot);
+                        float const armor = gear == victim->loadout().slots().end()
                                                 ? 0.F
                                                 : gear->second->property().armor;
                         bool const bodkin = arrow.ammo == game::bodkin.keyid;

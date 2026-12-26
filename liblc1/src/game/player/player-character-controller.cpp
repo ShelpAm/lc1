@@ -24,8 +24,8 @@ PlayerCharacterController::PlayerCharacterController(PlayerControls const &input
 {
 }
 
-CharacterIntent PlayerCharacterController::direct(Character const &character, glm::vec2 movement,
-                                                  glm::vec2 look_delta,
+CharacterIntent PlayerCharacterController::direct(CharacterPose const &character,
+                                                  glm::vec2 movement, glm::vec2 look_delta,
                                                   std::optional<glm::vec2> restored_angles)
 {
     if (!finite(movement) || !finite(look_delta))
@@ -97,7 +97,8 @@ PlayerControls PlayerCharacterController::read_input(GameInputRouter const &inpu
                                    : 0,
             .jump = frame.keyboard_enabled && input.pressed(GameAction::Jump),
             .swing_weapon = frame.mouse_enabled && input.pressed(GameAction::SwingWeapon),
-            .fill_soil = frame.mouse_enabled && input.pressed(GameAction::FillSoil),
+            .secondary_pressed = frame.mouse_enabled && input.pressed(GameAction::SecondaryAction),
+            .secondary_held = frame.mouse_enabled && input.held(GameAction::SecondaryAction),
             .hold_attack =
                 frame.mouse_enabled && !frame.view_changed && input.held(GameAction::SwingWeapon),
             .release_attack = frame.mouse_enabled && !frame.view_changed &&
@@ -108,25 +109,53 @@ PlayerControls PlayerCharacterController::read_input(GameInputRouter const &inpu
             .response_index = frame.keyboard_enabled ? response_index(input) : -1};
 }
 
+void PlayerCharacterInput::merge_previous(PlayerCharacterInput const &previous)
+{
+    if (!view_changed) {
+        look_delta += previous.look_delta;
+        view_changed = previous.view_changed;
+        restored_first_person_angles = previous.restored_first_person_angles;
+    }
+}
+
+CharacterIntent PlayerCharacterInput::movement_intent(CharacterPose const &pose,
+                                                      glm::vec2 movement) const
+{
+    bool const enabled = keyboard_enabled || mouse_enabled;
+    CharacterIntent intent;
+    if (mode != ViewMode::Oblique) {
+        if (enabled || view_changed || look_delta != glm::vec2{})
+            intent = PlayerCharacterController::direct(pose, movement, look_delta,
+                                                       view_changed ? restored_first_person_angles
+                                                                    : std::nullopt);
+    }
+    else {
+        if (enabled)
+            intent = PlayerCharacterController::oblique(movement, view_heading);
+        if (view_changed)
+            intent.look = glm::vec2{};
+    }
+    return intent;
+}
+
+CharacterIntent PlayerCharacterInput::preview(CharacterPose &pose, glm::vec2 movement) const
+{
+    auto intent = movement_intent(pose, movement);
+    if (intent.body_yaw)
+        pose.world_transform.rotation.y = std::remainder(*intent.body_yaw, 360.F);
+    if (intent.look) {
+        pose.relative_look_yaw = intent.look->x;
+        pose.relative_look_pitch = intent.look->y;
+    }
+    return intent;
+}
+
 CharacterIntent PlayerCharacterController::decide(float)
 {
     auto const &character = this->character();
     auto const &[look_delta, keyboard_enabled, mouse_enabled, mode, view_changed,
                  restored_first_person_angles, view_heading] = input_->view;
-    auto const movement = input_->movement;
-    bool const enabled = keyboard_enabled || mouse_enabled;
-    CharacterIntent intent;
-    if (mode != ViewMode::Oblique) {
-        if (enabled || view_changed || look_delta != glm::vec2{})
-            intent = direct(character, movement, look_delta,
-                            view_changed ? restored_first_person_angles : std::nullopt);
-    }
-    else {
-        if (enabled)
-            intent = oblique(movement, view_heading);
-        if (view_changed)
-            intent.look = glm::vec2{};
-    }
+    auto intent = input_->view.movement_intent(character, input_->movement);
     intent.gait = input_->gait;
     intent.crouch = input_->crouch;
     bool const gestures = character.control_style() == ControlStyle::Gestures;
@@ -135,11 +164,17 @@ CharacterIntent PlayerCharacterController::decide(float)
     intent.debug_flight_speed = input_->debug_flight_speed;
     intent.flight_vertical = input_->flight_vertical;
     intent.jump = input_->jump;
-    intent.fill_soil = input_->fill_soil && character.main_hand() &&
-                       character.main_hand()->definition().action() == WeaponAction::DigTerrain;
-    intent.swing_weapon = (input_->swing_weapon || intent.fill_soil) && !gestures;
-    intent.hold_attack = input_->hold_attack && mouse_enabled && !view_changed && !gestures;
-    intent.release_attack = input_->release_attack && mouse_enabled && !gestures;
+    auto const *weapon = character.loadout().main_hand();
+    auto const action = weapon ? weapon->definition().action() : WeaponAction::MeleeAttack;
+    intent.fill_soil = !gestures && input_->secondary_pressed && action == WeaponAction::DigTerrain;
+    intent.guard =
+        !gestures && mouse_enabled && !view_changed && input_->secondary_held && can_guard(action);
+    // A guard drops the windup without releasing it. A committed swing still has to finish.
+    if (!gestures && !intent.guard) {
+        intent.swing_weapon = input_->swing_weapon || intent.fill_soil;
+        intent.hold_attack = input_->hold_attack && mouse_enabled && !view_changed;
+        intent.release_attack = input_->release_attack && mouse_enabled;
+    }
     if (mouse_enabled && !view_changed &&
         (intent.swing_weapon || intent.hold_attack || intent.release_attack) &&
         std::max(std::abs(look_delta.x), std::abs(look_delta.y)) >= 2.0F) {
@@ -150,13 +185,19 @@ CharacterIntent PlayerCharacterController::decide(float)
             intent.attack_direction =
                 look_delta.y < 0 ? AttackDirection::Overhead : AttackDirection::Thrust;
     }
-    bool const aiming_bow =
-        character.main_hand() && character.main_hand()->definition().kind() == WeaponKind::Ranged;
+    bool const aiming_bow = character.loadout().ranged();
     if (mode == ViewMode::Oblique && aiming_bow &&
         (character.preparing_attack() || intent.swing_weapon)) {
         intent.body_direction = input_->point_direction;
         intent.face_movement = false;
         intent.look = glm::vec2{};
+    }
+    if (input_->build && input_->build->hammer && mode == ViewMode::Oblique &&
+        intent.move == glm::vec2{}) {
+        auto direction = input_->build->point - character.position();
+        direction.y = 0;
+        if (glm::length(direction) > .01F)
+            intent.body_direction = direction;
     }
     intent.point = input_->point && gestures;
     intent.point_direction = input_->point_direction;

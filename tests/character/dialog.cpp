@@ -125,7 +125,8 @@ void companion_orders()
     lc1::Character stranger{world, {.position = {-4, 0, 0}}, config(4, other)};
     lc1::Character far_leader{world, {.position = {10, 0, 0}}, config(5, party)};
     auto const characters = character_lookup({&leader, &member, &captive, &stranger, &far_leader});
-    lc1::IdleAiCharacterController far_ai{dialogs, characters};
+    lc1::AiContext ai_context{dialogs, characters};
+    lc1::IdleAiCharacterController far_ai{ai_context};
     far_leader.set_controller(&far_ai);
     party.restore_roster(&leader, {&member, &far_leader}, {&captive});
     check(!party.can_manage_equipment(leader.id(), captive.id(), false),
@@ -141,7 +142,7 @@ void companion_orders()
     rejects([&] { party.command(leader, member, lc1::CompanionOrder::None); },
             "orders cannot re-enable a discarded patrol");
     lc1::DemoAiCharacterController member_ai{
-        dialogs, characters, std::array{&leader},
+        ai_context, std::array{&leader},
         std::vector<lc1::Waypoint>{{.position = {-8, 0, 0}}, {.position = {-12, 0, 0}}}, 0.5F};
     member.set_controller(&member_ai);
     auto *const member_controller = member.controller();
@@ -266,14 +267,15 @@ void recruitment_dialog()
     rejects([&] { party.restore_roster(nullptr, {}, {}); },
             "assembly cannot overwrite a live roster");
     rejects([&] { party.change_leader(characters, npc.id()); }, "a captive cannot become leader");
+    lc1::AiContext ai_context{dialogs, characters};
     std::vector<std::unique_ptr<lc1::CharacterController>> controllers;
     for (auto *character : {&outsider, &reordered_recruit}) {
-        auto &controller = controllers.emplace_back(
-            std::make_unique<lc1::IdleAiCharacterController>(dialogs, characters));
+        auto &controller =
+            controllers.emplace_back(std::make_unique<lc1::IdleAiCharacterController>(ai_context));
         character->set_controller(controller.get());
     }
     other.restore_roster(&stranger, {&outsider, &reordered_recruit}, {&captive});
-    lc1::DemoAiCharacterController npc_ai{dialogs, character_lookup({&player}), std::array{&player},
+    lc1::DemoAiCharacterController npc_ai{ai_context, std::array{&player},
                                           std::vector<lc1::Waypoint>{{.position = world.spawn()}},
                                           0.5F};
     npc.set_controller(&npc_ai);

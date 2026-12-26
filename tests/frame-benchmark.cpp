@@ -1,6 +1,7 @@
 // Fixed-step offscreen benchmark using the checkout's server save and two fenced slots.
 // Settle the requested view without advancing simulation before warm-up.
 #include "../lc1/graphics-settings.hpp"
+#include "lc1/game/camera/oblique-camera-controller.hpp"
 #include "lc1/game/player/player-view.hpp"
 #include "lc1/game/session/save.hpp"
 #include "lc1/game/world/game-world.hpp"
@@ -80,7 +81,7 @@ Options read_options(std::span<char *const> arguments)
     }
     if (arguments.size() % 2 == 0)
         throw lc1::Error("usage: lc1_frame_benchmark [--preset NAME] [--view "
-                         "player|first-person|street|overview|away|pan] "
+                         "player|first-person|street|overview|aerial|away|pan] "
                          "[--width N] [--height N] [--warmup N] [--frames N] [--capture FILE.ppm]");
     return options;
 }
@@ -144,8 +145,9 @@ void run(Options const &options)
     };
 
     auto const load_started = Clock::now();
-    lc1::GameWorld world{lc1::Save{"runtime/server/saves/01"},
-                         "runtime/server/dialogs/catalog.yaml", "runtime/server"};
+    lc1::GameWorld world{
+        lc1::Save{"runtime/server/saves/01", std::vector<lc1::SerializedPlayer>{{1, 1}}},
+        "runtime/server/dialogs/catalog.yaml", "runtime/server"};
     auto const world_loaded = Clock::now();
     auto snapshot = lc1::capture_world(world);
     lc1::WorldPresentation presentation{device,
@@ -181,6 +183,11 @@ void run(Options const &options)
     else if (options.view == "overview") {
         fixed_camera.set_position({24, 32, 86});
         fixed_camera.look_at({-2, 2, 133});
+    }
+    else if (options.view == "aerial") {
+        lc1::ObliqueCameraController oblique{{52.23F, 0.F, 54.48F}};
+        oblique.set_height_limits(2500.F, 2500.F);
+        oblique.apply(fixed_camera);
     }
     else if (options.view == "away") {
         fixed_camera.set_position({0, 3, 5});

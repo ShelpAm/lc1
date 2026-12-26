@@ -199,12 +199,15 @@ void RemielMotion::update(scene::ModelState &pose, glm::mat4 const &world, float
     initialized_ = true;
 }
 
-static void pose_arms(scene::ModelState &pose, AttackDirection direction, float phase, float draw,
-                      float release, glm::vec3 aim_direction,
+enum class ArmAction { Punch, Guard, Archery };
+
+static void pose_arms(scene::ModelState &pose, ArmAction action, AttackDirection direction,
+                      float progress, float release, glm::vec3 aim_direction,
                       std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved)
 {
-    bool const shooting = draw >= 0;
-    if (!shooting && (phase <= -1 || phase >= 2))
+    bool const shooting = action == ArmAction::Archery;
+    float const phase = action == ArmAction::Punch ? progress : 0;
+    if (phase <= -1 || phase >= 2)
         return;
     auto const &model = pose.definition();
     // Phase zero is the held guard. Reach full extension at the forward part of the hit sweep.
@@ -212,10 +215,12 @@ static void pose_arms(scene::ModelState &pose, AttackDirection direction, float 
     bool const left = direction == AttackDirection::Left;
     float const side = left ? -1.F : 1.F;
     float const peak = direction == AttackDirection::Thrust ? 1.F : hook ? .5F : .32F;
-    float const guard =
-        shooting
-            ? (release > 0 ? glm::smoothstep(0.F, .6F, release) : glm::smoothstep(0.F, .16F, draw))
-            : glm::smoothstep(-1.F, 0.F, phase) * (1 - glm::smoothstep(1.35F, 2.F, phase));
+    float weight = progress;
+    if (shooting)
+        weight =
+            release > 0 ? glm::smoothstep(0.F, .6F, release) : glm::smoothstep(0.F, .16F, progress);
+    else if (action == ArmAction::Punch)
+        weight = glm::smoothstep(-1.F, 0.F, phase) * (1 - glm::smoothstep(1.35F, 2.F, phase));
     float const strike =
         glm::smoothstep(0.F, peak, phase) * (1 - glm::smoothstep(peak, 1.42F, phase));
     auto rotate = [&](std::size_t joint, glm::quat delta) {
@@ -224,19 +229,20 @@ static void pose_arms(scene::ModelState &pose, AttackDirection direction, float 
         auto parent = model.nodes()[joint].parent_index;
         auto basis = parent ? pose.node_rotation(*parent) : glm::quat{1, 0, 0, 0};
         local.rotation =
-            glm::normalize(glm::inverse(basis) * glm::slerp(glm::quat{1, 0, 0, 0}, delta, guard) *
+            glm::normalize(glm::inverse(basis) * glm::slerp(glm::quat{1, 0, 0, 0}, delta, weight) *
                            basis * local.rotation);
         pose.set_local_transform(joint, local);
     };
-    for (auto name : {"spine_02", "Spine1", "Torso", "上半身2"})
-        if (auto torso = model.find_node(name)) {
-            rotate(*torso,
-                   glm::angleAxis(shooting ? -.35F
-                                           : side * glm::mix(-.18F, hook ? .58F : .36F, strike),
-                                  glm::vec3{0, 1, 0}) *
-                       glm::angleAxis(-.12F * strike, glm::vec3{1, 0, 0}));
-            break;
-        }
+    if (action != ArmAction::Guard)
+        for (auto name : {"spine_02", "Spine1", "Torso", "上半身2"})
+            if (auto torso = model.find_node(name)) {
+                rotate(*torso,
+                       glm::angleAxis(shooting ? -.35F
+                                               : side * glm::mix(-.18F, hook ? .58F : .36F, strike),
+                                      glm::vec3{0, 1, 0}) *
+                           glm::angleAxis(-.12F * strike, glm::vec3{1, 0, 0}));
+                break;
+            }
     // Aim each segment in character space so imported joint axes need not agree.
     auto aim = [&](std::size_t joint, glm::vec3 bone, glm::vec3 target) {
         if (glm::dot(bone, bone) > 0)
@@ -256,11 +262,16 @@ static void pose_arms(scene::ModelState &pose, AttackDirection direction, float 
         auto lower =
             glm::mix(glm::vec3{-sign * .35F, .84F, -.54F},
                      glm::vec3{sweep - sign * (hook ? .96F : .18F), lift + .06F, -1}, reach);
-        if (shooting) {
+        if (action == ArmAction::Guard) {
+            // Keep the grip forward of the face and below the eye line.
+            upper = {sign * .32F, -.80F, -.70F};
+            lower = {-sign * .20F, .46F, -.91F};
+        }
+        else if (shooting) {
             auto f = aim_direction;
             auto r = glm::cross(f, glm::vec3{0, 1, 0});
-            float pull = release > 0 ? 1.F : glm::smoothstep(.1F, 1.F, draw);
-            float nock = 1 - glm::smoothstep(0.F, .24F, draw);
+            float pull = release > 0 ? 1.F : glm::smoothstep(.1F, 1.F, progress);
+            float nock = 1 - glm::smoothstep(0.F, .24F, progress);
             upper = is_left ? f - .22F * r - glm::vec3{0, .24F, 0}
                             : r * .82F + f * (.75F - 1.5F * pull) - glm::vec3{0, nock * .8F, 0};
             lower = is_left ? f + .26F * r + glm::vec3{0, .34F, 0}
@@ -271,8 +282,9 @@ static void pose_arms(scene::ModelState &pose, AttackDirection direction, float 
         }
         if (auto arm = model.find_node(is_left ? "LeftArm" : "RightArm")) {
             aim(*arm, {0, -1, 0},
-                shooting ? upper + lower
-                         : glm::mix(glm::vec3{-sign * .28F, -.68F, -.72F}, lower, reach));
+                action != ArmAction::Punch
+                    ? upper + lower
+                    : glm::mix(glm::vec3{-sign * .28F, -.68F, -.72F}, lower, reach));
             continue;
         }
         for (auto names : {is_left ? std::array{"upperarm_l", "lowerarm_l", "hand_l"}
@@ -316,13 +328,19 @@ void apply_remiel_leg_height(scene::ModelState &pose, float scale, float prone_a
 void apply_punch(scene::ModelState &pose, AttackDirection direction, float phase,
                  std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved)
 {
-    pose_arms(pose, direction, phase, -1, 0, {}, saved);
+    pose_arms(pose, ArmAction::Punch, direction, phase, 0, {}, saved);
+}
+
+void apply_guard(scene::ModelState &pose, float weight,
+                 std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved)
+{
+    pose_arms(pose, ArmAction::Guard, AttackDirection::Thrust, weight, 0, {}, saved);
 }
 
 void apply_archery(scene::ModelState &pose, float draw, float release, glm::vec3 aim,
                    std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved)
 {
-    pose_arms(pose, AttackDirection::Thrust, 0, draw, release, aim, saved);
+    pose_arms(pose, ArmAction::Archery, AttackDirection::Thrust, draw, release, aim, saved);
 }
 
 scene::ModelDefinition::Source make_inventory_model(std::string_view name)
@@ -351,7 +369,25 @@ scene::ModelDefinition::Source make_inventory_model(std::string_view name)
                 indices.push_back(base + index);
         }
     };
-    if (name == "iron")
+    if (name == "mallet") {
+        box({-.024F, -.12F, -.024F}, {.024F, .38F, .024F}, {.34F, .17F, .06F});
+        box({-.077F, .26F, -.14F}, {.077F, .40F, .14F}, {.48F, .27F, .10F});
+        for (float z : {-.10F, .10F})
+            box({-.08F, .255F, z - .012F}, {.08F, .405F, z + .012F}, {.12F, .09F, .06F});
+    }
+    else if (name.starts_with("construction/")) {
+        auto material = name.substr(13);
+        auto color = material == "beam"     ? glm::vec3{.20F, .091F, .038F}
+                     : material == "board"  ? glm::vec3{.43F, .23F, .094F}
+                     : material == "timber" ? glm::vec3{.32F, .146F, .048F}
+                     : material == "iron"   ? glm::vec3{.085F, .076F, .064F}
+                     : material == "rock"   ? glm::vec3{.24F, .21F, .18F}
+                     : material == "canvas" ? glm::vec3{.63F, .46F, .24F}
+                     : material == "trim"   ? glm::vec3{.42F, .077F, .034F}
+                                            : glm::vec3{.94F, .69F, .23F};
+        box(glm::vec3{-.5F}, glm::vec3{.5F}, color);
+    }
+    else if (name == "iron")
         box({-0.4F, -0.12F, -0.2F}, {0.4F, 0.12F, 0.2F}, {0.32F, 0.36F, 0.4F});
     else if (name == "body-armor") {
         box({-0.28F, -0.38F, -0.12F}, {0.28F, 0.28F, 0.12F}, {0.35F, 0.4F, 0.45F});
@@ -375,6 +411,41 @@ scene::ModelDefinition::Source make_inventory_model(std::string_view name)
     else if (name == "meal") {
         box({-.16F, -.07F, -.1F}, {.16F, .07F, .1F}, {.47F, .6F, .23F});
         box({-.02F, -.08F, -.11F}, {.02F, .08F, .11F}, {.85F, .66F, .4F});
+    }
+    else if (name == "lamb") {
+        glm::vec3 const fleece{.88F, .80F, .62F}, face{.21F, .14F, .09F};
+        box({-.105F, .105F, -.155F}, {.105F, .285F, .17F}, fleece);
+        box({-.084F, .275F, -.13F}, {.084F, .306F, .14F}, fleece);
+        box({-.045F, .18F, .165F}, {.045F, .245F, .215F}, fleece);
+        box({-.079F, .19F, -.255F}, {.079F, .325F, -.14F}, face);
+        box({-.09F, .303F, -.239F}, {.09F, .35F, -.136F}, fleece);
+        box({-.05F, .17F, -.277F}, {.05F, .225F, -.252F}, {.40F, .24F, .17F});
+        for (float side : {-1.F, 1.F}) {
+            float const x = side * .068F;
+            for (float z : {-.107F, .119F}) {
+                box({x - .019F, 0, z - .02F}, {x + .019F, .13F, z + .02F}, face);
+                box({x - .026F, .068F, z - .026F}, {x + .026F, .122F, z + .026F}, fleece);
+            }
+            box({side * .125F - .05F, .266F, -.204F}, {side * .125F + .05F, .303F, -.154F}, face);
+            box({x * .72F - .011F, .255F, -.26F}, {x * .72F + .011F, .279F, -.25F},
+                {.01F, .008F, .005F});
+        }
+    }
+    else if (name == "wool") {
+        for (int i = -1; i <= 1; ++i) {
+            float const x = .11F * i, h = i == 0 ? .115F : .096F;
+            box({x - .06F, -h, -.1F}, {x + .06F, h, .1F}, {.87F, .79F, .63F});
+        }
+        for (float x : {-.078F, .078F})
+            box({x - .012F, -.12F, -.105F}, {x + .012F, .12F, .105F}, {.31F, .16F, .07F});
+    }
+    else if (name == "cloth") {
+        for (int i = 0; i < 4; ++i) {
+            float const y = .036F * i;
+            box({-.18F, y, -.114F}, {.18F, y + .034F, .114F},
+                i % 2 ? glm::vec3{.08F, .35F, .42F} : glm::vec3{.05F, .19F, .29F});
+            box({.113F, y, -.115F}, {.135F, y + .035F, .115F}, {.94F, .63F, .23F});
+        }
     }
     else if (name == "soil")
         box({-0.22F, -0.1F, -0.17F}, {0.22F, 0.1F, 0.17F}, {0.26F, 0.13F, 0.055F});

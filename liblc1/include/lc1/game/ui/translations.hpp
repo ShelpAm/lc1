@@ -1,12 +1,16 @@
 #pragma once
 #include "lc1/game/player/action-feedback.hpp"
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <format>
 #include <map>
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace lc1 {
+enum class LocationType : std::uint8_t;
 enum class Language { English, SimplifiedChinese };
 
 inline std::filesystem::path locale_path(Language language)
@@ -16,6 +20,10 @@ inline std::filesystem::path locale_path(Language language)
 }
 
 struct MenuText {
+    std::string choose_character;
+    std::string find_character;
+    std::string occupied;
+    std::string joining;
     std::string title;
     std::string start;
     std::string load;
@@ -189,7 +197,7 @@ struct HudText {
     std::string closed;
     std::string sleeping;
     std::array<std::string, 3> occupancy;
-    std::array<std::string, 7> service_result;
+    std::array<std::string, 8> service_result;
     std::string pickup;
     std::string full;
     std::string prune;
@@ -200,6 +208,27 @@ struct HudText {
     std::string wilderness;
     std::array<std::string, 6> lighting;
     std::map<std::string, std::string> places;
+
+    std::string_view place(std::string_view continent, std::string_view kind,
+                           auto const &entry) const
+    {
+        if (!places.empty()) {
+            auto const it =
+                places.find(std::format("{}.{}.{}", continent, kind, std::to_underlying(entry.id)));
+            if (it != places.end())
+                return it->second;
+        }
+        return entry.name;
+    }
+};
+
+struct MapPlaceText {
+    std::string label, description;
+};
+
+struct MapText {
+    std::string world, region, player, road, pin, remove_pin, locate, explore, navigate;
+    std::map<LocationType, MapPlaceText> places;
 };
 
 struct DebugText {
@@ -293,6 +322,14 @@ struct FormationText {
     std::string face, strict, flexible;
 };
 
+struct JournalText {
+    std::string title, active, leads, completed, lapsed, empty, date;
+    std::string bounty, delivery, farm;
+    std::string bounty_lead, delivery_lead, farm_lead;
+    std::string accepted, cleared, secured, raided, lost, paid;
+    std::string shortage, delivered, restocked, purchased, expanded;
+};
+
 struct GuideText {
     std::string title, factions, search, hint, custody, released, hurt, empty_ammo, fine, paid,
         health, guard, nearby, crime, change, opinion, cut;
@@ -300,8 +337,29 @@ struct GuideText {
     std::array<std::string, 9> topics, pages;
 };
 
+struct ConstructionText {
+    std::array<std::string, 5> names;
+    std::array<std::string, 4> placement;
+    std::string tools;
+    std::string plan;
+    std::string work;
+    std::string supplies;
+    std::string chest;
+    std::string storage;
+    std::string empty_chest;
+    std::string clear_site;
+    std::string approach;
+    std::string occupied;
+    std::string remove;
+    std::string other;
+    std::string missing;
+};
+
 struct Translations {
+    MapText map;
+    ConstructionText construction;
     GuideText guide;
+    JournalText journal;
     FormationText formation;
     MenuText menu;
     SettingsText settings;

@@ -61,6 +61,13 @@ struct CharacterIntent {
     bool point = false;
     glm::vec3 point_direction{0, 0, -1};
     bool nod = false;
+    bool guard = false;
+    // Nonzero requests a main-hand change before this action.
+    std::uint32_t equip_weapon = 0;
+    bool engaged{};
+    bool in_formation{};
+    // No pressure record means free recovery. Formations handle their own recovery.
+    std::optional<CombatPressure> pressure{};
 };
 
 } // namespace lc1

@@ -1,8 +1,11 @@
 #include "lc1/game/ui/game-ui.hpp"
 #include "lc1/game/actions.hpp"
+#include "lc1/game/ui/travel-map.hpp"
 #include "support/check.hpp"
 
+#include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <format>
 #include <fstream>
@@ -27,6 +30,7 @@ void language_settings()
     ui.toggle_player_info(GameUi::Page::Relations);
     check(ui.gameplay_enabled(), "closing relations returns to gameplay");
     auto const guide = ui.text().guide.title;
+    auto const map = ui.text().map;
     auto const menu = ui.text().menu.start;
     auto const graphics = ui.text().graphics.apply;
     auto const inventory = ui.text().inventory.title;
@@ -39,6 +43,15 @@ void language_settings()
     check(ui.text().menu.start != menu && ui.text().graphics.apply != graphics,
           "switch menu and graphics together");
     auto const &t = ui.text();
+    check(t.map.world != map.world && t.map.region != map.region && t.map.pin != map.pin,
+          "map tabs and pins follow the UI language");
+    for (auto const &[type, entry] : map.places) {
+        auto const &translated = t.map.places.at(type);
+        check(!entry.label.empty() && !entry.description.empty() && !translated.label.empty() &&
+                  !translated.description.empty() && translated.label != entry.label &&
+                  translated.description != entry.description,
+              "each location type has a localized legend label and description");
+    }
     check(inventory != t.inventory.title && character != t.character.title &&
               location != t.hud.wilderness,
           "inventory, character and HUD switch together");
@@ -120,6 +133,25 @@ void panel_input_gate()
     check(!ui.gameplay_enabled(), "load dialog still blocks gameplay input");
 }
 
+void escape_closes_player_info()
+{
+    using namespace lc1;
+    using enum GameUi::Page;
+    GameUi ui{Language::English, {}};
+    ui.start_game();
+    GameInputRouter router{default_game_bindings(), GameInputContext::Gameplay};
+    for (auto page : {Character, Relations, Factions, Guide, Journal, Campaign}) {
+        ui.toggle_player_info(page);
+        check(ui.input_modes().inventory, "player info is open before Escape");
+        InputState input;
+        input.on_key(Key::Escape, true);
+        input.on_key(Key::Escape, false);
+        router.update_game(input, ui.input_modes(), false, false);
+        ui.panel_keys(router);
+        check(ui.gameplay_enabled(), "Escape on any player info page returns directly to gameplay");
+    }
+}
+
 void menu_overlay()
 {
     lc1::GameUi ui{lc1::Language::English, {}};
@@ -143,6 +175,214 @@ void menu_overlay()
     check(ui.gameplay_enabled(), "the overlay closes without leaving stale panels behind");
 }
 
+void journal_navigation()
+{
+    using namespace lc1;
+    GameUi ui{Language::English, {}};
+    ui.start_game();
+    GameInputRouter router{default_game_bindings(), GameInputContext::Gameplay};
+    auto tap = [&](Key key) {
+        InputState input;
+        input.on_key(key, true);
+        input.on_key(key, false);
+        router.update_game(input, ui.input_modes(), false, false);
+        ui.panel_keys(router);
+    };
+
+    tap(Key::J);
+    check(ui.input_modes().inventory && !ui.gameplay_enabled(), "J opens the journal");
+    tap(Key::B);
+    check(ui.input_modes().inventory, "B switches from the journal to the character page");
+    tap(Key::J);
+    check(ui.input_modes().inventory, "J switches back to the journal");
+    tap(Key::J);
+    check(ui.gameplay_enabled(), "J closes the journal and restores gameplay");
+    ui.toggle_player_info(GameUi::Page::Journal);
+    tap(Key::J);
+    check(ui.gameplay_enabled(), "J closes a journal opened from the panel tab");
+}
+
+void map_navigation()
+{
+    using namespace lc1;
+    GameUi ui{Language::English, {}};
+    GameInputRouter router{default_game_bindings(), GameInputContext::Gameplay};
+    auto tap = [&](Key key) {
+        InputState input;
+        input.on_key(key, true);
+        input.on_key(key, false);
+        router.update_game(input, ui.input_modes(), true, false);
+        ui.panel_keys(router);
+    };
+
+    tap(Key::O);
+    check(!ui.map().open(), "the map cannot open over the main menu");
+    ui.start_game();
+    tap(Key::O);
+    check(ui.map().open() && !ui.gameplay_enabled(), "O opens the map and releases gameplay input");
+    bool const regional = ui.map().regional();
+    tap(Key::Tab);
+    check(ui.map().regional() != regional && !router.pressed(GameAction::ToggleCommandPanel),
+          "Tab switches map views without opening commands");
+    tap(Key::Tab);
+    check(ui.map().regional() == regional, "Tab returns to the previous map view");
+    if (ui.map().regional())
+        tap(Key::Tab);
+    tap(Key::Space);
+    check(ui.map().regional() && !router.pressed(GameAction::Jump),
+          "Space returns to the player's region without jumping");
+    tap(Key::Escape);
+    check(ui.gameplay_enabled() && !ui.map().open(), "Escape exits the map directly to play");
+    tap(Key::O);
+    tap(Key::O);
+    check(ui.gameplay_enabled() && !ui.map().open(), "O also closes the map");
+}
+
+void map_input_capture()
+{
+    using namespace lc1;
+    GameUi ui{Language::English, {}};
+    ui.start_game();
+    GameInputRouter router{default_game_bindings(), GameInputContext::Gameplay};
+    InputState input;
+    auto frame = [&] {
+        router.update_game(input, ui.input_modes(), true, false);
+        ui.panel_keys(router);
+        input.begin_frame();
+    };
+
+    input.on_key(Key::MouseLeft, true);
+    frame();
+    check(router.held(GameAction::SwingWeapon),
+          "the player starts an attack before opening the map");
+    input.on_key(Key::O, true);
+    frame();
+    input.on_key(Key::W, true);
+    input.on_key(Key::B, true);
+    input.on_key(Key::M, true);
+    frame();
+    check(ui.map().open() && router.cancelled(GameAction::SwingWeapon) &&
+              !router.pressed(GameAction::MoveForward) &&
+              !router.pressed(GameAction::ToggleCameraView) && !ui.input_modes().inventory,
+          "holding O keeps the map open and suppresses attacks, movement, camera and inventory");
+    input.on_key(Key::Escape, true);
+    frame();
+    frame();
+    check(ui.gameplay_enabled() && !router.held(GameAction::MoveForward) &&
+              !router.held(GameAction::SwingWeapon),
+          "keys held across the map do not resume movement or attacks on close");
+}
+
+namespace {
+constexpr glm::vec2 viewport{1000, 600};
+constexpr glm::vec2 indicator_cell{100, 60};
+constexpr glm::vec2 north{0, -1};
+} // namespace
+
+void pin_cardinal_directions()
+{
+    std::array const pins{glm::vec2{10, 8}, glm::vec2{10, 40}, glm::vec2{-5, 20},
+                          glm::vec2{40, 20}};
+    auto const indicators = lc1::pin_indicators(pins, {10, 20}, north, viewport, indicator_cell);
+    std::array<lc1::PinIndicator, 4> const expected{{
+        {{500, 30}, {0, -1}, 12},
+        {{500, 570}, {0, 1}, 20},
+        {{50, 300}, {-1, 0}, 15},
+        {{950, 300}, {1, 0}, 30},
+    }};
+    check(indicators.size() == pins.size(), "each pin has an indicator");
+    for (std::size_t i = 0; i < pins.size(); ++i) {
+        check(glm::distance(indicators[i].center, expected[i].center) < .001F &&
+                  glm::distance(indicators[i].direction, expected[i].direction) < .001F &&
+                  std::abs(indicators[i].distance - expected[i].distance) < .001F,
+              "indicators report each pin's edge, bearing and distance in pin order");
+    }
+}
+
+void pin_turn_and_movement()
+{
+    std::array const pins{glm::vec2{10, 0}};
+    glm::vec2 const east{1, 0};
+    auto const before = lc1::pin_indicators(pins, {}, north, viewport, indicator_cell).at(0);
+    auto const turned = lc1::pin_indicators(pins, {}, east, viewport, indicator_cell).at(0);
+    check(glm::distance(before.direction, glm::vec2{1, 0}) < .001F &&
+              glm::distance(turned.direction, glm::vec2{0, -1}) < .001F &&
+              turned.distance == before.distance,
+          "turning toward an eastern pin moves its arrow from right to ahead at the same distance");
+    auto const passed = lc1::pin_indicators(pins, {14, 0}, east, viewport, indicator_cell).at(0);
+    check(glm::distance(passed.direction, glm::vec2{0, 1}) < .001F && passed.distance == 4,
+          "passing the pin leaves it four metres behind");
+}
+
+void pin_viewport_aspect()
+{
+    std::array const pins{glm::vec2{3, -4}};
+    auto const wide = lc1::pin_indicators(pins, {}, north, viewport, indicator_cell).at(0);
+    auto const tall = lc1::pin_indicators(pins, {}, north, {580, 960}, indicator_cell).at(0);
+    check(glm::distance(wide.center, glm::vec2{702.5F, 30}) < .001F &&
+              glm::distance(tall.center, glm::vec2{530, 160}) < .001F,
+          "the same diagonal meets the top of a wide display and the right of a tall display");
+    for (auto const &arrow : {wide, tall})
+        check(glm::distance(arrow.direction, glm::vec2{.6F, -.8F}) < .001F &&
+                  std::abs(arrow.distance - 5) < .001F,
+              "viewport shape preserves the unit bearing and ground distance");
+}
+
+void pin_separation()
+{
+    std::array const pins{glm::vec2{0, -1500}, glm::vec2{0, -32}};
+    auto const arrows = lc1::pin_indicators(pins, {}, north, viewport, indicator_cell);
+    check(arrows.size() == 2 && arrows[0].distance == 1500 && arrows[1].distance == 32,
+          "a shared bearing keeps both distances in pin order");
+    for (auto const &arrow : arrows)
+        check(glm::distance(arrow.direction, glm::vec2{0, -1}) < .001F &&
+                  std::abs(arrow.center.y - 30) < .001F && arrow.center.x >= 50 &&
+                  arrow.center.x <= 950,
+              "separated indicators stay on the top edge and point forward");
+    check(std::abs(arrows[0].center.x - arrows[1].center.x) >= indicator_cell.x,
+          "two labels with the same bearing have room for both cells");
+}
+
+void pin_arrival()
+{
+    glm::vec2 const player{-7, 14};
+    std::array const pins{player};
+    auto const arrival = lc1::pin_indicators(pins, player, north, viewport, indicator_cell);
+    check(arrival.size() == 1 && arrival[0].distance == 0 && arrival[0].direction == glm::vec2{},
+          "an arrived pin stays visible at zero metres without a direction");
+    auto const x = arrival[0].center.x, y = arrival[0].center.y;
+    check(((x == 50 || x == 950) && y >= 30 && y <= 570) ||
+              ((y == 30 || y == 570) && x >= 50 && x <= 950),
+          "an arrived pin remains on the inset screen edge");
+}
+
+void construction_input()
+{
+    using namespace lc1;
+    using enum GameAction;
+    GameInputRouter router{default_game_bindings(), GameInputContext::Gameplay};
+    InputState input;
+    for (auto key : {Key::MouseLeft, Key::MouseRight, Key::F, Key::J})
+        input.on_key(key, true);
+    router.update_game(input, {.building = true}, false, false);
+    check(router.pressed(PlaceOrHammer) && router.held(PlaceOrHammer) &&
+              router.pressed(DeliverMaterial) && router.pressed(TakeStoredItem),
+          "construction consumes placement, supply and retrieval");
+    check(router.pressed(AssignBuilders) && !router.pressed(ToggleJournal),
+          "J assigns builders without opening the journal during construction");
+    check(!router.pressed(SwingWeapon) && !router.pressed(SecondaryAction) &&
+              !router.pressed(Interact),
+          "building never attacks, edits terrain or enters dialog");
+    input.begin_frame();
+    router.update_game(input, {}, false, false);
+    check(!router.held(SwingWeapon) && !router.held(SecondaryAction) && !router.held(PlaceOrHammer),
+          "leaving construction while hammering does not start combat");
+    input.begin_frame();
+    input.on_key(Key::MouseLeft, false);
+    router.update_game(input, {}, false, false);
+    check(!router.released(SwingWeapon), "releasing a cancelled hammer cannot fire an arrow");
+}
+
 void input_contexts()
 {
     using namespace lc1;
@@ -155,6 +395,12 @@ void input_contexts()
     };
     key(Key::Digit1, {.dialog = true, .command = true});
     check(r.pressed(DialogResponse0) && !r.pressed(Group1), "dialog owns digit before command");
+    key(Key::Digit5, {.dialog = true, .service = true});
+    check(response_index(r) == 4 && !r.pressed(Group5),
+          "a fifth reply takes priority over group selection");
+    key(Key::Digit5, {.service = true});
+    check(response_index(r) == -1 && r.pressed(Group5),
+          "service alone still leaves 5 for group selection");
     key(Key::Digit2, {.service = true});
     check(r.pressed(DialogResponse1) && !r.pressed(Group2), "service keeps choice keys");
     key(Key::Digit2, {.service = true, .command = true});
@@ -166,7 +412,8 @@ void input_contexts()
     key(Key::MouseLeft, {.command = true});
     check(r.pressed(SelectSoldiers) && !r.pressed(SwingWeapon), "box select never attacks");
     key(Key::MouseRight, {.command = true});
-    check(r.pressed(DeploySoldiers) && !r.pressed(FillSoil), "deployment never fills soil");
+    check(r.pressed(DeploySoldiers) && !r.pressed(SecondaryAction),
+          "deployment never guards or fills soil");
     key(Key::Escape, {.dialog = true});
     check(r.pressed(Interact) && !r.pressed(ToggleMenu),
           "escape dismisses a dialog without opening menu");
@@ -208,6 +455,41 @@ void input_contexts()
     check(rejects({GameInputContext::Command, Jump, Key::W}), "reject unmarked overrides");
 }
 
+void selection_keys()
+{
+    using namespace lc1;
+    GameUi ui{Language::English, {}};
+    ui.start_game();
+    GameInputRouter router{default_game_bindings(), GameInputContext::Gameplay};
+    std::array groups{Formation{.number = 1, .members = {10, 11}}};
+    PlayerControls controls;
+    auto tap = [&](Key key) {
+        InputState input;
+        input.on_key(key, true);
+        input.on_key(key, false);
+        router.update(input, active_input_contexts(ui.input_modes()).view());
+        ui.command_keys(router, groups, {}, {0, 0, -1}, controls);
+    };
+    auto const &orders = controls.formation_orders;
+    Party party{1, 1};
+    tap(Key::Digit1);
+    ui.select_soldiers(party, {11, 12});
+    tap(Key::F1);
+    tap(Key::F2);
+    check(orders.size() == 1 && orders.back().order == FormationOrder::Follow &&
+              orders.back().members == std::vector<std::uint32_t>{11, 12} && !orders.back().number,
+          "selection supersedes the previous numbered group");
+    ui.select_soldiers(party, {});
+    tap(Key::F1);
+    tap(Key::F3);
+    check(orders.size() == 1, "empty selection never issues an army order");
+    tap(Key::Digit1);
+    tap(Key::F1);
+    tap(Key::F3);
+    check(orders.size() == 2 && orders.back().number == 1 && orders.back().members.empty(),
+          "number keys restore whole group commands");
+}
+
 void keyboard_orders()
 {
     using namespace lc1;
@@ -238,7 +520,7 @@ void keyboard_orders()
     input.on_key(Key::MouseRight, true);
     route();
     check(ui.commanding() && !ui.command_details() && r.pressed(GameAction::DeploySoldiers) &&
-              !r.pressed(GameAction::FillSoil) && r.cancelled(GameAction::SwingWeapon),
+              !r.pressed(GameAction::SecondaryAction) && r.cancelled(GameAction::SwingWeapon),
           "G takes mouse ownership on the press frame and cancels combat");
     input.on_key(Key::MouseLeft, false);
     route();
@@ -249,7 +531,7 @@ void keyboard_orders()
     input.on_key(Key::G, false);
     route();
     check(!ui.commanding() && ui.command_group() == 2 && !r.held(GameAction::SwingWeapon) &&
-              !r.held(GameAction::FillSoil) && r.cancelled(GameAction::DeploySoldiers),
+              !r.held(GameAction::SecondaryAction) && r.cancelled(GameAction::DeploySoldiers),
           "release cancels drags without changing group or attacking");
     input.on_key(Key::MouseLeft, false);
     input.on_key(Key::MouseRight, false);

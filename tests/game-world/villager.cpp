@@ -227,7 +227,7 @@ void villager_activity(std::filesystem::path const &runtime,
     for (int tick = 0; tick < 60 * 100; ++tick) {
         world.update(1.0F / 60, {});
         record(villager);
-        check(villager.attack_sequence() == 0, "patrolling villager never swings at itself");
+        check(villager.melee().sequence() == 0, "patrolling villager never swings at itself");
         if (villager.moving())
             continue;
         auto const stop = closest_stop();
@@ -330,7 +330,7 @@ void villager_activity(std::filesystem::path const &runtime,
         tick(0.5F, forward);
         check(character.timed_animation()->clip == CharacterAnimation::HitReact,
               "hit reaction interrupts slash and locks locomotion through the authored clip");
-        character.take_damage(character.max_health());
+        character.take_damage(character.health().maximum());
         tick(3, forward);
         auto const death = *character.timed_animation();
         check(death.clip == CharacterAnimation::Death &&
@@ -356,6 +356,202 @@ int main(int argc, char **argv)
 }
 
 namespace tests {
+void caravan_robbery()
+{
+    using namespace lc1;
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.example = 0;
+    data.session.players = {{1, 2}};
+    data.session.southfield = Southfield{100025, 100026, 100027, 100028, 9};
+    data.session.campaign = Campaign{};
+    data.session.campaign->hour = 9;
+    data.session.campaign->markets.push_back({100025, 0, 0, 0, 0});
+    auto &gang = *std::ranges::find(data.parties, 3U, &SerializedParty::keyid);
+    gang.faction = 2;
+    gang.raid_zone = RaidZone{0, 32, 7};
+    gang.members.clear();
+    data.parties.push_back({.keyid = 4,
+                            .faction = 3,
+                            .leader = 100025,
+                            .members = {100026, 100027, 100028},
+                            .captives = {}});
+    for (auto &c : data.characters) {
+        c.companion_order = CompanionOrder::None;
+        if (c.keyid == 1) {
+            c.x = 0;
+            c.z = 33.2F;
+            c.courage = 1;
+            c.main_hand = 0;
+            c.equipment.clear();
+            c.patrol = true;
+            c.journey =
+                Journey{0,
+                        0,
+                        .5F,
+                        {{0, 0, 33.2F, 30, false, 0, false}, {0, 0, 62, 1, false, 100025, true}}};
+        }
+        if (c.keyid == 100024) {
+            c.x = 0;
+            c.z = 32;
+            c.body_yaw = 180;
+            c.main_hand = 1001;
+            c.combat_behavior = CombatBehavior::Aggressive;
+        }
+        if (c.keyid >= 100025)
+            c.party = 4;
+        if (c.keyid == 100026) {
+            c.x = 10;
+            c.z = 62;
+        }
+        if (c.keyid == 100027 || c.keyid == 100028) {
+            c.x = 2;
+            c.z = c.keyid == 100027 ? 41.F : 47.F;
+            c.body_yaw = c.keyid == 100027 ? 0 : 180;
+        }
+        if (c.keyid == 100025)
+            c.bag = {{1, 30}};
+    }
+    Save::write(slot.directory(), data);
+    GameWorld w{Save{slot.directory()}, fixtures / "dialogs/bulletin.yaml", fixtures};
+    auto &trader = w.character({1});
+    for (int i = 0; i < 100 && !trader.hit_sequence(); ++i)
+        w.update(.05F, {});
+    check(trader.hit_sequence() && w.snapshot().session.southfield->robberies.value().empty(),
+          "a raid hit without loot does not generate a robbery");
+    check(trader.bag().add(game::moneta, 2), "fund the merchant");
+    for (int i = 0; i < 150 && trader.bag().quantity_of(1); ++i)
+        w.update(.05F, {});
+    auto saved = w.snapshot();
+    auto const &events = saved.session.southfield->robberies.value();
+    check(events.size() == 1 && events.front().stolen == 2 && events.front().trader == 1 &&
+              events.front().raider == 100024 && events.front().heard_by(1),
+          "successive transfers in one raid make one report with the actual loss");
+    auto const &report = events.front();
+    check(report.heard_by(100027) && !report.heard_by(100028) && !report.heard_by(100026),
+          "only the passerby facing the robbery sees it");
+    auto arrive = [&](unsigned id, float x, float z) {
+        auto &npc = *std::ranges::find(saved.characters, id, &SerializedCharacter::keyid);
+        npc.x = x;
+        npc.z = z;
+    };
+    auto talk = [&] {
+        Save::write(slot.directory(), saved);
+        w.load(Save{slot.directory()});
+        w.update(0, {{PlayerId{1}, {.interact = true}}});
+    };
+    talk();
+    auto read = [&] {
+        auto state = capture_world(w);
+        auto const &line = state.character({100026}).speech;
+        check(line && !line->details.empty(), "innkeeper has a bulletin");
+        return std::get<DialogBulletin>(line->details.front());
+    };
+    check(!read().incident && !read().grain, "the inn has no remote knowledge");
+    w.set_local_hour(14);
+    w.update(0, {});
+    check(!read().incident, "elapsed time cannot deliver a report");
+    arrive(100027, 11.5F, 62);
+    auto &witness = *std::ranges::find(saved.characters, 100027U, &SerializedCharacter::keyid);
+    auto health = witness.health_lost;
+    witness.health_lost = witness.level.max_health();
+    talk();
+    check(!read().incident, "a dead witness cannot deliver a report");
+    witness.health_lost = health;
+    // The bystander brings the news to the merchant, who remains away from the inn.
+    arrive(100027, 1, 62);
+    talk();
+    check(!read().incident, "the merchant learning the news does not inform the inn");
+    auto relayed = w.snapshot();
+    check(relayed.session.southfield->robberies.value().front().heard_by(100025),
+          "the market heard the eyewitness");
+    saved = std::move(relayed);
+    arrive(100027, 11.5F, 62);
+    talk();
+    auto news = read();
+    check(news.incident && news.incident->stolen == 2 && news.incident->source.value == 100027 &&
+              news.grain == 0,
+          "a returning passerby reports only what they learned, including the market quote");
+    auto *d = w.dialogs().find(w.player(PlayerId{1}));
+    check(d != nullptr, "the player is still talking to the innkeeper");
+    w.update(.02F, {{PlayerId{1}, {.response_index = response_index(*d, "work")}}});
+    auto jobs = read();
+    check(jobs.incident && jobs.incident->raider.value == 100024 && jobs.incident->bounty &&
+              jobs.delivery_fee,
+          "jobs identify the robber and the grain shortage");
+    check(w.character({100025}).bag().add(game::grain, 1), "restock the market");
+    w.set_local_hour(10);
+    w.update(0, {});
+    check(read().delivery_fee, "the inn has not heard about the restock yet");
+    saved = w.snapshot();
+    arrive(100027, 1, 62);
+    talk();
+    saved = w.snapshot();
+    arrive(100027, 11.5F, 62);
+    talk();
+    check(read().grain == 1, "a second visit brings the new quote");
+    auto const expiry = saved.session.southfield->robberies.value().front().arrival + 24;
+    w.set_local_hour(expiry - .01);
+    w.update(0, {});
+    check(read().incident.has_value(), "a lead lasts a full day after it reaches the inn");
+    w.set_local_hour(expiry);
+    w.update(0, {});
+    check(!read().incident, "an expired lead no longer offers work");
+}
+
+void robbery_reward()
+{
+    using namespace lc1;
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.example = 0;
+    data.session.southfield = Southfield{100025, 100026, 100027, 100028, 9};
+    data.session.southfield->robberies.value().push_back({2, 100024, 3, 0, 63, 7, 8});
+    data.session.southfield->robberies.value().front().accounts.value().push_back({100026, 2, 1});
+    auto &gang = *std::ranges::find(data.parties, 3U, &SerializedParty::keyid);
+    gang.faction = 2;
+    gang.raid_zone = RaidZone{0, 63, 4};
+    for (auto &c : data.characters) {
+        c.companion_order = CompanionOrder::None;
+        if (c.keyid == 1)
+            c.main_hand = 1001;
+        if (c.keyid == 100024) {
+            c.x = 0;
+            c.z = 63;
+            c.health_lost = c.level.max_health() - 1;
+            c.main_hand = 0;
+            c.equipment.clear();
+        }
+        if (c.keyid == 100026)
+            c.bag = {{1, 20}};
+    }
+    Save::write(slot.directory(), data);
+    GameWorld w{Save{slot.directory()}, fixtures / "dialogs/bulletin.yaml", fixtures};
+    update_world(w, 0, {.player_intent = {.swing_weapon = true}});
+    w.update(.3F, {});
+    auto saved = w.snapshot();
+    check(saved.session.southfield->robberies.value().front().victor == 1,
+          "defeat credits the party");
+    auto &actor = *std::ranges::find(saved.characters, 1U, &SerializedCharacter::keyid);
+    actor.x = 40;
+    actor.z = 66;
+    actor.body_yaw = 0;
+    for (int i = 0; i < 2; ++i) {
+        Save::write(slot.directory(), saved);
+        w.load(Save{slot.directory()});
+        w.update(0, {{PlayerId{1}, {.interact = true}}});
+        for (auto id : {"work", "claim"}) {
+            auto *d = w.dialogs().find(w.player(PlayerId{1}));
+            check(d != nullptr, "speak to the host after returning");
+            w.update(.02F, {{PlayerId{1}, {.response_index = response_index(*d, id)}}});
+        }
+        saved = w.snapshot();
+        check(w.player(PlayerId{1}).bag().quantity_of(1) == Robbery::bounty &&
+                  w.character({100026}).bag().quantity_of(1) == 20 - Robbery::bounty,
+              "the host pays the party exactly once across reloads");
+    }
+}
+
 void southfield_services()
 {
     using namespace lc1;

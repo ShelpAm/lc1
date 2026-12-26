@@ -1,4 +1,5 @@
 #pragma once
+#include "lc1/game/world/construction.hpp"
 
 #include <compare>
 #include <cstdint>
@@ -87,9 +88,23 @@ class Terrain {
     std::vector<std::uint32_t> const &ruins() const;
     void restore_ruins(Continent const &continent, std::vector<std::uint32_t> ids);
 
+    // Immutable world geometry shared with character, camera and projectile queries.
+    std::span<BuildBox const> structures() const
+    {
+        if (!structures_)
+            return {};
+        return *structures_;
+    }
+
+    void set_structures(std::vector<BuildBox> boxes)
+    {
+        structures_ = std::make_shared<std::vector<BuildBox> const>(std::move(boxes));
+    }
+
     bool empty() const { return !data_; }
 
   private:
+    std::shared_ptr<std::vector<BuildBox> const> structures_;
     std::shared_ptr<TreeRoots const> roots_;
     std::shared_ptr<std::vector<std::uint32_t> const> ruins_;
     struct Data;

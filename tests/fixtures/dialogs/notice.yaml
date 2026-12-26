@@ -1,0 +1,16 @@
+version: 3
+entry: road
+nodes:
+  - id: road
+    bulletin: News
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: work, action: None, condition: Always, recruiter: Talker, npc_priority: 0, next: work}
+  - id: work
+    bulletin: Jobs
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: claim, action: CollectBounty, condition: Always, recruiter: Talker, npc_priority: 0, next: work}
+      - {id: leave, action: None, condition: Always, recruiter: Talker, npc_priority: 1, next: end}

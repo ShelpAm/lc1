@@ -78,6 +78,7 @@ class WorldPresentation {
 
     GpuFont const &font() const;
 
+    Continent const &continent() const;
     GameLocation location(HudText const &text) const;
     float water_depth(glm::vec3 position) const;
 
@@ -98,6 +99,7 @@ class WorldPresentation {
     std::uint32_t object_capacity() const;
 
   private:
+    void update_construction(glm::vec3 position);
     void update_archery(glm::vec3 position);
     bool update_scene(float delta_seconds, WorldPresentationInput const &input);
     // Main-thread snapshot and immutable continent borrows; both outlive this presentation.
@@ -137,6 +139,16 @@ class WorldPresentation {
     };
 
     std::vector<WallTorch> wall_torches_;
+
+    struct SiteModels {
+        // Scene-owned placements, discarded when the site leaves the visible area.
+        std::vector<scene::Model *> markers, parts, supplies;
+        scene::SceneLight *light{};
+        TorchEmitter emitter{};
+        bool active{};
+    };
+
+    std::map<unsigned, SiteModels> site_models_;
     OutputSettings output_;
     std::size_t lighting_mode_ = 0;
     int grass_density_ = 4;

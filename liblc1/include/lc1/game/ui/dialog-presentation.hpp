@@ -58,6 +58,11 @@ class DialogPresentation {
     struct Labels {
         std::string talk, end_conversation, wages, mercenary, volunteer, offer, attack, renown,
             poor, empty, salvage, no_room, changed, required, receive, input, output, missing, full;
+        std::string robbery, hunt, earned, supply, quiet, no_jobs, grain_left, resolved, eyewitness,
+            unknown_source;
+        std::string bounty_ask, bounty_offer, bounty_accept, bounty_next, bounty_previous,
+            bounty_back, bounty_accepted, bounty_unavailable, bounty_payable, bounty_collect,
+            bounty_paid;
     };
 
     std::map<std::string, Script> scripts_;

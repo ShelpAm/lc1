@@ -1,4 +1,4 @@
 wages:
-  text: '{target_name}，你已经两周没发工钱了。下次发薪前再不给钱，我就走人。'
+  text: 两周了，我一枚工钱都没见着。下回发饷还拿不到，我就走。
   choices:
-    acknowledge: 我知道了。
+    acknowledge: 记下了，我来想办法。

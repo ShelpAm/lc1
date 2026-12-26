@@ -16,6 +16,8 @@ void apply_archery(scene::ModelState &pose, float draw, float release, glm::vec3
                    std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved);
 void apply_punch(scene::ModelState &pose, AttackDirection direction, float phase,
                  std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved);
+void apply_guard(scene::ModelState &pose, float weight,
+                 std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved);
 
 // Per-instance Remiel presentation state; does not affect gameplay or shared clips.
 class RemielMotion {

@@ -1,4 +1,34 @@
+map:
+  world: "World map"
+  region: "Region map"
+  player: "You are here"
+  road: "Road"
+  pin: "My pin"
+  remove_pin: "Right-click to remove"
+  locate: "Find player"
+  explore: "Click to explore    Right-click to add or remove a pin"
+  navigate: "Drag to pan    Scroll to zoom    Right-click to pin or remove"
+  places:
+    - [City, {label: "City", description: "A walled settlement. The marker points to the gate."}]
+    - [Town, {label: "Town", description: "A market town on the overland trade routes."}]
+    - [Village, {label: "Village", description: "A rural settlement of homes and fields."}]
+    - [Fortress, {label: "Fortress", description: "A fortified position guarding a passage."}]
+    - [Port, {label: "Port", description: "A coastal settlement with moorings for ships."}]
+    - [Ruins, {label: "Ruins", description: "Remains of old walls and foundations."}]
+    - [Camp, {label: "Camp", description: "A field camp with tents and supplies."}]
+    - [Farm, {label: "Farm", description: "A homestead with cultivated fields."}]
+    - [Pasture, {label: "Pasture", description: "Fenced grazing ground and livestock shelters."}]
+    - [Mill, {label: "Mill", description: "A workshop where grain is ground into flour."}]
+    - [Station, {label: "Waystation", description: "A roadside stop for passing travellers."}]
+    - [Watchtower, {label: "Watchtower", description: "An elevated lookout over the surrounding roads."}]
+    - [Quarry, {label: "Quarry", description: "A site where stone is cut from the rock."}]
+    - [Fishery, {label: "Fishery", description: "A waterfront yard for drying and mending nets."}]
+    - [Wilderness, {label: "Landmark", description: "A local landmark to help you find your way."}]
 menu:
+  choose_character: "Choose a character"
+  find_character: "Search by name or ID"
+  occupied: "In use"
+  joining: "Joining…"
   title: "lc1 main menu"
   start: "Start Game"
   load: "Load Game"
@@ -149,6 +179,22 @@ inventory:
   save: "Save preset"
   apply: "Apply preset"
   no_presets: "Equipment presets are not available yet."
+construction:
+  names: ["Chest", "Campfire", "Tent", "Fence", "Wooden wall"]
+  placement: ["Click to place blueprint", "Move within 8 m", "Uneven or unsupported", "Space occupied"]
+  tools: "Q Next   T Rotate   Hold L to snap   V Exit"
+  plan: "{0} wood   ·   {1:g} s"
+  work: "RMB Supply   Hold LMB to hammer   J Assign crew"
+  supplies: "Wood {0}/{1}   ·   {2:.1f} s left   ·   Helpers {3}"
+  chest: "{0}   Bag {1}   Chest {2}   ·   Slots {3}/{4}"
+  storage: "K Select item   RMB Store   F Take"
+  clear_site: "Move people and horses clear to finish"
+  approach: "Get closer with a clear line of sight"
+  empty_chest: "Chest and bag are empty"
+  occupied: "Empty the chest to dismantle"
+  remove: "X Dismantle"
+  other: "Other party's structure"
+  missing: "More wood needed"
 hud:
   runtime: "Window size: {0}x{1}\nFPS: {2:.1f}\nLighting: {3}\nExposure: {4:.2f}\nX {5:.2f}  Y {6:.2f}  Z {7:.2f}"
   window: "lc1 · {0} · {1} · Lighting: {2} · Exposure: {3:.2f}"
@@ -162,7 +208,7 @@ hud:
   closed: "Market closed · Open 08:00–18:00"
   sleeping: "Resting  {0:02}:00  |  Move or press F to get up"
   occupancy: ["Vacant", "Full", "Reserved for you"]
-  service_result: ["Done", "Reserve a bed and stand still", "Service unavailable", "Buyer lacks funds", "Seller is out of stock", "Insufficient bag space for the exchange", "Bed already reserved"]
+  service_result: ["Done", "Reserve a bed and stand still", "Service unavailable", "Buyer lacks funds", "Seller is out of stock", "Insufficient bag space for the exchange", "Bed already reserved", "No bounty due to your party"]
   pickup: "Press F to pick up {0}"
   full: "Bag full - cannot pick up {0}"
   prune: "Press F to remove branches"
@@ -286,6 +332,32 @@ formation:
   flexible: Flexible
   face: Face camera heading
 
+journal:
+  title: "Journal [J]"
+  active: "In progress"
+  leads: "Leads"
+  completed: "Completed"
+  lapsed: "Missed"
+  empty: "This page is still blank."
+  date: "Day {0:.0f}    {1:02}:{2:02}"
+  bounty: "The road bounty"
+  delivery: "Empty granaries"
+  farm: "A deed of my own"
+  bounty_lead: "The merchants will pay for a road their wagons can travel in peace.\n\nNext time I find an open market, I'll ask at a stall. I'll write down where the raiders camp and who offered the bounty. That's who I'll need to see for payment."
+  delivery_lead: "I hear some merchants have sold their last sack of grain. They'll pay well for a whole shipment.\n\nI'll check the stalls along the way. If I do find a buyer, I'll have to beat the next caravan there."
+  farm_lead: "With a field of my own I could pack provisions without worrying about the price of grain.\n\nI hear the merchants sell deeds. I'll ask when the market opens. There might even be room to clear another field."
+  accepted: "I took the contract. The raiders are camped at X {1:.0f}, Z {2:.0f}. We'll have to deal with the defenders first. {3} promised {0} Moneta once we hold the camp."
+  cleared: "Nobody in the camp is left standing. Our leader should claim the ground before the raiders recover."
+  secured: "The camp is ours. Best leave a guard here. I'll go back to {0} during trading hours to collect the bounty in person."
+  raided: "Raiders are defending the camp again. We'll have to clear them out before I can collect."
+  lost: "We lost the camp. Our leader will have to take it back before I can collect."
+  paid: "{1} counted out {0} Moneta as promised. Our business is settled."
+  shortage: "There wasn't a sack of grain left at the stall. The merchant offered {1} Moneta for {0} sacks in one delivery. I'll need to get back before fresh supplies arrive."
+  delivered: "I left the sacks at the stall and counted out my payment. All {0} Moneta, down to the last coin."
+  restocked: "By the time I came back, the stall had grain again. The merchant no longer needs my shipment."
+  purchased: "The deed is mine. If I bring {0} units of wood back to this merchant, I can clear the next field too."
+  expanded: "The second field is ready. I can come back for the grain after the harvest."
+
 guide:
   cut: "Equip an axe and left click to cut the trunk"
   title: "Field guide [H]"
@@ -298,7 +370,7 @@ guide:
   empty_ammo: "Out of arrows · B to craft from wood"
   fine: "Wanted by {0} · Fine {1} · R to pay"
   paid: "Paid fine of {0}"
-  health: "HP {0:.0f} / {1:.0f}    B Inventory   R Relations   H Guide"
+  health: "HP {0:.0f} / {1:.0f}    B Inventory   R Relations   O Map   H Guide"
   guard: "Guard"
   nearby: "[R] Nearby people"
   crime: "New fine {0}"
@@ -307,12 +379,12 @@ guide:
   result: ["Done", "Action unavailable", "Insufficient funds", "Not enough bag space", "Missing materials or stock", "Move within 4 m with a clear line of sight", "Hostile parties cannot trade or duel", "Already in a duel", "Requires party leadership", "Assign troops to a group first", "Adjustment unavailable for this formation", "Target unavailable", "Local warrant or low opinion prevents trade", "No arrows to supply"]
   topics: ["Movement", "Combat", "Gathering", "Trade and inns", "Recruiting", "Crime", "Diplomacy", "Command", "Key bindings"]
   pages:
-    - "Move with WASD or arrow keys. Caps Lock toggles walking. Hold Shift to sprint or Ctrl to crouch. C toggles crouch, Z toggles prone and Space jumps.\n\nIn first or third person, hold Left Alt to look around and release to recenter. M changes view, Y toggles camera lock. Space recenters the oblique view. N nods.\n\nPress F to interact. Choose replies with 1–4. F or Esc ends a conversation."
-    - "Equip a weapon in B. Left click to attack. Hold the left button to draw a bow and release to shoot. Fully load a crossbow first. Watch stamina and ammunition. Opening inventory cancels a draw.\n\nSelect wood to craft arrows, ammunition to change arrow type, or a companion to supply arrows."
+    - "Move with WASD or arrow keys. Caps Lock toggles walking. Hold Shift to sprint or Ctrl to crouch. C toggles crouch, Z toggles prone and Space jumps.\n\nIn first or third person, hold Left Alt to look around and release to recenter. M changes view, Y toggles camera lock. Space recenters the oblique view. N nods.\n\nPress F to interact. Choose replies with 1–5. F or Esc ends a conversation."
+    - "Equip a weapon in B. Left-click to attack. Hold the right mouse button to block frontal melee attacks. Blocking cancels a windup. A raised shield covers a wider angle and blocks arrows. Hold the left button to draw a bow and release to shoot. Fully load a crossbow first. Watch stamina and ammunition. Opening inventory cancels a draw.\n\nSelect wood to craft arrows, ammunition to change arrow type, or a companion to supply arrows."
     - "Chop trees with an axe. Follow F prompts to prune and pick up wood. Use a pickaxe to mine, then F to collect pig iron. Ask a blacksmith about smelting, forging helmets and salvaging gear.\n\nB and select wood to craft ten arrows per unit. With a shovel, left click digs and right click fills. Left click toggles a flashlight. Held torches burn."
-    - "Press F facing Rosa in Southfield to trade grain or wood from 08 to 18. Talk to Lucy at the tavern for news, meals, lodging or checkout. Sleep upstairs until 08. Move or press F to wake.\n\nR lets you buy wood for one Moneta from a neutral NPC with stock within 4 m and in sight."
+    - "Press F facing Rosa in Southfield to trade grain or wood from 08 to 18. Talk to Lucy at the tavern for news, meals, lodging or checkout. Sleep upstairs until 08. Move or press F to wake.\n\nR lets you buy wood for one Moneta from a neutral NPC with stock within 4 m and in sight.\n\nPress J to read your journal. Face a merchant and press F to ask about bounties. Browse the offers and choose one to accept. Use Campaign near a merchant to deliver grain or buy and expand a farm. After clearing a camp, the leader can claim it from Campaign while inside. To collect your bounty, press F to speak to the merchant who hired you during trading hours. Discuss bounties and choose Collect bounty for the camp you took."
     - "Speak to potential recruits with F or accept a request to join. B shows party members, gear, wages and payday. Repeated missed payments can drive companions away.\n\nUse Tab to assign groups or disband them to restore free following."
     - "Assault or murder can trigger a warrant. Press R to review charges and pay. You can move while guards pursue you. A defeating guard hit leaves 1 HP and collects the fine. If you cannot pay, detention lasts 5 seconds or 15 with a murder record. Release is automatic."
     - "R lets you challenge a nearby NPC, hold a grudge or forgive. Duels end at first blood, are nonlethal and allow surrender.\n\nUnder Factions, leaders can declare war, make peace, call a truce or ally. Alliances and truces prevent raids. Local warrants or opinion at −50 or below block trade."
-    - "0 selects all, 1–9 select a group. Selection persists. F1 orders, F2 formations, F3 tactics, F4 fire, F6 layout. Use the displayed function keys without holding G.\n\nHold G and left-click a soldier to select their group or drag to select a roster. Right-click ground to move, drag to deploy or click a character to attack, including neutrals. Focus fire holds position. Release G to resume combat. Tab manages groups, commanders and spacing.\n\nThe party treats attacks on its leader as hostile. A neutral NPC’s first nonlethal hit only deals damage. A second hit by that NPC within 5 seconds provokes the party. Select a group or 0 for all. F3 then F6 sets Strict to fight from assigned positions. F3 then F7 sets Flexible (default) to allow autonomous combat and return to formation afterward.\n\nPress F1, then tap F1 to hold here. Hold the second F1 to aim at a rally point on the ground. Release to confirm or press Esc to cancel. 0 then F3 then F2 recalls everyone. Move, retreat and regroup finish before defending. Hold defends within 8 m of the destination, follow within 8 m of the leader. Advance engages along the way."
-    - "B inventory    R relations    H guide    Esc menu    F12 quicksave\nF interact    1–4 replies or services    N nod\nM view    Y lock    Space jump or recenter\nCaps Lock walk/run    Alt free look    Shift sprint    Ctrl / C crouch    Z prone\nLeft click attack or tool    Right click fill    Hold G to command    Tab panel    0–9 groups\n\nDebug: P flight, Space up, Ctrl down. F10 lighting, PageUp / PageDown exposure, F11 input."
+    - "0 selects all, 1–9 select a group. Selection persists. F1 orders, F2 formations, F3 tactics, F4 fire, F6 layout. Use the displayed function keys without holding G.\n\nHold G and left-click a soldier to select their group or drag to command only the selected soldiers. They keep their group assignments. Press a number to select a group again. Right-click ground to move, drag to deploy or click a character to attack, including neutrals. Focus fire holds position. Release G to resume combat. Tab manages groups, commanders and spacing.\n\nThe party treats attacks on its leader as hostile. A neutral NPC’s first nonlethal hit only deals damage. A second hit by that NPC within 5 seconds provokes the party. Select a group or 0 for all. F3 then F6 sets Strict to fight from assigned positions. F3 then F7 sets Flexible (default) to allow autonomous combat and return to formation afterward.\n\nPress F1, then tap F1 to hold here. Hold the second F1 to aim at a rally point on the ground. Release to confirm or press Esc to cancel. 0 then F3 then F2 recalls everyone. Move, retreat and regroup finish before defending. Hold defends within 8 m of the destination, follow within 8 m of the leader. Advance engages along the way."
+    - "V Build    B inventory    R relations    J journal (assign workers when building)    H guide    Esc menu    F12 quicksave\nO opens the map. Tab switches views. Space returns to your position. Hover for details and distance. Right-click to place or remove a pin. Click a pin on the world map to explore its region.\nF interact    1–5 replies    1–4 services    N nod\nM view    Y lock    Space jump or recenter\nCaps Lock walk/run    Alt free look    Shift sprint    Ctrl / C crouch    Z prone\nLeft click attack or tool    Right click guard or fill    Hold G to command    Tab panel    0–9 groups\n\nDebug: P flight, Space up, Ctrl down. F10 lighting, PageUp / PageDown exposure, F11 input."

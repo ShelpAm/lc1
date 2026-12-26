@@ -20,6 +20,7 @@
 #include <fstream>
 #include <imgui.h>
 #include <ranges>
+#include <rfl/enums.hpp>
 #include <rfl/to_view.hpp>
 #include <rfl/yaml.hpp>
 #include <spdlog/spdlog.h>
@@ -36,6 +37,16 @@ struct UiSettingsFile {
     float ui_scale;
     std::optional<std::string> language;
 };
+
+void apply_ui_scale(float scale)
+{
+    // Rebuild from the unscaled defaults so changing the slider never accumulates rounding error.
+    ImGuiStyle scaled_style{};
+    std::ranges::copy(ImGui::GetStyle().Colors, scaled_style.Colors);
+    scaled_style.ScaleAllSizes(scale);
+    scaled_style.FontScaleMain = scale;
+    ImGui::GetStyle() = scaled_style;
+}
 
 float ui_scale()
 {
@@ -814,7 +825,8 @@ GameUi::GameUi(Language language, Translations text) : language_(language), text
 {
 }
 
-GameUi::GameUi(std::filesystem::path settings_file) : settings_file_(std::move(settings_file))
+GameUi::GameUi(std::filesystem::path settings_file, bool local_host)
+    : settings_file_(std::move(settings_file)), local_host_(local_host)
 {
     auto language = Language::English;
     auto stream = std::ifstream{settings_file_};
@@ -852,6 +864,10 @@ std::optional<Translations> read_ui(Language language)
         spdlog::warn("[ui] invalid {}: {}", path.string(), result.error().what());
         return std::nullopt;
     }
+    if (result->map.places.size() != rfl::get_enumerator_array<LocationType>().size()) {
+        spdlog::warn("[ui] incomplete map legend in {}", path.string());
+        return std::nullopt;
+    }
     return std::move(*result);
 }
 } // namespace
@@ -875,6 +891,7 @@ std::u32string hud_codepoints()
     for (auto language : {Language::English, Language::SimplifiedChinese}) {
         if (auto ui = read_ui(language)) {
             rfl::to_view(ui->hud).apply(append);
+            rfl::to_view(ui->construction).apply(append);
             rfl::to_view(ui->guide).apply(append);
             rfl::to_view(ui->formation).apply(append);
             rfl::to_view(ui->save).apply(append);
@@ -953,6 +970,91 @@ void GameUi::toggle_menu()
     }
 }
 
+GameUiActions GameUi::choose_character(WorldSnapshot const &world, WorldNames const &names,
+                                       std::optional<CharacterId> pending)
+{
+    apply_ui_scale(ui_scale_);
+    GameUiActions actions;
+    auto const &menu = text_.menu;
+    auto const size = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowPos({size.x * .5F, size.y * .5F}, ImGuiCond_Always, {.5F, .5F});
+    ImGui::SetNextWindowSize(
+        {std::min(620.F * ui_scale_, size.x * .94F), std::min(540.F * ui_scale_, size.y * .9F)});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {20.F * ui_scale_, 16.F * ui_scale_});
+    ImGui::Begin("###choose_character", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::PopStyleVar();
+    ImGui::TextColored(accent, "%s", menu.choose_character.c_str());
+    ImGui::Spacing();
+    ImGui::SetNextItemWidth(-1);
+    bool const changed =
+        ImGui::InputTextWithHint("##character_search", menu.find_character.c_str(),
+                                 character_search_.data(), character_search_.size());
+    std::string_view query = character_search_.data();
+    std::vector<std::size_t> matches;
+    if (!query.empty()) {
+        for (std::size_t i = 0; i < world.character_count(); ++i) {
+            auto const &c = world.character_at(i);
+            if (names.character(c).contains(query) || std::to_string(c.keyid).contains(query))
+                matches.push_back(i);
+        }
+    }
+    auto const rows = query.empty() ? world.character_count() : matches.size();
+    auto const height =
+        ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() - 8 * ui_scale_;
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, {6 * ui_scale_, 5 * ui_scale_});
+    if (ImGui::BeginTable("##characters", 4,
+                          ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg |
+                              ImGuiTableFlags_SizingStretchProp,
+                          {0, height})) {
+        if (changed)
+            ImGui::SetScrollY(0);
+        ImGui::TableSetupColumn("ID", ImGuiTableColumnFlags_WidthFixed, 65 * ui_scale_);
+        ImGui::TableSetupColumn(text_.inventory.character.c_str(),
+                                ImGuiTableColumnFlags_WidthStretch, 2.F);
+        ImGui::TableSetupColumn(text_.guide.factions.c_str(), ImGuiTableColumnFlags_WidthStretch,
+                                1.F);
+        ImGui::TableSetupColumn("##availability", ImGuiTableColumnFlags_WidthFixed,
+                                108 * ui_scale_);
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableHeadersRow();
+        ImGuiListClipper clip;
+        clip.Begin(static_cast<int>(rows));
+        while (clip.Step())
+            for (int row = clip.DisplayStart; row < clip.DisplayEnd; ++row) {
+                auto const &c = world.character_at(query.empty() ? row : matches[row]);
+                CharacterId id{c.keyid};
+                bool occupied = world.controlled(id);
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::PushID(static_cast<int>(c.keyid));
+                ImGui::BeginDisabled(occupied || c.dead || pending.has_value());
+                if (ImGui::Selectable(std::to_string(c.keyid).c_str(), pending == id,
+                                      ImGuiSelectableFlags_SpanAllColumns))
+                    actions.control_target = id;
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(names.character(c).c_str());
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(text_.character.faction_name(c.faction).c_str());
+                ImGui::TableNextColumn();
+                if (c.dead)
+                    ImGui::TextUnformatted(text_.character.dead.c_str());
+                else if (occupied)
+                    ImGui::TextUnformatted(menu.occupied.c_str());
+                else if (pending == id)
+                    ImGui::TextUnformatted(menu.joining.c_str());
+                ImGui::EndDisabled();
+                ImGui::PopID();
+            }
+        ImGui::EndTable();
+    }
+    ImGui::PopStyleVar();
+    ImGui::Spacing();
+    actions.quit = ImGui::Button(menu.quit.c_str());
+    ImGui::End();
+    return actions;
+}
+
 GameUiActions GameUi::update(GameUiContext const &info)
 {
     character_preview_.reset();
@@ -960,12 +1062,13 @@ GameUiActions GameUi::update(GameUiContext const &info)
     auto const &debug_text = text_.debug;
     auto const &names = info.presentation.dialogs(language_).names();
 
-    // Rebuild from the unscaled defaults so changing the slider never accumulates rounding error.
-    ImGuiStyle scaled_style{};
-    std::ranges::copy(ImGui::GetStyle().Colors, scaled_style.Colors);
-    scaled_style.ScaleAllSizes(ui_scale_);
-    scaled_style.FontScaleMain = ui_scale_;
-    ImGui::GetStyle() = scaled_style;
+    apply_ui_scale(ui_scale_);
+
+    if (map_.open()) {
+        auto const position = info.world.player(info.player_id).pose.position();
+        map_.draw(info.presentation.continent(), {position.x, position.z}, text_);
+        return actions;
+    }
 
     if (state_ == State::InGame) {
         auto const &archer = info.world.player(info.player_id);
@@ -1016,17 +1119,20 @@ GameUiActions GameUi::update(GameUiContext const &info)
         ImGui::Begin((debug_text.title + "###debug_title").c_str());
         auto const minutes = static_cast<int>(info.presentation.time_of_day() * 60.0);
         show_text(debug_text.time, minutes / 60, minutes % 60);
-        ImGui::TextUnformatted(debug_text.speed.c_str());
-        ImGui::SameLine();
-        float rate = info.presentation.time_rate();
-        ImGui::SetNextItemWidth(90.0F * ui_scale_);
-        bool changed = ImGui::InputFloat("##time-rate-input", &rate, 0, 0, "%.2f");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(180.0F * ui_scale_);
-        changed |= ImGui::SliderFloat("##time-rate-slider", &rate, 0.01F, 100.0F, "%.2fx",
-                                      ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
-        if (changed && std::isfinite(rate))
-            actions.time_rate = std::clamp(rate, 0.01F, 100.0F);
+        if (local_host_) {
+            ImGui::TextUnformatted(debug_text.speed.c_str());
+            ImGui::SameLine();
+            float rate = info.presentation.time_rate();
+            ImGui::SetNextItemWidth(90.0F * ui_scale_);
+            bool changed = ImGui::InputFloat("##time-rate-input", &rate, 0, 0, "%.2f");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(180.0F * ui_scale_);
+            changed |=
+                ImGui::SliderFloat("##time-rate-slider", &rate, 0.01F, 100.0F, "%.2fx",
+                                   ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+            if (changed && std::isfinite(rate))
+                actions.time_rate = std::clamp(rate, 0.01F, 100.0F);
+        }
         float flight_speed = info.debug_flight_speed;
         if (ImGui::SliderFloat((debug_text.flight + "###debug_flight").c_str(), &flight_speed, 0.1F,
                                100.0F, "%.2fx",
@@ -1041,27 +1147,29 @@ GameUiActions GameUi::update(GameUiContext const &info)
                                                             : debug_text.clear.c_str(),
                           info.presentation.water_depth(pose.position()));
             show_text(debug_text.collapsed, info.world.terrain.ruins().size());
-            ImGui::SliderFloat((debug_text.ahead + "###debug_ahead").c_str(), &brush_distance_, 0,
-                               5, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat((debug_text.height + "###debug_height").c_str(), &brush_height_, -3,
-                               3, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat((debug_text.radius + "###debug_radius").c_str(), &brush_radius_,
-                               0.25F, 2, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat((debug_text.power + "###debug_power").c_str(), &brush_power_, 1, 25,
-                               "%.1f", ImGuiSliderFlags_AlwaysClamp);
-            auto const point =
-                pose.position() + pose.heading() * brush_distance_ + glm::vec3(0, brush_height_, 0);
-            bool const dig = ImGui::Button((debug_text.dig + "###debug_dig").c_str());
-            ImGui::SameLine();
-            bool const fill = ImGui::Button((debug_text.fill + "###debug_fill").c_str());
-            if (dig || fill)
-                actions.terrain_edit = TerrainEdit{
-                    point,
-                    point,
-                    brush_radius_,
-                    brush_power_,
-                    dig ? TerrainMaterial::Air : TerrainMaterial::Soil,
-                    brush_distance_ > 0 ? point - pose.eye_position() : glm::vec3{0, -1, 0}};
+            if (local_host_) {
+                ImGui::SliderFloat((debug_text.ahead + "###debug_ahead").c_str(), &brush_distance_,
+                                   0, 5, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::SliderFloat((debug_text.height + "###debug_height").c_str(), &brush_height_,
+                                   -3, 3, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::SliderFloat((debug_text.radius + "###debug_radius").c_str(), &brush_radius_,
+                                   0.25F, 2, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::SliderFloat((debug_text.power + "###debug_power").c_str(), &brush_power_, 1,
+                                   25, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+                auto const point = pose.position() + pose.heading() * brush_distance_ +
+                                   glm::vec3(0, brush_height_, 0);
+                bool const dig = ImGui::Button((debug_text.dig + "###debug_dig").c_str());
+                ImGui::SameLine();
+                bool const fill = ImGui::Button((debug_text.fill + "###debug_fill").c_str());
+                if (dig || fill)
+                    actions.terrain_edit = TerrainEdit{
+                        point,
+                        point,
+                        brush_radius_,
+                        brush_power_,
+                        dig ? TerrainMaterial::Air : TerrainMaterial::Soil,
+                        brush_distance_ > 0 ? point - pose.eye_position() : glm::vec3{0, -1, 0}};
+            }
         }
         int density = info.presentation.grass_density();
         auto const density_label = std::format("{}%%", density * 25);
@@ -1088,14 +1196,16 @@ GameUiActions GameUi::update(GameUiContext const &info)
             ImGui::EndDisabled();
         }
         clouds(info.clouds, debug_text);
-        if (ImGui::Button((text_.save.open + "###save_open").c_str()))
-            open_save(info.current_save == quick_save_slot ? std::string_view{}
-                                                           : info.current_save);
-        if (ImGui::Button((text_.save.load_title + "###save_load_title").c_str())) {
-            open_load();
-            actions.refresh_saves = true;
+        if (local_host_) {
+            if (ImGui::Button((text_.save.open + "###save_open").c_str()))
+                open_save(info.current_save == quick_save_slot ? std::string_view{}
+                                                               : info.current_save);
+            if (ImGui::Button((text_.save.load_title + "###save_load_title").c_str())) {
+                open_load();
+                actions.refresh_saves = true;
+            }
+            ImGui::TextUnformatted(save_status().c_str());
         }
-        ImGui::TextUnformatted(save_status().c_str());
         auto const &interaction_target = info.world.players.at(info.player_id).interaction_target;
         show_text(debug_text.target,
                   interaction_target ? names.character(info.world.character(*interaction_target))
@@ -1116,7 +1226,7 @@ GameUiActions GameUi::update(GameUiContext const &info)
         ImGui::Begin((text_.menu.title + "###menu_title").c_str(), nullptr, menu_flags);
         if (ImGui::Button((text_.menu.start + "###menu_start").c_str()))
             actions.start = true; // TODO
-        if (ImGui::Button((text_.menu.load + "###menu_load").c_str())) {
+        if (local_host_ && ImGui::Button((text_.menu.load + "###menu_load").c_str())) {
             open_load();
             actions.refresh_saves = true;
         }
@@ -1218,6 +1328,9 @@ std::vector<ScreenTextItem> GameUi::screen_labels(WorldSnapshot const &world, Pl
                                                   WorldPresentation const &presentation,
                                                   FrameExtent extent) const
 {
+    if (map_.open())
+        return {};
+
     auto const [w, h] = extent;
     auto const &atlas = presentation.font().atlas();
     auto const &hud = text_.hud;
@@ -1243,7 +1356,9 @@ std::vector<ScreenTextItem> GameUi::screen_labels(WorldSnapshot const &world, Pl
     };
     auto const metrics = text::measure_text(atlas, runtime_info.text, runtime_info.line_height,
                                             runtime_info.max_width);
-    runtime_info.position = {w - metrics.width - margin, margin};
+    float const runtime_top =
+        gameplay_enabled() && !map_.pins().empty() ? TravelMap::guidance_height * scale : margin;
+    runtime_info.position = {w - metrics.width - margin, runtime_top};
     labels.push_back(std::move(runtime_info));
 
     // Leave the top centre clear for the health bar.
@@ -1251,8 +1366,9 @@ std::vector<ScreenTextItem> GameUi::screen_labels(WorldSnapshot const &world, Pl
     auto add_hud = [&](std::string message) {
         if (message.empty())
             return;
-        float const available =
-            y < margin + metrics.height ? std::max(1.F, width - metrics.width - margin) : width;
+        float const available = y < runtime_top + metrics.height
+                                    ? std::max(1.F, width - metrics.width - margin)
+                                    : width;
         labels.push_back({.text = std::move(message),
                           .position = {margin, y},
                           .line_height = hud_height,
@@ -1285,7 +1401,8 @@ std::vector<ScreenTextItem> GameUi::screen_labels(WorldSnapshot const &world, Pl
             break;
         }
     add_hud(std::move(roster));
-    add_hud(save_status());
+    if (local_host_)
+        add_hud(save_status());
     if (character.pose.debug_flying)
         add_hud(hud.flight);
     auto const *dialog = player.dialog ? &*player.dialog : nullptr;
@@ -1337,7 +1454,7 @@ std::vector<ScreenTextItem> GameUi::screen_labels(WorldSnapshot const &world, Pl
             message = format_text(hud.sleeping, hour);
         else if (v.point == ServicePoint::Market)
             message = v.open ? format_text(hud.market, hour, v.stock, v.grain, v.coins, v.price,
-                                           v.price - 1, v.wood_stock, v.wood_held)
+                                           v.buyback, v.wood_stock, v.wood_held)
                              : hud.closed;
         else if (v.point == ServicePoint::Counter)
             message =
@@ -1466,11 +1583,20 @@ void GameUi::gameplay_feedback(GameUiContext const &info)
     auto const *viewport = ImGui::GetMainViewport();
     auto const &party = world.party(actor.party_id);
     auto const &player = world.players.at(info.player_id);
+    float top = 12 * ui_scale_;
+    float bottom = 18 * ui_scale_;
+    if (gameplay_enabled() && !map_.pins().empty()) {
+        auto const position = actor.pose.position();
+        auto const heading = info.player_view.camera().heading();
+        auto const scale = ui_scale_ / default_ui_scale;
+        map_.draw_guidance({position.x, position.z}, {heading.x, heading.z}, scale);
+        top = bottom = TravelMap::guidance_height * scale;
+    }
     if (!command_overlay() && !player.dialog && !player.service && !actor.dead && !detained &&
-        party.leader() == player.character_id && !party.formations().empty()) {
+        party.leader() == player.character_id && (selection_ || !party.formations().empty())) {
         auto const &labels = text_.formation;
         ImGui::SetNextWindowPos({viewport->WorkPos.x + viewport->WorkSize.x * .5F,
-                                 viewport->WorkPos.y + viewport->WorkSize.y - 18 * ui_scale_},
+                                 viewport->WorkPos.y + viewport->WorkSize.y - bottom},
                                 ImGuiCond_Always, {.5F, 1});
         ImGui::SetNextWindowBgAlpha(.8F);
         if (ImGui::Begin("##groups", nullptr,
@@ -1483,10 +1609,17 @@ void GameUi::gameplay_feedback(GameUiContext const &info)
                     ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + width + 24 * ui_scale_ <
                         viewport->WorkSize.x * .9F)
                     ImGui::SameLine(0, 18 * ui_scale_);
-                ImGui::TextColored(group_ == number ? ImVec4{1, .76F, .32F, 1}
-                                                    : ImGui::GetStyleColorVec4(ImGuiCol_Text),
+                ImGui::TextColored(!selection_ && group_ == number
+                                       ? ImVec4{1, .76F, .32F, 1}
+                                       : ImGui::GetStyleColorVec4(ImGuiCol_Text),
                                    "%s", label.c_str());
             };
+            if (selection_) {
+                ImGui::TextColored(
+                    {1, .76F, .32F, 1}, "%s",
+                    format_text(labels.selected, selection_->members.size()).c_str());
+                ImGui::SameLine(0, 18 * ui_scale_);
+            }
             group_label(0, "0  " + labels.all);
             for (auto const &unit : party.formations()) {
                 group_label(unit.number,
@@ -1502,7 +1635,7 @@ void GameUi::gameplay_feedback(GameUiContext const &info)
         ImGui::End();
     }
     ImGui::SetNextWindowPos(
-        {viewport->WorkPos.x + viewport->WorkSize.x * .5F, viewport->WorkPos.y + 12 * ui_scale_},
+        {viewport->WorkPos.x + viewport->WorkSize.x * .5F, viewport->WorkPos.y + top},
         ImGuiCond_Always, {.5F, 0});
     auto const &feedback = player.feedback;
     if (hit_seconds_ > 0 && !actor.dead && !detained) {
@@ -1550,6 +1683,28 @@ void GameUi::gameplay_feedback(GameUiContext const &info)
     ImGui::End();
 }
 
+void GameUi::panel_keys(GameInputRouter const &router)
+{
+    if (router.pressed(GameAction::ToggleMap))
+        map_.toggle();
+    else if (router.pressed(GameAction::SwitchMapView))
+        map_.switch_view();
+    else if (router.pressed(GameAction::RecenterMap))
+        map_.recenter();
+    else if (router.pressed(GameAction::ClosePlayerInfo))
+        player_info_opened_ = false;
+    else if (router.pressed(GameAction::ToggleJournal))
+        toggle_player_info(Page::Journal);
+    else if (router.pressed(GameAction::ToggleGuide))
+        toggle_player_info(Page::Guide);
+    else if (router.pressed(GameAction::ToggleRelations))
+        toggle_player_info(Page::Relations);
+    else if (router.pressed(GameAction::TogglePlayerInfo))
+        toggle_player_info();
+    else if (router.pressed(GameAction::ToggleMenu))
+        toggle_menu();
+}
+
 void GameUi::toggle_player_info(Page page)
 {
     if (state_ != State::InGame || save_open_ || load_open_)
@@ -1580,7 +1735,10 @@ void GameUi::player_info(GameUiContext const &info, GameUiActions &actions)
     ImGui::PushStyleColor(ImGuiCol_Header, IM_COL32(104, 86, 55, 255));
     PanelText const labels{text_.character, text_.inventory, info.presentation.dialogs(language_),
                            text_.save.cancel};
-    auto const &title = page_ == Page::Guide       ? text_.guide.title
+    std::string const campaign_title = language_ == Language::English ? "Campaign" : "征途";
+    auto const &title = page_ == Page::Journal     ? text_.journal.title
+                        : page_ == Page::Campaign  ? campaign_title
+                        : page_ == Page::Guide     ? text_.guide.title
                         : page_ == Page::Relations ? text_.debug.relations
                         : page_ == Page::Factions  ? text_.guide.factions
                                                    : text_.character.title;
@@ -1600,6 +1758,12 @@ void GameUi::player_info(GameUiContext const &info, GameUiActions &actions)
         tab(Page::Factions, guide.factions);
         ImGui::SameLine();
         tab(Page::Guide, guide.title);
+        ImGui::SameLine();
+        tab(Page::Journal, text_.journal.title);
+        if (info.world.campaign) {
+            ImGui::SameLine();
+            tab(Page::Campaign, campaign_title);
+        }
         ImGui::Separator();
         auto const &feedback = info.world.players.at(info.player_id).feedback;
         if (feedback.remaining > 0)
@@ -1613,7 +1777,9 @@ void GameUi::player_info(GameUiContext const &info, GameUiActions &actions)
         };
         using enum SocialAction;
 
-        if (page_ == Page::Guide) {
+        if (page_ == Page::Journal)
+            journal(info);
+        else if (page_ == Page::Guide) {
             ImGui::InputTextWithHint("##guide", guide.search.c_str(), guide_search_.data(),
                                      guide_search_.size());
             std::string_view query{guide_search_.data()};
@@ -1642,6 +1808,215 @@ void GameUi::player_info(GameUiContext const &info, GameUiActions &actions)
                 }
             }
             ImGui::EndChild();
+        }
+        else if (page_ == Page::Campaign && info.world.campaign) {
+            auto const &world = info.world;
+            auto const &actor = world.player(info.player_id);
+            auto const &state = *world.campaign;
+            auto const &view = *world.players.at(info.player_id).campaign;
+            auto const x = actor.keyid;
+            auto const en = language_ == Language::English;
+            auto command = [&](char const *label, SocialAction action, unsigned target,
+                               unsigned item = 0) {
+                ImGui::PushID(static_cast<int>(target));
+                ImGui::PushID(static_cast<int>(item));
+                if (ImGui::SmallButton(label))
+                    actions.social = SocialRequest{action, target, item};
+                ImGui::PopID();
+                ImGui::PopID();
+            };
+            ImGui::Text("Moneta  %u", actor.bag.quantity_of(game::moneta.keyid));
+            if (view.escape) {
+                command(format_text(en ? "Escape to market (-{} max)" : "逃往市场（最多损失 {}）",
+                                    Campaign::max_escape_cost)
+                            .c_str(),
+                        Escape, x);
+            }
+            else if (auto horse = state.horse_for(x)) {
+                ImGui::SameLine();
+                if (horse->dead())
+                    ImGui::TextDisabled("%s", en ? "Horse killed" : "坐骑已死亡");
+                else {
+                    ImGui::Text(en ? "Horse  %.0f / %.0f HP" : "坐骑  %.0f / %.0f HP", horse->hp(),
+                                Horse::max_health);
+                    if (horse->rider && view.ride)
+                        command(en ? "Dismount [E]" : "下马 [E]", Ride, x);
+                    else if (!horse->rider) {
+                        auto distance = glm::distance(actor.pose.position(), horse->position());
+                        ImGui::Text(en ? "Horse  %.1f m   X %.1f  Z %.1f"
+                                       : "马匹  %.1f 米   X %.1f  Z %.1f",
+                                    distance, horse->x, horse->z);
+                        if (view.ride) {
+                            ImGui::SameLine();
+                            command(en ? "Mount [E]" : "上马 [E]", Ride, x);
+                        }
+                    }
+                }
+            }
+            ImGui::SeparatorText(en ? "Markets" : "市场");
+            for (auto const &m : view.markets) {
+                auto const &v = world.character({m.vendor});
+                auto const distance = glm::distance(actor.pose.position(), v.pose.position());
+                ImGui::Text("%s   %.0f m   X %.0f   Z %.0f", names.character(v).c_str(), distance,
+                            v.pose.position().x, v.pose.position().z);
+                if (!m.accessible)
+                    continue;
+                ImGui::PushID(static_cast<int>(m.vendor));
+                if (m.buy_horse)
+                    command(format_text(en ? "Buy horse  {}" : "买马  {}", Campaign::horse_price)
+                                .c_str(),
+                            BuyHorse, m.vendor);
+                if (m.buy_land)
+                    command(format_text(en ? "Buy farm  {}" : "购买农田  {}", Holding::land_price)
+                                .c_str(),
+                            PurchaseLand, m.vendor);
+                if (m.expand) {
+                    ImGui::Text(en ? "Fields %u   Grain %u" : "农田 %u   存粮 %u", m.fields,
+                                m.harvest);
+                    command(format_text(en ? "Expand (-{} wood)" : "开垦（木材 {}）",
+                                        Holding::wood_per_field)
+                                .c_str(),
+                            ExpandFarm, m.vendor);
+                    if (m.harvest) {
+                        ImGui::SameLine();
+                        command(en ? "Harvest" : "收粮", Harvest, m.vendor);
+                    }
+                }
+                if (m.delivery) {
+                    command(
+                        format_text(en ? "Supply {} grain  +{}" : "缺粮委托  交付 {} 袋粮食  +{}",
+                                    Holding::delivery_quantity, m.delivery)
+                            .c_str(),
+                        Deliver, m.vendor);
+                }
+                if (!ImGui::TreeNodeEx(en ? "Trade" : "买卖商品", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    ImGui::PopID();
+                    continue;
+                }
+                ImGui::TextDisabled(en ? "Available space  %.2f kg" : "背包剩余容量  %.2f kg",
+                                    (actor.bag.max_weight() - actor.bag.total_weight()) / 1000.);
+                if (ImGui::BeginTable("trade", 6,
+                                      ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) {
+                    ImGui::TableSetupColumn(en ? "Item" : "商品",
+                                            ImGuiTableColumnFlags_WidthStretch, 2);
+                    ImGui::TableSetupColumn(en ? "Stock" : "库存");
+                    ImGui::TableSetupColumn(en ? "Carried" : "持有");
+                    ImGui::TableSetupColumn(en ? "Per trade" : "每次交易数量");
+                    ImGui::TableSetupColumn(en ? "Buy" : "买入");
+                    ImGui::TableSetupColumn(en ? "Sell" : "卖出");
+                    ImGui::TableHeadersRow();
+                    for (auto const &[id, held, stock, price] : m.items) {
+                        ImGui::TableNextRow();
+                        ImGui::TableNextColumn();
+                        ImGui::TextUnformatted(labels.messages.item_name(id).c_str());
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%u", stock);
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%u", held);
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%u", price.quantity);
+                        ImGui::TableNextColumn();
+                        ImGui::BeginDisabled(stock < price.quantity);
+                        command(format_text(en ? "Buy {}" : "买 {}", price.buy).c_str(), Buy,
+                                m.vendor, id);
+                        ImGui::EndDisabled();
+                        ImGui::TableNextColumn();
+                        ImGui::BeginDisabled(held < price.quantity);
+                        command(format_text(en ? "Sell {}" : "卖 {}", price.sell).c_str(), Sell,
+                                m.vendor, id);
+                        ImGui::EndDisabled();
+                    }
+                    ImGui::EndTable();
+                }
+                ImGui::TreePop();
+                ImGui::PopID();
+            }
+            for (auto id : view.ransoms) {
+                ImGui::TextUnformatted(names.character(world.character({id})).c_str());
+                ImGui::SameLine();
+                command(format_text(en ? "Ransom  +{}" : "交俘领赎金  +{}", Campaign::ransom_fee)
+                            .c_str(),
+                        Ransom, id);
+            }
+            ImGui::SeparatorText(en ? "Outposts" : "据点");
+            ImGui::TextWrapped(
+                en ? "Ask a merchant about bounties [F]. Claim the camp and return to the same "
+                     "merchant to choose Collect bounty. Station troops for daily income."
+                   : "面向商人按 F "
+                     "询问悬赏。占领据点后，找原发单人谈悬赏，选择「领取赏金」。驻军每天获得收入"
+                     "。");
+            if (ImGui::BeginTable("camps", 5,
+                                  ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+                ImGui::TableSetupColumn(en ? "Camp (X, Z)" : "据点 (X, Z)");
+                ImGui::TableSetupColumn(en ? "Raiders" : "匪徒");
+                ImGui::TableSetupColumn(en ? "Control" : "归属");
+                ImGui::TableSetupColumn(en ? "Bounty" : "悬赏");
+                ImGui::TableSetupColumn(en ? "Contract" : "委托");
+                ImGui::TableHeadersRow();
+                for (auto const &camp : view.camps) {
+                    auto const count = camp.defenders;
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::Text("#%u   (%.0f, %.0f)", camp.party, camp.center.x, camp.center.y);
+                    ImGui::TableNextColumn();
+                    ImGui::Text("%u", count);
+                    ImGui::TableNextColumn();
+                    if (camp.ruler == actor.party_id)
+                        ImGui::TextColored(accent, "%s", en ? "Your party" : "我方");
+                    else if (camp.ruler)
+                        ImGui::Text("%s",
+                                    format_text(labels.character.party_id, camp.ruler).c_str());
+                    else
+                        ImGui::TextUnformatted(count ? (en ? "Raiders" : "匪帮")
+                                                     : (en ? "Vacant" : "无人驻守"));
+                    ImGui::TableNextColumn();
+                    if (camp.reward)
+                        ImGui::Text("%u", camp.reward);
+                    ImGui::TableNextColumn();
+                    if (camp.accepted)
+                        ImGui::TextColored(accent, "%s", en ? "Accepted" : "已接取");
+                    if (camp.claim == ActionResult::Done)
+                        command(en ? "Claim" : "占领", Claim, camp.party);
+                }
+                ImGui::EndTable();
+            }
+            ImGui::SeparatorText(en ? "Within 4 m" : "附近 4 米");
+            for (auto const &entry : view.nearby) {
+                auto y = entry.id;
+                auto const &other = world.character({y});
+                auto const &report = entry.report;
+                bool down = entry.wounded;
+                if (!ImGui::CollapsingHeader(std::format("{}{}  Lv.{}  {:.0f} HP###near{}",
+                                                         other.dead ? (en ? "Loot   " : "搜尸   ")
+                                                         : down ? (en ? "Wounded   " : "重伤   ")
+                                                                : "",
+                                                         names.character(other), other.level,
+                                                         other.health, y)
+                                                 .c_str()))
+                    continue;
+                if (report) {
+                    ImGui::Text(en ? "Trust %d" : "好感 %d", report->trust);
+                    if (report->camp)
+                        ImGui::Text(en ? "Heard of your victory at #%u" : "听说你攻下了 %u 号据点",
+                                    report->camp);
+                }
+                if (entry.capture)
+                    command(en ? "Capture" : "俘获", Capture, y);
+                if (entry.tend)
+                    command(en ? "Treat (-1 meal)" : "救治（便当 1）", Tend, y);
+                for (auto const &[id, qty] : entry.items) {
+                    if (entry.supply)
+                        command(format_text(en ? "Give {}" : "交给队员 {}",
+                                            labels.messages.item_name(id))
+                                    .c_str(),
+                                Supply, y, id);
+                    else
+                        command(format_text(en ? "Loot {} x{}" : "搜取 {} x{}",
+                                            labels.messages.item_name(id), qty)
+                                    .c_str(),
+                                Loot, y, id);
+                }
+            }
         }
         else if (page_ == Page::Relations) {
             auto const &world = info.world;
@@ -1751,11 +2126,8 @@ void GameUi::player_info(GameUiContext const &info, GameUiActions &actions)
                 while (rows.Step())
                     for (int i = rows.DisplayStart; i < rows.DisplayEnd; ++i) {
                         auto const &candidate = info.world.character_at(i);
-                        bool const occupied =
-                            std::ranges::any_of(info.world.players, [&](auto const &entry) {
-                                return entry.second.character_id == CharacterId{candidate.keyid} &&
-                                       candidate.keyid != controlled.keyid;
-                            });
+                        bool const occupied = candidate.keyid != controlled.keyid &&
+                                              info.world.controlled({candidate.keyid});
                         ImGui::BeginDisabled(candidate.dead || occupied);
                         auto const label =
                             std::format("{}###{}", labels.messages.names().character(candidate),
@@ -1836,7 +2208,13 @@ std::optional<CharacterPreviewRequest> GameUi::character_preview() const
 
 bool GameUi::gameplay_enabled() const
 {
-    return state_ == State::InGame && !save_open_ && !load_open_ && !player_info_opened_;
+    return state_ == State::InGame && !save_open_ && !load_open_ && !player_info_opened_ &&
+           !map_.open();
+}
+
+TravelMap const &GameUi::map() const
+{
+    return map_;
 }
 
 void GameUi::open_load()

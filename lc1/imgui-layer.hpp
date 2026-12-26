@@ -27,6 +27,8 @@ class ImGuiLayer {
     std::uint64_t register_texture(vk::ImageView image);
     void begin_frame();
     void end_frame();
+    static void draw(CommandBuffer &commands, RenderTarget const &target,
+                     vk::AttachmentLoadOp load);
     void add_pass(RenderGraph &graph, RenderTarget const &target);
 
   private:

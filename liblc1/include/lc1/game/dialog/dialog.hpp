@@ -19,7 +19,23 @@ namespace lc1 {
 class Character;
 
 enum class DialogRole { Talker, Target };
-enum class DialogCondition { Always, CanRecruit, CanBeRecruited, SameParty, WantsPay, CanCommand };
+enum class DialogCondition {
+    Always,
+    CanRecruit,
+    CanBeRecruited,
+    SameParty,
+    WantsPay,
+    CanCommand,
+    TalkerHurt,
+    TargetHurt,
+    TargetWaiting,
+    TargetHasShield,
+    TargetHasSpear,
+    TargetHasBow,
+    TargetOutOfArrows,
+    TargetCaptive,
+    TargetOwedPay
+};
 enum class DialogAction {
     None,
     Recruit,
@@ -38,7 +54,8 @@ enum class DialogAction {
     BuyMeal,
     RentBed,
     CheckOut,
-    TreatTraveller
+    TreatTraveller,
+    CollectBounty
 };
 enum class DialogTrigger { Interaction, Nearby };
 
@@ -60,6 +77,7 @@ struct DialogNode {
     DialogRole respondent;
     std::vector<DialogChoice> choices;
     rfl::DefaultVal<std::uint32_t> salvage_item{};
+    rfl::DefaultVal<Bulletin> bulletin{Bulletin::None};
 };
 
 struct DialogScript {
@@ -79,6 +97,7 @@ struct DialogRule {
     std::string dialog;
     rfl::DefaultVal<std::uint32_t> minimum_target_renown{0};
     rfl::DefaultVal<float> idle_chat_interval{0};
+    rfl::DefaultVal<std::vector<std::string>> openings{};
 };
 
 struct DialogSettings {
@@ -139,8 +158,14 @@ class Dialog {
 
     DialogLine line(std::string_view dialog_id) const;
 
-    std::size_t response_count() const { return state_.visible_choices.size(); }
+    // The world supplies offers only for player-initiated conversations with a merchant.
+    void offer_bounties(std::vector<DialogBounty> offers);
+    DialogBounty const *bounty_request(Character const &actor, int response_index) const;
+    void resolve_bounty(bool success);
 
+    std::size_t response_count() const;
+
+    Bulletin bulletin() const;
     std::string_view current_node_id() const;
     std::string_view response_id(std::size_t index) const;
     DialogAction response_action(std::size_t index) const;
@@ -148,13 +173,17 @@ class Dialog {
     void clear();
 
   private:
+    friend class DialogSystem;
+    // Only the catalog can supply a validated alternative to the script entry.
+    bool start(Character &talker, Character &target, std::string_view opening);
+    std::span<std::string_view const> bounty_choices() const;
     Character *participant(DialogRole role) const;
     bool available(DialogChoice const &choice) const;
     void enter(std::string_view node_id);
     void refresh(bool quantity_changed = false);
 
     struct DialogState {
-        std::size_t node_index{};
+        std::size_t node_index{}, opening_index{};
         std::vector<std::size_t> visible_choices;
         std::optional<std::size_t> pending_choice;
         float elapsed{};
@@ -162,6 +191,8 @@ class Dialog {
         Character *target{};
         Character *talker{};
         std::vector<DialogDetail> details;
+        std::vector<DialogBounty> bounties;
+        std::optional<std::size_t> bounty_index;
         std::uint32_t salvage_quantity{1}, salvage_held{}, salvage_reward{};
     };
 
@@ -222,6 +253,8 @@ class DialogSystem {
     // Stable list nodes; remove both entries before erasing their session.
     std::unordered_map<Character const *, Session *> participant_sessions_;
     std::unordered_map<std::uint32_t, float> cooldowns_;
+    // Rules are borrowed from the immutable catalog_. Each speaker advances independently.
+    std::unordered_map<DialogRule const *, std::unordered_map<std::uint32_t, std::size_t>> visits_;
     float initial_delay_;
     double ambient_seconds_ = 0;
     // Scratch buffers only: roster borrows are released before update returns.

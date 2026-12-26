@@ -1,10 +1,13 @@
 #pragma once
+#include "lc1/game/character/archery.hpp"
+#include "lc1/game/character/condition.hpp"
+#include "lc1/game/character/health.hpp"
+#include "lc1/game/character/loadout.hpp"
+#include "lc1/game/character/melee-attack.hpp"
 #include "lc1/game/party/service.hpp"
+#include "lc1/game/physics/hitbox.hpp"
 
 #include "lc1/game/simulation-settings.hpp"
-
-#include "lc1/game/world/ore-node.hpp"
-#include "lc1/game/world/tree.hpp"
 
 #include "lc1/game/character/animation-motion.hpp"
 #include "lc1/game/character/bag.hpp"
@@ -20,13 +23,10 @@
 #include "lc1/game/character/weapon.hpp"
 #include "lc1/game/party/companion-order.hpp"
 #include "lc1/game/physics/character-motion.hpp"
-#include "lc1/game/physics/world-collision.hpp"
 #include "lc1/scene/transform.hpp"
 
 #include <cstddef>
 #include <cstdint>
-#include <functional>
-#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -39,8 +39,14 @@ namespace lc1 {
 class AiCharacterController;
 
 class Continent;
-struct GroundBounds;
+class WorldCollision;
+struct Tree;
+struct OreNode;
 class CharacterGrid;
+struct PlayerMotion;
+glm::vec3 horizontal_direction(float degrees);
+glm::vec3 walking_direction(glm::vec3 direction);
+float turn_yaw(float yaw, glm::vec3 direction, float max_degrees);
 class Equipment;
 class Faction;
 class Interactable;
@@ -70,8 +76,9 @@ struct CharacterInit {
     float courage = .5F, morale = 1.F;
     bool routing = false;
 
-    std::map<EquipmentType, Equipment *> equipment{};
+    Loadout::Slots equipment{};
     Weapon *main_hand = nullptr;
+    std::uint32_t stowed_bow{};
     ModelConfig model{};
 
     std::optional<AnimationMotion> animation_motion{};
@@ -107,15 +114,24 @@ class Character {
     std::string const &name() const;
     Gender gender() const;
     int age() const;
-    Party *party() const;
+
+    Party *party() const { return party_; }
 
     CombatBehavior combat_behavior() const { return combat_behavior_; }
 
-    float courage() const { return courage_; }
+    Morale const &morale() const { return morale_; }
 
-    float morale() const { return morale_; }
+    Stamina const &stamina() const { return stamina_; }
 
-    bool routing() const { return routing_; }
+    Health::Reading health() const { return health_.read(level_.max_health()); }
+
+    Posture const &posture() const { return posture_; }
+
+    Archery const &archery() const { return archery_; }
+
+    MeleeAttack const &melee() const { return melee_; }
+
+    Loadout const &loadout() const { return loadout_; }
 
     void adjust_morale(float delta, float discipline = 0);
 
@@ -127,9 +143,9 @@ class Character {
 
     std::uint32_t renown() const { return renown_; }
 
-    std::map<EquipmentType, Equipment *> const &equipment() const;
-    Weapon *main_hand() const;
-    bool blocks_with_shield(glm::vec3 source) const;
+    bool guarding() const { return guarding_ && can_block(); }
+
+    bool blocks_attack(glm::vec3 source, IncomingAttack attack) const;
     ModelConfig const &model_config() const;
 
     std::shared_ptr<ModelConfig const> const &shared_model_config() const;
@@ -138,53 +154,40 @@ class Character {
 
     ControlStyle control_style() const { return control_style_; }
 
-    float health_lost() const;
+    Hitbox hitbox() const;
+
+    Fall const &fall() const { return fall_; }
+
     float base_walk_speed() const;
     float run_speed_bonus() const;
-    float max_health() const;
-    float health() const;
     float strenth() const;
     float agility() const;
     float walk_speed() const;
     float run_speed() const;
     float sprint_speed() const;
-    CharacterId id() const;
+    PlayerMotion player_motion() const;
 
-    std::uint64_t attack_sequence() const;
+    CharacterId id() const { return CharacterId{keyid_}; }
 
-    AttackDirection attack_direction() const { return attack_direction_; }
-
-    bool preparing_attack() const { return preparing_attack_ || bow_draw_.has_value(); }
-
-    std::optional<float> bow_draw() const { return bow_draw_; }
-
-    glm::vec3 bow_aim() const { return bow_aim_; }
-
-    unsigned archery() const { return archery_; }
+    bool preparing_attack() const { return melee_.preparing() || archery_.draw().has_value(); }
 
     void practice_archery()
     {
         wake();
-        if (archery_ < 100)
-            ++archery_;
+        archery_.practice();
     }
-
-    float stamina() const { return stamina_; }
-
-    float bow_release() const { return bow_release_; }
-
-    glm::vec2 requested_move() const { return requested_move_; }
 
     glm::vec3 velocity() const { return velocity_; }
 
-    std::uint32_t ammunition() const;
+    std::uint32_t ammunition() const { return archery_.ammunition(bag_); }
 
-    void prefer_ammo(std::uint32_t id) { preferred_ammo_ = id; }
+    void prefer_ammo(std::uint32_t id)
+    {
+        wake();
+        archery_.prefer(id);
+    }
 
-    std::optional<Arrow> take_arrow() { return std::exchange(shot_, std::nullopt); }
-
-    // -1..0 windup, 0..1 active, 1..2 recovery.
-    float attack_phase() const;
+    std::optional<Arrow> take_arrow() { return archery_.take_arrow(); }
 
     bool pointing() const;
     glm::vec3 point_direction() const;
@@ -197,8 +200,6 @@ class Character {
     CharacterProportions proportions() const;
     // Returns false without changing proportions when the resized body cannot fit.
     bool set_proportions(Continent const &continent, CharacterProportions proportions);
-    float crouch_amount() const;
-    float prone_amount() const;
 
     float half_width() const;
 
@@ -235,7 +236,7 @@ class Character {
 
     bool on_ground() const;
 
-    bool jump_pending() const { return motion_.jump_pending(); }
+    bool jump_pending() const { return (mounted_ ? mounted_->motion : motion_).jump_pending(); }
 
     float jump_height() const;
     bool debug_flying() const;
@@ -243,12 +244,10 @@ class Character {
     // Only for a pre-cleared march corridor without external contacts.
     void advance_march(Continent const &continent, glm::vec2 displacement, float dt);
 
-    std::optional<MeleeProgress> melee_progress() const;
+    std::optional<MeleeProgress> melee_checkpoint() const;
     float remaining_reaction() const;
 
     float attack_recovery() const { return weapon_attack_cooldown_; }
-
-    float attack_progress() const { return attack_elapsed_ / combat::swing_duration; }
 
     bool running() const { return running_; }
 
@@ -258,11 +257,18 @@ class Character {
 
     std::optional<TimedCharacterAnimation> timed_animation() const;
 
-    // Resolves the installed controller once, then applies character rules and physics.
-    // A character without a controller receives an empty intent.
+    CharacterIntent decide(float delta_seconds);
+    void execute(CharacterIntent intent, float delta_seconds, Continent const &continent,
+                 std::span<Tree const> trees = {}, std::span<OreNode const> ores = {},
+                 CharacterGrid const *grid = nullptr, bool distant = false,
+                 std::optional<glm::vec2> march = {});
+
+    // Single-character simulations have no other decisions to wait for.
     void update(float delta_seconds, Continent const &continent, std::span<Tree const> trees = {},
-                std::span<OreNode const> ores = {}, CharacterGrid const *grid = nullptr,
-                bool distant = false, std::optional<glm::vec2> march = {});
+                std::span<OreNode const> ores = {})
+    {
+        execute(decide(delta_seconds), delta_seconds, continent, trees, ores);
+    }
 
     // Ambient dialog requests are accepted only while standing still, grounded and not
     // asking to jump or sprint. This rule belongs to the character, so a player and an AI
@@ -290,7 +296,8 @@ class Character {
 
     // Definitions borrow the world's immutable tables, which outlive this character.
     bool equip(game::ResourceDefinition const &resource, Equipment &equipment);
-    bool equip(game::ResourceDefinition const &resource, Weapon &weapon);
+    bool equip(game::ResourceDefinition const &resource, Weapon &weapon,
+               WeaponChange change = WeaponChange::Manual);
     bool unequip(EquipmentType slot);
     bool unequip_weapon();
 
@@ -301,40 +308,46 @@ class Character {
 
     bool detained() const { return detained_; }
 
+    bool wounded() const { return wounded_; }
+
+    bool incapacitated() const { return detained_ || wounded_ || fall_.remaining > 0; }
+
+    bool can_act() const { return !dead() && !incapacitated(); }
+
     void take_damage(float amount, bool stagger = true);
     bool dead() const;
     bool reacting_to_hit() const;
+
+    bool engaged() const { return engaged_; }
+
+    bool in_formation() const { return in_formation_; }
+
     float reaction_time() const;
     std::uint64_t hit_sequence() const;
 
-    // Called once after all characters move; consumes this tick's melee sweep.
-    // Newly hit IDs borrow the current swing until the next update or resolution.
-    std::span<CharacterId const>
-    resolve_attack(std::span<Character *const> targets, Continent const &continent,
-                   std::span<Tree> trees = {}, std::span<OreNode> ore_nodes = {},
-                   std::function<void(Character &, float)> const &on_hit = {});
-    std::optional<GroundBounds> attack_bounds() const;
-    std::optional<bool> take_shovel_stroke();
+    // World resolution consumes these after all characters have moved.
+    std::optional<MeleeSweep> take_melee_sweep() { return melee_.take_sweep(); }
+
+    std::optional<bool> take_shovel_stroke() { return melee_.take_shovel_stroke(); }
 
   private:
-    // Resolves the requested actions before physics. Called only by update().
+    // Resolves the requested actions before physics. Called only by execute().
     void apply_intent(float delta_seconds, CharacterIntent const &intent);
     void turn_toward(glm::vec3 direction, float delta_seconds);
+    std::optional<float> walking_speed(float speed) const;
     glm::vec3 walking_velocity(glm::vec3 direction, float speed, bool face_movement,
                                float delta_seconds);
-    void advance_attack(float delta_seconds, bool blocked, glm::vec3 from, float from_yaw);
     float reaction_limit() const;
+    bool can_block() const;
+    void interrupt_attack();
+    void set_wounded(bool value);
+    void recover(float remaining_loss);
+    bool loot(game::ResourceDefinition const &resource);
+    void set_fall(Fall fall);
+    void begin_draw();
 
-    float attack_windup() const
-    {
-        return animation_motion_ ? animation_motion_->attack_start : combat::windup;
-    }
-
-    float attack_active_end() const
-    {
-        return animation_motion_ ? animation_motion_->attack_end : combat::active_end;
-    }
-
+    bool uses_animation_motion() const;
+    AnimationMotionState::Limits animation_motion_limits() const;
     void update_animation_motion(float delta_seconds, WorldCollision const &collision,
                                  CharacterIntent const &intent);
 
@@ -356,23 +369,15 @@ class Character {
     std::size_t sleep_slot_{};
     void wake();
 
+    bool wounded_ = false;
+    // Non-owning. GameWorld keeps mounted motion nodes stable until dismount.
+    MountMotion *mounted_ = nullptr;
+    Fall fall_{};
     bool detained_ = false;
+    bool guarding_ = false;
+    bool engaged_{}, in_formation_{};
 
-    std::uint64_t attack_sequence_ = 0;
-    AttackDirection attack_direction_ = AttackDirection::Overhead;
-    bool attack_direction_locked_ = false;
-    bool preparing_attack_ = false;
-    std::optional<float> bow_draw_;
-    bool exhausted_ = false;
-    float stamina_ = 1, draw_seconds_ = 0, bow_release_ = 0;
-    glm::vec2 requested_move_{};
     glm::vec3 velocity_{};
-    std::uint32_t preferred_ammo_ = 12;
-
-    glm::vec3 bow_aim_{0, 0, -1};
-    std::uint64_t shots_ = 0;
-    std::optional<Arrow> shot_;
-    std::optional<bool> shovel_fill_;
     std::uint64_t nod_sequence_ = 0;
 
     std::uint32_t keyid_;
@@ -381,29 +386,26 @@ class Character {
     int age_;
     Party *party_;
     CharacterLevel level_;
-    unsigned archery_;
     Recruitment recruitment_;
     std::uint32_t renown_;
     CombatBehavior combat_behavior_;
-    float courage_, morale_;
-    bool routing_;
-    std::map<EquipmentType, Equipment *> equipment_;
-    Weapon *main_hand_;
     std::shared_ptr<ModelConfig const> model_;
     std::optional<AnimationMotion> animation_motion_;
     ControlStyle control_style_;
-    float health_lost_;
+    Health health_;
+    Morale morale_;
+    Stamina stamina_;
+    Posture posture_;
+    Loadout loadout_;
+    MeleeAttack melee_;
+    Archery archery_;
     CharacterSettings settings_;
     float base_walk_speed_;
     float run_speed_bonus_;
     CharacterBody body_;
     CharacterProportions proportions_;
-    float crouch_amount_ = 0;
-    float prone_amount_ = 0;
-    bool prone_ = false;
     game::Bag bag_;
 
-    bool flashlight_on_ = false;
     float look_yaw_ = 0.0F;
     float look_pitch_ = 0.0F;
     scene::Transform transform_;
@@ -420,31 +422,10 @@ class Character {
     bool running_ = false;
     float horizontal_speed_ = 0;
     bool moving_ = false;
-    std::optional<TimedCharacterAnimation> timed_motion_;
-    glm::vec3 animation_move_direction_{};
-    float animation_turn_start_ = 0;
+    std::optional<AnimationMotionState> timed_motion_;
     float weapon_attack_cooldown_ = 0;
-    float attack_elapsed_ = combat::swing_duration; // Normalized to the default hit timeline.
-    float attack_duration_ = combat::swing_duration;
     float reaction_time_ = combat::death_duration;
     std::uint64_t hit_sequence_ = 0;
-    WeaponProperty attack_property_{};
-    bool unarmed_attack_ = false;
-    std::vector<CharacterId> attack_victims_;
-
-    struct AttackSweep {
-        float begin;
-        float end;
-        glm::vec3 from;
-        glm::vec3 to;
-        float from_yaw;
-        float to_yaw;
-        bool fixed_thrust{};
-    };
-
-    std::optional<AttackSweep> attack_sweep_;
-    std::vector<std::uint32_t> attack_trees_;
-    std::vector<std::uint32_t> attack_ores_;
 };
 
 } // namespace lc1

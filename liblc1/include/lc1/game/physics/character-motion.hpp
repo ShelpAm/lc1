@@ -28,6 +28,21 @@ struct TravelCorridor {
 // Body parameters must remain valid; construction validates them through Character.
 class CharacterMotion {
   public:
+    // Resume at an already resolved position. Spawning here would snap a jump back to ground.
+    struct State {
+        CharacterMotionSettings settings{};
+        bool on_ground{};
+        float vertical_velocity{};
+    };
+
+    explicit CharacterMotion(State state)
+        : settings_(state.settings), on_ground_(state.on_ground),
+          vertical_velocity_(state.vertical_velocity)
+    {
+    }
+
+    State state() const { return {settings_, on_ground_, vertical_velocity_}; }
+
     CharacterMotion(WorldCollision const &collision, CharacterBody const &body, glm::vec3 &position,
                     CharacterMotionSettings settings = {});
 
@@ -70,4 +85,16 @@ class CharacterMotion {
     TravelCorridor corridor_;
 };
 
+// Stable simulation state. Render and save snapshots only receive the pose.
+struct MountMotion {
+    glm::vec3 position;
+    CharacterMotion motion;
+    float pace = 1;
+
+    MountMotion(glm::vec3 start, WorldCollision const &world, CharacterBody const &body,
+                CharacterMotionSettings settings)
+        : position(start), motion(world, body, position, settings)
+    {
+    }
+};
 } // namespace lc1

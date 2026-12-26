@@ -1,14 +1,109 @@
-southfield: {merchant: 1201, host: 1202, traveller: 1203, farmer: 1204, hour: 9, guest: 0, checkout: 0}
+campaign:
+  hour: 9
+  markets:
+    - vendor: 1201
+      sign: southfield_grain
+      grain_base: 2
+      owner: 0
+      fields: 0
+      harvest: 0
+      hours: 0
+      materials:
+        - {item: 11, quantity: 1, buy: 3, sell: 2}
+        - {item: 12, quantity: 10, buy: 2, sell: 1}
+    - vendor: 330
+      sign: longwind_arms
+      grain_base: 5
+      owner: 0
+      fields: 0
+      harvest: 0
+      hours: 0
+      materials:
+        - {item: 3, quantity: 1, buy: 2, sell: 1}
+        - {item: 7, quantity: 1, buy: 5, sell: 4}
+        - {item: 12, quantity: 10, buy: 2, sell: 1}
+        - {item: 13, quantity: 4, buy: 2, sell: 1}
+        - {item: 14, quantity: 4, buy: 2, sell: 1}
+    - {vendor: 3007, sign: market_7, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, materials: [{item: 11, quantity: 1, buy: 3, sell: 2}]}
+    - {vendor: 3021, sign: market_21, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Farm, land: 6, residents: 121}}
+    - {vendor: 4000, sign: market_40, grain_base: 5, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Town, land: 2, residents: 340}}
+    - {vendor: 4100, sign: market_41, grain_base: 4, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Town, land: 2, residents: 341}}
+    - {vendor: 4200, sign: market_42, grain_base: 5, owner: 0, fields: 0, harvest: 0, hours: 0, materials: [{item: 7, quantity: 1, buy: 5, sell: 4}], economy: {industry: Town, land: 2, residents: 342}}
+    - {vendor: 4300, sign: market_43, grain_base: 5, owner: 0, fields: 0, harvest: 0, hours: 0, materials: [{item: 7, quantity: 1, buy: 5, sell: 4}], economy: {industry: Town, land: 2, residents: 343}}
+    - {vendor: 4400, sign: market_44, grain_base: 4, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Town, land: 2, residents: 344}}
+    - {vendor: 4500, sign: market_45, grain_base: 5, owner: 0, fields: 0, harvest: 0, hours: 0, materials: [{item: 7, quantity: 1, buy: 5, sell: 4}], economy: {industry: Town, land: 2, residents: 345}}
+    - {vendor: 4600, sign: market_46, grain_base: 4, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Town, land: 2, residents: 346}}
+    - {vendor: 4700, sign: market_47, grain_base: 4, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Town, land: 2, residents: 347}}
+    - {vendor: 5000, sign: market_50, grain_base: 3, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Pasture, land: 3, residents: 350}}
+    - {vendor: 5100, sign: market_51, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Mill, land: 6, residents: 351}}
+    - {vendor: 5200, sign: market_52, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Mill, land: 6, residents: 352}}
+    - {vendor: 5300, sign: market_53, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Farm, land: 6, residents: 353}}
+    - {vendor: 200, sign: market_20, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Farm, land: 6, residents: 120}}
+    - {vendor: 220, sign: market_22, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Farm, land: 6, residents: 122}}
+    - {vendor: 230, sign: market_23, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Forest, land: 3, residents: 123}}
+    - {vendor: 250, sign: market_25, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Forest, land: 3, residents: 125}}
+    - {vendor: 300, sign: market_30, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Forest, land: 3, residents: 130}}
+    - {vendor: 5400, sign: market_54, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Farm, land: 6, residents: 354}}
+    - {vendor: 5500, sign: market_55, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Forest, land: 3, residents: 355}}
+    - {vendor: 5600, sign: market_56, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Farm, land: 6, residents: 356}}
+    - {vendor: 5700, sign: market_57, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Mine, land: 3, residents: 357}}
+    - {vendor: 5800, sign: market_58, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Farm, land: 6, residents: 358}}
+    - {vendor: 5900, sign: market_59, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Forest, land: 3, residents: 359}}
+    - {vendor: 6000, sign: market_60, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Mill, land: 6, residents: 360}}
+    - {vendor: 6100, sign: market_61, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Farm, land: 6, residents: 361}}
+    - {vendor: 6200, sign: market_62, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Mine, land: 3, residents: 362}}
+    - {vendor: 6300, sign: market_63, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Forest, land: 3, residents: 363}}
+    - {vendor: 6400, sign: market_64, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Farm, land: 6, residents: 364}}
+    - {vendor: 6500, sign: market_65, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Farm, land: 6, residents: 365}}
+    - {vendor: 6600, sign: market_66, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Pasture, land: 3, residents: 366}}
+    - {vendor: 6700, sign: market_67, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Pasture, land: 3, residents: 367}}
+    - {vendor: 6800, sign: market_68, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Farm, land: 6, residents: 368}}
+    - {vendor: 6900, sign: market_69, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Mine, land: 3, residents: 369}}
+    - {vendor: 7000, sign: market_70, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Forest, land: 3, residents: 370}}
+    - {vendor: 7100, sign: market_71, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Pasture, land: 3, residents: 371}}
+    - {vendor: 7200, sign: market_72, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Mine, land: 3, residents: 372}}
+    - {vendor: 7300, sign: market_73, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Pasture, land: 3, residents: 373}}
+    - {vendor: 7400, sign: market_74, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Mine, land: 3, residents: 374}}
+    - {vendor: 7500, sign: market_75, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Mine, land: 3, residents: 375}}
+    - {vendor: 7600, sign: market_76, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Pasture, land: 3, residents: 376}}
+    - {vendor: 7700, sign: market_77, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Pasture, land: 3, residents: 377}}
+    - {vendor: 7800, sign: market_78, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Pasture, land: 3, residents: 378}}
+    - {vendor: 7900, sign: market_79, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Forest, land: 3, residents: 379}}
+    - {vendor: 8000, sign: market_80, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Forest, land: 3, residents: 380}}
+    - {vendor: 8100, sign: market_81, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Forest, land: 3, residents: 381}}
+    - {vendor: 8200, sign: market_82, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Farm, land: 6, residents: 382}}
+    - {vendor: 8300, sign: market_83, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Forest, land: 3, residents: 383}}
+    - {vendor: 8400, sign: market_84, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Farm, land: 6, residents: 384}}
+    - {vendor: 8500, sign: market_85, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Forest, land: 3, residents: 385}}
+    - {vendor: 8600, sign: market_86, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Forest, land: 3, residents: 386}}
+    - {vendor: 8700, sign: market_87, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Forest, land: 3, residents: 387}}
+    - {vendor: 8800, sign: market_88, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Mine, land: 3, residents: 388}}
+    - {vendor: 8900, sign: market_89, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Mill, land: 6, residents: 389}}
+    - {vendor: 9000, sign: market_90, grain_base: 2, owner: 0, fields: 0, harvest: 0, hours: 0, economy: {industry: Farm, land: 6, residents: 390}}
+  camps:
+    - {party: 201, ruler: 0, contractor: 0, reward: 0, hours: 0}
+    - {party: 202, ruler: 0, contractor: 0, reward: 0, hours: 0}
+    - {party: 203, ruler: 0, contractor: 0, reward: 0, hours: 0}
+    - {party: 204, ruler: 0, contractor: 0, reward: 0, hours: 0}
+    - {party: 205, ruler: 0, contractor: 0, reward: 0, hours: 0}
+    - {party: 700, ruler: 0, contractor: 0, reward: 0, hours: 0}
+    - {party: 701, ruler: 0, contractor: 0, reward: 0, hours: 0}
+    - {party: 702, ruler: 0, contractor: 0, reward: 0, hours: 0}
+    - {party: 703, ruler: 0, contractor: 0, reward: 0, hours: 0}
+    - {party: 704, ruler: 0, contractor: 0, reward: 0, hours: 0}
+    - {party: 705, ruler: 0, contractor: 0, reward: 0, hours: 0}
+  reports: []
+  wounded: []
+  horses: []
+southfield: {courier: 522, merchant: 1201, host: 1202, traveller: 1203, farmer: 1204, hour: 9, guest: 0, checkout: 0}
 relations:
   diplomacy: []
   grudges: []
   crimes: []
   duels: []
-  guards: [416, 424, 434, 440, 443, 457, 465, 474, 494, 501, 505, 525, 527]
+  guards: [416, 424, 434, 440, 443, 457, 465, 474, 494, 501, 505, 525, 527, 4001, 4025, 4046, 4101, 4125, 4146, 4201, 4225, 4246, 4301, 4325, 4346, 4401, 4425, 4446, 4501, 4525, 4546, 4601, 4625, 4646, 4701, 4725, 4746, 5001, 5101, 5201, 5301, 5401, 5501, 5601, 5701, 5801, 5901, 6001, 6101, 6201, 6301, 6401, 6501, 6601, 6701, 6801, 6901, 7001, 7101, 7201, 7301, 7401, 7501, 7601, 7701, 7801, 7901, 8001, 8101, 8201, 8301, 8401, 8501, 8601, 8701, 8801, 8901, 9001, 12053, 12055, 12063, 12066, 12096, 12105, 12180, 12282, 12312, 12402, 12405, 12411, 12441, 12444, 12450, 12453, 12465, 12474, 12531, 12546, 13000, 13001, 13002, 13010, 13011, 13012, 13020, 13021, 13022, 13030, 13031, 13032, 13040, 13041, 13042, 13050, 13051, 13052, 13060, 13061, 13062, 13070, 13071, 13072, 13080, 13081, 13082, 13090, 13091, 13092, 13100, 13101, 13102, 13110, 13111, 13112]
   raids: []
-players:
-- keyid: 1
-  character: 1
+players: []
 example: 2
 trees:
 - keyid: 1
@@ -241,3 +336,126 @@ ore_nodes:
     drops: [false, false, false]
     recovery: 0.0
     round: 0
+- keyid: 1057
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [475, 0, 649], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1201
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [659, 0, -5608], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1216
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [2928, 0, -4688], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1229
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [4479, 0, -4593], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1230
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [4705, 0, -4551], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1233
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [5379, 0, -4551], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1238
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [6386, 0, -4395], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1239
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [6256, 0, -4232], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1241
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [6451, 0, -3856], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1251
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [5229, 0, -5938], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1253
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [4876, 0, -6204], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1256
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [3815, 0, -5969], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1263
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [4762, 0, -6588], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1267
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [4534, 0, -7437], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1271
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [3593, 0, -8017], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1272
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [3357, 0, -8017], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1277
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [3163, 0, -8657], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1287
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [6808, 0, -3250], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1290
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [6448, 0, -2696], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1292
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [6458, 0, -2240], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1295
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [6203, 0, -1575], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1327
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [7220, 0, 1335], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1330
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [7720, 0, 835], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1341
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [7049, 0, -1019], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1344
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [6570, 0, -1498], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1390
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [-13217, 0, -7475], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1394
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [-13827, 0, -6771], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1397
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [-14256, 0, -6230], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1404
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [-14034, 0, -4528], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1420
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [-11530, 0, -5323], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1422
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [-11215, 0, -5638], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1431
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [-10054, 0, -7170], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1434
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [-10096, 0, -7872], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1435
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [-9918, 0, -6045], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1436
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [-9741, 0, -5969], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1440
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [-9159, 0, -6707], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1443
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [-8692, 0, -7232], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1448
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [-11433, 0, -3884], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1462
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [-9802, 0, -1481], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1463
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [-9636, 0, -1314], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}
+- keyid: 1471
+  definition: {radius: 0.6, height: 2.0, respawn_seconds: 60.0}
+  instance: {position: [-8464, 0, 322], remaining: 3, produced: 0, drops: [false, false, false], recovery: 0.0, round: 0}

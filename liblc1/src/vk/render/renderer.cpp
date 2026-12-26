@@ -704,8 +704,7 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
     // attachments, so it is occluded like any other scene geometry, needs no
     // second resolve, and the transient MSAA attachment keeps loadOp Clear.
     if (text.font != nullptr && !text.world.empty())
-        text_pass_.draw_world(cmd, resources, *text.font, text.world,
-                              scene.camera.view_projection_matrix());
+        text_pass_.draw_world(cmd, resources, *text.font, text.world);
 
     record_particles(cmd, resources, scene.camera, scene.particles, scene.fog,
                      scene.graphics.water_mist);

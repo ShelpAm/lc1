@@ -12,6 +12,9 @@ namespace lc1::game {
 inline ResourceDefinition const moneta{.keyid=1, .name="Moneta", .category=ResourceCategory::Currency, .weight=10};
 inline ResourceDefinition const grain{.keyid=10, .name="Grain", .category=ResourceCategory::Material, .weight=500};
 inline ResourceDefinition const meal{.keyid=11, .name="Packed meal", .category=ResourceCategory::Material, .weight=250};
+inline ResourceDefinition const sheep{.keyid=15, .name="Lamb", .category=ResourceCategory::Material, .weight=5000};
+inline ResourceDefinition const wool{.keyid=16, .name="Wool", .category=ResourceCategory::Material, .weight=500};
+inline ResourceDefinition const cloth{.keyid=17, .name="Cloth", .category=ResourceCategory::Material, .weight=500};
 inline ResourceDefinition const wood{.keyid=2, .name="Wood", .category=ResourceCategory::Material, .weight=1000};
 inline ResourceDefinition const pig_iron{.keyid=3, .name="Pig iron", .category=ResourceCategory::Material, .weight=2000};
 inline ResourceDefinition const iron{.keyid=7, .name="Iron", .category=ResourceCategory::Material, .weight=3000};
@@ -46,7 +49,7 @@ inline constexpr bool ammunition(std::uint32_t id){return id==12||id==13||id==14
 
 // Pointers, so the named definitions above stay the only instances: a lookup returns the same
 // object a recipe or a caller holds.
-inline std::array const resources{&moneta, &wood, &pig_iron, &iron_helmet, &body_armor, &boots, &sword, &sword_2, &sword_3, &bow, &flashlight, &torch, &axe, &iron, &pickaxe, &soil, &shovel, &shield, &spear, &grain, &meal, &arrow, &bodkin, &broadhead, &shortbow, &longbow, &recurve, &crossbow};
+inline std::array const resources{&moneta, &wood, &pig_iron, &iron_helmet, &body_armor, &boots, &sword, &sword_2, &sword_3, &bow, &flashlight, &torch, &axe, &iron, &pickaxe, &soil, &shovel, &shield, &spear, &grain, &meal, &arrow, &bodkin, &broadhead, &sheep, &wool, &cloth, &shortbow, &longbow, &recurve, &crossbow};
 // clang-format on
 // NOLINTEND
 

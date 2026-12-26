@@ -230,6 +230,7 @@ std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection, boo
     prepared.reserve(models_.size());
     std::vector<SkinWork> work;
     std::size_t vertex_count = 0;
+    std::size_t visible_draws = 0;
     for (auto const &[pointer, entry] : models_) {
         auto const &model = entry->model;
         if (!model.state.visible)
@@ -237,6 +238,7 @@ std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection, boo
         if (!model.asset || &model.state.definition() != &model.asset->definition() ||
             (!model.material && !model.asset->has_embedded_materials()))
             throw Error("scene model has invalid resource bindings");
+        visible_draws += model.state.definition().draw_count();
         auto &item =
             prepared.emplace_back(PreparedModel{entry.get(), model.state.model_matrices(), {}});
         auto const skins = model.asset->skins();
@@ -362,13 +364,12 @@ std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection, boo
         *target = *source;
 
     std::vector<DrawItem> result;
-    result.reserve(draw_count());
+    result.reserve(visible_draws);
     for (auto &item : prepared) {
         auto *entry = item.entry;
         auto const *model = &entry->model;
         if (model->state.visible) {
             auto const &matrices = item.matrices;
-            auto const instances = model->state.mesh_placements(matrices);
             auto const skins = model->asset->skins();
             if (!item.vertices.empty()) {
                 // Old draw snapshots retain their immutable results after the pose changes.
@@ -377,16 +378,16 @@ std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection, boo
                 entry->skin_source = model->asset;
             }
             bool const outside_view = view_projection && outside_bounds(*view_projection, *model);
-            std::size_t draw_index = 0;
-            for (std::size_t node = 0; node < model->state.definition().nodes().size(); ++node) {
-                if (!model->state.definition().nodes()[node].mesh_index)
+            auto const nodes = model->state.definition().nodes();
+            for (std::size_t node = 0; node < nodes.size(); ++node) {
+                auto const mesh = nodes[node].mesh_index;
+                if (!mesh)
                     continue;
-                auto const &mesh = instances[draw_index++];
                 result.push_back(
-                    {.mesh = &model->asset->meshes()[mesh.mesh],
+                    {.mesh = &model->asset->meshes()[*mesh],
                      .material = model->material ? model->material
-                                                 : &model->asset->embedded_material(mesh.mesh),
-                     .model_matrix = mesh.model_matrix,
+                                                 : &model->asset->embedded_material(*mesh),
+                     .model_matrix = model->state.compose_world_matrix(matrices[node]),
                      .casts_shadow = model->state.casts_shadow,
                      .depth_bias = model->state.depth_bias,
                      .view_index_count =

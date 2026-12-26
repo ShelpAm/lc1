@@ -9,8 +9,7 @@ class DemoAiCharacterController final : public PatrolAiCharacterController {
   public:
     bool allows_coarse_update() const override { return false; }
 
-    DemoAiCharacterController(DialogSystem const &dialogs, CharacterLookup characters,
-                              std::span<Character *const> action_targets,
+    DemoAiCharacterController(AiContext const &context, std::span<Character *const> action_targets,
                               std::vector<Waypoint> path, float arrival_radius,
                               std::optional<glm::vec3> resume_near = std::nullopt);
     void forget_action_target(Character const &character);

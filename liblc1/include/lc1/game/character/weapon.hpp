@@ -23,23 +23,31 @@ enum class WeaponAction : std::uint8_t {
 };
 enum class WeaponKind : std::uint8_t { Melee, Ranged, Tool };
 
+constexpr bool can_guard(WeaponAction action)
+{
+    return action == WeaponAction::MeleeAttack || action == WeaponAction::ChopTree ||
+           action == WeaponAction::MineOre;
+}
+
 struct BowProfile {
     float speed, draw_time, recovery;
+    // Maximum per-axis tangent error for a stationary novice AI.
+    float aim_spread;
 };
 
 constexpr BowProfile bow_profile(std::uint32_t id)
 {
     switch (id) {
     case 1011:
-        return {30, .65F, .65F};
+        return {30, .65F, .65F, .11F};
     case 1012:
-        return {48, 1.45F, 1.1F};
+        return {48, 1.45F, 1.1F, .064F};
     case 1013:
-        return {42, .85F, .85F};
+        return {42, .85F, .85F, .072F};
     case 1014:
-        return {54, 1.8F, 1.5F};
+        return {54, 1.8F, 1.5F, .047F};
     default:
-        return {36, 1, 1};
+        return {36, 1, 1, .083F};
     }
 }
 

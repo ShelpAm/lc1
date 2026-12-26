@@ -17,12 +17,12 @@ inline lc1::CharacterInit copy_character_init(lc1::Character const &character)
             .age = character.age(),
             .party = character.party(),
             .level = character.level(),
-            .equipment = character.equipment(),
-            .main_hand = character.main_hand(),
+            .equipment = character.loadout().slots(),
+            .main_hand = character.loadout().main_hand(),
             .model = character.model_config(),
             .animation_motion = character.animation_motion(),
             .control_style = character.control_style(),
-            .health_lost = character.health_lost(),
+            .health_lost = character.health().lost(),
             .base_walk_speed = character.base_walk_speed(),
             .run_speed_bonus = character.run_speed_bonus()};
 }

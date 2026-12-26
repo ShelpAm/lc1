@@ -11,8 +11,9 @@ namespace tests::pbr {
 // The world and its snapshot must outlive the presentation.
 inline lc1::GameWorld load_world()
 {
-    return lc1::GameWorld{lc1::Save{"runtime/server/saves/01"},
-                          "runtime/server/dialogs/catalog.yaml", "runtime/server"};
+    return lc1::GameWorld{
+        lc1::Save{"runtime/server/saves/01", std::vector<lc1::SerializedPlayer>{{1, 1}}},
+        "runtime/server/dialogs/catalog.yaml", "runtime/server"};
 }
 
 inline lc1::WorldPresentation make_presentation(lc1::Device const &device,

@@ -54,6 +54,14 @@ struct GroundBounds {
     glm::vec2 max;
 };
 
+struct ShopSign {
+    static constexpr float bottom = .4F, top = 2.34F;
+
+    enum class Goods { Grain, Equipment };
+    glm::vec3 base;
+    Goods goods;
+};
+
 struct GroundPatch {
     GroundBounds bounds;
     ContinentSurface surface = ContinentSurface::Grass;
@@ -90,7 +98,23 @@ struct GroundSample {
     glm::vec3 normal{0.0F, 1.0F, 0.0F};
 };
 
-enum class LocationType : std::uint8_t { City, Village, Fortress, Port, Ruins, Camp, Wilderness };
+enum class LocationType : std::uint8_t {
+    City,
+    Town,
+    Village,
+    Fortress,
+    Port,
+    Ruins,
+    Camp,
+    Farm,
+    Pasture,
+    Mill,
+    Station,
+    Watchtower,
+    Quarry,
+    Fishery,
+    Wilderness
+};
 
 // Spatial layout only. A location may span tiles/regions; region identifies its entrance.
 // Ownership, resources and garrison belong to persistent game state, keyed by id.
@@ -188,6 +212,7 @@ struct ContinentData {
     std::vector<TerrainTunnel> tunnels{};
     ContinentIdentity identity{.id = "custom", .version = 1};
     std::map<std::string, glm::vec3> anchors{};
+    std::map<std::string, ShopSign> shop_signs{};
     std::vector<LandmarkLabel> labels{};
     std::vector<Foundation> foundations{};
     std::vector<River> rivers{};
@@ -221,7 +246,7 @@ class Continent {
     // Indices preserve author order and survive moves/copies of the continent.
     // Include all blocks, including decorations that have no collision.
     struct Chunk {
-        std::vector<std::size_t> blocks, hills, rivers, patches;
+        std::vector<std::size_t> blocks, hills, rivers, patches, locations, roads;
         std::vector<std::uint32_t> buildings;
         bool elevated = false;
         bool inland_water = false;
@@ -240,6 +265,11 @@ class Continent {
     std::size_t rows() const;
 
     std::optional<TileData> tile_at(glm::vec2 position) const;
+
+    // Stable row-major indices shared by simulation, saves and presentation.
+    std::span<glm::ivec2 const> water_tiles() const { return water_tiles_; }
+
+    int water_index(glm::ivec2 tile) const;
 
     glm::vec3 spawn() const;
 
@@ -265,6 +295,8 @@ class Continent {
     glm::vec4 trail_sample(glm::vec2 point) const;
 
     auto const &anchors() const { return data_.anchors; }
+
+    auto const &shop_signs() const { return data_.shop_signs; }
 
     std::span<LandmarkLabel const> labels() const { return data_.labels; }
 
@@ -307,6 +339,7 @@ class Continent {
     glm::ivec2 chunk_cell(glm::vec2 point) const;
     glm::ivec2 chunk_count_{};
     std::vector<Chunk> chunks_;
+    std::vector<glm::ivec2> water_tiles_;
     GroundBounds trail_bounds_{};
     // Geographic walkability in row-major order, independent of query algorithms.
     std::vector<std::uint8_t> walkable_tiles_;

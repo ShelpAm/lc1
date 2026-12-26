@@ -5,9 +5,6 @@
 #include <glm/gtx/quaternion.hpp>
 
 namespace lc1 {
-namespace {
-constexpr float visibility_distance = 500.F;
-}
 
 void CharacterPresentation::sync(scene::Scene &scene)
 {
@@ -24,11 +21,28 @@ void CharacterPresentation::sync(scene::Scene &scene)
                 existing != character_models_.end() && existing->keyid == person.keyid;
             // Preload just beyond the visible boundary and evict further out.
             if (glm::distance(origin, person.pose.position()) <=
-                visibility_distance + (resident ? 50.F : 20.F))
+                (resident ? CharacterSnapshot::residency_distance
+                          : CharacterSnapshot::visibility_distance + 20.F))
                 active_.push_back(i);
         }
     }
     auto const key = [&](std::size_t i) { return roster[i].keyid; };
+    std::erase_if(horses_, [&](auto const &entry) {
+        if (world_->campaign &&
+            std::ranges::contains(world_->campaign->horses, entry.first, &Horse::id))
+            return false;
+        scene.remove_model(entry.second);
+        return true;
+    });
+    if (world_->campaign)
+        for (auto &horse : world_->campaign->horses) {
+            if (horses_.contains(horse.id()))
+                continue;
+            ModelAssetConfig config{};
+            config.path = "builtin:resident/horse";
+            config.first_person_hidden_nodes.clear();
+            horses_.emplace(horse.id(), scene.add_model(resources_->instantiate(config, {})));
+        }
     if (std::ranges::equal(character_models_, active_, {}, &CharacterModels::keyid, key))
         return;
     for (auto const &models : character_models_) {
@@ -37,6 +51,8 @@ void CharacterPresentation::sync(scene::Scene &scene)
         for (auto const &[id, weapon] : models.weapons)
             scene.remove_model(weapon.model);
         scene.remove_model(models.character);
+        if (models.mallet)
+            scene.remove_model(models.mallet);
         scene.remove_model(models.helmet);
         scene.remove_model(models.shield);
         scene.remove_light(models.hand_light);
@@ -170,6 +186,8 @@ scene::Model const *CharacterPresentation::weapon_model(std::uint32_t keyid) con
     auto const found = std::ranges::find(character_models_, keyid, &CharacterModels::keyid);
     if (found == character_models_.end())
         throw Error("unknown character model {}", keyid);
+    if (found->mallet && found->mallet->state.visible)
+        return found->mallet;
     return found->weapon ? found->weapon->model : nullptr;
 }
 
@@ -352,6 +370,28 @@ void CharacterPresentation::finish_animation(float delta_seconds)
     for (std::size_t i = 0; i < character_models_.size(); ++i) {
         auto &models = character_models_[i];
         auto const &state = world_->characters[active_[i]];
+        if (world_->campaign &&
+            std::ranges::contains(world_->campaign->horses, state.keyid, &Horse::rider)) {
+            auto &pose = models.character->state;
+            for (auto name : {"L_Hip", "R_Hip", "L_Knee", "R_Knee"}) {
+                auto node = pose.definition().find_node(name);
+                if (!node)
+                    continue;
+                auto local = pose.local_transforms()[*node];
+                models.proportion_pose.emplace_back(*node, local);
+                auto parent = pose.definition().nodes()[*node].parent_index;
+                auto basis =
+                    parent ? glm::inverse(pose.node_rotation(*parent)) : glm::quat{1, 0, 0, 0};
+                bool hip = name[2] == 'H';
+                local.rotation =
+                    glm::angleAxis(hip ? .8F : -1.1F, basis * glm::vec3{1, 0, 0}) * local.rotation;
+                if (hip)
+                    local.rotation =
+                        glm::angleAxis(name[0] == 'L' ? -.5F : .5F, basis * glm::vec3{0, 0, 1}) *
+                        local.rotation;
+                pose.set_local_transform(*node, local);
+            }
+        }
         // The villager rig supplies locomotion but no work or crouch clips.
         // Rotate relative to model axes after sampling, keeping both feet planted.
         if (!state.dead && !state.moving && state.attack_progress >= 1 &&
@@ -404,7 +444,23 @@ void CharacterPresentation::finish_animation(float delta_seconds)
             apply_archery(models.character->state, state.bow_draw.value_or(1), state.bow_release,
                           aim, models.proportion_pose);
         }
-        if (!state.dead && !state.main_hand && state.attack_progress < 1)
+        // Blend only the pose. The simulation handles the guard immediately.
+        if (state.guarding)
+            models.guard_progress =
+                std::min(1.F, models.guard_progress + delta_seconds / combat::windup);
+        else if (state.dead || state.reaction_time < combat::hit_duration ||
+                 state.attack_progress < 1 || state.hammer_phase || state.bow_draw)
+            models.guard_progress = 0;
+        else
+            models.guard_progress =
+                std::max(0.F, models.guard_progress - delta_seconds / combat::windup);
+        if (models.guard_progress > 0)
+            apply_guard(models.character->state, glm::smoothstep(0.F, 1.F, models.guard_progress),
+                        models.proportion_pose);
+        else if (state.hammer_phase)
+            apply_punch(models.character->state, AttackDirection::Overhead, *state.hammer_phase,
+                        models.proportion_pose);
+        else if (!state.dead && !state.main_hand && state.attack_progress < 1)
             apply_punch(models.character->state, state.attack_direction, state.attack_phase,
                         models.proportion_pose);
     }
@@ -421,18 +477,65 @@ void CharacterPresentation::finish_animation(float delta_seconds)
     }
 }
 
-void CharacterPresentation::update_instances(bool first_person)
+void CharacterPresentation::update_instances(scene::Scene &scene, bool first_person)
 {
     auto const &local = world_->player(observer_);
+    if (world_->campaign)
+        for (auto &horse : world_->campaign->horses) {
+            auto &instance = horses_.at(horse.id())->state;
+            auto rider = horse.rider ? &world_->character({horse.rider}) : nullptr;
+            auto pose = rider ? rider->pose.transform()
+                              : scene::Transform{.position = horse.position(),
+                                                 .rotation = {0, horse.yaw, 0}};
+            instance.visible = glm::distance(local.pose.position(), pose.position) <=
+                               CharacterSnapshot::visibility_distance;
+            instance.world_transform = pose.rigid_matrix();
+            if (horse.dead()) {
+                auto t = 1.F - horse.reaction.value() / Horse::collapse_seconds;
+                auto angle = glm::half_pi<float>() * glm::smoothstep(0.F, 1.F, t);
+                instance.world_transform =
+                    glm::rotate(glm::translate(instance.world_transform,
+                                               glm::vec3{0, .35F * std::sin(angle), 0}),
+                                angle, glm::vec3{0, 0, 1});
+            }
+            else if (horse.reaction.value() > 0) {
+                instance.world_transform =
+                    glm::rotate(instance.world_transform,
+                                .08F * std::sin(horse.reaction.value() * glm::pi<float>() / .25F),
+                                glm::vec3{1, 0, 0});
+            }
+            if (!horse.dead() && horse.speed.value() > .05F)
+                instance.play_animation(0, true,
+                                        float(std::fmod(world_->simulation_seconds * 1.65, 1.)));
+            else
+                instance.reset_pose();
+        }
     for (std::size_t i = 0; i < character_models_.size(); ++i) {
         auto const &state = world_->characters[active_[i]];
         auto &models = character_models_[i];
-        auto const body = state.pose.transform().rigid_matrix();
+        auto body = state.pose.transform().rigid_matrix();
+        auto rider = state.pose.body;
+        if (world_->campaign &&
+            std::ranges::contains(world_->campaign->horses, state.keyid, &Horse::rider)) {
+            body[3].y += saddle_height;
+            rider.height -= saddle_height;
+            rider.eye_height -= saddle_height;
+        }
         auto reaction =
             (state.dead && models.animation(CharacterAnimation::Death)) ||
                     (!state.dead && models.animation(CharacterAnimation::HitReact))
                 ? glm::mat4{1}
                 : character_reaction_transform(state.dead, state.reaction_time, state.pose.body);
+        if (state.fall_remaining > 0 && !state.dead) {
+            float elapsed = Fall::duration - state.fall_remaining;
+            auto progress = std::min({elapsed / .42F, state.fall_remaining / .55F, 1.F});
+            reaction = character_reaction_transform(true, progress * combat::death_duration,
+                                                    state.pose.body);
+            body[3].y += std::max(0.F, saddle_height - 4.9F * elapsed * elapsed);
+        }
+        if (world_->campaign &&
+            std::ranges::contains(world_->campaign->wounded, state.keyid, &Casualty::person))
+            reaction = character_reaction_transform(true, combat::death_duration, state.pose.body);
         if (!state.dead) {
             for (auto const &crime : world_->relations.crimes) {
                 if (crime.offender != state.keyid || crime.sentence <= 0)
@@ -447,19 +550,44 @@ void CharacterPresentation::update_instances(bool first_person)
             glm::scale(body, state.pose.transform().scale) * reaction *
             glm::scale(glm::mat4{1}, glm::vec3{state.proportions.scale});
         // Keep remote residents in simulation without skinning an entire continent.
-        bool const nearby =
-            glm::distance(local.pose.position(), state.pose.position()) <= visibility_distance;
+        bool const nearby = glm::distance(local.pose.position(), state.pose.position()) <=
+                            CharacterSnapshot::visibility_distance;
         models.character->state.visible = nearby;
         if (models.weapon)
-            models.weapon->model->state.visible = nearby;
+            models.weapon->model->state.visible = nearby && !state.hammer_phase;
+        if (state.hammer_phase && !models.mallet) {
+            ModelAssetConfig config{};
+            config.path = "builtin:mallet";
+            config.first_person_hidden_nodes.clear();
+            models.mallet = scene.add_model(resources_->instantiate(config, {}));
+        }
+        if (models.mallet) {
+            auto &tool = models.mallet->state;
+            tool.visible = nearby && state.hammer_phase.has_value();
+            if (tool.visible) {
+                float const swing =
+                    .5F - .5F * std::cos(*state.hammer_phase * glm::two_pi<float>());
+                auto hand =
+                    models.mount
+                        ? glm::vec3{models.character->node_world_matrix(*models.mount)[3]}
+                        : state.pose.position() + state.pose.right() * .32F +
+                              glm::vec3{0, state.pose.body.eye_height - .22F - .34F * swing, 0} +
+                              state.pose.heading() * .48F;
+                auto mat = glm::rotate(glm::translate(glm::mat4{1}, hand),
+                                       glm::radians(state.pose.body_yaw()), glm::vec3{0, 1, 0});
+                tool.world_transform = glm::rotate(mat, .12F - 2.F * swing, glm::vec3{1, 0, 0});
+            }
+        }
         auto const observer = first_person && state.keyid == local.keyid;
+        auto const guard = glm::smoothstep(0.F, 1.F, models.guard_progress);
         models.character->state.use_view_indices = observer;
         models.shield->state.visible =
             nearby && !state.dead && state.equipment.contains(EquipmentType::Shield);
         models.shield->state.view_visible = !observer;
         if (models.shield->state.visible)
             models.shield->state.world_transform =
-                body * glm::translate(glm::mat4{1}, glm::vec3{-.12F, state.pose.body.height * .56F,
+                body * glm::translate(glm::mat4{1}, glm::vec3{-.12F + .08F * guard,
+                                                              rider.height * (.56F + .14F * guard),
                                                               -state.pose.body.half_width - .13F});
         models.helmet->state.view_visible = !observer;
         auto const head = state.equipment.find(EquipmentType::Head);
@@ -467,8 +595,8 @@ void CharacterPresentation::update_instances(bool first_person)
             head != state.equipment.end() && head->second == game::iron_helmet.keyid;
         if (models.helmet->state.visible) {
             auto const scale = helmet_scale(state.pose.body.half_width);
-            auto mount = body * reaction *
-                         glm::translate(glm::mat4{1}, glm::vec3{0, state.pose.body.eye_height, 0});
+            auto mount =
+                body * reaction * glm::translate(glm::mat4{1}, glm::vec3{0, rider.eye_height, 0});
             glm::vec3 offset{0, 0.025F, 0.08F};
             if (models.eyes_mount)
                 mount =
@@ -504,6 +632,13 @@ void CharacterPresentation::update_instances(bool first_person)
             else
                 orientation = glm::rotate(glm::mat4{1}, glm::radians(state.pose.body_yaw()),
                                           glm::vec3{0, 1, 0});
+            if (guard > 0 && can_guard(models.weapon->action)) {
+                auto const blade = glm::normalize(glm::vec3{-.8F, .12F, -.6F});
+                auto const raised = glm::quat_cast(body) * glm::rotation(glm::vec3{0, 1, 0}, blade);
+                orientation =
+                    glm::mat4_cast(glm::slerp(glm::quat_cast(orientation), raised, guard));
+                models.weapon->model->state.reset_pose();
+            }
             if ((models.weapon->action == WeaponAction::MeleeAttack ||
                  models.weapon->action == WeaponAction::ChopTree ||
                  models.weapon->action == WeaponAction::DigTerrain ||
@@ -549,7 +684,8 @@ void CharacterPresentation::update_lights(ParticleSystem &particles, std::size_t
         auto &light = *models.hand_light;
         auto const &state = world_->characters[active_[i]];
         bool const burning = models.character->state.visible && models.weapon &&
-                             models.weapon->action == WeaponAction::Torch && !state.dead;
+                             !state.hammer_phase && models.weapon->action == WeaponAction::Torch &&
+                             !state.dead;
 
         if (burning) {
             light.parameters = particles.emit_torch(models.torch, models.keyid,
@@ -566,7 +702,8 @@ void CharacterPresentation::update_lights(ParticleSystem &particles, std::size_t
             to_light(scene::SpotLight{.base = {.color = {1.0F, 0.95F, 0.8F}, .intensity = 64},
                                       .inner_angle = glm::radians(15.0F),
                                       .outer_angle = glm::radians(30.0F)});
-        light.enabled = models.character->state.visible && state.flashlight_on && models.weapon &&
+        light.enabled = models.character->state.visible && !state.hammer_phase &&
+                        state.flashlight_on && models.weapon &&
                         models.weapon->action == WeaponAction::ToggleLight &&
                         (lighting_mode == 0 || lighting_mode == 3);
         if (light.enabled) {
@@ -589,7 +726,7 @@ CharacterPreview CharacterPresentation::preview(CharacterId id, float yaw, float
         selection.players.emplace(observer_, PlayerSnapshot{.character_id = id});
         CharacterPresentation portrait{selection, observer_, *resources_, *items_};
         portrait.sync(scene);
-        portrait.update_instances(false);
+        portrait.update_instances(scene, false);
         return portrait.preview(id, yaw, zoom);
     }
     auto const normalization = glm::rotate(glm::mat4{1}, glm::radians(yaw), glm::vec3{0, 1, 0}) *
@@ -621,6 +758,7 @@ glm::mat4 CharacterPresentation::observer_eye_transform() const
         return models->character->node_world_matrix(*models->eyes_mount) * models->eyes_offset;
     auto transform = world_->player(observer_).pose.transform().model_matrix();
     transform[3] = glm::vec4{world_->player(observer_).pose.eye_position(), 1.0F};
+
     return transform;
 }
 

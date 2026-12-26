@@ -2,6 +2,8 @@
 #include "lc1/error.hpp"
 #include "lc1/game/party/formation.hpp"
 #include "lc1/game/party/party.hpp"
+#include "lc1/game/world/campaign.hpp"
+#include "lc1/game/world/construction.hpp"
 
 #include "lc1/game/world/relations.hpp"
 #include "lc1/game/world/southfield.hpp"
@@ -69,7 +71,7 @@ template <> struct Reflector<lc1::CharacterLevel> {
 namespace lc1 {
 
 // Saves store one record kind per file, for both authored worlds and saved progress.
-// The session record stores player-to-character bindings. Records hold keyids where runtime
+// Offline scenarios may include player bindings. Records hold keyids where runtime
 // objects holds a borrowed pointer, so a file never depends on address or on load order. See
 // docs/technical-design/save-data.md.
 struct SerializedFaction {
@@ -115,11 +117,12 @@ struct AmbientPatrolBinding {
 };
 
 // Persistent bindings, independent of which local client is viewing the world.
-// An empty player list is valid for an NPC-only world.
+// Servers start without bindings. Only offline scenarios can specify a roster.
 struct SerializedSession {
     rfl::DefaultVal<Relations> relations{};
     std::vector<SerializedPlayer> players;
     std::uint32_t example; // 0 means this save has no AI demonstration.
+    rfl::DefaultVal<Construction> construction{};
     rfl::DefaultVal<std::vector<Tree>> trees{};
     rfl::DefaultVal<std::vector<OreNode>> ore_nodes{};
     rfl::DefaultVal<std::vector<DroppedItem>> dropped_items{};
@@ -127,6 +130,8 @@ struct SerializedSession {
     rfl::DefaultVal<std::vector<std::uint32_t>> ruins{};
     rfl::DefaultVal<WaterState> water{};
     std::optional<Southfield> southfield{};
+    std::optional<Campaign> campaign{};
+    std::optional<double> world_hours{};
 };
 
 using SerializedResourceStack = game::ResourceStack;
@@ -144,6 +149,7 @@ struct Journey {
     float wait_remaining;
     float arrival_radius;
     std::vector<RouteStop> stops; // Empty when patrol_route names the authored path.
+    rfl::DefaultVal<std::optional<Caravan>> caravan{};
 };
 
 struct SerializedCharacter {
@@ -164,6 +170,7 @@ struct SerializedCharacter {
     // of [key, value] pairs: "- [Head, 10]".
     std::map<EquipmentType, std::uint32_t> equipment;
     std::uint32_t main_hand = 0; // 0 means empty.
+    rfl::DefaultVal<std::uint32_t> stowed_bow{0};
     rfl::DefaultVal<ModelConfig> model;
     rfl::DefaultVal<std::string> movement_profile{""};
     rfl::DefaultVal<ControlStyle> control_style{ControlStyle::Combat};
@@ -184,6 +191,7 @@ struct SerializedCharacter {
     rfl::DefaultVal<float> attack_recovery{0};
     rfl::DefaultVal<std::optional<MeleeProgress>> thrust{};
     rfl::DefaultVal<float> hit_reaction{0};
+    rfl::DefaultVal<Fall> fall{};
     CompanionOrder companion_order = CompanionOrder::None;
     std::uint32_t bag_capacity = game::default_bag_capacity; // Grams.
     std::vector<SerializedResourceStack> bag = {};
@@ -210,7 +218,9 @@ struct SerializedWorld {
 // borrows nothing back.
 class Save {
   public:
-    explicit Save(std::filesystem::path directory);
+    // Server connections and offline scenarios can supply their own player roster.
+    explicit Save(std::filesystem::path directory,
+                  std::optional<std::vector<SerializedPlayer>> players = std::nullopt);
 
     // Names identify one child directory under the save collection.
     static std::filesystem::path slot_directory(std::filesystem::path const &root,
@@ -220,12 +230,19 @@ class Save {
     // Validate and stage all record files before replacing the saved files.
     static void write(std::filesystem::path const &directory, SerializedWorld const &world);
     SerializedWorld data() const;
+
+    Construction const &construction() const { return session_.construction.value(); }
+
     std::span<Tree const> trees() const;
     std::span<OreNode const> ore_nodes() const;
 
     std::span<DroppedItem const> dropped_items() const { return session_.dropped_items.value(); }
 
     std::filesystem::path const &directory() const;
+
+    auto world_hours() const { return session_.world_hours; }
+
+    auto const &campaign() const { return session_.campaign; }
 
     auto const &southfield() const { return session_.southfield; }
 

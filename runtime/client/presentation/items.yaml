@@ -28,3 +28,6 @@
 - {keyid: 1010, path: "builtin:spear"}
 - {keyid: 10, path: "builtin:grain"}
 - {keyid: 11, path: "builtin:meal"}
+- {keyid: 15, path: "builtin:lamb", keep_upright: true, preview_yaw_degrees: 35}
+- {keyid: 16, path: "builtin:wool"}
+- {keyid: 17, path: "builtin:cloth"}

@@ -26,7 +26,9 @@ void shovel_terrain()
     auto const id = PlayerId{1};
     auto stroke = [&](bool fill, glm::vec3 direction) {
         world.update(
-            0, {{id, {.swing_weapon = !fill, .fill_soil = fill, .point_direction = direction}}});
+            0,
+            {{id,
+              {.swing_weapon = !fill, .secondary_pressed = fill, .point_direction = direction}}});
         for (int i = 0; i < 125; ++i)
             world.update(1.F / 60, {});
     };

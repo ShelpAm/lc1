@@ -143,6 +143,10 @@ void append_text(std::vector<Vertex> &vertices, GlyphAtlas const &atlas, std::st
     auto const &plane_right = basis.right;
     auto const &plane_up = basis.up;
     auto const &plane_normal = basis.normal;
+    // A thin stroke may be narrower than one screen pixel. Keep half a coarse
+    // texel of its filtered coverage on each side without changing the advance.
+    float const margin = placement.mipmapped ? GlyphAtlas::padding * .5F : 0.F;
+    auto const uv_margin = margin / glm::vec2{atlas.extent()};
 
     float baseline = first_baseline(atlas);
     for (auto const &line : lines) {
@@ -164,23 +168,28 @@ void append_text(std::vector<Vertex> &vertices, GlyphAtlas const &atlas, std::st
                 return placement.origin + (plane_right * x + plane_up * y) * scale;
             };
             if (glyph->size.x > 0.0F && glyph->size.y > 0.0F) {
-                auto const bottom_left = place(left, top - glyph->size.y);
-                auto const right = place(left + glyph->size.x, top - glyph->size.y) - bottom_left;
-                auto const up = place(left, top) - bottom_left;
+                auto const bottom = top - glyph->size.y - margin;
+                auto const bottom_left = place(left - margin, bottom);
+                auto const right = place(left + glyph->size.x + margin, bottom) - bottom_left;
+                auto const up = place(left - margin, top + margin) - bottom_left;
+                auto const uv_min = glyph->uv_min - uv_margin;
+                auto const uv_max = glyph->uv_max + uv_margin;
                 // Same corner order as the mesh quads: bottom-left, then u, then
-                // u + v, then v.
+                // u + v, then v. Text uses the spare tangent slot for the bounds
+                // of this quad so the shader can reject taps outside its cell.
                 auto const corner = [&](glm::vec3 point, glm::vec2 uv) {
                     vertices.push_back({.position = point,
                                         .normal = plane_normal,
                                         .color = placement.color,
-                                        .uv = uv});
+                                        .uv = uv,
+                                        .tangent = {uv_min, uv_max}});
                 };
-                corner(bottom_left, {glyph->uv_min.x, glyph->uv_max.y});
-                corner(bottom_left + right, {glyph->uv_max.x, glyph->uv_max.y});
-                corner(bottom_left + right + up, {glyph->uv_max.x, glyph->uv_min.y});
-                corner(bottom_left, {glyph->uv_min.x, glyph->uv_max.y});
-                corner(bottom_left + right + up, {glyph->uv_max.x, glyph->uv_min.y});
-                corner(bottom_left + up, {glyph->uv_min.x, glyph->uv_min.y});
+                corner(bottom_left, {uv_min.x, uv_max.y});
+                corner(bottom_left + right, uv_max);
+                corner(bottom_left + right + up, {uv_max.x, uv_min.y});
+                corner(bottom_left, {uv_min.x, uv_max.y});
+                corner(bottom_left + right + up, {uv_max.x, uv_min.y});
+                corner(bottom_left + up, uv_min);
             }
             pen += glyph->advance;
         }

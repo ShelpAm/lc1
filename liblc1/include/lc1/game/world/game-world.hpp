@@ -1,5 +1,8 @@
 #pragma once
+#include "lc1/game/ai/context.hpp"
+#include "lc1/game/physics/world-collision.hpp"
 #include "lc1/game/player/action-feedback.hpp"
+#include "lc1/game/world/campaign.hpp"
 
 #include "lc1/game/character/character.hpp"
 #include "lc1/game/continent/continent.hpp"
@@ -11,6 +14,7 @@
 #include "lc1/game/player/player-character-controller.hpp"
 #include "lc1/game/session/save.hpp"
 
+#include <deque>
 #include <map>
 #include <memory>
 #include <set>
@@ -22,7 +26,9 @@ namespace lc1 {
 
 struct WorldDefinitions;
 struct WorldSnapshot;
+struct CharacterSnapshot;
 struct BatchWorkers;
+class PatrolAiCharacterController;
 
 struct TreePruning {
     std::uint32_t tree;
@@ -32,7 +38,7 @@ struct TreePruning {
 };
 
 struct WorldPlayer {
-    Character *character; // Non-null; owned by the world.
+    Character *character{}; // Non-null while bound; owned by the world.
     PlayerControls controls;
     Character *interaction_target = nullptr;
     std::optional<TreeInteraction> tree_target{};
@@ -43,6 +49,10 @@ struct WorldPlayer {
     ActionFeedback feedback{};
     std::optional<std::uint64_t> sleep_hit{};
     float feedback_seconds = 0;
+    bool saved_binding = false; // Only explicit offline scenario bindings persist.
+    // The world's NPC controller stays alive while a player controls its character.
+    CharacterController *npc_controller{};
+    std::unique_ptr<PlayerCharacterController> controller{};
 };
 
 // Owns the local simulation. No window, renderer, audio or input-device dependencies.
@@ -69,8 +79,11 @@ class GameWorld {
 
     std::vector<ChunkCoord> edit_terrain(TerrainEdit const &edit);
     bool transfer_control(PlayerId id, CharacterId target);
+    void release_control(PlayerId id);
     Character &character(CharacterId id);
     Character const &character(CharacterId id) const;
+
+    auto const &campaign() const { return campaign_; }
 
     Relations const &relations() const { return relations_; }
 
@@ -114,7 +127,8 @@ class GameWorld {
 
     double local_hour() const { return local_hour_; }
 
-    void set_local_hour(double hour) { local_hour_ = hour; }
+    // External clock: use the supplied endpoint until the driver supplies the next one.
+    void set_local_hour(double hour) { supplied_hour_ = hour; }
 
     SerializedWorld snapshot() const;
 
@@ -137,17 +151,37 @@ class GameWorld {
     auto const &weapons() const { return weapons_; }
 
   private:
+    void sync_structures();
+    void check_building_support();
+    void construct(float dt);
+    Construction construction_;
+    std::map<unsigned, float> hammer_phases_;
     ActionResult apply_equipment(Character &actor, EquipmentRequest const &request);
     void build_world(Save const &save);
     void link_party_members(Save const &save);
     void refresh_character_roster();
+    std::vector<std::uint32_t> &edit_roster_ids();
     ActionResult issue_formation(Character &leader, FormationRequest const &request);
-    bool aim_bow(Character &shooter, Character const &target, WorldCollision const &collision,
-                 bool lob = false);
-    void archer_loadout(Character &actor, float distance);
+    friend class AiContext;
+    void prepare_combat(float delta_seconds, WorldCollision const &collision);
+    void decide_characters(float dt, CharacterGrid &grid, std::span<CharacterObstacle> bodies);
+    void execute_characters(float dt, CharacterGrid &grid, std::span<CharacterObstacle> bodies);
+    void advance_obstacles(float dt);
     void update_arrows(float dt);
+    static std::span<Character *const> nearby_x(std::span<Character *const> by_x, float lower,
+                                                float upper);
+    void resolve_attacks(std::span<Character *const> by_x);
+    double settle_calendar(double start_hour, float dt);
+    void advance_lodging(float dt);
+    std::vector<DroppedItem>::iterator select_pickup(WorldPlayer &player,
+                                                     WorldCollision const &collision);
+    std::vector<DialogPlayer>
+    process_interactions(float dt, std::span<Character *const> by_x,
+                         std::multimap<PlayerId, EquipmentRequest> const &equipment_requests,
+                         std::multimap<PlayerId, DropRequest> const &drop_requests);
     void update_formations(float delta_seconds);
-    void update_combat(float delta_seconds);
+    bool formation_enemy(Formation const &group, Character const &leader,
+                         Character const &other) const;
     friend WorldSnapshot capture_world(GameWorld const &, float, WorldSnapshot const *);
     void schedule_characters(float delta_seconds, bool initial = false);
     void schedule_marches(float dt);
@@ -157,12 +191,20 @@ class GameWorld {
     Character *character_by_id(std::uint32_t keyid, std::string_view what) const;
     Character *find_interaction_target(Character &actor, std::span<Character *const> nearby) const;
 
-    void advance_southfield();
+    void advance_southfield(double hour);
+    void update_news();
+    void record_robbery(Character const &attacker, Character const &victim);
+    DialogBulletin bulletin(Bulletin topic, Character const &speaker,
+                            Character const &listener) const;
     void settle_market_visits();
     std::vector<CharacterId> traders_;
+    std::map<CharacterId, Caravan> caravans_;
+    void trade_caravan(Character &trader, Character &vendor, PatrolAiCharacterController &route,
+                       Caravan &caravan);
     void visit_southfield(WorldPlayer &player, float delta_seconds);
     std::optional<Southfield> southfield_;
     double local_hour_;
+    std::optional<double> supplied_hour_;
     MotionProfiles motion_profiles_;
     Continent continent_;
     Terrain terrain_;
@@ -182,6 +224,46 @@ class GameWorld {
     std::unordered_map<std::uint32_t, std::unique_ptr<Faction>> factions_;
     using Relation = std::pair<std::uint32_t, std::uint32_t>;
     Relations relations_;
+    std::optional<Campaign> campaign_;
+    std::map<HorseId, MountMotion> mount_motion_;
+    MountMotion &add_mount_motion(Horse const &horse);
+    std::vector<glm::vec3> horse_moves_;
+    void decide_horses(float dt, WorldCollision const &collision);
+    void update_horses(float dt, CharacterGrid &grid, std::span<CharacterObstacle> bodies);
+    void hit_horse(Character &attacker, Horse &horse, float damage);
+    void unseat(Horse &horse, Character &rider, bool thrown);
+    ActionResult apply_campaign(Character &actor, SocialRequest request);
+    ActionResult escape(Character &actor, WorldCollision const &collision);
+    ActionResult ride(Character &actor, WorldCollision const &collision);
+    ActionResult buy_horse(Character &actor, Character &vendor);
+    ActionResult manage_farm(Character &actor, Character &vendor, Holding &market,
+                             SocialAction action);
+    ActionResult apply_bounty(Character &actor, Character const &issuer, DialogBounty const &offer,
+                              WorldCollision const &collision);
+    void discuss_bounties(Dialog &dialog, WorldCollision const &collision);
+    ActionResult ransom(Character &actor, Character &other, Character &broker);
+    ActionResult apply_nearby(Character &actor, Character &other, SocialRequest request);
+    OutpostView outpost_view(Character const &actor, Outpost const &camp) const;
+    CampaignView campaign_view(Character const &actor,
+                               std::span<CharacterSnapshot const> nearby) const;
+    ActionResult market_status(Character const &actor, Character const &vendor) const;
+    ActionResult market_access(Character const &actor, Character const &vendor,
+                               WorldCollision const &collision) const;
+    TradePrice grain_price(Character const &vendor) const;
+    std::optional<TradePrice> trade_price(Character const &actor, Character const &vendor,
+                                          game::ResourceDefinition const &item) const;
+    ServiceResult trade(Character &actor, Character &vendor, game::ResourceDefinition const &item,
+                        bool buy);
+    ActionResult deliver(Character &actor, Character &vendor, Holding const &market);
+    bool garrison(Party const &owner, RaidZone const &zone) const;
+    std::optional<glm::vec3> beside_horse(Character const &actor, bool buying) const;
+    void advance_campaign(double from, double to);
+    Quest &open_quest(unsigned actor, QuestKind kind, unsigned target, unsigned reward);
+    void update_journal();
+    void market_day(Character &vendor, Holding const &market, unsigned day);
+    std::optional<TradePrice> local_price(Character const &vendor, Holding const &market,
+                                          game::ResourceDefinition const &item) const;
+    void campaign_hit(Character &attacker, Character &victim, float &damage);
     std::map<Relation, float> warnings_;
     // Directed (victim, attacker) contacts that do not implicate the attacker's party.
     std::map<Relation, float> member_threats_;
@@ -191,6 +273,8 @@ class GameWorld {
     bool enforces(Character const &actor, Character const &other) const;
     bool raiding(Character const &actor, Character const &other) const;
     void change_relation(FactionRelation relation);
+
+    static constexpr float combat_contact_seconds = 10;
 
     struct PartyConflict {
         float lost_contact = 0;
@@ -249,11 +333,35 @@ class GameWorld {
     std::unique_ptr<BatchWorkers> workers_;
     std::vector<Schedule> schedule_;
     std::vector<std::size_t> scheduled_, wake_queue_;
-    std::shared_ptr<std::vector<std::uint32_t> const> roster_ids_;
+    // Published snapshots share this index until the next roster edit.
+    std::shared_ptr<std::vector<std::uint32_t>> roster_ids_;
     std::uint64_t schedule_generation_{};
 
     std::vector<std::size_t> buckets_;
     float cell_size_{}, max_half_width_{};
+    AiContext ai_;
+    std::vector<Contact> contacts_;
+
+    struct PerceptionBuffer {
+        Observation view{};
+        std::vector<Candidate> candidates;
+        std::vector<Party const *> opposition;
+        std::vector<Relation> conflicts, threats;
+    };
+
+    std::vector<PerceptionBuffer> observations_;
+    void gather(Character const &actor, PerceptionBuffer &buffer, WorldCollision const &collision);
+    std::deque<Attackers> formation_approaches_;
+    std::vector<Relation> personal_targets_;
+
+    struct MemberThreat {
+        std::uint32_t party, attacker, victim;
+        auto operator<=>(MemberThreat const &) const = default;
+    };
+
+    std::vector<MemberThreat> threats_;
+    bool peace_{};
+    std::vector<CharacterIntent> intents_;
     std::vector<Character *> active_;
     std::vector<float> movement_steps_;
     std::vector<std::size_t> active_indices_;

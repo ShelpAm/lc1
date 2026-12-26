@@ -1,9 +1,97 @@
 request:
-  text: Hello, {target_name}. Do you have a moment?
+  text: Shh. Hear that?
   choices:
-    accept: Of course. How are you?
-    decline: Not now.
+    what: Hear what?
+    guess: Your stomach.
+    leave: Later.
 reply:
-  text: I am well. It is good to see you.
+  text: My stomach. Thought you might've missed it.
   choices:
-    goodbye: You too. Take care.
+    go: Go get some food!
+hungry:
+  text: That loud?
+  choices:
+    loud: Half the street heard it.
+lost:
+  text: Have you seen a yellow dog on the road?
+  choices:
+    which: What does it look like?
+    missed: Didn't notice.
+dog:
+  text: One floppy ear. Call him Barley and he'll nudge your hand.
+  choices:
+    when: How long's he been missing?
+    bye: I'll keep an eye out.
+winter:
+  text: Since last winter. I keep asking out of habit, really.
+  choices:
+    bye: Barley. I'll remember.
+rain:
+  text: Bet it rains tonight.
+  choices:
+    bet: What's the wager?
+    clear: I say it stays dry.
+    pass: I don't bet.
+stakes:
+  text: Loser fetches the water.
+  choices:
+    fine: If it rains, leave the bucket out.
+deal:
+  text: Done.
+  choices:
+    wait: Hang on, what are we betting?
+rest:
+  text: Mind if I rest here a moment?
+  choices:
+    welcome: Go ahead. Just got here myself.
+    leaving: All yours. I'm off.
+salt:
+  text: Salt in porridge, before or after?
+  choices:
+    after: After. Why?
+    never: I use sugar.
+    pass: Can't cook.
+twice:
+  text: Oh dear. I did both.
+  choices:
+    water: Better add more water.
+sugar:
+  text: That explains why we never share a pot.
+  choices:
+    bye: More for me, then.
+sleep:
+  text: I dreamt about the well back home.
+  choices:
+    where: Was the water still sweet?
+    same: Homesick, eh?
+bucket:
+  text: Didn't get a sip. Woke up with the bucket halfway up.
+  choices:
+    bye: Pick it up again tonight.
+pace:
+  text: Your lace is loose.
+  choices:
+    thanks: Oh, thanks.
+    knot: It won't stay tied.
+knot:
+  text: Wrap it round twice before you tie it.
+  choices:
+    bye: I'll try that.
+sigh:
+  text: Ah, well.
+  choices:
+    sigh: Ah, well.
+    ask: What's wrong?
+nothing:
+  text: Nothing. Just feels good to let out a sigh.
+  choices:
+    sigh: Ah, well.
+injury:
+  text: You're bleeding.
+  choices:
+    fine: I know. Don't touch it.
+    seen: That obvious?
+stain:
+  text: It's soaking through.
+  choices:
+    thanks: Thanks for telling me.

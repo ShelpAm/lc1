@@ -9,6 +9,8 @@
 #include <cassert>
 #include <cmath>
 #include <format>
+#include <glm/gtx/hash.hpp>
+#include <unordered_map>
 
 namespace lc1 {
 CharacterSnapshot const &WorldSnapshot::character(CharacterId id) const
@@ -46,6 +48,14 @@ CharacterSnapshot const &WorldSnapshot::player(PlayerId id) const
     return character(players.at(id).character_id);
 }
 
+CharacterSnapshot &WorldSnapshot::local_player(PlayerId id)
+{
+    auto const key = players.at(id).character_id.value;
+    auto it = std::ranges::lower_bound(characters, key, {}, &CharacterSnapshot::keyid);
+    assert(it != characters.end() && it->keyid == key);
+    return *it;
+}
+
 Party const &WorldSnapshot::party(std::uint32_t id) const
 {
     auto const found = std::ranges::lower_bound(parties, id, {}, &Party::keyid);
@@ -54,16 +64,40 @@ Party const &WorldSnapshot::party(std::uint32_t id) const
     return *found;
 }
 
+bool WorldSnapshot::controlled(CharacterId id) const
+{
+    return std::ranges::any_of(players,
+                               [&](auto const &entry) { return entry.second.character_id == id; });
+}
+
 bool WorldSnapshot::can_manage_equipment(PlayerId player_id, CharacterSnapshot const &target) const
 {
     auto const &actor = player(player_id);
     CharacterId const target_id{target.keyid};
-    bool const target_is_player = std::ranges::any_of(
-        players, [&](auto const &entry) { return entry.second.character_id == target_id; });
     return !actor.dead && !target.dead &&
            party(actor.party_id)
-               .can_manage_equipment(CharacterId{actor.keyid}, target_id, target_is_player);
+               .can_manage_equipment(CharacterId{actor.keyid}, target_id, controlled(target_id));
 }
+
+namespace {
+// Most entries retain their position. Index only the suffix after an insertion or removal.
+template <class T>
+void interpolate_matching(std::vector<T> const &from, std::vector<T> &to, auto key, auto blend)
+{
+    std::size_t i = 0;
+    for (; i < from.size() && i < to.size() && key(from[i]) == key(to[i]); ++i)
+        blend(from[i], to[i]);
+    if (i == from.size() || i == to.size())
+        return;
+    std::unordered_map<decltype(key(from.front())), T const *> index;
+    index.reserve(from.size() - i);
+    for (auto const &old : std::span{from}.subspan(i))
+        index.emplace(key(old), &old);
+    for (auto &current : std::span{to}.subspan(i))
+        if (auto it = index.find(key(current)); it != index.end())
+            blend(*it->second, current);
+}
+} // namespace
 
 WorldSnapshot interpolate_world(WorldSnapshot const &previous, WorldSnapshot const &current,
                                 float alpha)
@@ -73,26 +107,32 @@ WorldSnapshot interpolate_world(WorldSnapshot const &previous, WorldSnapshot con
     result.world_hours = std::lerp(previous.world_hours, current.world_hours, double(alpha));
     result.simulation_seconds = std::lerp(previous.simulation_seconds, current.simulation_seconds,
                                           static_cast<double>(alpha));
-    for (auto &arrow : result.arrows) {
-        auto old = std::ranges::find_if(previous.arrows, [&](Arrow const &a) {
-            return a.shooter == arrow.shooter && a.sequence == arrow.sequence;
+    if (result.campaign && previous.campaign)
+        interpolate_matching(
+            previous.campaign->horses, result.campaign->horses,
+            [](Horse const &h) { return h.keyid; },
+            [alpha](Horse const &prev, Horse &horse) {
+                if (!horse.rider && !prev.rider)
+                    horse.place(glm::mix(prev.position(), horse.position(), alpha),
+                                prev.yaw + alpha * std::remainder(horse.yaw - prev.yaw, 360.F));
+            });
+    interpolate_matching(
+        previous.arrows, result.arrows,
+        [](Arrow const &a) { return glm::u64vec2{a.shooter.value, a.sequence}; },
+        [alpha](Arrow const &old, Arrow &arrow) {
+            arrow.position = glm::mix(old.position, arrow.position, alpha);
+            arrow.velocity = glm::mix(old.velocity, arrow.velocity, alpha);
         });
-        if (old != previous.arrows.end()) {
-            arrow.position = glm::mix(old->position, arrow.position, alpha);
-            arrow.velocity = glm::mix(old->velocity, arrow.velocity, alpha);
-        }
-    }
-    for (auto &tree : result.trees) {
-        auto const old = std::ranges::find(previous.trees, tree.keyid, &Tree::keyid);
-        if (old == previous.trees.end())
-            continue;
-        if (old->instance.cuts == tree.instance.cuts)
-            tree.instance.fall_time =
-                glm::mix(old->instance.fall_time, tree.instance.fall_time, alpha);
-        for (std::size_t i = 0; i < 3; ++i)
-            tree.instance.log_offset[i] =
-                glm::mix(old->instance.log_offset[i], tree.instance.log_offset[i], alpha);
-    }
+    interpolate_matching(
+        previous.trees, result.trees, [](Tree const &t) { return t.keyid; },
+        [alpha](Tree const &old, Tree &tree) {
+            if (old.instance.cuts == tree.instance.cuts)
+                tree.instance.fall_time =
+                    glm::mix(old.instance.fall_time, tree.instance.fall_time, alpha);
+            for (std::size_t i = 0; i < 3; ++i)
+                tree.instance.log_offset[i] =
+                    glm::mix(old.instance.log_offset[i], tree.instance.log_offset[i], alpha);
+        });
     auto prior = previous.characters.begin();
     for (auto &character : result.characters) {
         while (prior != previous.characters.end() && prior->keyid < character.keyid)
@@ -111,6 +151,9 @@ WorldSnapshot interpolate_world(WorldSnapshot const &previous, WorldSnapshot con
         pose.relative_look_pitch = glm::mix(from.look_pitch(), to.look_pitch(), alpha);
         pose.body.height = glm::mix(from.body.height, to.body.height, alpha);
         pose.body.eye_height = glm::mix(from.body.eye_height, to.body.eye_height, alpha);
+        if (prior->fall_remaining > 0)
+            character.fall_remaining =
+                std::lerp(prior->fall_remaining, character.fall_remaining, alpha);
         character.prone_amount = glm::mix(prior->prone_amount, character.prone_amount, alpha);
         character.crouch_amount = glm::mix(prior->crouch_amount, character.crouch_amount, alpha);
         if (prior->attack_sequence == character.attack_sequence && prior->attack_progress < 1 &&
@@ -142,9 +185,11 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate, WorldSnapsh
                            .world_hours = world.local_hour(),
                            .time_rate = time_rate,
                            .definitions = world.definitions()};
+    snapshot.campaign = world.campaign();
     snapshot.relations = world.relations();
     for (auto const &[id, faction] : world.factions())
         snapshot.factions.emplace(id, faction->name());
+    snapshot.sites = world.construction_.sites;
     snapshot.trees.assign(world.trees().begin(), world.trees().end());
     snapshot.ore_nodes.assign(world.ore_nodes().begin(), world.ore_nodes().end());
     snapshot.arrows.assign(world.arrows().begin(), world.arrows().end());
@@ -153,7 +198,7 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate, WorldSnapsh
     using Remote = WorldSnapshot::Remote;
     constexpr auto width = Remote::page_size;
     // Never apply a delta across a reload, a roster edit or a skipped tick.
-    auto remote = previous && world.roster_ids_ ? std::make_shared<Remote>() : nullptr;
+    auto remote = previous ? std::make_shared<Remote>() : nullptr;
     bool const incremental = remote && previous->remote &&
                              previous->remote->ids == world.roster_ids_ &&
                              previous->remote->generation + 1 == world.schedule_generation_;
@@ -219,7 +264,8 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate, WorldSnapsh
                 if (deferred && old && !world.schedule_[index].dormant &&
                     !world.schedule_[index].marching && !old->dialog_partner &&
                     (world.schedule_[index].asleep || world.schedule_[index].pending > 0) &&
-                    !world.dialogs().find(*character) && old->health == character->health() &&
+                    !world.dialogs().find(*character) &&
+                    old->health == character->health().current() &&
                     old->party_id == character->party()->keyid() &&
                     old->bag.quantities() == character->bag().quantities() &&
                     old->hit_sequence == character->hit_sequence() &&
@@ -235,40 +281,45 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate, WorldSnapsh
             }
             std::optional<DialogLine> speech;
             auto const *dialog = world.dialogs().find(*character);
-            if (dialog && dialog->speaker() == character)
+            if (dialog && dialog->speaker() == character) {
                 speech = dialog->line(world.dialogs().dialog_id(*character));
+                if (world.southfield_ && dialog->bulletin() != Bulletin::None)
+                    speech->details.emplace_back(
+                        world.bulletin(dialog->bulletin(), *character, *dialog->talker()));
+            }
             CharacterSnapshot view{
                 .keyid = id,
                 .name = character->name(),
                 .faction = world.faction(character->faction()).name(),
                 .pose = *character,
                 .model = character->shared_model_config(),
-                .attack_sequence = character->attack_sequence(),
+                .attack_sequence = character->melee().sequence(),
                 .nod_sequence = character->nod_sequence(),
                 .hit_sequence = character->hit_sequence(),
-                .health = character->health(),
-                .max_health = character->max_health(),
+                .health = character->health().current(),
+                .max_health = character->health().maximum(),
                 .dead = character->dead(),
-                .attack_progress = character->attack_progress(),
-                .attack_direction = character->attack_direction(),
-                .attack_phase = character->attack_phase(),
+                .attack_progress = character->melee().progress(),
+                .attack_direction = character->melee().direction(),
+                .attack_phase = character->melee().phase(),
                 .preparing_attack = character->preparing_attack(),
-                .bow_draw = character->bow_draw(),
-                .bow_aim = character->bow_aim(),
-                .stamina = character->stamina(),
-                .bow_release = character->bow_release(),
-                .archery = character->archery(),
+                .guarding = character->guarding(),
+                .bow_draw = character->archery().draw(),
+                .bow_aim = character->archery().aim(),
+                .stamina = character->stamina().current(),
+                .bow_release = character->archery().release(),
+                .archery = character->archery().skill(),
                 .ammo = character->ammunition(),
-                .ranged = character->main_hand() &&
-                          character->main_hand()->definition().kind() == WeaponKind::Ranged,
+                .ranged = character->loadout().ranged(),
                 .pointing = character->pointing(),
                 .point_direction = character->point_direction(),
                 .running = character->running(),
                 .moving = character->moving(),
                 .horizontal_speed = character->horizontal_speed(),
-                .crouch_amount = character->crouch_amount(),
-                .prone_amount = character->prone_amount(),
+                .crouch_amount = character->posture().crouch(),
+                .prone_amount = character->posture().prone(),
                 .reaction_time = character->reaction_time(),
+                .fall_remaining = character->fall().remaining,
                 .timed_animation = character->timed_animation(),
                 .speech = std::move(speech),
                 .dialog_partner =
@@ -282,13 +333,14 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate, WorldSnapsh
                 .party_id = character->party()->keyid(),
                 .companion_order = character->companion_order(),
                 .equipment = {},
-                .main_hand = character->main_hand()
-                                 ? std::optional{character->main_hand()->definition().keyid()}
-                                 : std::nullopt,
+                .main_hand = character->loadout().main_hand_id(),
                 .bag = character->bag(),
                 .flashlight_on = character->flashlight_on(),
                 .proportions = character->proportions()};
-            for (auto const &[slot, equipment] : character->equipment())
+            if (auto it = world.hammer_phases_.find(character->id().value);
+                it != world.hammer_phases_.end())
+                view.hammer_phase = it->second;
+            for (auto const &[slot, equipment] : character->loadout().slots())
                 view.equipment.emplace(slot, equipment->keyid());
             if (deferred)
                 (*writable)[index % width] =
@@ -321,6 +373,10 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate, WorldSnapsh
         auto const &actor = *player.character;
         auto &view =
             snapshot.players.emplace(id, PlayerSnapshot{.character_id = actor.id()}).first->second;
+        view.motion = actor.player_motion();
+        if (world.campaign())
+            view.campaign = std::make_shared<CampaignView const>(
+                world.campaign_view(actor, snapshot.characters));
         view.service = player.service;
         view.feedback = player.feedback;
         view.tree_target = player.tree_target;

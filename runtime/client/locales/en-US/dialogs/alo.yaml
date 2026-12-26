@@ -1,21 +1,41 @@
 hello:
-  text: "Heading south? Hear me out first."
+  text: Give me a little light. One stitch left.
   choices:
-    blood: "Rosa sent me. Whose blood was on the twine?"
-    route: "Which way to the bay?"
-    bye: "Farewell."
-blood:
-  text: "Mine. I cut my palm freeing the horse. The driver rode south. I walked back for help."
+    sew: Are you sewing a fish on a grain sack?
+    room: Staying here tonight?
+    road: How are the roads out there?
+    bye: I'll get out of the light.
+window:
+  text: Take this seat. Leave me the light by the window.
   choices:
-    where: "Where did it happen?"
-    back: "One more thing."
+    sew: What are you sewing?
+    road: What have you heard on your travels?
+    bye: I'm not staying.
+fish:
+  text: The tail covers the tear nicely. Don't tell Toma it was me.
+  choices:
+    why: Afraid he'll bring you his shirts?
+    promise: I'll say it swam there on its own.
+debt:
+  text: I hurt my foot once. He gave me a ride for a fortnight and wouldn't even let me buy him supper.
+  choices:
+    more: Square now?
+    bye: Your secret's safe.
+bill:
+  text: Nearly. If he finds out, he'll buy me supper. When would we ever be even?
+  choices:
+    bye: You'll need more torn sacks.
+swam:
+  text: Good. I'll put in a couple of ripples.
+  choices:
+    bye: Now it looks right.
+room:
+  text: I ask Lucy at six in the evening. Only one bed upstairs. Get there first and it's yours.
+  choices:
+    road: What about the road tomorrow?
+    bye: I'll take my chances.
 road:
-  text: "South of the village where the trail bends west. They waited for the guards to pass."
+  text: I'll tell you what I've heard. You decide whether to go.
   choices:
-    camp: "Where did they come from?"
-    back: "One more thing."
-camp:
-  text: "They carried the sacks west. Blackpine Hideout lies that way."
-  choices:
-    back: "One more thing."
-    bye: "Farewell."
+    room: Can I spend the night here?
+    bye: Good to know.

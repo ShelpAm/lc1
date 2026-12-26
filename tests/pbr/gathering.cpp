@@ -5,11 +5,93 @@
 #include "world.hpp"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <memory>
+#include <thread>
 
 namespace tests::pbr {
+void construction_test(lc1::Device const &device)
+{
+    using namespace lc1;
+    auto world = load_world();
+    auto state = capture_world(world);
+    state.sites.clear();
+    PlayerId const observer{1};
+    auto presentation = make_presentation(device, world, state, {}, observer);
+    Renderer renderer{device, {vk::Format::eR8G8B8A8Unorm}, vk::SampleCountFlagBits::e1};
+    scene::FpsCamera camera;
+    camera.set_position({-9, 4.6F, 55});
+    camera.set_zfar(350);
+    camera.look_at({-12, 1, 48});
+    camera.set_aspect_ratio(1.5F);
+    auto output = presentation.output();
+    output.exposure = 10;
+    WorldPresentationInput const view{.map_focus = glm::vec3{-12, 0, 48},
+                                      .camera_position = camera.position()};
+    auto const until = std::chrono::steady_clock::now() + std::chrono::seconds(90);
+    while (!presentation.update(0, view)) {
+        check(std::chrono::steady_clock::now() < until, "camp terrain streaming settles");
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    auto const id = state.players.at(observer).character_id.value;
+    auto &builder = *std::ranges::find(state.characters, id, &CharacterSnapshot::keyid);
+    auto const *weapon = presentation.weapon_model(id);
+    builder.hammer_phase = .05F;
+    presentation.update(0, view);
+    auto const *mallet = presentation.weapon_model(id);
+    check(mallet && mallet != weapon && mallet->state.visible &&
+              (!weapon || !weapon->state.visible),
+          "building displays a mallet in place of the equipped weapon");
+    auto const raised = mallet->state.world_transform;
+    builder.hammer_phase = .5F;
+    presentation.update(0, view);
+    check(raised != mallet->state.world_transform, "hammer follows the strike");
+    builder.hammer_phase.reset();
+    presentation.update(0, view);
+    check(!mallet->state.visible && presentation.weapon_model(id) == weapon,
+          "stopping work restores the previous hand model");
+    output.encoding = OutputEncoding::Srgb;
+    auto place = [&](BuildKind kind, float x, float z, unsigned turns) {
+        auto height = world.continent().ground_height({x, z});
+        check(height.has_value(), "camp on dry land");
+        state.sites.push_back({static_cast<unsigned>(state.sites.size() + 1),
+                               1,
+                               kind,
+                               x,
+                               *height,
+                               z,
+                               turns,
+                               {2, 1},
+                               2,
+                               1});
+    };
+    place(BuildKind::Tent, -13.4F, 47, 0);
+    place(BuildKind::Chest, -11.45F, 47.55F, 0);
+    place(BuildKind::Campfire, -12, 49.3F, 0);
+    place(BuildKind::Fence, -9.75F, 48.55F, 1);
+    place(BuildKind::Wall, -10.95F, 46, 0);
+    std::vector<std::uint8_t> previous;
+    for (auto stage : {0, 1, 2}) {
+        for (auto &site : state.sites)
+            site.work = .5F * stage;
+        presentation.update(stage == 2 ? .15F : 0, view);
+        auto frame = renderer.make_frame_resources(presentation.object_capacity());
+        auto image =
+            capture(device, renderer, frame, camera, presentation.scene(), {1200, 800}, output);
+        check(previous != image.output, "building stage changes the visible campsite");
+        save_capture(image, std::format("artifacts/construction-{}.ppm", stage));
+        previous = std::move(image.output);
+    }
+    state.sites.clear();
+    presentation.update(0, view);
+    auto frame = renderer.make_frame_resources(presentation.object_capacity());
+    auto cleared =
+        capture(device, renderer, frame, camera, presentation.scene(), {1200, 800}, output);
+    check(previous != cleared.output, "dismantling removes visible camp");
+}
+
 void shovel_test(lc1::Device const &device)
 {
     auto world = load_world();

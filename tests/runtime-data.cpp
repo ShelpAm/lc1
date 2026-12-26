@@ -1,8 +1,10 @@
 #include "lc1/game/character/character.hpp"
 #include "lc1/game/continent/continent.hpp"
+#include "lc1/game/physics/world-collision.hpp"
 #include "lc1/game/resources/catalog.hpp"
 #include "lc1/game/ui/dialog-presentation.hpp"
 #include "lc1/game/ui/translations.hpp"
+#include "lc1/game/world/game-world.hpp"
 #include "lc1/game/world/particle-system.hpp"
 #include "lc1/text/glyph-atlas.hpp"
 #include "lc1/text/text-layout.hpp"
@@ -10,6 +12,8 @@
 #include "support/dialog-choice.hpp"
 #include "support/fixtures.hpp"
 #include "support/valley.hpp"
+#include <format>
+#include <set>
 
 namespace tests {
 void dialog_glyphs()
@@ -38,6 +42,27 @@ void dialog_glyphs()
           "same quote shows held, required and missing counts in both languages");
     check(english.response(line, "forge") != chinese.response(line, "forge"),
           "both clients resolve the same choice independently");
+    line.bounty = DialogBounty{217, 5, 15, -34, 48};
+    for (auto const *messages : {&english, &chinese}) {
+        auto const offer = messages->speech(line);
+        for (auto const *number : {"217", "-34", "48", "15"})
+            check(offer.contains(number), "bounty quotes include the camp, location and reward");
+    }
+    check(english.response(line, "bounty_accept") != chinese.response(line, "bounty_accept"),
+          "merchants offer a localized choice to accept");
+    line.bounty->status = DialogBounty::Status::Payable;
+    check(english.response(line, "bounty_collect") != chinese.response(line, "bounty_collect"),
+          "a payable bounty has a localized collection reply");
+    for (auto const *messages : {&english, &chinese}) {
+        line.bounty->status = DialogBounty::Status::Payable;
+        auto const payment = messages->speech(line);
+        line.bounty->status = DialogBounty::Status::Paid;
+        auto const receipt = messages->speech(line);
+        check(payment != receipt && payment.contains("217") && payment.contains("15") &&
+                  receipt.contains("217") && receipt.contains("15"),
+              "the payment prompt and receipt both identify the camp and amount");
+    }
+    line.bounty.reset();
     line.details.clear();
     line.details.emplace_back(DialogWages{11, 22});
     line.details.emplace_back(
@@ -72,6 +97,96 @@ void presentation()
     (void)lc1::SimulationSettings::load("runtime/server");
     (void)lc1::EnvironmentDefinition::load("runtime/client/presentation/maps.yaml", continent);
     (void)lc1::ParticleEffects::load("runtime/client/presentation/effects.yaml");
+}
+
+namespace {
+void check_route(lc1::WorldCollision const &terrain, lc1::Character const &actor,
+                 lc1::Journey const &route)
+{
+    auto previous = route.stops.back();
+    for (auto const &stop : route.stops) {
+        auto const feet = terrain.move({previous.x, previous.y, previous.z},
+                                       {stop.x - previous.x, stop.z - previous.z},
+                                       actor.half_width(), actor.height());
+        check(glm::distance(feet, glm::vec3{stop.x, stop.y, stop.z}) <= route.arrival_radius,
+              std::format("blocked route for {} from ({}, {}) to ({}, {})", actor.id().value,
+                          previous.x, previous.z, stop.x, stop.z));
+        previous = stop;
+    }
+}
+} // namespace
+
+void regional_travel()
+{
+    using namespace lc1;
+    Save const save{"runtime/server/saves/01"};
+    GameWorld const world{save, "runtime/server/dialogs/catalog.yaml", "runtime/server"};
+    auto const &map = world.continent();
+    auto const city = std::ranges::find(map.locations(), LocationType::City, &Location::type);
+    check(city != map.locations().end(), "the mainland road network needs a city");
+    std::set<LocationId> reached{city->id};
+    std::vector<LocationId> pending{city->id};
+    while (!pending.empty()) {
+        auto const here = pending.back();
+        pending.pop_back();
+        for (auto id : map.roads_from(here)) {
+            auto const &road = *map.road(id);
+            auto const next = road.from == here ? road.to : road.from;
+            if (reached.insert(next).second)
+                pending.push_back(next);
+        }
+    }
+    for (auto const &place : map.locations())
+        if (place.type == LocationType::Town || place.type == LocationType::Village)
+            check(reached.contains(place.id), std::format("no road to {}", place.name));
+
+    WorldCollision const terrain{map, save.trees(), save.ore_nodes()};
+    for (auto const &[id, npc] : save.characters()) {
+        auto const &route = npc.journey.value();
+        if (!route || route->stops.empty())
+            continue;
+        check_route(terrain, world.character({id}), *route);
+    }
+}
+
+void caravan_dispatch()
+{
+    using namespace lc1;
+    Save const save{"runtime/server/saves/01"};
+    auto const settings = SimulationSettings::load("runtime/server");
+    GameWorld world{save, "runtime/server/dialogs/catalog.yaml", "runtime/server", {}, settings};
+    world.update(1.F / settings.world.tick_rate, {});
+    WorldCollision const terrain{world.continent(), save.trees(), save.ore_nodes()};
+    auto const dispatched = world.snapshot();
+    bool hauling = false;
+    for (auto const &npc : dispatched.characters) {
+        auto const &route = npc.journey.value();
+        if (!route || !route->caravan.value())
+            continue;
+        auto const &caravan = *route->caravan.value();
+        auto const home = route->stops.front().market;
+        auto const *origin = world.campaign()->market(home);
+        check(origin && origin->economy.value() &&
+                  std::ranges::contains(caravan.bids, home, &CaravanBid::buyer),
+              "regional caravans have a producing home market and a return order");
+        auto const &cargo = caravan.cargo.value();
+        if (!cargo)
+            continue;
+        auto const &actor = world.character({npc.keyid});
+        check(actor.bag().quantity_of(cargo->item) / cargo->quantity >= cargo->lots,
+              "the entire shipment is carried by the merchant");
+        check(std::ranges::any_of(caravan.bids,
+                                  [&](auto const &bid) {
+                                      return bid.buyer != home && bid.item == cargo->item &&
+                                             bid.quantity == cargo->quantity &&
+                                             std::ranges::contains(route->stops, bid.buyer,
+                                                                   &RouteStop::market);
+                                  }),
+              "the caravan visits a buyer for its goods");
+        check_route(terrain, actor, *route);
+        hauling = true;
+    }
+    check(hauling, "regional merchants can find trade at the start of the campaign");
 }
 
 void blacksmith_services()

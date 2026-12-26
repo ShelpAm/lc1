@@ -1,9 +1,149 @@
 greeting:
-  text: Hello, {talker_name}. What brings you here?
+  text: You smell it too?
   choices:
-    chat: How are things here?
-    goodbye: Goodbye.
+    bread: Fresh bread?
+    smoke: Something's burning.
+    bye: I've got a cold.
+burnt:
+  text: It was, a moment ago. Now, well…
+  choices:
+    laugh: Just eat the middle.
+crust:
+  text: My mother calls that just right. Scrape it a bit and it's edible.
+  choices:
+    teeth: If you've got good teeth.
+boots:
+  text: Why do you put more weight on one foot?
+  choices:
+    stone: Pebble in my boot.
+    listen: You can hear that?
+    leave: Can't stop now.
+trick:
+  text: My father used to tell me to tip it into the other boot.
+  choices:
+    why: What good would that do?
+    laugh: Give that foot a rest?
+point:
+  text: None. Made me cross enough to stop and take my boot off.
+  choices:
+    bye: Fine. I'll take a break too.
+footsteps:
+  text: I used to listen at the door. If it was Father, I'd play asleep. Mother, I'd ask for supper.
+  choices:
+    wise: Picked your audience, eh?
+count:
+  text: Seventeen, eighteen… Wait, where was I?
+  choices:
+    right: Eighteen.
+    wrong: Thirty-two.
+    sorry: Sorry, I broke your count.
+again:
+  text: Eighteen. Right. Nineteen, twenty…
+  choices:
+    bye: Twenty-one.
+cheat:
+  text: Fourteen for free! Will you do the work for me too?
+  choices:
+    caught: So you did remember!
+home:
+  text: On a long trip, what do you miss most about home?
+  choices:
+    bed: My own bed.
+    food: The crispy bits at the bottom of the pot.
+    none: Nothing there to miss.
+bed:
+  text: I miss the creak of mine. Roll over once and the whole house knows I'm awake.
+  choices:
+    leave: Sleep well tonight.
+pot:
+  text: My brother always got there first. Scraped the pot clean before I got a bowl.
+  choices:
+    bye: Stand by the stove next time.
+quiet:
+  text: I see. Let's change the subject.
+  choices:
+    news: Any word from the road?
+    leave: Another time.
+hurry:
+  text: Make it quick, I'm running late.
+  choices:
+    leave: Go on, then.
+    road: One thing. Trouble on the road?
+letter:
+  text: How do you start a letter without saying 'I hope you're well'?
+  choices:
+    who: Who's it for?
+    direct: Write what you want to say.
+brother:
+  text: My brother. We had a row three years ago. Haven't spoken since.
+  choices:
+    food: Tell him you've opened the pickles.
+    sorry: Start with 'I'm sorry'.
+pickles:
+  text: He'd come all the way back for those. I'll save him half the jar.
+  choices:
+    bye: Better get writing.
+ink:
+  text: "'Are you still angry with me?' Yes. That'll do."
+  choices:
+    bye: That'll do.
+road:
+  text: Looking for someone, or lost your way?
+  choices:
+    word: I want to know how the roads are.
+    pass: Just resting my feet.
 news:
-  text: It has been a quiet day. Safe travels.
+  text: All I can tell you is this.
   choices:
-    goodbye: You too.
+    bye: Thanks.
+hurt:
+  text: Ow. Mind the sore spot.
+  choices:
+    sorry: Sorry. How bad is it?
+    leave: I'll give you room.
+sore:
+  text: Just give me a little time.
+  choices:
+    bye: Of course.
+blood:
+  text: That's blood. Is it yours?
+  choices:
+    mine: Mine. I can still walk.
+    leave: Leave it.
+limp:
+  text: Take it slow all the same. Hurts just watching you.
+  choices:
+    bye: I will. Thanks.
+village:
+  text: Southfield? Follow the road south from Longwind’s south gate.
+  choices:
+    where: Where can I get a bed?
+    work: Where can I hire a hand?
+    bye: I know the way.
+inn:
+  text: East of the grain stall. Ask Lucy early. There's one bed upstairs and someone else wants it by dusk.
+  choices:
+    who: Who?
+    bye: I'd better hurry.
+alo:
+  text: Alo. Says he'll stay one night. First time he said that was last month.
+  choices:
+    bye: Sounds like a good place.
+hire:
+  text: Try the tavern. The two by the window set their own rates.
+  choices:
+    bye: I'll have a look.
+courier:
+  text: Coming through! Lucy's waiting for word.
+  choices:
+    word: What's the hurry?
+    leave: Go ahead.
+report:
+  text: Here's what I've picked up so far.
+  choices:
+    bye: Don't let me keep you.
+rest:
+  text: Travelling with that wound? Rest here a while.
+  choices:
+    stay: Just for a minute, thanks.
+    road: I have to go. Any word from up ahead?

@@ -9,6 +9,7 @@
 #include "lc1/game/character/model-config.hpp"
 #include "lc1/game/continent/continent.hpp"
 #include "lc1/game/physics/world-collision.hpp"
+#include "lc1/game/resources/catalog.hpp"
 #include "lc1/game/session/save.hpp"
 #include "lc1/scene/model-state.hpp"
 
@@ -551,6 +552,72 @@ void directional_mouse_input()
     controls.view.mouse_enabled = false;
     controls.release_attack = true;
     check(!controller.decide(0).release_attack, "mouse gating suppresses release attacks");
+}
+
+void guard_mouse_binding()
+{
+    using namespace lc1;
+    auto const world = make_world();
+    Character player{world, {.position = world.spawn()}, {}};
+    PlayerView view{world, player.position()};
+    Shovel shovel{game::shovel.keyid, {.attack = 0, .range = 2}};
+    Character digger{world, {.position = world.spawn()}, {.main_hand = &shovel}};
+    InputState devices;
+    GameInputRouter router{default_game_bindings(), GameInputContext::Gameplay};
+    devices.on_key(Key::MouseRight, true);
+    router.update(devices);
+    check(resolve_player_input(view, player, router, {}, false, true).guard,
+          "holding right mouse guards even with the keyboard captured");
+    auto const fill = resolve_player_input(view, digger, router, {}, true, true);
+    check(fill.fill_soil && fill.swing_weapon && !fill.guard, "the shovel still fills on press");
+    RangedWeapon bow{game::bow.keyid, {.attack = 10, .range = 20}};
+    Character archer{world, {.position = world.spawn()}, {.main_hand = &bow}};
+    check(!resolve_player_input(view, archer, router, {}, true, true).guard,
+          "a bow cannot block a melee attack");
+    devices.begin_frame();
+    router.update(devices);
+    check(resolve_player_input(view, player, router, {}, true, true).guard &&
+              !resolve_player_input(view, digger, router, {}, true, true).swing_weapon,
+          "the guard persists while a shovel stroke does not repeat");
+    router.update_game(devices, {}, false, true);
+    check(!resolve_player_input(view, player, router, {}, true, false).guard,
+          "mouse capture cancels an active guard");
+    devices.begin_frame();
+    router.update_game(devices, {}, false, false);
+    check(!resolve_player_input(view, player, router, {}, true, true).guard,
+          "returning to gameplay requires a fresh press");
+}
+
+void guard_attack_priority()
+{
+    using namespace lc1;
+    auto const world = make_world();
+    MeleeWeapon sword{game::sword.keyid, {.attack = 10, .range = 1}};
+    Character player{world, {.position = world.spawn()}, {.main_hand = &sword}};
+    PlayerControls input{
+        .view = {.mouse_enabled = true}, .swing_weapon = true, .hold_attack = true};
+    PlayerCharacterController controller{input};
+    player.set_controller(&controller);
+    player.update(combat::windup, world);
+    check(player.preparing_attack(), "left mouse starts a windup");
+    input.swing_weapon = false;
+    input.secondary_held = true;
+    player.update(combat::windup, world);
+    check(player.guarding() && !player.melee().active() && !player.take_melee_sweep(),
+          "raising a guard cancels windup without striking");
+    input.hold_attack = false;
+    input.swing_weapon = input.release_attack = true;
+    player.update(combat::windup, world);
+    check(player.guarding() && !player.melee().active(), "a click cannot attack through a guard");
+    input.secondary_held = false;
+    player.update(0, world);
+    check(!player.guarding() && player.melee().active(), "a fresh click can attack after guarding");
+    input.swing_weapon = input.release_attack = false;
+    input.secondary_held = true;
+    player.update(combat::windup, world);
+    check(!player.guarding() && player.melee().active(), "a committed swing cannot be cancelled");
+    player.update(player.melee().duration(), world);
+    check(player.guarding(), "a held guard takes effect once the swing finishes");
 }
 
 void weapon_mouse_binding()

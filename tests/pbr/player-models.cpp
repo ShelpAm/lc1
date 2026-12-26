@@ -16,7 +16,7 @@
 namespace tests::pbr {
 void player_models_test(lc1::Device const &device)
 {
-    lc1::Save const data{"runtime/server/saves/01"};
+    lc1::Save const data{"runtime/server/saves/01", std::vector<lc1::SerializedPlayer>{{1, 1}}};
     auto const &character = data.characters().at(data.player(lc1::PlayerId{1})).model.value();
     auto const weapon_id = data.characters().at(data.player(lc1::PlayerId{1})).main_hand;
     auto const &weapon_config = data.weapons().at(weapon_id).model.value();
@@ -26,7 +26,7 @@ void player_models_test(lc1::Device const &device)
     lc1::scene::GpuModel sword{
         device,
         lc1::load_configured_model(weapon_config, "runtime/client/assets", lc1::CharacterBody{})};
-    auto const metal = weapon_config.material.value().material();
+    lc1::MaterialInfo const metal{.parameters = weapon_config.material.value().parameters()};
     lc1::scene::Scene scene;
     auto *player = scene.add_model({.asset = &barrel});
     auto const grip = *barrel.definition().find_node(character.weapon_mount.value());
@@ -182,7 +182,7 @@ void player_models_test(lc1::Device const &device)
         swing_intent.swing_weapon = true;
         for (auto *bearer : world.characters()) {
             apply_character_intent(*bearer, 0, world.continent(), swing_intent);
-            auto const *weapon = bearer->main_hand();
+            auto const *weapon = bearer->loadout().main_hand();
             if (!weapon)
                 continue;
             state = lc1::capture_world(world);
@@ -200,7 +200,7 @@ void player_models_test(lc1::Device const &device)
                       "body plays the configured clip requested by the simulation");
                 // Active tool swings override hand rotation until recovery.
                 apply_character_intent(*bearer, recovery, world.continent(), {});
-                check(bearer->attack_progress() >= 1,
+                check(bearer->melee().progress() >= 1,
                       "body-driven swing completes before mount check");
                 continue;
             }
@@ -215,7 +215,7 @@ void player_models_test(lc1::Device const &device)
             presentation.update(0, {});
             auto const clip_duration =
                 pose.definition().animations()[pose.playback()->animation].duration();
-            auto const phase = bearer->attack_progress();
+            auto const phase = bearer->melee().progress();
             check(phase > 0 && phase < 1,
                   "the simulation advances the swing after an empty intent");
             near(pose.playback()->time, phase * clip_duration,
@@ -226,17 +226,18 @@ void player_models_test(lc1::Device const &device)
             near(pose.playback()->time, phase * clip_duration,
                  "continuous swing requests cannot restart an attack during cooldown");
             apply_character_intent(*bearer, recovery, world.continent(), {});
-            auto const sequence = bearer->attack_sequence();
+            auto const sequence = bearer->melee().sequence();
             apply_character_intent(*bearer, 0, world.continent(), swing_intent);
             state = lc1::capture_world(world);
             presentation.update(0, {});
-            check(bearer->attack_sequence() == sequence + 1 && pose.playback()->time == 0,
+            check(bearer->melee().sequence() == sequence + 1 && pose.playback()->time == 0,
                   "after recovery an accepted swing starts its weapon animation at zero");
-            lc1::DemoAiCharacterController ai{
+            lc1::AiContext bindings{
                 world.dialogs(),
-                [&world](lc1::CharacterId id) -> lc1::Character & { return world.character(id); },
-                std::array{bearer}, std::vector<lc1::Waypoint>{{.position = bearer->position()}},
-                0.5F};
+                [&world](lc1::CharacterId id) -> lc1::Character & { return world.character(id); }};
+            lc1::DemoAiCharacterController ai{
+                bindings, std::array{bearer},
+                std::vector<lc1::Waypoint>{{.position = bearer->position()}}, 0.5F};
             ai.possess(*bearer);
             for (int frame = 0; frame < 10; ++frame) {
                 auto const request = ai.decide(0.02F);
@@ -245,8 +246,9 @@ void player_models_test(lc1::Device const &device)
                 state = lc1::capture_world(world);
                 presentation.update(0.02F, {});
             }
-            check(bearer->attack_progress() > phase, "repeated AI requests let the swing progress");
-            near(pose.playback()->time, bearer->attack_progress() * clip_duration,
+            check(bearer->melee().progress() > phase,
+                  "repeated AI requests let the swing progress");
+            near(pose.playback()->time, bearer->melee().progress() * clip_duration,
                  "AI weapon follows the advancing attack phase");
             apply_character_intent(*bearer, recovery, world.continent(), {});
         }
@@ -259,7 +261,7 @@ void player_models_test(lc1::Device const &device)
               "another player's nod sequence starts and advances its character animation");
         std::vector<lc1::scene::Model const *> weapon_models;
         for (auto const *bearer : world.characters()) {
-            auto const *weapon = bearer->main_hand();
+            auto const *weapon = bearer->loadout().main_hand();
             if (!weapon)
                 continue;
             auto const *model = presentation.weapon_model(bearer->id().value);
@@ -282,7 +284,7 @@ void player_models_test(lc1::Device const &device)
         for (auto const *bearer : world.characters()) {
             if (bearer == &world.player(lc1::PlayerId{1}))
                 continue;
-            auto const *weapon = bearer->main_hand();
+            auto const *weapon = bearer->loadout().main_hand();
             if (!weapon)
                 continue;
             lc1::scene::Scene isolated;
@@ -342,7 +344,7 @@ void player_models_test(lc1::Device const &device)
                 recoil.output[pixel + 2] != standing.output[pixel + 2])
                 ++reaction_pixels;
         check(reaction_pixels > 100, "production hit state visibly animates the character");
-        victim.take_damage(victim.max_health());
+        victim.take_damage(victim.health().maximum());
         victim.update(0.3F, world.continent());
         state = lc1::capture_world(world);
         presentation.update(0, {});

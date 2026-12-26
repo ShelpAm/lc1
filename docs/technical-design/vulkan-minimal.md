@@ -6,6 +6,8 @@
 
 ## 先找到一帧的入口
 
+选角期间 `Application` 用独立的 `FrameLoop<std::monostate>` 清屏并绘制 ImGui。Server 确认角色后，Client 等选角帧完成再创建 `GameSession`，进入下述场景渲染流程。
+
 [Application](../../lc1/application.cpp) 更新游戏与持久 Scene，准备相机和文字，然后调用
 [FrameLoop::draw_frame](../../liblc1/include/lc1/vk/presentation/frame_loop.hpp)。帧循环负责交换链与提交，
 通过同步回调把已开始录制的命令缓冲、当前帧资源和输出目标交给应用。

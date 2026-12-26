@@ -79,7 +79,7 @@ struct CloudData {
     glm::vec4 wind_frequency;           // xyz wind velocity in m/s; w mass frequency, 1/m
     glm::vec4 detail;                   // x detail frequency multiplier, y erosion strength
     glm::vec4 march;                    // x max trace distance, y light march distance
-    glm::uvec4 steps;                   // x view steps, y light steps, z debug mode, w reserved
+    glm::uvec4 steps;                   // x view steps, y light steps, z debug, w march divisor
     glm::vec4 sky_color;                // scene background before directional sky shading
     glm::vec4 horizon;                  // rgb distant atmosphere, w blend enabled
 };

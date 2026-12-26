@@ -5,8 +5,8 @@
 #include "imgui-layer.hpp"
 #include "lc1/vk/render/renderer.hpp"
 
+#include "lc1/game/session/game-client.hpp"
 #include "lc1/game/session/game-session.hpp"
-#include "lc1/game/session/save.hpp"
 
 #include "lc1/game/actions.hpp"
 #include "lc1/platform/window.hpp"
@@ -22,13 +22,15 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <variant>
 
 namespace lc1::app {
 
 struct ApplicationConfig {
     bool enable_validation;
     bool performance;
-    PlayerId local_player;
+    std::optional<CharacterId> character;
+    Endpoint remote;
 
     struct ClientConfig {
         std::filesystem::path asset_root;
@@ -36,18 +38,10 @@ struct ApplicationConfig {
         std::filesystem::path ui_settings_file;
     } client;
 
-    struct ServerConfig {
-        std::filesystem::path server_root;
-        SimulationSettings simulation;
-        std::filesystem::path dialog_root;
-        std::filesystem::path initial_save_directory;
-    } server;
-
     std::string device_filter;
 };
 
-// Owns platform/graphics lifetime and the local simulation. GameSession borrows the
-// simulation and owns presentation and in-session UI.
+// Owns the client window and graphics resources. The session owns its bound client.
 class Application {
   public:
     Application(int argc, char const *const *argv);
@@ -64,8 +58,8 @@ class Application {
 
   private:
     bool prepare_swapchain();
-    void load_game(std::filesystem::path const &directory);
-    void save_game(std::filesystem::path const &directory);
+    void frame_result(FrameResult result);
+    std::unique_ptr<GameSession> make_session(std::function<bool()> const &stop_requested);
     void run_loop(std::function<bool()> const &stop_requested);
 
     ApplicationConfig config_;
@@ -94,9 +88,9 @@ class Application {
 
     // The frame factory sizes GPU resources from the session's current draw count.
     // Keep the session alive until all frame resources have been destroyed.
-    std::unique_ptr<GameSimulation> simulation_;
     std::unique_ptr<GameSession> game_;
-    std::uint32_t frame_object_capacity_;
+    std::uint32_t frame_object_capacity_{};
+    std::unique_ptr<FrameLoop<std::monostate>> selection_frames_;
     std::unique_ptr<FrameLoop<ApplicationFrame>> frame_loop_;
     bool recreate_requested_ = false;
     // Shut down backend descriptors before preview images and Device are destroyed.

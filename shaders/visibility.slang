@@ -34,8 +34,7 @@ VSOutput vertMain(VSInput input)
     // (untyped Uniform) pointers are mishandled here; see docs/technical-design/external-defects.md.
     float4 world_position = object_data.model[0] * input.position.x +
         object_data.model[1] * input.position.y + object_data.model[2] * input.position.z + object_data.model[3];
-    float4 view_position = camera.view[0] * world_position.x + camera.view[1] * world_position.y + camera.view[2] * world_position.z + camera.view[3] * world_position.w;
-    output.pos = camera.proj[0] * view_position.x + camera.proj[1] * view_position.y + camera.proj[2] * view_position.z + camera.proj[3] * view_position.w;
+    output.pos = world_to_clip(camera, world_position);
     output.world_position = world_position.xyz;
     output.world_normal = (object_data.normal_transform[0].xyz * input.normal.x + object_data.normal_transform[1].xyz * input.normal.y + object_data.normal_transform[2].xyz * input.normal.z);
     return output;

@@ -88,7 +88,7 @@ scene::Model ModelResources::instantiate(ModelAssetConfig const &config, Charact
     spdlog::debug("[model] loading asset_root={} path={} body_height={}", asset_root.string(),
                   config.path.empty() ? "<procedural>" : config.path, body.height);
     auto const &configured = config.material;
-    auto material = configured.material();
+    MaterialInfo material{.parameters = configured.parameters()};
     auto const load_texture = [&](std::string const &path,
                                   TextureColorSpace space) -> MaterialTexture {
         if (path.empty())

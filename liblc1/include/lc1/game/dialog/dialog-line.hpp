@@ -48,7 +48,37 @@ struct DialogCraft {
     bool can_craft;
 };
 
-using DialogDetail = std::variant<DialogWages, DialogRecruitment, DialogSalvage, DialogCraft>;
+struct DialogBounty {
+    unsigned camp, defenders, reward;
+    float x, z;
+    enum class Status { Offered, Payable, Accepted, Paid, Unavailable };
+    Status status = Status::Offered;
+
+    bool pending() const { return status == Status::Offered || status == Status::Payable; }
+};
+
+enum class Bulletin { None, News, Jobs };
+
+struct DialogBulletin {
+    Bulletin topic;
+    std::optional<unsigned> grain;
+    unsigned delivery_fee;
+
+    struct Incident {
+        CharacterId trader, raider;
+        std::string trader_name, raider_name;
+        float x, z;
+        unsigned minutes_ago, stolen, bounty;
+        bool earned;
+        CharacterId source;
+        std::string source_name;
+    };
+
+    std::optional<Incident> incident{};
+};
+
+using DialogDetail =
+    std::variant<DialogWages, DialogRecruitment, DialogSalvage, DialogCraft, DialogBulletin>;
 
 // Own all values so a snapshot can outlive the participants and the script.
 struct DialogLine {
@@ -57,5 +87,6 @@ struct DialogLine {
     std::string talker_name, target_name;
     std::uint32_t salvage_reward{};
     std::vector<DialogDetail> details;
+    std::optional<DialogBounty> bounty{};
 };
 } // namespace lc1

@@ -2,6 +2,13 @@ world:
   initial_hour: 9.0
   seconds_per_hour: 60.0
 
+construction:
+  chest: {wood: 2, seconds: 5}
+  campfire: {wood: 1, seconds: 2}
+  tent: {wood: 3, seconds: 5}
+  fence: {wood: 2, seconds: 3}
+  wall: {wood: 4, seconds: 8}
+
 physics:
   gravity: 9.8
 

@@ -23,12 +23,12 @@ void crouching()
     lc1::PlayerCharacterController controller{controls};
     character.set_controller(&controller);
     character.update(0.2F, world);
-    check(near(character.crouch_amount(), 0.5F) && character.height() < 1.8F &&
+    check(near(character.posture().crouch(), 0.5F) && character.height() < 1.8F &&
               character.eye_position().y < 1.65F,
           "held Ctrl starts a gradual crouch and lowers the eyes");
     controls.crouch = false;
     character.update(0.1F, world);
-    check(near(character.crouch_amount(), 0.25F),
+    check(near(character.posture().crouch(), 0.25F),
           "release reverses a partial crouch without jumping to its endpoint");
     controls.crouch = true;
     character.update(0.4F, world);
@@ -45,11 +45,11 @@ void crouching()
     controls.crouch = false;
     for (int tick = 0; tick < 60; ++tick)
         character.update(1.0F / 60, world);
-    check(character.crouch_amount() > 0 && character.height() <= 1.55F,
+    check(character.posture().crouch() > 0 && character.height() <= 1.55F,
           "releasing Ctrl cannot stand through a low ceiling");
     character.move(world, {-2, 0, 0});
     character.update(0.4F, world);
-    check(near(character.crouch_amount(), 0) && near(character.height(), 1.8F),
+    check(near(character.posture().crouch(), 0) && near(character.height(), 1.8F),
           "leaving the ceiling allows the character to finish standing");
     controls = lc1::PlayerCharacterController::read_input(input, {.keyboard_enabled = false});
     check(!controls.crouch, "UI keyboard capture gates held Ctrl");
@@ -412,7 +412,7 @@ void motion_configuration()
     // Identity and address remain stable while parties, dialogs and registries borrow a character.
     static_assert(!std::is_move_constructible_v<lc1::Character>);
     static_assert(!std::is_move_assignable_v<lc1::Character>);
-    static_assert(std::is_same_v<decltype(std::declval<lc1::Character &>().equipment()),
+    static_assert(std::is_same_v<decltype(std::declval<lc1::Character &>().loadout().slots()),
                                  std::map<lc1::EquipmentType, lc1::Equipment *> const &>);
     // Motion itself has no persistent pose borrow and remains independently movable.
     lc1::WorldCollision collision{world};
@@ -509,10 +509,10 @@ void prone_toggle()
     lc1::PlayerCharacterController controller{controls};
     character.set_controller(&controller);
     character.update(0.35F, world);
-    check(near(character.prone_amount(), 0.5F), "prone transition is gradual");
+    check(near(character.posture().prone(), 0.5F), "prone transition is gradual");
     controls = {};
     character.update(0.35F, world);
-    check(near(character.prone_amount(), 1) && near(character.height(), 1.8F * 0.22F),
+    check(near(character.posture().prone(), 1) && near(character.height(), 1.8F * 0.22F),
           "prone persists after the input edge and lowers collision height");
     controls.jump = true;
     controls.gait = lc1::Gait::Sprint;
@@ -524,12 +524,12 @@ void prone_toggle()
     character.update(0.01F, world);
     controls = {};
     character.update(1, world);
-    check(character.prone_amount() > 0 && character.height() <= 0.6F,
+    check(character.posture().prone() > 0 && character.height() <= 0.6F,
           "prone cannot stand through a low ceiling");
     character.move(world, {-2, 0, 0});
     controls.crouch = true;
     character.update(1, world);
-    check(near(character.prone_amount(), 0) && near(character.crouch_amount(), 1),
+    check(near(character.posture().prone(), 0) && near(character.posture().crouch(), 1),
           "leaving prone returns to the held crouch stance");
 }
 } // namespace tests

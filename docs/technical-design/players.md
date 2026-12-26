@@ -1,18 +1,22 @@
-# 玩家身份与本地多人模拟
+# 玩家身份与多人模拟
 
 `PlayerId` 表示玩家身份，`CharacterId` 表示角色身份，两者是不同类型、不同编号空间。
 存档中的角色 `keyid` 在运行查询边界转为 `CharacterId`，YAML 格式不变。
-玩家到受控角色的绑定来自存档，保存格式见[存档](save-data.md#会话-sessionyaml)。
+Server 为每条连接分配临时 `PlayerId`。世界启动时没有玩家，旧[存档](save-data.md#会话-sessionyaml)里的绑定不占用角色。
 同一角色最多绑定一个玩家；世界可以没有玩家，也可以同时有多个玩家。
 
 ## 输入与绑定
 
-宿主以已确定的玩家身份调用 `GameSimulation::connect(PlayerId)`，得到 `Connection`。
-未知身份在绑定入口报错；之后只通过 `connection.submit(PlayerControls)` 提交操作，
-输入消息不携带可更换的玩家 ID。句柄借用模拟，模拟必须比句柄长寿。
-这是本地输入句柄，不是认证服务或网络连接，不提供独占登录语义。
-GameSimulation 从存档确定玩家名单和初始角色绑定。人物面板可以请求控制存活且未被其他玩家控制的角色，simulation 在下一 tick 消费请求，释放原角色的 controller，并把 player controller 交给目标角色。当前绑定随七文件 save 保存。GameWorld 可以生成和移除 NPC；Connection 提交玩家输入和装备请求。
-释放控制时通过绑定句柄提交空输入；销毁句柄本身不改变持久玩家身份。
+[GameClient](../../liblc1/include/lc1/game/session/game-client.hpp) 通过 TCP 连接 `GameServer`。握手时 Server 调用 `GameSimulation::connect()`，得到只在 Server 内使用的 `Connection`，把分配的 ID 返回给 Client。启动、重连和信任范围见[网络同步](simulation/network-sync.md)。
+
+`GameSession` 通过 `GameClient::send(ClientInput)` 提交控制输入、装备和丢弃请求。消息不携带可更换的玩家 ID。
+返回值是该玩家的输入序号。客户端从后续快照的 `input_sequence` 和 `input_tick` 读取消费进度，提交时无需知道服务端会在哪个 tick 处理。控制权请求单独通过 `transfer_control(CharacterId)` 提交。
+
+Client 连接后可以按姓名或编号搜索世界中的现有角色。已死亡或已受玩家控制的角色不可选。启动参数 `--character ID` 可以直接请求该角色，仍由 Server 裁定。收到本人绑定的快照后，`Application` 才创建 `GameSession`。选角前不能提交角色输入。
+
+初次选择和游戏内换角共用 `transfer_control`。每个 tick 先释放已断开的连接，再按 `PlayerId` 顺序处理请求。目标必须存在、存活且没有被其他玩家控制。两名玩家同时选择同一角色时，只有一个请求成功，另一名玩家可以继续选择。换角失败保留原有绑定。
+
+换角或断线后，原角色恢复之前的 NPC controller。断线会清理该连接的输入与排队请求。世界保留角色的当前位置、装备和背包。重新连接会获得新的 ID，需要重新选角。
 
 每个玩家分别维护待消费输入、输入序号和消费确认，tick 仍属于整个世界。
 输入合并和一次性消费约定见[输入](input.md)及[固定步长模拟](code-layout.md#固定步长模拟与线程交换)。
@@ -26,29 +30,24 @@ GameSimulation 从存档确定玩家名单和初始角色绑定。人物面板�
 
 `capture_world(world)` 保留完整名册。连续发布时，`characters` 按 keyid 保存逐 tick 角色，只有这些记录参与姿态插值。仅因同队邻居而保留碰撞和对话资格的远方角色也可进入 `remote`。控制权列表用 `character_count()` 和 `character_at(index)` 按名册顺序读取可见行。按 ID 查询仍用 `character(id)`。完整存档直接读取 GameWorld。
 
-`remote` 共享按 ID 排序的索引，每页 64 个位置。每个发布批次独占完整的页，变化时先复制对应页，再更换不可变角色记录。角色进入详细列表时清空原位置。连续 tick 只检查调度集合和调度结束后收到唤醒请求的角色。旧快照跨过一个更新、换档或增删角色时重建页。保留旧快照不会看到后续修改。
+Server 发布的每份快照都带有 `remote`，其中的 ID 索引与当前名册同序。增删角色时同步更新索引，旧快照继续持有原索引。调度结束后新增的角色在当帧进入 `characters`，供 [AOI](simulation/network-sync.md#aoi) 按位置筛选，下一 tick 再由调度决定更新频率。
+
+`remote` 每页 64 个位置。每个发布批次独占完整的页，变化时先复制对应页，再更换不可变角色记录。角色进入详细列表时清空原位置。连续 tick 只检查调度集合和调度结束后收到唤醒请求的角色。旧快照跨过一个更新、换档或增删角色时重建页。
 
 `party_markers` 按 Party 编号发布存活队长的 XZ 坐标、身份、势力和名册人数（含队长，不含俘虏）。没有存活队长的 Party 不提供单一代表坐标。内容不变时共享之前的摘要。它是地图数据接口，不改变现有地图显示。
 
-`players` 按 `PlayerId` 保存受控角色的 `CharacterId`、输入确认、交互目标和对话选项。
-HUD 通过这份绑定找到角色，再从角色所属 `Party` 的名册读取队员数。
-这只是本地值交换的数据划分，不是网络广播协议，也不提供背包或对话的网络可见性策略。
-表现插值只改变角色姿态，玩家数据和动作序号取最新已完成 tick。
+`GameSimulation::snapshot()` 给宿主提供全部玩家的已完成 tick。`GameClient::presentation_snapshot()` 为绑定玩家生成表现快照。
+`players` 中只有本人的记录包含输入确认、[本地预测](simulation/network-sync.md#本地预测与校正)需要的运动状态、交互目标、对话选项、个人报价和操作反馈。其他记录只保留受控角色的 `CharacterId`，供控制权列表、编队和装备权限查询。
+公开台词和动作仍由角色发布。玩家绑定、个人数据和动作序号取最新已完成 tick。
 
-`GameSession` 持有一个绑定句柄。`WorldPresentation` 和 HUD 显式使用这个本地观察者，
+Client 收到的 `characters` 和 `party_markers` 由 [AOI](simulation/network-sync.md#aoi) 决定。`character_at()` 仍能遍历全图名册。远处未进入详细列表的角色只提供公开信息，不能从其默认字段推断实际姿态、装备或背包。
+
+`GameSession` 持有一个 `GameClient`。`WorldPresentation` 和 HUD 显式使用这个本地观察者，
 不能从共享世界里推断“唯一玩家”。涉及观察者的台词显示在 HUD，其余台词显示在头顶。
 点头和挥砍都由模拟发布角色动作序号，各观察者据此播放动画。
 相机、音频监听器、菜单、曝光和示例光照仍属于本地表现。
 
-启动配置的 `local_player` 选择已有的本地玩家绑定，默认配置使用 `1`。
-身份不存在时明确报错，不退回第一名玩家。
-默认种子只包含一个玩家，可以在 `session.yaml` 增加绑定，或通过双玩家 CPU 测试验证。
+## 验证范围
 
-## 宿主职责与验证边界
-
-当前 `Application` 同时拥有本地宿主和客户端：会话只提交命名保存/读档请求，
-由 Application 向模拟请求存档数据、写盘或替换整个模拟。
-绑定输入句柄不提供保存和读档操作。未来远程客户端不能直接复用宿主的世界管理入口。
-
-CPU 测试覆盖双玩家独立输入与释放、独立确认、并行交互、人工回答、各自背包和存档往返，
-以及没有玩家的世界。网络传输、身份认证、动态加入/离开、预测和回滚尚未实现。
+CPU 测试覆盖双玩家独立输入与确认、并行交互、人工回答、各自背包和无玩家世界。
+TCP 测试覆盖抢占同一角色、断线释放、重新选角、控制权切换、巡逻恢复、AOI 进出、远处队员查看和坐骑同步。协议限制见[网络同步](simulation/network-sync.md)。

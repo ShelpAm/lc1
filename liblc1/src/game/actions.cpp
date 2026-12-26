@@ -21,6 +21,8 @@ GameInputLayers active_input_contexts(InputModes m)
         add(Menu, InputPolicy::Exclusive);
     else if (m.inventory)
         add(Inventory, InputPolicy::Exclusive);
+    else if (m.map)
+        add(Map, InputPolicy::Exclusive);
     else {
         if (m.dialog)
             add(Dialog);
@@ -31,6 +33,8 @@ GameInputLayers active_input_contexts(InputModes m)
                 add(Command);
             else if (m.service)
                 add(Service);
+            else if (m.building)
+                add(Building);
         }
         if (m.oblique)
             add(Oblique);
@@ -50,25 +54,28 @@ GameInputRouter::GameInputRouter(std::span<GameBinding const> bindings,
             command_keys_.push_back(binding.key);
     // Enumerate reachable overlay combinations using the same priorities as gameplay.
     for (bool dialog : {false, true})
-        for (bool command : {false, true}) {
-            auto layers = active_input_contexts({.dialog = dialog,
-                                                 .service = true,
-                                                 .orders = true,
-                                                 .command = command,
-                                                 .oblique = true});
-            std::array<GameBinding const *, key_count> seen{};
-            for (auto layer : layers.view())
-                for (auto const &b : bindings) {
-                    if (b.context != layer.context)
-                        continue;
-                    auto &prior = seen.at(std::size_t(b.key));
-                    if (prior && prior->context != b.context && !prior->overrides)
-                        throw Error("unmarked input conflict on {} between {} and {}",
-                                    rfl::enum_to_string(b.key), rfl::enum_to_string(prior->context),
-                                    rfl::enum_to_string(b.context));
-                    prior = &b;
-                }
-        }
+        for (bool command : {false, true})
+            for (bool building : {false, true}) {
+                auto layers = active_input_contexts({.dialog = dialog,
+                                                     .service = !building,
+                                                     .orders = true,
+                                                     .command = command,
+                                                     .oblique = true,
+                                                     .building = building});
+                std::array<GameBinding const *, key_count> seen{};
+                for (auto layer : layers.view())
+                    for (auto const &b : bindings) {
+                        if (b.context != layer.context)
+                            continue;
+                        auto &prior = seen.at(std::size_t(b.key));
+                        if (prior && prior->context != b.context && !prior->overrides)
+                            throw Error("unmarked input conflict on {} between {} and {}",
+                                        rfl::enum_to_string(b.key),
+                                        rfl::enum_to_string(prior->context),
+                                        rfl::enum_to_string(b.context));
+                        prior = &b;
+                    }
+            }
 }
 
 void GameInputRouter::update_game(InputState const &input, InputModes modes, bool can_command,
@@ -95,6 +102,16 @@ std::vector<GameBinding> default_game_bindings()
         {Gameplay, GameAction::MoveLeft, Key::Left},
         {Gameplay, GameAction::MoveRight, Key::D},
         {Gameplay, GameAction::MoveRight, Key::Right},
+        {Gameplay, GameAction::ToggleConstruction, Key::V},
+        {Building, GameAction::PlaceOrHammer, Key::MouseLeft, true},
+        {Building, GameAction::DeliverMaterial, Key::MouseRight, true},
+        {Building, GameAction::TakeStoredItem, Key::F, true},
+        {Building, GameAction::NextBlueprint, Key::Q},
+        {Building, GameAction::RotateBlueprint, Key::T},
+        {Building, GameAction::SnapBlueprint, Key::L},
+        {Building, GameAction::Dismantle, Key::X},
+        {Building, GameAction::AssignBuilders, Key::J, true},
+        {Building, GameAction::NextStoredItem, Key::K},
         {Gameplay, GameAction::ToggleWalk, Key::CapsLock},
         {Gameplay, GameAction::FreeLook, Key::LeftAlt},
         {Gameplay, GameAction::Sprint, Key::LeftShift},
@@ -105,13 +122,21 @@ std::vector<GameBinding> default_game_bindings()
         {Gameplay, GameAction::Jump, Key::Space},
         {Gameplay, GameAction::ToggleDebugFlight, Key::P},
         {Gameplay, GameAction::Nod, Key::N},
-        {Gameplay, GameAction::FillSoil, Key::MouseRight},
+        {Gameplay, GameAction::SecondaryAction, Key::MouseRight},
         {Gameplay, GameAction::SwingWeapon, Key::MouseLeft},
         {Gameplay, GameAction::Interact, Key::F},
+        {Gameplay, GameAction::Ride, Key::E},
         {Global, GameAction::QuickSave, Key::F12},
+        {Gameplay, GameAction::ToggleMap, Key::O},
+        {Map, GameAction::ToggleMap, Key::O},
+        {Map, GameAction::ToggleMap, Key::Escape},
+        {Map, GameAction::SwitchMapView, Key::Tab},
+        {Map, GameAction::RecenterMap, Key::Space},
         {Gameplay, GameAction::ToggleGuide, Key::H},
+        {Gameplay, GameAction::ToggleJournal, Key::J},
         {Gameplay, GameAction::ToggleRelations, Key::R},
         {Inventory, GameAction::ToggleGuide, Key::H},
+        {Inventory, GameAction::ToggleJournal, Key::J},
         {Inventory, GameAction::ToggleRelations, Key::R},
         {Global, GameAction::TogglePlayerInfo, Key::B},
         {Global, GameAction::ToggleMenu, Key::Escape},
@@ -130,7 +155,7 @@ std::vector<GameBinding> default_game_bindings()
     bindings.push_back({Menu, GameAction::ToggleMenu, Key::Escape});
     bindings.push_back({Modal, GameAction::ToggleMenu, Key::Escape});
     bindings.push_back({Inventory, GameAction::TogglePlayerInfo, Key::B});
-    bindings.push_back({Inventory, GameAction::TogglePlayerInfo, Key::Escape});
+    bindings.push_back({Inventory, GameAction::ClosePlayerInfo, Key::Escape});
     bindings.push_back({Command, GameAction::CancelCommand, Key::Escape, true});
     bindings.push_back({Command, GameAction::SelectSoldiers, Key::MouseLeft, true});
     bindings.push_back({Command, GameAction::DeploySoldiers, Key::MouseRight, true});
@@ -141,11 +166,10 @@ std::vector<GameBinding> default_game_bindings()
     for (int i = 0; i < 10; ++i) {
         auto key = static_cast<Key>(int(Key::Digit0) + i);
         bindings.push_back({Gameplay, static_cast<GameAction>(int(GameAction::Group0) + i), key});
-        auto choice = i >= 1 && i <= 4
-                          ? static_cast<GameAction>(int(GameAction::DialogResponse0) + i - 1)
-                          : GameAction::Block;
+        auto const choice = i >= 1 && i <= std::ssize(dialog_responses) ? dialog_responses[i - 1]
+                                                                        : GameAction::Block;
         bindings.push_back({Dialog, choice, key, true});
-        if (choice != GameAction::Block)
+        if (i >= 1 && i <= 4)
             bindings.push_back({Service, choice, key, true});
     }
     for (int i = 0; i <= int(GameAction::Order8) - int(GameAction::Order1); ++i) {

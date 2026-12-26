@@ -61,8 +61,8 @@ void GameWorld::schedule_marches(float dt)
             route->path().size() < 2 || std::ranges::any_of(column.members, [&](auto j) {
                 auto const &e = schedule_[j];
                 auto const &c = *character_roster_[j];
-                return e.local || e.outside || c.crouch_amount() != 0 || c.prone_amount() != 0 ||
-                       c.stamina() < 1 || c.attack_recovery() > 0 ||
+                return e.local || e.outside || !c.posture().upright() ||
+                       c.stamina().current() < 1 || c.attack_recovery() > 0 ||
                        c.walk_speed() < leader.walk_speed();
             })) {
             march_events_.erase({column.deadline, i});

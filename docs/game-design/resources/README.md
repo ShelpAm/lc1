@@ -10,6 +10,7 @@
 
 | 资源 | 文档 |
 | --- | --- |
+| 粮食、便当、羔羊、羊毛和布匹 | [村镇生产与消费](../world-simulation.md#聚落生产和消费) |
 | Wood | [wood.md](wood.md) |
 | PigIron | [pigiron.md](pigiron.md) |
 | Moneta | [moneta.md](moneta.md) |
