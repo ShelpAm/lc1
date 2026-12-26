@@ -1,6 +1,8 @@
 #include "capture.hpp"
 #include "lc1/game/character/character-model.hpp"
+#include "lc1/game/player/player-view.hpp"
 #include "lc1/game/world/environment.hpp"
+#include "lc1/platform/input.hpp"
 #include "tests.hpp"
 #include "world.hpp"
 #include <algorithm>
@@ -9,9 +11,109 @@
 #include <format>
 #include <iostream>
 #include <memory>
+#include <ranges>
 #include <utility>
 
 namespace tests::pbr {
+void shop_signs_test(lc1::Device const &device)
+{
+    auto world = load_world();
+    constexpr lc1::PlayerId observer{1};
+    lc1::Renderer renderer{device, {vk::Format::eR8G8B8A8Unorm}, vk::SampleCountFlagBits::e1};
+    check(!world.continent().shop_signs().empty(), "the seed map has shop signs to capture");
+    for (auto const &[id, sign] : world.continent().shop_signs()) {
+        auto people = world.characters();
+        auto viewer = std::ranges::find_if(people, [&](auto person) {
+            auto d = glm::distance(person->position(), sign.base);
+            return d > 5 && d < 16 && !person->dead();
+        });
+        check(viewer != people.end() && world.transfer_control(observer, (*viewer)->id()),
+              "observe the shop from a nearby resident");
+        auto state = lc1::capture_world(world);
+        auto presentation = make_presentation(
+            device, world, state, {.exposure = 2, .encoding = lc1::OutputEncoding::Srgb}, observer);
+        presentation.update(.2F, {});
+        auto frame = renderer.make_frame_resources(presentation.object_capacity());
+        lc1::scene::FpsCamera camera;
+        camera.set_fov_y(49);
+        camera.set_aspect_ratio(1.5F);
+        camera.set_zfar(350);
+        for (auto language : {lc1::Language::SimplifiedChinese, lc1::Language::English}) {
+            float face = language == lc1::Language::English ? -1.F : 1.F;
+            // Read from the lane, clear of the crates behind the counter.
+            auto const offset =
+                face > 0 ? glm::vec3{.65F, 1.62F, 3.25F} : glm::vec3{1.14F, 1.62F, -2.92F};
+            check(lc1::WorldCollision{world.continent()}.can_stand(
+                      sign.base + glm::vec3{offset.x, 0, offset.z}, .3F, 1.8F),
+                  "a customer can stand at the reading position");
+            camera.set_position(sign.base + offset);
+            camera.look_at(sign.base + glm::vec3{.58F, 1.22F, 0});
+            auto text = presentation.world_labels(camera, language);
+            auto const &markets = state.players.at(observer).campaign->markets;
+            auto const merchant = std::ranges::find_if(markets, [&](auto const &market) {
+                return market.sign && market.sign->base == sign.base;
+            });
+            check(merchant != markets.end(), "the sign belongs to a nearby merchant");
+            auto const &messages = presentation.dialogs(language);
+            auto const &name = messages.names().character(state.character({merchant->vendor}));
+            check(std::ranges::any_of(text,
+                                      [&](auto const &line) {
+                                          return glm::distance(line.center, sign.base) < 2 &&
+                                                 line.normal.z == face && line.text == name;
+                                      }),
+                  "both sides of the sign bear the merchant's localized name");
+            check(merchant->sign->open && !merchant->items.empty(),
+                  "the merchant is open for the price list capture");
+            for (auto const &item : merchant->items) {
+                auto label = messages.item_name(item.id);
+                if (item.price.quantity > 1)
+                    label = lc1::format_text(messages.names().sign("shop_bundle"), label,
+                                             item.price.quantity);
+                check(
+                    std::ranges::any_of(text,
+                                        [&](auto const &line) {
+                                            return line.normal.z == face && line.text == label &&
+                                                   glm::distance(line.center, sign.base) < 2;
+                                        }),
+                    "every advertised item and its lot size appear on the face towards the reader");
+            }
+            auto on_sign = [&](auto const &line) {
+                return glm::distance(line.center, sign.base) < lc1::ShopSign::top &&
+                       std::abs(line.normal.z) == 1.F;
+            };
+            auto const &pose = state.player(observer).pose;
+            lc1::PlayerView view{world.continent(), pose.position()};
+            auto check_catalog = [&] {
+                auto labels = presentation.world_labels(view.camera(), language);
+                check(
+                    std::ranges::equal(text | std::views::filter(on_sign),
+                                       labels | std::views::filter(on_sign), {},
+                                       &lc1::WorldTextItem::text, &lc1::WorldTextItem::text),
+                    "camera mode and zoom preserve every item, stock count and price on the sign");
+            };
+            check_catalog();
+            lc1::InputState pointer;
+            pointer.on_scroll({0, 3});
+            view.update_pointer(.1F, pointer, {1440, 960}, false);
+            view.update_camera(.1F, pose);
+            check_catalog();
+            view.toggle(pose);
+            check_catalog();
+            view.toggle(pose);
+            check_catalog();
+            Capture image;
+            for (int i = 0; i < 8; ++i)
+                image = capture(device, renderer, frame, camera, presentation.scene(),
+                                {.width = 1440, .height = 960}, presentation.output(),
+                                vk::Format::eR8G8B8A8Unorm,
+                                {.font = &presentation.font(), .world = text, .screen = {}});
+            save_capture(image,
+                         std::format("artifacts/{}-{}.ppm", id, face > 0 ? "zh-CN" : "en-US"));
+        }
+        device.wait_idle();
+    }
+}
+
 void village_test(lc1::Device const &device)
 {
     auto world = load_world();

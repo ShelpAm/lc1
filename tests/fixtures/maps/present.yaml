@@ -1,6 +1,6 @@
 # A flat, 96 x 96 test grid around the shared city and village geometry.
 id: present
-version: 3
+version: 4
 origin: [-768, -768]
 tile_size: 16
 seed: 417

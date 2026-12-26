@@ -201,13 +201,26 @@ float snow_retention(Continent const &land, glm::vec2 point, float height, glm::
     return glm::smoothstep(.67F, .98F, shelter) * glm::smoothstep(.45F, .8F, up);
 }
 
+std::vector<Road const *> nearby_roads(Continent const &continent, GroundBounds bounds,
+                                       float margin)
+{
+    std::vector<Road const *> roads;
+    auto const center = (bounds.min + bounds.max) * .5F;
+    auto const reach = glm::distance(center, bounds.max) + margin;
+    for (auto const &road : continent.roads())
+        if (road_distance(road, center) < reach + road.width * .5F)
+            roads.push_back(&road);
+    return roads;
+}
+
 struct GroundPaint {
     std::vector<GroundPatch> patches;
     std::vector<Road const *> roads;
     std::vector<River const *> streams;
     Continent const &land;
 
-    GroundPaint(Continent const &continent, GroundBounds bounds) : land(continent)
+    GroundPaint(Continent const &continent, GroundBounds bounds)
+        : roads(nearby_roads(continent, bounds, 1.2F)), land(continent)
     {
         auto const center = (bounds.min + bounds.max) * 0.5F;
         auto const reach = glm::distance(center, bounds.max) + 1.2F;
@@ -219,9 +232,6 @@ struct GroundPaint {
         for (auto const &patch : continent.patches())
             if (patch_distance(patch, center) < reach)
                 patches.push_back(patch);
-        for (auto const &road : continent.roads())
-            if (road_distance(road, center) < reach + road.width * 0.5F)
-                roads.push_back(&road);
     }
 
     glm::vec3 operator()(glm::vec2 point, float height, glm::vec3 normal, RegionType region) const
@@ -662,7 +672,9 @@ void wild_landscape(Geometry &geometry, Continent const &continent, GroundBounds
 
 void roadside_details(Geometry &geometry, Continent const &continent, GroundBounds chunk)
 {
-    for (auto const &road : continent.roads()) {
+    auto const roads = nearby_roads(continent, chunk, 7.F);
+    for (auto const *candidate : roads) {
+        auto const &road = *candidate;
         for (std::size_t segment = 1; segment < road.points.size(); ++segment) {
             auto const start = road.points[segment - 1];
             auto const end = road.points[segment];
@@ -690,8 +702,8 @@ void roadside_details(Geometry &geometry, Continent const &continent, GroundBoun
                         glm::any(glm::greaterThanEqual(point, chunk.max)))
                         continue;
                     auto const sample = decoration_ground(continent, point, 0.6F);
-                    if (!sample || std::ranges::any_of(continent.roads(), [&](auto const &r) {
-                            return road_distance(r, point) < r.width * 0.5F + 0.9F;
+                    if (!sample || std::ranges::any_of(roads, [&](auto const &r) {
+                            return road_distance(*r, point) < r->width * 0.5F + 0.9F;
                         }))
                         continue;
                     glm::vec3 const base{point.x, sample->height - 0.025F, point.y};
@@ -733,6 +745,8 @@ void roadside_details(Geometry &geometry, Continent const &continent, GroundBoun
 void ground_grass(std::array<Geometry, 8> &grass, Continent const &continent, GroundBounds chunk,
                   bool streamed)
 {
+    constexpr float verge_width = 10.0F;
+    auto const roads = nearby_roads(continent, chunk, verge_width);
     // Use a broad grid across all natural ground and retain fine sampling by roads.
     auto emit = [&](glm::vec2 point, glm::vec2 cell, float random, float variation,
                     float edge_distance, int blade_count) {
@@ -821,18 +835,18 @@ void ground_grass(std::array<Geometry, 8> &grass, Continent const &continent, Gr
                 ground_noise(point / 4.0F, 4096) < 0.25F)
                 continue;
             float edge_distance = std::numeric_limits<float>::max();
-            for (auto const &road : continent.roads())
+            for (auto const *road : roads)
                 edge_distance =
-                    std::min(edge_distance, road_distance(road, point) - road.width * 0.5F);
+                    std::min(edge_distance, road_distance(*road, point) - road->width * 0.5F);
             if (edge_distance <= 10.0F)
                 continue;
             emit(point, cell, random, variation, edge_distance, 3);
         }
 
     float const spacing = streamed ? 0.32F : 0.6F;
-    constexpr float verge_width = 10.0F;
     std::set<std::pair<int, int>> cells;
-    for (auto const &road : continent.roads()) {
+    for (auto const *candidate : roads) {
+        auto const &road = *candidate;
         float const margin = road.width * 0.5F + verge_width;
         for (std::size_t i = 1; i < road.points.size(); ++i) {
             auto const lo =
@@ -856,8 +870,9 @@ void ground_grass(std::array<Geometry, 8> &grass, Continent const &continent, Gr
             glm::any(glm::greaterThanEqual(point, chunk.max)))
             continue;
         float edge_distance = std::numeric_limits<float>::max();
-        for (auto const &road : continent.roads())
-            edge_distance = std::min(edge_distance, road_distance(road, point) - road.width * 0.5F);
+        for (auto const *road : roads)
+            edge_distance =
+                std::min(edge_distance, road_distance(*road, point) - road->width * 0.5F);
         if (edge_distance < -0.35F || edge_distance > verge_width ||
             random > glm::clamp((verge_width - edge_distance) / 3.0F, 0.0F, 1.0F) ||
             ground_noise(point / 4.0F, 4096) < 0.25F)

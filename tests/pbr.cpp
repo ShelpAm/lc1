@@ -73,6 +73,7 @@ constexpr Group groups[]{
     {"--particles", particles},
     {"--first-person", first_person_test},
     {"--village", village_test},
+    {"--shop-signs", shop_signs_test},
     {"--horizon", horizon_test},
     {"--fog", fog},
     {"--ddgi", ddgi_tests},

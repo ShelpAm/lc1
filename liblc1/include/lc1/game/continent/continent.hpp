@@ -98,7 +98,23 @@ struct GroundSample {
     glm::vec3 normal{0.0F, 1.0F, 0.0F};
 };
 
-enum class LocationType : std::uint8_t { City, Village, Fortress, Port, Ruins, Camp, Wilderness };
+enum class LocationType : std::uint8_t {
+    City,
+    Town,
+    Village,
+    Fortress,
+    Port,
+    Ruins,
+    Camp,
+    Farm,
+    Pasture,
+    Mill,
+    Station,
+    Watchtower,
+    Quarry,
+    Fishery,
+    Wilderness
+};
 
 // Spatial layout only. A location may span tiles/regions; region identifies its entrance.
 // Ownership, resources and garrison belong to persistent game state, keyed by id.
@@ -230,7 +246,7 @@ class Continent {
     // Indices preserve author order and survive moves/copies of the continent.
     // Include all blocks, including decorations that have no collision.
     struct Chunk {
-        std::vector<std::size_t> blocks, hills, rivers, patches;
+        std::vector<std::size_t> blocks, hills, rivers, patches, locations, roads;
         std::vector<std::uint32_t> buildings;
         bool elevated = false;
         bool inland_water = false;

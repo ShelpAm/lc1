@@ -424,11 +424,11 @@ Brick 之后依次为 uint64 水文步数、uint64 已推进的水流纳秒数�
 
 ```yaml
 id: present
-version: 3
+version: 4
 ```
 
 保存进度时仍写入 `continent.yaml`。`id` 是内容标识，不是显示名称；
-内容版本不依赖存档文件布局。`prototype` 保留 version 1，`present` 只接受 version 3。
+内容版本不依赖存档文件布局。`prototype` 保留 version 1，`present` 只接受 version 4。v4 扩展了大陆路网、聚落地基和居民作息，并重新导出了地形。
 新版使用 `present.yaml` 和 `present-terrain.png`，配套角色位置在 `runtime/server/saves/01/`。
 旧地图上的建筑编号、角色高度、流域和挖填记录不适用于新地图，不提供旧版迁移。
 未知标识、不支持的内容版本和缺失字段明确报错，不回退到默认地图。

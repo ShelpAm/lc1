@@ -367,6 +367,23 @@ void shop_sign_binding()
     }
 }
 
+void merchant_signs()
+{
+    GameWorld world{Save{"runtime/server/saves/01"}, "runtime/server/dialogs/catalog.yaml",
+                    "runtime/server"};
+    auto const &signs = world.continent().shop_signs();
+    check(world.campaign() && !signs.empty(), "the shipped markets have physical signs");
+    WorldCollision collision{world.continent()};
+    for (auto const &m : world.campaign()->markets) {
+        auto const &sign = signs.at(m.sign.value());
+        auto const &merchant = world.character({m.vendor});
+        auto const counter = merchant.position() + glm::vec3{0, 1.5F, 0};
+        check(glm::distance(merchant.position(), sign.base) < 4 &&
+                  !collision.segment_blocked(counter, counter + glm::vec3{0, 0, 2}, 0),
+              "each sign stands beside its merchant and keeps the approach clear");
+    }
+}
+
 void material_trade()
 {
     Expedition game;

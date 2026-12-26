@@ -298,7 +298,7 @@ lc1_add_suite(game_world lc1_game_world_tests lc1_game
         follow_detour character_contacts movement_during_npc_dialog bandit_ambush social_rules neutral_accident party_hostility service_contracts dynamic_npc_roster world_and_save reload_world world_applies_control
         player_movement_and_save attack_animation_timing house_patrol_save
         village_residents daily_routine caravan_robbery robbery_reward southfield_services scenario_inventory processing_checkpoint
-    RUNTIME service_dialog_rules campaign_route
+    RUNTIME service_dialog_rules campaign_route merchant_signs
 )
 
 add_test(NAME villager_activity
@@ -345,7 +345,7 @@ lc1_add_suite(environment lc1_environment_tests lc1_game
 lc1_add_suite(runtime_data lc1_runtime_data_tests lc1_game
     SOURCES runtime-data.cpp
     RUNTIME
-        presentation blacksmith_services dialog_glyphs
+        presentation regional_travel caravan_dispatch blacksmith_services dialog_glyphs
 )
 
 lc1_add_test_executable(lc1_soundscape_tests lc1_game soundscape.cpp)
