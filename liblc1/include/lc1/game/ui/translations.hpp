@@ -1,12 +1,16 @@
 #pragma once
 #include "lc1/game/player/action-feedback.hpp"
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <format>
 #include <map>
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace lc1 {
+enum class LocationType : std::uint8_t;
 enum class Language { English, SimplifiedChinese };
 
 inline std::filesystem::path locale_path(Language language)
@@ -204,6 +208,27 @@ struct HudText {
     std::string wilderness;
     std::array<std::string, 6> lighting;
     std::map<std::string, std::string> places;
+
+    std::string_view place(std::string_view continent, std::string_view kind,
+                           auto const &entry) const
+    {
+        if (!places.empty()) {
+            auto const it =
+                places.find(std::format("{}.{}.{}", continent, kind, std::to_underlying(entry.id)));
+            if (it != places.end())
+                return it->second;
+        }
+        return entry.name;
+    }
+};
+
+struct MapPlaceText {
+    std::string label, description;
+};
+
+struct MapText {
+    std::string world, region, player, road, pin, remove_pin, locate, explore, navigate;
+    std::map<LocationType, MapPlaceText> places;
 };
 
 struct DebugText {
@@ -323,6 +348,7 @@ struct ConstructionText {
 };
 
 struct Translations {
+    MapText map;
     ConstructionText construction;
     GuideText guide;
     FormationText formation;

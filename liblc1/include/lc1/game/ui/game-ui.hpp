@@ -4,6 +4,7 @@
 #include "lc1/game/player/equipment-request.hpp"
 #include "lc1/game/player/player-character-controller.hpp"
 #include "lc1/game/ui/translations.hpp"
+#include "lc1/game/ui/travel-map.hpp"
 #include "lc1/game/world/world-snapshot.hpp"
 #include "lc1/platform/window.hpp"
 #include "lc1/vk/render/text-pass.hpp"
@@ -76,6 +77,8 @@ class GameUi {
 
     bool gameplay_enabled() const;
 
+    TravelMap const &map() const;
+
     bool settings_open() const { return state_ == State::InSettings; }
 
     std::optional<CharacterPreviewRequest> character_preview() const;
@@ -102,6 +105,7 @@ class GameUi {
         return {.modal = save_open_ || load_open_,
                 .menu = state_ != State::InGame,
                 .inventory = player_info_opened_,
+                .map = map_.open(),
                 .orders = orders_open_,
                 .command = details_};
     }
@@ -203,6 +207,7 @@ class GameUi {
     std::array<char, 129> save_name_{};
     bool save_open_ = false;
     bool load_open_ = false;
+    TravelMap map_;
     bool player_info_opened_ = false;
     Page page_ = Page::Character;
     std::array<char, 96> character_search_{};

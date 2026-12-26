@@ -11,13 +11,14 @@
 | Unfocused / TextInput | Exclusive | 失焦、切换角色或编辑文本，屏蔽游戏动作 |
 | Modal / Menu | Exclusive | Esc 先关闭存读档窗口，再从菜单或设置返回游戏 |
 | Inventory | Exclusive | B、R、H 切到角色、关系、指南，重复当前页的快捷键关闭窗口。Esc 在任意页直接关闭整个窗口 |
+| Map | Exclusive | Tab 切换世界地图与区域地图，右键放置或移除标记，空格回到角色所在区域，O 或 Esc 关闭地图 |
 | Dialog | Overlay | 1–4 回答，F 或 Esc 结束对话，屏蔽攻击和指挥 |
 | FormationOrders | Overlay | F1–F7 选择当前页的具体命令。军令页的第二次 F1 在松开时确认[坚守位置](../game-design/party.md#编队操作) |
 | Command | Overlay | 按住 G 或打开 Tab 面板时接管鼠标，左键选队或框选，右键指定目标、移动或拖动部署。屏蔽 F 交互 |
 | Service | Overlay | 交易或住宿时 1–4 选择服务，显式进入指挥后停用 |
 | Building | Overlay | V 切换[建造模式](../game-design/construction.md#第一版试玩)。建造时左键、右键和 F 分别用于放置或敲击、交料或存入、取出。打开队伍指挥或对话会退出建造 |
 | Oblique | Overlay | 非飞行的斜俯视角，Space 只回中 |
-| Gameplay | Overlay | 移动、战斗、交互、R 关系、H 指南、数字选队、F1–F4、F6 打开命令页 |
+| Gameplay | Overlay | 移动、战斗、交互、O 地图、R 关系、H 指南、数字选队、F1–F4、F6 打开命令页 |
 | Global | Overlay | Esc 菜单、B 背包、F10 光照、F11 输入调试、F12 快速存档 |
 
 同一 Context 中重复绑定同一 Key 会在构造 Router 时报告错误。可同时生效的层之间复用 Key 时，高优先级绑定须显式标记 `overrides`。F11 显示当前层和策略、活动键解析到的 Action 和 Context，并保留最后一次按键记录。
@@ -60,6 +61,7 @@
   菜单、失焦、UI context、ImGui 鼠标捕获或视角切换会取消正在准备的攻击。命中与冷却规则见[角色](character.md#近战命中受击与死亡)。
   手电筒保持左键按下切换开关，不挥砍、不造成伤害；右键未绑定手电筒操作。
 - 倒木按 F 开始 2 秒去枝，显示进度条；移动或攻击打断，再次按 F 从头开始。去枝后每次上劈切下一段，切下的段可立即按 F 拾取 Wood。与 NPC 交互共用一次性 Interact 请求。见[砍伐与倒木](../game-design/resources/wood.md#斧头砍伐与倒木)。
+- O 打开[地图](world-map.md)，释放光标并屏蔽玩法输入，世界继续模拟。地图中的 Tab 和空格仅控制地图。退出时恢复原视角和光标捕获，M 仍用于切换游戏视角。
 - B 打开／关闭角色与背包窗口，打开时禁用玩法输入并释放光标；关闭后恢复。
   面板拥有 ImGui 键盘焦点时 B 仍可关闭，文本输入和保存／读档期间不触发。
 - Esc 开关暂停叠加层：打开时同时显示调试面板和菜单，玩法输入停止，任何视角下都释放光标；

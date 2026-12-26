@@ -27,6 +27,7 @@ void language_settings()
     ui.toggle_player_info(GameUi::Page::Relations);
     check(ui.gameplay_enabled(), "closing relations returns to gameplay");
     auto const guide = ui.text().guide.title;
+    auto const map = ui.text().map;
     auto const menu = ui.text().menu.start;
     auto const graphics = ui.text().graphics.apply;
     auto const inventory = ui.text().inventory.title;
@@ -39,6 +40,15 @@ void language_settings()
     check(ui.text().menu.start != menu && ui.text().graphics.apply != graphics,
           "switch menu and graphics together");
     auto const &t = ui.text();
+    check(t.map.world != map.world && t.map.region != map.region && t.map.pin != map.pin,
+          "map tabs and pins follow the UI language");
+    for (auto const &[type, entry] : map.places) {
+        auto const &translated = t.map.places.at(type);
+        check(!entry.label.empty() && !entry.description.empty() && !translated.label.empty() &&
+                  !translated.description.empty() && translated.label != entry.label &&
+                  translated.description != entry.description,
+              "each location type has a localized legend label and description");
+    }
     check(inventory != t.inventory.title && character != t.character.title &&
               location != t.hud.wilderness,
           "inventory, character and HUD switch together");
@@ -160,6 +170,77 @@ void menu_overlay()
     check(!ui.gameplay_enabled(), "the overlay keeps gameplay suspended");
     ui.toggle_menu();
     check(ui.gameplay_enabled(), "the overlay closes without leaving stale panels behind");
+}
+
+void map_navigation()
+{
+    using namespace lc1;
+    GameUi ui{Language::English, {}};
+    GameInputRouter router{default_game_bindings(), GameInputContext::Gameplay};
+    auto tap = [&](Key key) {
+        InputState input;
+        input.on_key(key, true);
+        input.on_key(key, false);
+        router.update_game(input, ui.input_modes(), true, false);
+        ui.panel_keys(router);
+    };
+
+    tap(Key::O);
+    check(!ui.map().open(), "the map cannot open over the main menu");
+    ui.start_game();
+    tap(Key::O);
+    check(ui.map().open() && !ui.gameplay_enabled(), "O opens the map and releases gameplay input");
+    bool const regional = ui.map().regional();
+    tap(Key::Tab);
+    check(ui.map().regional() != regional && !router.pressed(GameAction::ToggleCommandPanel),
+          "Tab switches map views without opening commands");
+    tap(Key::Tab);
+    check(ui.map().regional() == regional, "Tab returns to the previous map view");
+    if (ui.map().regional())
+        tap(Key::Tab);
+    tap(Key::Space);
+    check(ui.map().regional() && !router.pressed(GameAction::Jump),
+          "Space returns to the player's region without jumping");
+    tap(Key::Escape);
+    check(ui.gameplay_enabled() && !ui.map().open(), "Escape exits the map directly to play");
+    tap(Key::O);
+    tap(Key::O);
+    check(ui.gameplay_enabled() && !ui.map().open(), "O also closes the map");
+}
+
+void map_input_capture()
+{
+    using namespace lc1;
+    GameUi ui{Language::English, {}};
+    ui.start_game();
+    GameInputRouter router{default_game_bindings(), GameInputContext::Gameplay};
+    InputState input;
+    auto frame = [&] {
+        router.update_game(input, ui.input_modes(), true, false);
+        ui.panel_keys(router);
+        input.begin_frame();
+    };
+
+    input.on_key(Key::MouseLeft, true);
+    frame();
+    check(router.held(GameAction::SwingWeapon),
+          "the player starts an attack before opening the map");
+    input.on_key(Key::O, true);
+    frame();
+    input.on_key(Key::W, true);
+    input.on_key(Key::B, true);
+    input.on_key(Key::M, true);
+    frame();
+    check(ui.map().open() && router.cancelled(GameAction::SwingWeapon) &&
+              !router.pressed(GameAction::MoveForward) &&
+              !router.pressed(GameAction::ToggleCameraView) && !ui.input_modes().inventory,
+          "holding O keeps the map open and suppresses attacks, movement, camera and inventory");
+    input.on_key(Key::Escape, true);
+    frame();
+    frame();
+    check(ui.gameplay_enabled() && !router.held(GameAction::MoveForward) &&
+              !router.held(GameAction::SwingWeapon),
+          "keys held across the map do not resume movement or attacks on close");
 }
 
 void construction_input()

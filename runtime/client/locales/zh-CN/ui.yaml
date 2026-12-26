@@ -1,3 +1,29 @@
+map:
+  world: "世界地图"
+  region: "区域地图"
+  player: "当前位置"
+  road: "道路"
+  pin: "我的标记"
+  remove_pin: "右键移除标记"
+  locate: "回到角色"
+  explore: "左键查看区域    右键标记或移除"
+  navigate: "拖动平移    滚轮缩放    右键标记或移除"
+  places:
+    - [City, {label: "城市", description: "城墙环绕的大型聚落，标记指向城门。"}]
+    - [Town, {label: "市镇", description: "商路沿线的集镇，商旅在此往来。"}]
+    - [Village, {label: "村庄", description: "乡间聚落，村道连接住家与田地。"}]
+    - [Fortress, {label: "要塞", description: "扼守险要通道的防御据点。"}]
+    - [Port, {label: "港口", description: "船只停靠的海岸聚落。"}]
+    - [Ruins, {label: "遗迹", description: "旧建筑留下的残垣与石基。"}]
+    - [Camp, {label: "营地", description: "由帐篷和物资堆组成的野外驻地。"}]
+    - [Farm, {label: "农庄", description: "沿途的农舍和耕地。"}]
+    - [Pasture, {label: "牧场", description: "圈养牲畜的围场与棚舍。"}]
+    - [Mill, {label: "磨坊", description: "将收获的谷物磨成面粉的作坊。"}]
+    - [Station, {label: "驿站", description: "沿路供行旅歇脚的地方。"}]
+    - [Watchtower, {label: "瞭望塔", description: "可观察周围道路的高塔。"}]
+    - [Quarry, {label: "采石场", description: "开凿岩石、采集石料的场地。"}]
+    - [Fishery, {label: "晒网场", description: "渔民晾晒和修补渔网的地方。"}]
+    - [Wilderness, {label: "地标", description: "可用来辨认方向的当地地标。"}]
 menu:
   choose_character: "选择角色"
   find_character: "搜索姓名或编号"
@@ -269,6 +295,9 @@ hud:
     "present.location.89": "石磨村",
     "present.location.90": "雪溪村",
     "present.location.91": "北鞍口",
+    "present.location.101": "铁匠铺",
+    "present.location.102": "村中集市",
+    "present.location.103": "钟楼",
     "present.location.1050": "城外马厩",
     "present.location.1051": "旧风车",
     "present.location.1052": "粮车棚",
@@ -787,6 +816,9 @@ hud:
     "present.location.1565": "风磨坊",
     "present.location.1566": "废庄园",
     "present.location.1567": "路边驿站",
+    "present.road.101": "铁匠铺小径",
+    "present.road.102": "集市小巷",
+    "present.road.103": "礼拜堂小巷",
     "present.road.7": "芦岸道",
     "present.road.8": "渔人路",
     "present.road.9": "磨坊大道",
@@ -985,7 +1017,7 @@ guide:
   empty_ammo: "箭矢耗尽 · 按 B 选中木材制箭"
   fine: "{0} 通缉 · 罚金 {1} · 按 R 缴纳"
   paid: "已缴纳罚金 {0}"
-  health: "生命 {0:.0f} / {1:.0f}    B 背包   R 关系   H 指南"
+  health: "生命 {0:.0f} / {1:.0f}    B 背包   R 关系   O 地图   H 指南"
   guard: "警员"
   nearby: "[R] 附近人物"
   crime: "新增罚金 {0}"
@@ -1002,4 +1034,4 @@ guide:
     - "袭击或杀人可能被通缉。按 R 查看记录并缴清罚金。警员会追击，仍可移动逃离。警员将你击倒后保留 1 HP 并收取罚金。余额不足时拘留 5 秒，有谋杀记录则为 15 秒。刑满自动释放。"
     - "按 R 选择附近人物，发起决斗、结仇或原谅。决斗首次命中即结束，不致死，可认输。\n\n在势力页查看好感，队长可宣战、议和、停战或结盟。结盟和停战会阻止劫掠。好感不高于 −50 或被当地通缉时无法交易。"
     - "0 选全军，1–9 选队。松开按键后仍保留选队。F1 军令、F2 阵型、F3 战术、F4 射击、F6 队列，再按对应功能键下令。选队和功能键都不需要按住 G。\n\n按住 G，左键点击队员选择所属编队，拖动框选可单独指挥选中的人，保留原编队。按数字键恢复选队。右键点地移动，拖动部署阵线，点人攻击（包括中立人物）。集火时原地射击。松开 G 恢复个人操作。按 Tab 管理编队、指挥官和队列参数。\n\n队长遇袭后，全队视攻击者为敌。中立 NPC 首次非致命误伤队长只扣血，同一人在 5 秒内再犯才触发敌对。选队后按 F3 → F6 强遵守，优先保持站位并在原地迎敌。F3 → F7 弱遵守（默认），允许自主接敌，脱战后归队。0 可设置全军。\n\n按 F1 后再短按 F1 坚守此地。第二次按住 F1 选聚集点，瞄准地面，松开确认，Esc 取消。按 0 → F3 → F2 回到队长附近集结。撤退和集结也会先到位再防守。驻守以驻点为中心，跟随以队长为中心，追击范围 8 米。推进允许沿途接敌。"
-    - "V 建造    B 角色与背包    R 关系    H 指南    Esc 菜单    F12 快速存档\nF 交互    1–4 对话或场所服务    N 点头\nM 视角    Y 锁定    空格跳跃或回中\nCaps Lock 走跑切换    Alt 自由观察    Shift 冲刺    Ctrl / C 蹲伏    Z 趴下\n左键攻击或工具    右键填土    按住 G 指挥    Tab 编队    0–9 选队\n\n调试：P 飞行，空格升、Ctrl 降。F10 光照，PageUp / PageDown 曝光，F11 输入。"
+    - "V 建造    B 角色与背包    R 关系    H 指南    Esc 菜单    F12 快速存档\nO 开关地图，Tab 切换世界和区域，空格回到角色。悬停图标查看说明和距离。右键放置旗标，再次右键移除。左键点击世界图上的旗标可查看附近区域。\nF 交互    1–4 对话或场所服务    N 点头\nM 视角    Y 锁定    空格跳跃或回中\nCaps Lock 走跑切换    Alt 自由观察    Shift 冲刺    Ctrl / C 蹲伏    Z 趴下\n左键攻击或工具    右键填土    按住 G 指挥    Tab 编队    0–9 选队\n\n调试：P 飞行，空格升、Ctrl 降。F10 光照，PageUp / PageDown 曝光，F11 输入。"

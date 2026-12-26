@@ -78,6 +78,7 @@ class WorldPresentation {
 
     GpuFont const &font() const;
 
+    Continent const &continent() const;
     GameLocation location(HudText const &text) const;
     float water_depth(glm::vec3 position) const;
 

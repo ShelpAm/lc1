@@ -21,6 +21,8 @@ GameInputLayers active_input_contexts(InputModes m)
         add(Menu, InputPolicy::Exclusive);
     else if (m.inventory)
         add(Inventory, InputPolicy::Exclusive);
+    else if (m.map)
+        add(Map, InputPolicy::Exclusive);
     else {
         if (m.dialog)
             add(Dialog);
@@ -125,6 +127,11 @@ std::vector<GameBinding> default_game_bindings()
         {Gameplay, GameAction::Interact, Key::F},
         {Gameplay, GameAction::Ride, Key::E},
         {Global, GameAction::QuickSave, Key::F12},
+        {Gameplay, GameAction::ToggleMap, Key::O},
+        {Map, GameAction::ToggleMap, Key::O},
+        {Map, GameAction::ToggleMap, Key::Escape},
+        {Map, GameAction::SwitchMapView, Key::Tab},
+        {Map, GameAction::RecenterMap, Key::Space},
         {Gameplay, GameAction::ToggleGuide, Key::H},
         {Gameplay, GameAction::ToggleRelations, Key::R},
         {Inventory, GameAction::ToggleGuide, Key::H},

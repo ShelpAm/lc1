@@ -20,6 +20,7 @@
 #include <fstream>
 #include <imgui.h>
 #include <ranges>
+#include <rfl/enums.hpp>
 #include <rfl/to_view.hpp>
 #include <rfl/yaml.hpp>
 #include <spdlog/spdlog.h>
@@ -863,6 +864,10 @@ std::optional<Translations> read_ui(Language language)
         spdlog::warn("[ui] invalid {}: {}", path.string(), result.error().what());
         return std::nullopt;
     }
+    if (result->map.places.size() != rfl::get_enumerator_array<LocationType>().size()) {
+        spdlog::warn("[ui] incomplete map legend in {}", path.string());
+        return std::nullopt;
+    }
     return std::move(*result);
 }
 } // namespace
@@ -1058,6 +1063,12 @@ GameUiActions GameUi::update(GameUiContext const &info)
     auto const &names = info.presentation.dialogs(language_).names();
 
     apply_ui_scale(ui_scale_);
+
+    if (map_.open()) {
+        auto const position = info.world.player(info.player_id).pose.position();
+        map_.draw(info.presentation.continent(), {position.x, position.z}, text_);
+        return actions;
+    }
 
     if (state_ == State::InGame) {
         auto const &archer = info.world.player(info.player_id);
@@ -1317,6 +1328,9 @@ std::vector<ScreenTextItem> GameUi::screen_labels(WorldSnapshot const &world, Pl
                                                   WorldPresentation const &presentation,
                                                   FrameExtent extent) const
 {
+    if (map_.open())
+        return {};
+
     auto const [w, h] = extent;
     auto const &atlas = presentation.font().atlas();
     auto const &hud = text_.hud;
@@ -1659,7 +1673,13 @@ void GameUi::gameplay_feedback(GameUiContext const &info)
 
 void GameUi::panel_keys(GameInputRouter const &router)
 {
-    if (router.pressed(GameAction::ClosePlayerInfo))
+    if (router.pressed(GameAction::ToggleMap))
+        map_.toggle();
+    else if (router.pressed(GameAction::SwitchMapView))
+        map_.switch_view();
+    else if (router.pressed(GameAction::RecenterMap))
+        map_.recenter();
+    else if (router.pressed(GameAction::ClosePlayerInfo))
         player_info_opened_ = false;
     else if (router.pressed(GameAction::ToggleGuide))
         toggle_player_info(Page::Guide);
@@ -2172,7 +2192,13 @@ std::optional<CharacterPreviewRequest> GameUi::character_preview() const
 
 bool GameUi::gameplay_enabled() const
 {
-    return state_ == State::InGame && !save_open_ && !load_open_ && !player_info_opened_;
+    return state_ == State::InGame && !save_open_ && !load_open_ && !player_info_opened_ &&
+           !map_.open();
+}
+
+TravelMap const &GameUi::map() const
+{
+    return map_;
 }
 
 void GameUi::open_load()
