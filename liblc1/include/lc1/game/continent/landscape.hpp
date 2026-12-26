@@ -16,7 +16,8 @@ struct LandscapeSite {
     glm::vec3 base;
     glm::vec3 normal;
     float a, b, seed, cover, scale;
-    bool alpine, highland, wooded;
+    bool alpine, highland;
+    TreeSpecies species;
 
     static constexpr float oak_scale = .85F, variation = .37F;
     static constexpr float max_radius = TreeDefinition::default_radius * (oak_scale + variation);
@@ -31,6 +32,29 @@ struct LandscapeSite {
 
     glm::vec3 root() const { return base - glm::vec3{0, .1F * scale, 0}; }
 };
+
+inline float river_distance(River const &river, glm::vec2 point)
+{
+    auto const axis = river.to - river.from;
+    auto const t = std::clamp(glm::dot(point - river.from, axis) / glm::dot(axis, axis), 0.F, 1.F);
+    return glm::distance(point, river.from + t * axis);
+}
+
+// Regional rivers and lakes use the water-depth atlas instead of river segments.
+inline bool near_regional_water(Continent const &continent, glm::vec2 point)
+{
+    constexpr glm::vec2 dx{6, 0}, dz{0, 6};
+    return continent.geography(point - dx).y > 0 || continent.geography(point + dx).y > 0 ||
+           continent.geography(point - dz).y > 0 || continent.geography(point + dz).y > 0;
+}
+
+inline bool landscape_road(Continent const &continent, glm::vec2 point)
+{
+    return std::ranges::any_of(continent.chunk_at(point).roads, [&](auto index) {
+        auto const &road = continent.roads()[index];
+        return road.contains(point, LandscapeSite::road_clearance(road.width) - road.width * .5F);
+    });
+}
 
 template <class Visitor>
 bool visit_landscape(Continent const &continent, GroundBounds chunk, GroundBounds query, int stride,
@@ -56,13 +80,10 @@ bool visit_landscape(Continent const &continent, GroundBounds chunk, GroundBound
             auto const type = region->type;
             bool alpine = false;
             float bank_distance = std::numeric_limits<float>::max();
-            if (watershed && type == RegionType::Plain) {
+            if (watershed && (type == RegionType::Plain || type == RegionType::Forest)) {
                 for (auto const &r : continent.rivers()) {
-                    auto const axis = r.to - r.from;
-                    auto const t =
-                        std::clamp(glm::dot(p - r.from, axis) / glm::dot(axis, axis), 0.F, 1.F);
-                    auto const distance = glm::distance(p, r.from + t * axis);
-                    alpine |= r.elevations.x > 0 && distance < 18.F;
+                    auto const distance = river_distance(r, p);
+                    alpine |= type == RegionType::Plain && r.elevations.x > 0 && distance < 18.F;
                     bank_distance = std::min(bank_distance, distance - r.radius);
                 }
             }
@@ -78,11 +99,7 @@ bool visit_landscape(Continent const &continent, GroundBounds chunk, GroundBound
             float const cover = ground_noise(p / (alpine ? 9.F : 57.F), 4096);
             float const density = highland ? .36F : dry ? 0.1F : island ? 0.32F : 1.35F;
             if ((!alpine && seed > density * cover) || continent.location_at(p) ||
-                std::ranges::any_of(continent.chunk_at(p).roads, [&](auto index) {
-                    auto const &road = continent.roads()[index];
-                    return road.contains(p, LandscapeSite::road_clearance(road.width) -
-                                                road.width * .5F);
-                }))
+                landscape_road(continent, p))
                 continue;
             auto const sample = continent.exterior(p);
             if (!sample || sample->height < 0 || (!highland && sample->height > 105.F) ||
@@ -103,8 +120,26 @@ bool visit_landscape(Continent const &continent, GroundBounds chunk, GroundBound
             float const scale =
                 alpine ? .48F + .32F * b
                        : (island ? .69F : LandscapeSite::oak_scale) + LandscapeSite::variation * b;
+            auto species = TreeSpecies::Oak;
+            if (kind == LandscapeSite::Kind::Tree) {
+                // A shared local preference creates groves with mixed edges.
+                float const grove = .7F * ground_noise(p / 38.F + glm::vec2{43, 29}, 4096) +
+                                    .3F * ground_noise(p, 4096);
+                if (island)
+                    species = TreeSpecies::Pine;
+                else if (type == RegionType::Taiga)
+                    species = grove < .27F   ? TreeSpecies::Birch
+                              : grove < .57F ? TreeSpecies::Spruce
+                                             : TreeSpecies::Pine;
+                else if (bank_distance < 4.F || near_regional_water(continent, p))
+                    species = TreeSpecies::Willow;
+                else if (alpine)
+                    species = grove < .5F ? TreeSpecies::Spruce : TreeSpecies::Birch;
+                else if (grove > .57F)
+                    species = TreeSpecies::Birch;
+            }
             if (visit(LandscapeSite{kind, base, sample->normal, a, b, seed, cover, scale, alpine,
-                                    highland, wooded},
+                                    highland, species},
                       bank_distance))
                 return true;
         }
@@ -146,5 +181,89 @@ inline glm::vec3 trunk_position(ContinentBlock const &block)
 inline float trunk_yaw(glm::vec3 p)
 {
     return ground_noise({p.x, p.z}, 4096) * 2.F * std::numbers::pi_v<float>;
+}
+
+inline bool clear_ground(Continent const &continent, glm::vec2 point, float building_margin)
+{
+    auto const &chunk = continent.chunk_at(point);
+    return std::ranges::none_of(chunk.blocks,
+                                [&](auto index) {
+                                    auto const &block = continent.blocks()[index];
+                                    return point.x >= block.min.x - building_margin &&
+                                           point.x <= block.max.x + building_margin &&
+                                           point.y >= block.min.z - building_margin &&
+                                           point.y <= block.max.z + building_margin;
+                                }) &&
+           std::ranges::none_of(chunk.patches, [&](auto index) {
+               auto const &patch = continent.patches()[index];
+               return patch.surface != ContinentSurface::Grass &&
+                      glm::all(glm::greaterThanEqual(point, patch.bounds.min)) &&
+                      glm::all(glm::lessThanEqual(point, patch.bounds.max));
+           });
+}
+
+enum class Understory { Hazel, Fern, Juniper, Sage, Reed, Broom };
+
+template <class Visitor>
+void visit_understory(Continent const &continent, GroundBounds bounds, Visitor visit)
+{
+    // Anchor the jittered grid to the world so splitting a page never moves a plant.
+    constexpr float spacing = 5.5F;
+    auto const from = glm::ivec2(glm::floor(bounds.min / spacing));
+    auto const to = glm::ivec2(glm::ceil(bounds.max / spacing));
+    for (int z = from.y; z < to.y; ++z)
+        for (int x = from.x; x < to.x; ++x) {
+            glm::vec2 const cell{x, z};
+            glm::vec2 const jitter{ground_noise(cell, 4096),
+                                   ground_noise(cell + glm::vec2{59, 173}, 4096)};
+            auto const p = (cell + .08F + .84F * jitter) * spacing;
+            if (glm::any(glm::lessThan(p, bounds.min)) ||
+                glm::any(glm::greaterThanEqual(p, bounds.max)))
+                continue;
+            auto const *region = continent.region_at(p);
+            if (!region || !region->walkable() || continent.geography(p).y > 0 ||
+                continent.location_at(p) || landscape_road(continent, p) ||
+                continent.trail_sample(p).w < 2.F || !clear_ground(continent, p, 1.F))
+                continue;
+            float bank = std::numeric_limits<float>::max();
+            for (auto const &river : continent.rivers())
+                bank = std::min(bank, river_distance(river, p) - river.radius);
+            auto const ground = continent.exterior(p).value();
+            if (bank < 0 || ground.height < 0 || ground.normal.y < .85F)
+                continue;
+
+            auto const type = region->type;
+            bool const wet = bank < 3.F || near_regional_water(continent, p);
+            bool const cold = type == RegionType::Highlands || type == RegionType::Tundra;
+            bool const dry = type == RegionType::Wasteland;
+            bool const forest = type == RegionType::Forest || type == RegionType::Taiga;
+            float const patch = ground_noise(p / 21.F + glm::vec2{53, 81}, 4096);
+            float const density = wet ? .85F : dry || cold ? .32F : forest ? .72F : .46F;
+            float const cover = density * (.2F + 1.6F * patch) *
+                                (1.F - glm::smoothstep(155.F, 260.F, ground.height));
+            if (ground_noise(cell + glm::vec2{113, 239}, 4096) >= cover)
+                continue;
+
+            float const moisture = ground_noise(p / 34.F + glm::vec2{17, 39}, 4096);
+            Understory kind;
+            if (wet)
+                kind = Understory::Reed;
+            else if (cold)
+                kind = Understory::Juniper;
+            else if (dry)
+                kind = Understory::Sage;
+            else if (forest)
+                kind = moisture > .52F             ? Understory::Fern
+                       : type == RegionType::Taiga ? Understory::Juniper
+                                                   : Understory::Hazel;
+            else if (type == RegionType::Archipelago)
+                kind = moisture < .35F ? Understory::Sage : Understory::Broom;
+            else
+                kind = moisture > .66F ? Understory::Hazel : Understory::Broom;
+            float const scale =
+                (.68F + .6F * ground_noise(cell + glm::vec2{11, 97}, 4096)) * (cold ? .7F : 1.F);
+            auto const root = glm::vec3{p.x, ground.height - .04F * scale, p.y};
+            visit(kind, root, trunk_yaw(root), scale);
+        }
 }
 } // namespace lc1

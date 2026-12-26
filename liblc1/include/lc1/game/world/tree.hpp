@@ -9,6 +9,8 @@
 
 namespace lc1 {
 
+enum class TreeSpecies { Oak, Birch, Spruce, Pine, Willow };
+
 struct TreeDefinition {
     static constexpr float default_radius = 0.35F;
     float trunk_radius = default_radius;
@@ -16,6 +18,7 @@ struct TreeDefinition {
     rfl::DefaultVal<float> scale{1.F};
     rfl::DefaultVal<float> yaw{0.F}; // Radians about +Y.
     rfl::DefaultVal<bool> landscape{false};
+    rfl::DefaultVal<TreeSpecies> species{TreeSpecies::Oak};
 };
 
 struct TreeInstance {

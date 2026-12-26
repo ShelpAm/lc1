@@ -119,7 +119,8 @@ relations:
 `session.yaml` 的可选 `trees` 数组保存树木；旧存档缺少该字段时为空。
 每项包含 `keyid`、`definition` 和 `instance`：definition 保存 `trunk_radius`、`cuts_required`，
 instance 保存 `position`、`cuts`、`fall_time` 和 `log_offset`。位置和位移均为三个 float 的数组。
-地图树首次命中后才加入 `trees`。definition 的 `landscape` 标记地图树，`yaw` 是绕 Y 轴旋转的弧度，`scale` 是等比缩放，旧记录默认分别为 false、0、1。instance 的 `ground_offsets` 保存三段主干相对于树根的地面高差，默认为零。载入后从地图树记录的根部 XZ 重建替换索引，不另存整片森林。
+地图树首次命中后才加入 `trees`。definition 的可选 `species` 保存树种，旧记录默认 `Oak`。预置树沿用相同字段。
+definition 的 `landscape` 标记地图树，`yaw` 是绕 Y 轴旋转的弧度，`scale` 是等比缩放，旧记录默认分别为 false、0、1。instance 的 `ground_offsets` 保存三段主干相对于树根的地面高差，默认为零。载入后从地图树记录的根部 XZ 重建替换索引，不另存整片森林。
 
 可选字段 `pruned`、`detached`（三个 bool）、`collected`（三个 bool）保存去枝、各段切下和拾取。
 保留旧 `section_cuts`（两个 0..2 的计数）的读取兼容：旧状态为 `[2, 2]` 时三段均视为已切下。

@@ -21,6 +21,7 @@
 #include <set>
 #include <stdexcept>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 namespace tests {
@@ -450,6 +451,137 @@ void forest_trunks()
             return true;
         });
     check(found, "forest fixture has an approachable tree");
+}
+
+lc1::ContinentData vegetation_world(lc1::RegionType habitat)
+{
+    auto data = flat_world();
+    data.origin = {-128, -128};
+    data.tiles = std::vector(16, std::vector<lc1::TileData>(16));
+    data.regions.front().type = habitat;
+    return data;
+}
+
+void vegetation_habitats()
+{
+    using namespace lc1;
+    using enum RegionType;
+    std::map<RegionType, std::set<TreeSpecies>> trees;
+    std::map<RegionType, std::set<Understory>> plants;
+    for (auto type : {Forest, Taiga, Archipelago, Tundra, Highlands, Wasteland, Plain}) {
+        Continent const land{vegetation_world(type)};
+        visit_forest(land, land.bounds(), [&](LandscapeSite const &site) {
+            trees[type].insert(site.species);
+            return false;
+        });
+        visit_understory(land, land.bounds(), [&](Understory kind, glm::vec3, float, float) {
+            plants[type].insert(kind);
+        });
+        check(!trees[type].contains(TreeSpecies::Willow) &&
+                  !plants[type].contains(Understory::Reed),
+              "riverbank species stay out of dry terrain");
+    }
+    check(trees[Forest].contains(TreeSpecies::Oak) && trees[Forest].contains(TreeSpecies::Birch) &&
+              plants[Forest].contains(Understory::Hazel) &&
+              plants[Forest].contains(Understory::Fern),
+          "temperate woodland mixes broadleaf trees with shrubs and ferns");
+    check(trees[Taiga].contains(TreeSpecies::Spruce) && trees[Taiga].contains(TreeSpecies::Pine) &&
+              !trees[Taiga].contains(TreeSpecies::Oak),
+          "the northern forest has conifers in place of oak");
+    check(trees[Archipelago].contains(TreeSpecies::Pine) &&
+              !trees[Archipelago].contains(TreeSpecies::Oak) &&
+              plants[Archipelago].contains(Understory::Broom) &&
+              plants[Plain].contains(Understory::Broom),
+          "coastal pine stands and open plains have broom");
+    check(plants[Wasteland].contains(Understory::Sage) &&
+              !plants[Wasteland].contains(Understory::Fern),
+          "dry ground supports sage and excludes woodland ferns");
+    check(plants[Tundra].contains(Understory::Juniper) &&
+              plants[Highlands].contains(Understory::Juniper),
+          "hardy juniper grows in the tundra and highlands");
+}
+
+void vegetation_clearance()
+{
+    using namespace lc1;
+    auto data = vegetation_world(RegionType::Forest);
+    data.rivers = {{{48, -128}, {48, 128}, 6, 1}};
+    for (auto &row : data.tiles) {
+        row.front().region = RegionId{2};
+        row[2].water_depth = 1;
+    }
+    data.locations = {{LocationId{1},
+                       "North",
+                       LocationType::Village,
+                       RegionId{1},
+                       {{-40, -112}, {-24, -96}},
+                       {-32, -104}},
+                      {LocationId{2},
+                       "South",
+                       LocationType::Village,
+                       RegionId{1},
+                       {{-40, 96}, {-24, 112}},
+                       {-32, 104}}};
+    data.roads = {
+        {RoadId{1}, "Forest road", LocationId{1}, LocationId{2}, 8, {{-32, -104}, {-32, 104}}}};
+    Continent const land{std::move(data)};
+    auto clear = [&](glm::vec3 root) {
+        glm::vec2 const p{root.x, root.z};
+        check(!land.road_at(p) && !land.location_at(p),
+              "vegetation leaves roads and villages clear");
+        check(land.ground_height(p).value_or(-1) >= 0 && land.geography(p).y == 0,
+              "vegetation stays out of the sea, river channel and flooded tiles");
+    };
+    bool river_willow = false, river_reed = false, lake_willow = false, lake_reed = false;
+    visit_forest(land, land.bounds(), [&](LandscapeSite const &site) {
+        clear(site.root());
+        if (site.species == TreeSpecies::Willow)
+            (site.base.x > 0 ? river_willow : lake_willow) = true;
+        return false;
+    });
+    visit_understory(land, land.bounds(), [&](Understory kind, glm::vec3 root, float, float) {
+        clear(root);
+        if (kind == Understory::Reed)
+            (root.x > 0 ? river_reed : lake_reed) = true;
+    });
+    check(river_willow && river_reed, "a river supports willows and reeds on its banks");
+    check(lake_willow && lake_reed, "a flooded area supports willows and reeds along its shore");
+}
+
+void vegetation_reload()
+{
+    using namespace lc1;
+    auto sample = [](bool streamed) {
+        Continent const land{vegetation_world(RegionType::Forest)};
+        auto const bounds = land.bounds();
+        std::multiset<std::tuple<TreeSpecies, float, float, float, float, float>> trees;
+        std::multiset<std::tuple<Understory, float, float, float, float, float>> plants;
+        auto tree = [&](LandscapeSite const &site) {
+            auto const p = site.root();
+            trees.emplace(site.species, p.x, p.y, p.z, site.a, site.scale);
+            return false;
+        };
+        auto plant = [&](Understory kind, glm::vec3 p, float yaw, float scale) {
+            plants.emplace(kind, p.x, p.y, p.z, yaw, scale);
+        };
+        if (streamed) {
+            visit_landscape(land, bounds, bounds, 1, false, [&](LandscapeSite const &site, float) {
+                if (site.kind == LandscapeSite::Kind::Tree)
+                    tree(site);
+                return false;
+            });
+            visit_understory(land, {{17, bounds.min.y}, bounds.max}, plant);
+            visit_understory(land, {bounds.min, {17, bounds.max.y}}, plant);
+        }
+        else {
+            visit_forest(land, bounds, tree);
+            visit_understory(land, bounds, plant);
+        }
+        check(!trees.empty() && !plants.empty(), "the forest has both trees and understory");
+        return std::pair{std::move(trees), std::move(plants)};
+    };
+    check(sample(false) == sample(true),
+          "streaming in separate pages preserves vegetation species and transforms");
 }
 
 void present_relief()

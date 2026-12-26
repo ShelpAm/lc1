@@ -9,10 +9,13 @@ import json
 from pathlib import Path
 import struct
 
+from oak_leaves import detach_leaf_maps
+
 folder = Path(__file__).resolve().parents[2] / 'runtime/client/assets/models/vegetation/oak'
 raw = (folder / 'oak-felling.glb').read_bytes()
 length = struct.unpack_from('<I', raw, 12)[0]
 source = json.loads(raw[20:20 + length])
+detach_leaf_maps(source)
 binary = raw[28 + length:]
 
 

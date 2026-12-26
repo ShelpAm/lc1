@@ -11,11 +11,14 @@ import meshoptimizer
 import numpy as np
 from PIL import Image
 
+from oak_leaves import detach_leaf_maps
+
 
 folder = Path(__file__).resolve().parents[2] / "runtime/client/assets/models/vegetation/oak"
 source = (folder / "oak.glb").read_bytes()
 size = struct.unpack_from("<I", source, 12)[0]
 doc = json.loads(source[20:20 + size])
+_, _, leaf_scale = detach_leaf_maps(doc)
 binary = memoryview(source)[28 + size:]
 leaves, bark = (mesh["primitives"][0] for mesh in doc["meshes"])
 
@@ -40,6 +43,8 @@ foliage = read(leaves, "POSITION").reshape(-1, 12, 3)
 centres = foliage.mean(axis=1)
 leaf_normals = read(leaves, "NORMAL").reshape(-1, 12, 3)
 leaf_colors = read(leaves, "COLOR_0").reshape(-1, 12, 4)
+# Restore the authored tint before combining the leaves into an untextured draw.
+leaf_colors[..., :3] = np.rint(leaf_colors[..., :3] * np.asarray(leaf_scale) * 65535) / 65535
 faces = read(leaves, "indices").reshape(-1, 20, 3)
 assert np.array_equal(faces - np.arange(len(faces))[:, None, None] * 12,
                       np.broadcast_to(faces[0], faces.shape))

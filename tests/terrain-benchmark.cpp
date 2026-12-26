@@ -15,7 +15,7 @@
 namespace tests {
 using namespace lc1;
 
-void terrain_benchmark(Device const &device, GpuTexture const &white)
+void terrain_benchmark(Device const &device, GpuTexture const &white, bool vegetation)
 {
     using Clock = std::chrono::steady_clock;
     auto ms = [](Clock::time_point start) {
@@ -77,6 +77,15 @@ void terrain_benchmark(Device const &device, GpuTexture const &white)
                 triangles += d.mesh->triangle_count();
             auto frame =
                 renderer.make_frame_resources(static_cast<std::uint32_t>(scene.draw_count()));
+            auto const path = std::format("artifacts/terrain-v{}-{}.ppm", version, name);
+            if (vegetation) {
+                auto image = pbr::capture(device, renderer, frame, camera, scene, {1920, 1080},
+                                          {.exposure = 2.F}, format);
+                pbr::save_capture(image, path);
+                std::cout << name << " draws=" << draws.size() << " triangles=" << triangles
+                          << std::endl;
+                return;
+            }
             std::array<double, 9> samples{};
             pbr::Capture result;
             for (int i = -3; i < int(samples.size()); ++i) {
@@ -87,13 +96,28 @@ void terrain_benchmark(Device const &device, GpuTexture const &white)
                     samples[i] = gpu_ms;
             }
             std::ranges::sort(samples);
-            pbr::save_capture(result, std::format("artifacts/terrain-v{}-{}.ppm", version, name));
+            pbr::save_capture(result, path);
             std::cout
                 << std::format(
                        "{} stream_to_idle_ms={:.2f} draws={} triangles={} gpu_median_ms={:.2f}",
                        name, stream_ms, draws.size(), triangles, samples[samples.size() / 2])
                 << std::endl;
         };
+        if (vegetation) {
+            // Eye-level views of the canopy and ground layer on the shipped map.
+            auto habitat = [&](std::string_view name, float x, float z, glm::vec3 eye,
+                               float height) {
+                glm::vec3 const base{x, continent.exterior({x, z})->height, z};
+                visit(name, base, base + eye, base + glm::vec3{0, height, 0});
+            };
+            habitat("woodland", 352, -3600, {3, 2, 5}, 2.65F);
+            habitat("willows", 6397, -4227, {10, 2.8F, 7}, 3.1F);
+            habitat("taiga", 256, -11904, {3, 2, 5}, 3.1F);
+            habitat("island-pines", 10429, 2695, {6, 2, 9}, 3.3F);
+            habitat("scrub", -8825.19F, -1538.28F, {.85F, .78F, 1.54F}, .37F);
+            device.wait_idle();
+            return;
+        }
         // A grazing view over a convex ridge exposes silhouette shading errors.
         auto const crest = continent.exterior({-3040, -11152})->height;
         visit("crest", {-3040, crest, -11152}, {-3040, crest + 2, -11165}, {-3040, crest, -11152});

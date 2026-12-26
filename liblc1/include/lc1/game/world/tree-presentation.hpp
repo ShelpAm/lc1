@@ -5,33 +5,40 @@
 #include <memory>
 
 namespace lc1 {
-// Placements share the rigid model, its embedded materials and BLAS.
+enum class Understory;
+
+// Placements share the rigid models, their embedded materials and BLAS.
 struct ForestLod {
     float distance;
-    scene::Model model;
-    // Only the final LOD provides CPU geometry for batching on the streaming worker.
-    std::shared_ptr<scene::ModelDefinition::Source const> batch{};
+    std::map<TreeSpecies, scene::Model> models;
+};
+
+struct ForestModels {
+    using Source = std::shared_ptr<scene::ModelDefinition::Source const>;
+    std::vector<ForestLod> lods;
+    // Only CPU geometry is needed to bake the distant groves on the worker.
+    std::map<TreeSpecies, Source> batches;
+    std::map<Understory, scene::Model> understory;
 };
 
 struct TreeModels {
-    std::vector<std::string> standing;
-    std::string falling;
-    std::string stump;
-    std::array<std::string, 3> sections;
-    std::string animation;
-    std::string pivot;
-
-    struct Lod {
-        float distance;
-        std::string path;
+    struct Variant {
+        std::vector<std::string> standing;
+        std::string falling;
+        std::string stump;
+        std::array<std::string, 3> sections;
+        std::vector<std::string> forest_lods;
+        std::string forest_batch;
     };
 
-    rfl::DefaultVal<float> full_detail_distance{16.F};
-    rfl::DefaultVal<std::vector<Lod>> forest_lods{};
-    rfl::DefaultVal<std::string> forest_batch{};
+    std::map<TreeSpecies, Variant> species;
+    std::map<Understory, std::string> understory;
+    std::string animation;
+    std::string pivot;
+    std::vector<float> distances;
 
     static TreeModels load(std::filesystem::path const &path);
-    std::vector<ForestLod> forest(ModelResources &resources) const;
+    ForestModels forest(ModelResources &resources) const;
 };
 
 // Scene owns every placement and outlives this component.

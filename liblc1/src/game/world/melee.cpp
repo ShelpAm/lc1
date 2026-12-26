@@ -225,7 +225,8 @@ void GameWorld::resolve_attacks(std::span<Character *const> by_x)
                 (character->melee().direction() == AttackDirection::Left ||
                  character->melee().direction() == AttackDirection::Right)) {
                 std::uint32_t next = trees_.empty() ? 1 : trees_.back().keyid + 1;
-                auto candidate = [&](glm::vec3 root, float yaw, float scale, float radius) {
+                auto candidate = [&](glm::vec3 root, float yaw, float scale, float radius,
+                                     TreeSpecies species) {
                     if (terrain_.managed_tree(root))
                         return;
                     while (!next || std::ranges::find(trees_, next, &Tree::keyid) != trees_.end())
@@ -234,12 +235,13 @@ void GameWorld::resolve_attacks(std::span<Character *const> by_x)
                                       .definition = {.trunk_radius = radius,
                                                      .scale = scale,
                                                      .yaw = yaw,
-                                                     .landscape = true},
+                                                     .landscape = true,
+                                                     .species = species},
                                       .instance = {.position = {root.x, root.y, root.z}}});
                 };
                 visit_forest(continent_, *bounds, [&](LandscapeSite const &site) {
                     candidate(site.root(), site.a * 2.F * std::numbers::pi_v<float>, site.scale,
-                              site.radius());
+                              site.radius(), site.species);
                     return false;
                 });
                 for (auto index : continent_.collision_candidates(
@@ -252,7 +254,8 @@ void GameWorld::resolve_attacks(std::span<Character *const> by_x)
                         block.min.z > bounds->max.y)
                         continue;
                     auto root = trunk_position(block);
-                    candidate(root, trunk_yaw(root), 1.F, (block.max.x - block.min.x) * .5F);
+                    candidate(root, trunk_yaw(root), 1.F, (block.max.x - block.min.x) * .5F,
+                              TreeSpecies::Oak);
                 }
             }
             nearby_horses.clear();

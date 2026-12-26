@@ -15,7 +15,7 @@
 
 namespace lc1::net {
 namespace {
-// Protocol v8 uses little-endian scalars, 32-bit lengths and declaration order.
+// Protocol v9 uses little-endian scalars, 32-bit lengths and declaration order.
 // Never copy aggregate memory, padding, handles or the object behind a raw pointer.
 static_assert(std::endian::native == std::endian::little && sizeof(std::size_t) == 8);
 

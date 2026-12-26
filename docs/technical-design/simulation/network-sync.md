@@ -30,9 +30,10 @@ AOI 沿用 v2 的模型定义和分页格式。v3 在 `PlayerSnapshot` 增加本
 
 初次连接到收到首份 Snapshot 共用 15 秒超时。Client 超时日志标明卡在 TCP 连接、发送 `Hello`、等待 `Welcome` 或等待首份 Snapshot 的哪一步。协议不匹配时，Server 在 `Welcome` 的错误消息中给出自己的版本，Client 报出连接地址、本地版本和拒绝原因。没有收到 `Welcome` 时无法判断远端版本。
 
-[协议 v8](../../../liblc1/src/game/session/protocol.cpp)面向 64 位小端构建。按声明顺序编码字段，容器用 32 位长度，枚举用 underlying type，指针和 padding 不进入消息。修改数据布局时，两端一起更新并递增协议版本。Client 在收到第一份完整快照后才构造表现资源。
+[协议 v9](../../../liblc1/src/game/session/protocol.cpp)面向 64 位小端构建。按声明顺序编码字段，容器用 32 位长度，枚举用 underlying type，指针和 padding 不进入消息。修改数据布局时，两端一起更新并递增协议版本。Client 在收到第一份完整快照后才构造表现资源。
 
 - 每条连接各自维护 Delta Snapshot 的基准。世界字段和各角色按 ID 独立做字节 XOR，再用 Zstd 压缩。名册改变时重发名册和模型定义。装备和武器目录随第一份快照下发。
+- v9 在 `TreeDefinition` 中同步[树种](../save-data.md#树木与倒木)。Client 根据树种和砍伐进度选用对应模型，未砍伐的野外植被由本地地图生成。
 - 从 v8 起，水面使用独立的 XOR 基准。区域水体按[存档](../save-data.md#地形编辑)中的格点顺序排列，每格为 int32 水深（mm）和两个 int16 水平速度（cm/s）。Client 从本地地图还原坐标。水面没有变化时沿用上一份快照。
 - v8 的 `PlayerControls` 分开发送右键按下和按住状态，详细角色快照同步 Server 判定的[防御状态](../character.md#近战命中受击与死亡)。
 - 远处名册使用 [Simulation LOD](simulation-lod.md) 的不可变页，按位标记变化的槽位。进入详细名单时清空远处槽位。地形编辑、废墟、动态建筑碰撞体和水面在对应记录变化时发送。

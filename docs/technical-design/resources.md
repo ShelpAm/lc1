@@ -61,17 +61,38 @@ AVIF、BMP、TIFF、ICO 和 SVG 图片交给 Git LFS（扩展名不区分大小�
 
 ## 野外树木
 
-`WorldPresentation` 加载一次 [trees.yaml](../../runtime/client/presentation/trees.yaml)。`TreeModels::forest` 直接使用 `standing[0]` 作为近景树，和未砍伐的树共享 `ModelResources` 中的模型、材质和 BLAS。每个实例只保存变换和显示状态。后台地形任务生成放置数据和远景合并网格，渲染线程按观察点距离增删 Scene 实例，按镜头距离选择细节。卸载 Chunk 时同时移除对应树木。
+[trees.yaml](../../runtime/client/presentation/trees.yaml) 按树种配置站立、切口、倒木、树桩、木段和远景模型，另列出各类林下植物的模型。树种和环境的对应关系见[地表装饰](continent.md#野外植被)。
 
-近景按 64 m 方格管理树木。观察点到方格中心的水平距离在 `forest_lods` 最后一档范围内（当前 500 m）时，按树实例化，离开时保留 5% 回差。按镜头到每棵树的距离选择模型，`full_detail_distance` 内使用原始 GLB，随后依次选择 `forest_lods`，各档距离随树高等比缩放，相邻 LOD 有 8% 回差。
+`WorldPresentation` 加载一次配置。`TreeModels::forest` 取各树种的 `standing[0]` 作为最近一档，与未砍伐的树共享 `ModelResources` 中的模型、材质和 BLAS。后台地形任务生成放置数据和远景合并网格，渲染线程按观察点距离增删 Scene 实例，按镜头距离选择细节。卸载 Chunk 时同时移除对应树木。
 
-离开逐树范围后，使用 `forest_batch` 指向的单 Mesh 静态橡树模型。最后一档 ForestLod 共享这份 CPU Source，后台按每棵树的根部、旋转和缩放合并顶点与索引，保留树干、树冠、法线和顶点色。更远的 Quadtree 节点沿用地形、植被密度、水面和道路分布来采样林冠，采样间距随节点跨度放大，按 512 m 方格合并。观察点到组中心超过 3 km 后不再显示。砍伐、倒木和树桩仍由 `TreePresentation` 根据存档状态选择模型。
+近景按 64 m 方格管理。观察点到方格中心的水平距离在 `distances` 最后一档范围内（当前 500 m）时，按树实例化，离开时保留 5% 回差。按镜头到每棵树的距离选择该树种的原始 GLB 和后续 `forest_lods`。各档距离随实例等比缩放，相邻 LOD 有 8% 回差。
 
-首次砍伐时 `TreePresentation` 为新编号创建实例。`ContinentView` 立即移除原有逐树实例，并重建相交的合批节点。重新加载时根据 Terrain 中共享的树根索引排除已有记录的树。远景仍按区域近似林冠。
+离开逐树范围后，后台从各树种的 `forest_batch` 读取单 Mesh 静态模型，按树根、旋转和缩放在同一网格中混合不同树种，保留法线和顶点色。更远的 Quadtree 节点沿用地形、植被密度、水面和道路分布来采样林冠，采样间距随节点跨度放大，按 512 m 方格合并。观察点到组中心超过 3 km 后不再显示。
 
-更新 `oak.glb` 后，在仓库根目录运行 `uv run --with numpy --with pillow --with meshoptimizer==0.2.30a0 tools/assets/oak_lods.py`。
-脚本从原树干和枝条简化网格，将树皮颜色烘入顶点，按原树冠中的叶片位置、朝向与颜色选取样本，并补偿稀疏采样损失的叶面积。最远一档沿用原树干、枝条和叶片的简化流程，并将叶簇边界限制在原树冠内。
-三个派生 GLB 和原模型一起由 Git LFS 管理。运行和正常构建不需要这些 Python 依赖。
+首次砍伐时 `TreePresentation` 根据[存档树种](save-data.md#树木与倒木)和砍伐进度选择模型。`ContinentView` 立即移除原有逐树实例，并重建相交的合批节点。重新加载时根据 Terrain 中共享的树根索引排除已有记录的树。远景仍按区域近似林冠。
+
+植被资源随 Git LFS 提交，正常构建直接读取 GLB。在仓库根目录按需重建，材质导出需要 NumPy 和 Pillow。
+
+- 运行 `python tools/assets/oak_leaves.py` 给完整橡树、三档切口和倒木的原始叶片添加 UV、底色和粗糙度。重复执行会替换上次附加的叶片资源。生成远景或去枝模型时，脚本会还原叶片原有的颜色或移除对应贴图。
+
+- 更新 `oak.glb` 后运行 `uv run --with numpy --with pillow --with meshoptimizer==0.2.30a0 tools/assets/oak_lods.py`。脚本简化树干和枝条，将树皮颜色烘入顶点，按原树冠中的叶片位置、朝向与颜色选取样本，并补偿稀疏采样损失的叶面积。最远一档将叶簇边界限制在原树冠内。
+- 更新橡树倒木后先运行 `python tools/assets/prune_oak.py`。运行 `python tools/assets/trees.py`，从橡树主干、切口和木段提取各阶段几何，按树种生成枝冠和树皮材质。新树的倒木和木段沿用原来的 `Fell` 枢轴运动，枝冠随主干刚性倒下。
+- 运行 `python tools/assets/understory.py` 重建灌木和草本植物。每株使用以根部为原点的单个静态网格，枝、果和种穗通过贴图上的中性色块保留原有顶点色。
+
+[树皮材质脚本](../../tools/assets/bark.py)首次运行时把 CC0 素材缓存到 `build/vegetation-sources/`。白桦使用 [TextureCan 的 Wood 0027](https://www.texturecan.com/details/221/)，云杉使用 [ambientCG 的冷杉树皮 Bark 014](https://ambientcg.com/view?id=Bark014)，松树和垂柳分别使用 Poly Haven 的 [Pine Bark](https://polyhaven.com/a/pine_bark) 和 [Bark Willow 02](https://polyhaven.com/a/bark_willow_02)。完整模型保留主干的 UV 与切线，内嵌 1K 底色、法线和粗糙度贴图。切口、倒木、树桩和木段使用同源的 512 像素贴图。远景使用顶点色，游戏运行时无需联网。
+
+[叶片材质脚本](../../tools/assets/leaves.py)共用上述素材缓存，沿实物图中主脉的走向采样，叶片轮廓和阴影仍由不透明几何决定。顶点色控制同种植物的明暗与色差。白桦、云杉、松树和垂柳的近景及六种林下植物内嵌底色、切线空间法线和粗糙度贴图。四种树的第一档简化模型只保留半分辨率底色和粗糙度。橡树沿用原有叶片法线，其简化模型及所有树种的更远档使用顶点色。
+
+叶片和花瓣取自 [ambientCG](https://docs.ambientcg.com/license/) 和 [Poly Haven](https://polyhaven.com/license/) 的 CC0 素材，根据叶型选取相近样本。以下是游戏模型与原素材的对应关系。
+
+| 游戏模型 | 贴图来源 |
+|---|---|
+| 橡树、白桦、垂柳 | [LeafSet016](https://ambientcg.com/view?id=LeafSet016)、[Leaf001](https://ambientcg.com/view?id=Leaf001)、[LeafSet022](https://ambientcg.com/view?id=LeafSet022) |
+| 松树 | [Pine Sapling Medium](https://polyhaven.com/a/pine_sapling_medium) |
+| 云杉、匍匐刺柏 | [Fir Sapling Medium](https://polyhaven.com/a/fir_sapling_medium) 的针叶 |
+| 榛树、银叶蒿 | [LeafSet024](https://ambientcg.com/view?id=LeafSet024)、[LeafSet014](https://ambientcg.com/view?id=LeafSet014) |
+| 蕨丛、芦苇 | [Fern 02](https://polyhaven.com/a/fern_02)、[Grass Medium 02](https://polyhaven.com/a/grass_medium_02) |
+| 金雀花 | [LeafSet018](https://ambientcg.com/view?id=LeafSet018) 叶片和 [Flower Empodium](https://polyhaven.com/a/flower_empodium) 花瓣 |
 
 ## 持久渲染场景
 

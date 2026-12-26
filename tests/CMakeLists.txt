@@ -143,6 +143,7 @@ lc1_add_suite(continent lc1_continent_tests lc1_game
         camera_projection perspective_camera_zoom camera_lock_and_edge_pan
     INTEGRATION
         player_and_city forest_trunks valley_relief bell_ascent mill_walk
+        vegetation_habitats vegetation_clearance vegetation_reload
         scenario_blocks showcase_platform_jump switchback_stairs
     RUNTIME present_relief continental_watersheds
 )
@@ -267,7 +268,7 @@ lc1_add_suite(game_simulation lc1_game_simulation_tests lc1_game
     INTEGRATION
         presentation_interpolation interpolation_identity control_transfer_requests_are_consumed_once
         showcase_collision configured_gravity fixed_rate_and_messages one_shot_inputs independent_players
-        client_views journal_snapshot selection_messages observer_interest interest_crossing interest_campaign camp_reinforcement
+        client_views tree_species_snapshot journal_snapshot selection_messages observer_interest interest_crossing interest_campaign camp_reinforcement
         predicted_controls predicted_motion prediction_animation_motion prediction_animated_controls
         prediction_animated_look
         prediction_walk_cadence prediction_stall prediction_reconciliation
@@ -358,7 +359,7 @@ lc1_add_suite(environment lc1_environment_tests lc1_game
 lc1_add_suite(runtime_data lc1_runtime_data_tests lc1_game
     SOURCES runtime-data.cpp
     RUNTIME
-        presentation regional_travel caravan_dispatch blacksmith_services dialog_glyphs
+        presentation vegetation_models regional_travel caravan_dispatch blacksmith_services dialog_glyphs
 )
 
 lc1_add_test_executable(lc1_soundscape_tests lc1_game soundscape.cpp)

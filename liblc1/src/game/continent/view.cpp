@@ -492,22 +492,7 @@ std::optional<GroundSample> decoration_ground(Continent const &continent, glm::v
     if (!region || (region->type != RegionType::Plain && region->type != RegionType::Forest) ||
         !sample || sample->normal.y < 0.85F || (place && place->type != LocationType::Village))
         return std::nullopt;
-    auto const &chunk = continent.chunk_at(point);
-    bool const occupied = std::ranges::any_of(chunk.blocks,
-                                              [&](auto index) {
-                                                  auto const &block = continent.blocks()[index];
-                                                  return point.x >= block.min.x - building_margin &&
-                                                         point.x <= block.max.x + building_margin &&
-                                                         point.y >= block.min.z - building_margin &&
-                                                         point.y <= block.max.z + building_margin;
-                                              }) ||
-                          std::ranges::any_of(chunk.patches, [&](auto index) {
-                              auto const &patch = continent.patches()[index];
-                              return patch.surface != ContinentSurface::Grass &&
-                                     glm::all(glm::greaterThanEqual(point, patch.bounds.min)) &&
-                                     glm::all(glm::lessThanEqual(point, patch.bounds.max));
-                          });
-    return occupied ? std::nullopt : sample;
+    return clear_ground(continent, point, building_margin) ? sample : std::nullopt;
 }
 
 // Four staggered strips of ripe and green grain on the inside of Harvest Bend.
@@ -553,9 +538,10 @@ void mill_fields(Geometry &geometry, Continent const &continent, GroundBounds ch
 }
 
 // Generated on the worker. Only the render thread attaches a borrowed Scene placement.
-struct ForestTree {
+template <class Species> struct ForestPlant {
     glm::vec3 root;
     float yaw, scale;
+    Species species;
     scene::Model *placement = nullptr;
 
     scene::Model instantiate(scene::Model model) const
@@ -567,13 +553,16 @@ struct ForestTree {
     }
 };
 
+using ForestTree = ForestPlant<TreeSpecies>;
+using GroundPlant = ForestPlant<Understory>;
+
 void wild_landscape(Geometry &geometry, Continent const &continent, GroundBounds chunk,
                     bool distant, std::vector<ForestTree> &trees, int stride = 1)
 {
     visit_landscape(
         continent, chunk, chunk, stride, false,
         [&](LandscapeSite const &site, float bank_distance) {
-            auto const &[kind, base, normal, a, b, seed, cover, scale, alpine, highland, wooded] =
+            auto const &[kind, base, normal, a, b, seed, cover, scale, alpine, highland, species] =
                 site;
             glm::vec2 const p{base.x, base.z};
             glm::vec3 const up{0, 1, 0};
@@ -616,25 +605,7 @@ void wild_landscape(Geometry &geometry, Continent const &continent, GroundBounds
                 return false;
             }
             if (kind == LandscapeSite::Kind::Tree) {
-                // Ground the understory at its own root, not the nearby trunk.
-                auto const shrub = p + glm::vec2{a - .5F, b - .5F} * 2.F;
-                if (wooded && !alpine && !distant && seed < .22F && !continent.road_at(shrub)) {
-                    if (auto const ground = continent.exterior(shrub)) {
-                        auto const root = glm::vec3{shrub.x, ground->height - .03F, shrub.y};
-                        auto const tint =
-                            glm::mix(glm::vec3{.09F, .25F, .055F}, glm::vec3{.33F, .48F, .11F}, b);
-                        for (int stem = 0; stem < 6; ++stem) {
-                            float const theta = 2.F * std::numbers::pi_v<float> * (a + stem / 6.F);
-                            glm::vec3 const radial{std::cos(theta), 0, std::sin(theta)};
-                            auto const side = glm::cross(up, radial) * .19F;
-                            auto const leaf = root + up * (.4F + b * .4F) + radial * .38F;
-                            auto const tip = leaf + radial * (.32F + .35F * a) - up * .14F;
-                            geometry.triangle(root, leaf - side, leaf + side, tint * .7F, true);
-                            geometry.triangle(leaf + side, leaf - side, tip, tint, true);
-                        }
-                    }
-                }
-                trees.push_back({site.root(), a * 2.F * std::numbers::pi_v<float>, scale});
+                trees.push_back({site.root(), a * 2.F * std::numbers::pi_v<float>, scale, species});
                 return false;
             }
             // Sandstone outcrops in the wastes.
@@ -881,10 +852,9 @@ void ground_grass(std::array<Geometry, 8> &grass, Continent const &continent, Gr
     }
 }
 
-// Bake the authored grove LOD into a shared mesh, preserving the tree's original
-// yaw, trunk, vertex colours and normals. Coarse cells represent a wider stand.
-void append_oak(Geometry &g, ForestTree const &tree, scene::ModelDefinition::Source const &source,
-                int stride)
+// These static assets use a single mesh in root space with baked vertex colours.
+void append_tree(Geometry &g, ForestTree const &tree, scene::ModelDefinition::Source const &source,
+                 int stride)
 {
     auto const first = static_cast<std::uint32_t>(g.vertices.size());
     auto const rotate = glm::mat3{glm::rotate(glm::mat4{1}, tree.yaw, glm::vec3{0, 1, 0})};
@@ -896,6 +866,15 @@ void append_oak(Geometry &g, ForestTree const &tree, scene::ModelDefinition::Sou
     }
     for (auto index : source.indices(0))
         g.indices.push_back(first + index);
+}
+
+void ground_understory(std::vector<GroundPlant> &plants, Continent const &continent,
+                       GroundBounds bounds)
+{
+    visit_understory(continent, bounds,
+                     [&](Understory kind, glm::vec3 root, float yaw, float scale) {
+                         plants.push_back({root, yaw, scale, kind});
+                     });
 }
 
 constexpr float forest_range = 3000, settlement_range = 5000, landmark_range = 12000;
@@ -1038,7 +1017,7 @@ std::map<std::uint32_t, Geometry> scenery(Continent const &continent, GroundBoun
                 continue;
             if (block.shape == BlockShape::TreeTrunk) {
                 auto const root = trunk_position(block);
-                trees.push_back({root, trunk_yaw(root), 1.F});
+                trees.push_back({root, trunk_yaw(root), 1.F, TreeSpecies::Oak});
                 continue;
             }
             if (block.shape >= BlockShape::CylinderX) {
@@ -1325,6 +1304,23 @@ struct StreamPage {
     bool detail;
     StreamMesh ground;
     std::array<StreamMesh, 8> grass{};
+    std::vector<GroundPlant> understory{};
+
+    void update_understory(scene::Scene &scene, ForestModels const &forest, glm::vec2 focus)
+    {
+        // Keep one GPU mesh per species even on flat, chunk-sized ground pages.
+        constexpr float range = 80.F;
+        for (auto &plant : understory) {
+            auto const d = glm::distance(focus, glm::vec2{plant.root.x, plant.root.z});
+            if (!plant.placement && d <= range)
+                plant.placement =
+                    scene.add_model(plant.instantiate(forest.understory.at(plant.species)));
+            else if (plant.placement && d > range * 1.05F) {
+                scene.remove_model(plant.placement);
+                plant.placement = nullptr;
+            }
+        }
+    }
 };
 
 struct Grove {
@@ -1373,7 +1369,7 @@ struct PageUpload {
 
 struct ContinentView::Stream {
     bool use_models = false;
-    std::vector<ForestLod> forest;
+    ForestModels forest;
     std::optional<glm::vec3> forest_eye;
     glm::vec3 forest_center{};
 
@@ -1386,10 +1382,14 @@ struct ContinentView::Stream {
             return;
         forest_eye = eye;
         forest_center = observer;
+        auto const &lods = forest.lods;
         // Streaming follows the point of interest. Zoom only changes mesh detail,
         // so a high oblique camera still sees the forest around its target.
         glm::vec2 const focus{observer.x, observer.z};
         for (auto &[node, chunk] : resident) {
+            if (!node.span)
+                for (auto &page : chunk.pages)
+                    page.update_understory(scene, forest, focus);
             for (auto *mesh : {&chunk.houses, &chunk.landmarks}) {
                 if (!mesh->placement)
                     continue;
@@ -1404,7 +1404,7 @@ struct ContinentView::Stream {
                 float const d = glm::distance(focus, grove.center);
                 bool const individual =
                     !grove.trees.empty() &&
-                    d <= forest.back().distance * (grove.trees.front().placement ? 1.05F : 1.F);
+                    d <= lods.back().distance * (grove.trees.front().placement ? 1.05F : 1.F);
                 if (grove.crowns.placement)
                     grove.crowns.placement->state.visible =
                         !individual && d <= forest_range && (node.span > 1 || !grove.trees.empty());
@@ -1419,24 +1419,25 @@ struct ContinentView::Stream {
                     float const distance = glm::distance(eye, tree.root) / tree.scale;
                     // Retain the current mesh within a narrow band on either side
                     // of each transition when the camera rocks back and forth.
-                    auto const lod =
-                        std::ranges::lower_bound(forest, std::min(distance, forest.back().distance),
-                                                 {}, &ForestLod::distance);
+                    auto const lod = std::ranges::lower_bound(
+                        lods, std::min(distance, lods.back().distance), {}, &ForestLod::distance);
                     if (tree.placement) {
-                        if (lod != forest.begin() &&
-                            tree.placement->asset == (lod - 1)->model.asset &&
+                        if (lod != lods.begin() &&
+                            tree.placement->asset == (lod - 1)->models.at(tree.species).asset &&
                             distance < (lod - 1)->distance * 1.08F)
                             continue;
-                        if (lod + 1 != forest.end() &&
-                            tree.placement->asset == (lod + 1)->model.asset &&
+                        if (lod + 1 != lods.end() &&
+                            tree.placement->asset == (lod + 1)->models.at(tree.species).asset &&
                             distance > lod->distance * .92F)
                             continue;
                     }
-                    if (tree.placement && tree.placement->asset == lod->model.asset)
+                    if (tree.placement &&
+                        tree.placement->asset == lod->models.at(tree.species).asset)
                         continue;
                     if (tree.placement)
                         scene.remove_model(tree.placement);
-                    tree.placement = scene.add_model(tree.instantiate(lod->model));
+                    tree.placement =
+                        scene.add_model(tree.instantiate(lod->models.at(tree.species)));
                 }
             }
         }
@@ -1480,14 +1481,14 @@ ContinentView::~ContinentView()
 
 ContinentView::ContinentView(Device const &device, GpuTexture const &texture,
                              Continent const &continent, std::optional<glm::vec3> observer,
-                             std::span<ForestLod const> forest, BuildingModels models)
+                             ForestModels forest, BuildingModels models)
     : device_(&device), continent_(&continent),
       material_(MaterialInfo{.parameters = {.metallic_factor = 0.0F, .roughness_factor = 0.8F},
                              .base_color = {.texture = &texture}})
 {
     if (observer) {
         stream_ = std::make_unique<Stream>();
-        stream_->forest.assign(forest.begin(), forest.end());
+        stream_->forest = std::move(forest);
         stream_->use_models = !models.buildings.empty();
     }
     // Store two independent erosion masks in unused MR channels. The shader
@@ -1619,6 +1620,7 @@ ContinentView::ContinentView(Device const &device, GpuTexture const &texture,
     // Small offline captures explicitly request every page at full resolution.
     // In game the first stream() call attaches the initial terrain to the scene.
     std::vector<ForestTree> offline_trees;
+    std::vector<GroundPlant> offline_plants;
     if (!stream_) {
         std::array<Geometry, 8> grass{};
         for (float z = bounds.min.y; z < bounds.max.y; z += chunk_size) {
@@ -1626,6 +1628,8 @@ ContinentView::ContinentView(Device const &device, GpuTexture const &texture,
                 GroundBounds const chunk{{x, z},
                                          glm::min(glm::vec2{x, z} + chunk_size, bounds.max)};
                 ground_grass(grass, continent, chunk, false);
+                if (!forest.understory.empty())
+                    ground_understory(offline_plants, continent, chunk);
                 for (auto page : ground_pages(continent, chunk)) {
                     Geometry terrain{
                         .origin = {page.min.x, 0, page.min.y}, .vertices = {}, .indices = {}};
@@ -1780,9 +1784,11 @@ ContinentView::ContinentView(Device const &device, GpuTexture const &texture,
         state.visible = entry.grass_level <= 4;
         state.local_bounds = entry.bounds;
     }
-    if (!forest.empty())
+    for (auto const &plant : offline_plants)
+        draws_.push_back(plant.instantiate(forest.understory.at(plant.species)));
+    if (!stream_ && !forest.lods.empty())
         for (auto const &tree : offline_trees)
-            draws_.push_back(tree.instantiate(forest.front().model));
+            draws_.push_back(tree.instantiate(forest.lods.front().models.at(tree.species)));
     if (stream_) {
         auto const first = stream_->first_wing;
         for (auto &part : std::span{draws_}.subspan(first))
@@ -2066,10 +2072,11 @@ bool ContinentView::stream(scene::Scene &scene, Terrain const &terrain,
             if (requests.size() > 4)
                 requests.resize(4);
         }
-        auto prepare = [oak = state.forest.empty() ? nullptr : state.forest.back().batch,
-                        device = device_, continent = continent_, terrain, edits = state.edits, eye,
-                        use_models = state.use_models, has_forest = !state.forest.empty(), focus,
-                        size, add = std::move(add), remove = std::move(remove),
+        auto prepare = [batches = state.forest.batches,
+                        has_understory = !state.forest.understory.empty(), device = device_,
+                        continent = continent_, terrain, edits = state.edits, eye,
+                        use_models = state.use_models, has_forest = !state.forest.lods.empty(),
+                        focus, size, add = std::move(add), remove = std::move(remove),
                         requests = std::move(requests)]() mutable {
             auto upload = std::make_unique<PageUpload>(*device);
             auto const &commands = upload->commands.front();
@@ -2092,6 +2099,8 @@ bool ContinentView::stream(scene::Scene &scene, Terrain const &terrain,
                     for (auto &group : grass)
                         group.origin = surface.origin;
                     ground_grass(grass, *continent, bounds, true);
+                    if (has_understory)
+                        ground_understory(page.understory, *continent, bounds);
                     for (std::size_t i = 0; i < grass.size(); ++i)
                         if (!grass[i].vertices.empty())
                             page.grass[i].asset = mesh(grass[i]);
@@ -2146,7 +2155,7 @@ bool ContinentView::stream(scene::Scene &scene, Terrain const &terrain,
                         if (!landmarks.vertices.empty())
                             chunk.landmarks.asset = mesh(landmarks);
                     }
-                    if (oak && node.span * size <= forest_range) {
+                    if (!batches.empty() && node.span * size <= forest_range) {
                         Geometry unused{.origin = {lo.x, 0, lo.y}, .vertices = {}, .indices = {}};
                         wild_landscape(unused, *continent, bounds, true, trees, node.span);
                     }
@@ -2165,12 +2174,15 @@ bool ContinentView::stream(scene::Scene &scene, Terrain const &terrain,
                         auto const center =
                             lo + (glm::vec2{index % width, index / width} + .5F) * side;
                         auto &grove = chunk.groves.emplace_back(Grove{center, {}});
-                        if (oak) {
+                        if (!batches.empty()) {
                             Geometry g{.origin = {lo.x, 0, lo.y}, .vertices = {}, .indices = {}};
-                            g.vertices.reserve(group.size() * oak->vertices(0).size());
-                            g.indices.reserve(group.size() * oak->indices(0).size());
+                            auto const &first = *batches.at(group.front().species);
+                            g.vertices.reserve(group.size() * first.vertices(0).size());
+                            g.indices.reserve(group.size() * first.indices(0).size());
+                            // A coarse sample represents a wider stand of the same species.
                             for (auto const &tree : group)
-                                append_oak(g, tree, *oak, std::max(1, node.span));
+                                append_tree(g, tree, *batches.at(tree.species),
+                                            std::max(1, node.span));
                             grove.crowns.asset = mesh(g);
                         }
                         if (node.span <= 1)
@@ -2213,6 +2225,9 @@ bool ContinentView::stream(scene::Scene &scene, Terrain const &terrain,
     };
     auto detach_page = [&](StreamPage const &page) {
         scene.remove_model(page.ground.placement);
+        for (auto const &plant : page.understory)
+            if (plant.placement)
+                scene.remove_model(plant.placement);
         for (auto const &g : page.grass)
             if (g.placement)
                 scene.remove_model(g.placement);
@@ -2265,6 +2280,7 @@ bool ContinentView::stream(scene::Scene &scene, Terrain const &terrain,
             continue;
         auto &previous = state.resident.at(node).pages[index];
         attach_page(page);
+        page.update_understory(scene, state.forest, eye);
         detach_page(previous);
         std::swap(page, previous);
     }

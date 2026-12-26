@@ -236,10 +236,13 @@ void forest_logging()
     GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures, {}, settings};
     auto const &land = world.continent();
     // Use a real generated tree with space for the player and the falling stem.
+    // A non-default species makes lost identity visible after the first hit or reload.
+    TreeSpecies species = TreeSpecies::Oak;
     glm::vec3 root{};
     WorldCollision const collision{land};
     bool const found = visit_forest(land, land.bounds(), [&](LandscapeSite const &site) {
-        if (std::abs(std::sin(site.a * 2.F * std::numbers::pi_v<float>)) > .1F ||
+        if (site.species == TreeSpecies::Oak ||
+            std::abs(std::sin(site.a * 2.F * std::numbers::pi_v<float>)) > .1F ||
             site.normal.y < .995F)
             return false;
         auto const p = site.base;
@@ -250,9 +253,10 @@ void forest_logging()
                 return false;
         }
         root = site.root();
+        species = site.species;
         return true;
     });
-    check(found, "a generated tree with room to work is available");
+    check(found, "a non-oak tree with room for the player and falling stem is available");
     auto approach = [&](glm::vec3 point, SerializedWorld &saved) {
         auto &actor = *std::ranges::find(saved.characters, saved.session.players.front().character,
                                          &SerializedCharacter::keyid);
@@ -277,9 +281,13 @@ void forest_logging()
     check(world.trees().size() == 1 && world.trees().front().instance.cuts == 1 &&
               world.terrain().managed_tree(root),
           "first axe hit replaces only the struck landscape tree");
+    check(world.trees().front().definition.species.value() == species,
+          "the first cut keeps the generated species");
     auto const id = world.trees().front().keyid;
     auto saved = world.snapshot();
     approach(root, saved);
+    check(world.trees().size() == 1 && world.trees().front().definition.species.value() == species,
+          "the partly cut tree keeps its species after a save and reload");
     auto const cuts = world.trees().front().definition.cuts_required;
     for (unsigned i = 1; i < cuts; ++i)
         swing(AttackDirection::Right);

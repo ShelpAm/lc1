@@ -820,6 +820,37 @@ void client_views()
           "client views leave the host snapshot intact");
 }
 
+void tree_species_snapshot()
+{
+    using namespace lc1;
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.trees = std::vector{
+        Tree{.keyid = 31,
+             .definition = {.species = TreeSpecies::Birch},
+             .instance = {.position = {12, 0, 50}}},
+        Tree{.keyid = 32,
+             .definition = {.cuts_required = 2, .landscape = true, .species = TreeSpecies::Willow},
+             .instance = {.position = {-16, 0, 50}, .cuts = 1}}};
+    Save::write(slot.directory(), data);
+    GameServer server{slot.directory(), dialog_catalog, fixtures};
+    GameClient client{server.endpoint(), fixtures, dialog_catalog};
+    auto check_trees = [&](WorldSnapshot const &frame) {
+        for (auto const &expected : data.session.trees.value()) {
+            auto const tree = std::ranges::find(frame.trees, expected.keyid, &Tree::keyid);
+            check(tree != frame.trees.end() &&
+                      tree->definition.species.value() == expected.definition.species.value() &&
+                      tree->instance.cuts == expected.instance.cuts,
+                  "the client receives the species and cut stage of each tree");
+            check(frame.terrain.managed_tree(expected.position()) ==
+                      expected.definition.landscape.value(),
+                  "only the cut landscape tree replaces a generated tree");
+        }
+    };
+    check_trees(client.presentation_snapshot());
+    check_trees(select_character(client, {1}));
+}
+
 void journal_snapshot()
 {
     using namespace lc1;

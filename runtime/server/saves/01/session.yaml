@@ -123,7 +123,9 @@ trees:
     - 0
 - keyid: 2
   definition:
-    trunk_radius: 0.35
+    species: Birch
+    scale: 0.84
+    trunk_radius: 0.294
     cuts_required: 4
   instance:
     position:
@@ -138,6 +140,7 @@ trees:
     - 0
 - keyid: 3
   definition:
+    species: Birch
     trunk_radius: 0.35
     cuts_required: 4
   instance:
@@ -168,7 +171,9 @@ trees:
     - 0
 - keyid: 5
   definition:
-    trunk_radius: 0.35
+    species: Pine
+    scale: 0.92
+    trunk_radius: 0.322
     cuts_required: 4
   instance:
     position:
@@ -198,7 +203,9 @@ trees:
     - 0
 - keyid: 7
   definition:
-    trunk_radius: 0.35
+    species: Birch
+    scale: 0.88
+    trunk_radius: 0.308
     cuts_required: 4
   instance:
     position:
@@ -230,13 +237,13 @@ trees:
   definition: {trunk_radius: 0.35, cuts_required: 4}
   instance: {position: [-28, 0, -20], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 10
-  definition: {trunk_radius: 0.35, cuts_required: 4}
+  definition: {species: Birch, scale: 0.92, trunk_radius: 0.322, cuts_required: 4}
   instance: {position: [29, 0, -12], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 11
   definition: {trunk_radius: 0.35, cuts_required: 4}
   instance: {position: [-26, 0, -32], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 12
-  definition: {trunk_radius: 0.35, cuts_required: 4}
+  definition: {species: Birch, scale: 0.76, trunk_radius: 0.266, cuts_required: 4}
   instance: {position: [22, 0, -32], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 13
   definition: {trunk_radius: 0.35, cuts_required: 4}
@@ -245,13 +252,13 @@ trees:
   definition: {trunk_radius: 0.35, cuts_required: 4}
   instance: {position: [14, 0, -74], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 15
-  definition: {trunk_radius: 0.35, cuts_required: 4}
+  definition: {species: Pine, scale: 0.96, trunk_radius: 0.336, cuts_required: 4}
   instance: {position: [-12, 0, -110], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 16
   definition: {trunk_radius: 0.35, cuts_required: 4}
   instance: {position: [27, 0, -110], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 17
-  definition: {trunk_radius: 0.35, cuts_required: 4}
+  definition: {species: Birch, trunk_radius: 0.35, cuts_required: 4}
   instance: {position: [-34, 0, -146], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 18
   definition: {trunk_radius: 0.35, cuts_required: 4}
@@ -260,7 +267,7 @@ trees:
   definition: {trunk_radius: 0.35, cuts_required: 4}
   instance: {position: [-26, 0, -178], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 20
-  definition: {trunk_radius: 0.35, cuts_required: 4}
+  definition: {species: Pine, trunk_radius: 0.35, cuts_required: 4}
   instance: {position: [26, 0, -178], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 21
   definition: {trunk_radius: 0.35, cuts_required: 4}
@@ -269,25 +276,25 @@ trees:
   definition: {trunk_radius: 0.35, cuts_required: 4}
   instance: {position: [26, 0, -205], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 23
-  definition: {trunk_radius: 0.35, cuts_required: 4}
+  definition: {species: Birch, scale: 0.8, trunk_radius: 0.28, cuts_required: 4}
   instance: {position: [-11, 0, 11], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 24
-  definition: {trunk_radius: 0.35, cuts_required: 4}
+  definition: {species: Pine, scale: 0.88, trunk_radius: 0.308, cuts_required: 4}
   instance: {position: [13, 0, 15], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 25
   definition: {trunk_radius: 0.35, cuts_required: 4}
   instance: {position: [-23, 0, 18], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 26
-  definition: {trunk_radius: 0.35, cuts_required: 4}
+  definition: {species: Birch, scale: 0.72, trunk_radius: 0.252, cuts_required: 4}
   instance: {position: [-18, 0, 45], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 27
-  definition: {trunk_radius: 0.35, cuts_required: 4}
+  definition: {species: Pine, scale: 0.92, trunk_radius: 0.322, cuts_required: 4}
   instance: {position: [-29, 0, 52], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 28
   definition: {trunk_radius: 0.35, cuts_required: 4}
   instance: {position: [-14, 0, 68], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 29
-  definition: {trunk_radius: 0.35, cuts_required: 4}
+  definition: {species: Birch, scale: 0.96, trunk_radius: 0.336, cuts_required: 4}
   instance: {position: [-9, 0, 69], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 30
   definition: {trunk_radius: 0.35, cuts_required: 4}
@@ -296,13 +303,13 @@ trees:
   definition: {trunk_radius: 0.35, cuts_required: 4}
   instance: {position: [23, 0, 83], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 32
-  definition: {trunk_radius: 0.35, cuts_required: 4}
+  definition: {species: Birch, scale: 0.8, trunk_radius: 0.28, cuts_required: 4}
   instance: {position: [-25, 0, 87], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 33
   definition: {trunk_radius: 0.35, cuts_required: 4}
   instance: {position: [29, 0, 100], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 34
-  definition: {trunk_radius: 0.35, cuts_required: 4}
+  definition: {species: Birch, trunk_radius: 0.35, cuts_required: 4}
   instance: {position: [8, 0, 118], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 35
   definition: {trunk_radius: 0.35, cuts_required: 4}
@@ -311,16 +318,16 @@ trees:
   definition: {trunk_radius: 0.35, cuts_required: 4}
   instance: {position: [13, 0, 151], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 37
-  definition: {trunk_radius: 0.35, cuts_required: 4}
+  definition: {species: Pine, trunk_radius: 0.35, cuts_required: 4}
   instance: {position: [-31, 0, 156], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 38
-  definition: {trunk_radius: 0.35, cuts_required: 4}
+  definition: {species: Birch, scale: 0.88, trunk_radius: 0.308, cuts_required: 4}
   instance: {position: [21, 0, 168], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 39
   definition: {trunk_radius: 0.35, cuts_required: 4}
   instance: {position: [-12, 0, 180], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 40
-  definition: {trunk_radius: 0.35, cuts_required: 4}
+  definition: {species: Birch, scale: 0.96, trunk_radius: 0.336, cuts_required: 4}
   instance: {position: [-18, 0, 185], cuts: 0, fall_time: 0, log_offset: [0, 0, 0]}
 - keyid: 41
   definition: {trunk_radius: 0.35, cuts_required: 4}

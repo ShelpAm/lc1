@@ -1,4 +1,5 @@
 #include "lc1/game/continent/continent.hpp"
+#include "lc1/game/continent/landscape.hpp"
 #include "lc1/game/continent/view.hpp"
 #include "lc1/game/world/tree-presentation.hpp"
 #include "lc1/game/world/world-snapshot.hpp"
@@ -20,7 +21,7 @@
 #include <thread>
 
 namespace tests {
-void terrain_benchmark(lc1::Device const &device, lc1::GpuTexture const &white);
+void terrain_benchmark(lc1::Device const &device, lc1::GpuTexture const &white, bool vegetation);
 }
 
 int main(int argc, char **argv)
@@ -28,8 +29,9 @@ int main(int argc, char **argv)
     using namespace lc1;
     bool const water_only = argc == 2 && std::string_view{argv[1]} == "--water";
     bool const benchmark = argc == 2 && std::string_view{argv[1]} == "--benchmark";
-    if (argc != 1 && !water_only && !benchmark) {
-        std::cerr << "usage: lc1_terrain_gpu_tests [--water | --benchmark]\n";
+    bool const vegetation = argc == 2 && std::string_view{argv[1]} == "--vegetation";
+    if (argc != 1 && !water_only && !benchmark && !vegetation) {
+        std::cerr << "usage: lc1_terrain_gpu_tests [--water | --benchmark | --vegetation]\n";
         return 1;
     }
     VulkanLoader loader;
@@ -44,8 +46,8 @@ int main(int argc, char **argv)
     GpuTexture white{device,
                      Image::load_from_file("runtime/client/assets/textures/prototype-white.png"),
                      TextureColorSpace::Srgb};
-    if (benchmark) {
-        tests::terrain_benchmark(device, white);
+    if (benchmark || vegetation) {
+        tests::terrain_benchmark(device, white, vegetation);
         return 0;
     }
     Continent const world{ContinentData{
@@ -412,11 +414,14 @@ int main(int argc, char **argv)
     ModelResources resources{device, "runtime/client/assets", {}};
     auto const trees = TreeModels::load("runtime/client/presentation/trees.yaml");
     auto const forest = trees.forest(resources);
-    ModelAssetConfig uncut;
-    uncut.path = trees.standing.front();
-    auto const oak = resources.instantiate(uncut, {});
-    tests::check(oak.asset == forest.front().model.asset,
-                 "the nearest scenery shares the harvestable tree asset");
+    for (auto const &[kind, variant] : trees.species) {
+        ModelAssetConfig uncut;
+        uncut.path = variant.standing.front();
+        tests::check(resources.instantiate(uncut, {}).asset ==
+                         forest.lods.front().models.at(kind).asset,
+                     "the nearest scenery shares each harvestable tree asset");
+    }
+    auto const &oak = forest.lods.front().models.at(TreeSpecies::Oak);
 
     auto const stream_start = Clock::now();
     ContinentView mainland{
@@ -506,13 +511,24 @@ int main(int argc, char **argv)
                             {{{-129, 9}, {-127, 11}}, 0, {"watchtower", 6, 3, 1}}},
         }};
         auto const start = Clock::now();
-        std::array const fixture_lods{ForestLod{10.F, oak}, ForestLod{100.F, forest.back().model}};
+        ForestModels const fixture{
+            .lods = {{10.F, {{TreeSpecies::Oak, oak}}},
+                     {100.F, {{TreeSpecies::Oak, forest.lods.back().models.at(TreeSpecies::Oak)}}}},
+            .batches = {},
+            .understory = forest.understory};
+        glm::vec2 const centre{plain.spawn().x, plain.spawn().z};
+        std::vector<std::pair<glm::vec3, GpuMesh const *>> shrubs;
+        visit_understory(plain, {centre - 20.F, centre + 20.F},
+                         [&](Understory kind, glm::vec3 root, float, float) {
+                             auto const *asset = fixture.understory.at(kind).asset;
+                             shrubs.emplace_back(root, &asset->meshes().front());
+                         });
+        tests::check(!shrubs.empty(), "the plain has understory near spawn");
         auto buildings =
             BuildingModels::load("runtime/client/presentation/buildings.yaml", plain, resources);
         auto const *watchtower = buildings.buildings.at(2).asset;
         auto const *wheel = buildings.wheel->asset;
-        ContinentView region{device,        white,        plain,
-                             plain.spawn(), fixture_lods, std::move(buildings)};
+        ContinentView region{device, white, plain, plain.spawn(), fixture, std::move(buildings)};
         scene::Scene local;
         std::vector<scene::Model *> fixed;
         for (auto const &draw : region.draw_items())
@@ -545,18 +561,27 @@ int main(int argc, char **argv)
                              (position == plain.spawn()),
                          "an unchanged water snapshot follows the observer across the map");
             auto const *expected = position != plain.spawn() ? nullptr
-                                   : overview                ? fixture_lods.back().model.asset
-                                                             : oak.asset;
-            for (auto const &level : fixture_lods)
-                for (auto const &mesh : level.model.asset->meshes()) {
+                                   : overview
+                                       ? fixture.lods.back().models.at(TreeSpecies::Oak).asset
+                                       : oak.asset;
+            for (auto const &level : fixture.lods)
+                for (auto const &mesh : level.models.at(TreeSpecies::Oak).asset->meshes()) {
                     auto const count = std::ranges::count_if(draws, [&](auto const &d) {
                         return d.mesh == &mesh &&
                                glm::vec3(d.model_matrix[3]) == glm::vec3{0, 0, 36.5F};
                     });
                     tests::check(
-                        count == (level.model.asset == expected ? 1 : 0),
+                        count == (level.models.at(TreeSpecies::Oak).asset == expected ? 1 : 0),
                         "a single tree follows zoom, unloading and return at the same root");
                 }
+            for (auto const &[root, mesh] : shrubs) {
+                auto const count = std::ranges::count_if(draws, [&](DrawItem const &draw) {
+                    return draw.mesh == mesh && glm::vec3(draw.model_matrix[3]) == root;
+                });
+                tests::check(
+                    count == (position == plain.spawn() ? 1 : 0),
+                    "each nearby shrub shares its species mesh across zoom, unload and return");
+            }
             tests::check(std::ranges::any_of(draws, trench) == pit,
                          "excavation follows the current terrain snapshot");
             tests::check(std::ranges::any_of(draws,
@@ -584,7 +609,8 @@ int main(int argc, char **argv)
         for (auto [range, near] :
              {std::pair{10.5F, true}, {12.F, false}, {9.5F, false}, {8.F, true}}) {
             region.stream(local, dug, fixed, plain.spawn(), glm::vec3{0, range, 36.5F});
-            auto const *expected = near ? oak.asset : fixture_lods.back().model.asset;
+            auto const *expected =
+                near ? oak.asset : fixture.lods.back().models.at(TreeSpecies::Oak).asset;
             tests::check(std::ranges::any_of(local.draws(),
                                              [&](auto const &draw) {
                                                  return draw.mesh == &expected->meshes().front() &&
