@@ -97,6 +97,7 @@ SerializedWorld GameWorld::snapshot() const
     world.session.ruins = terrain_.ruins();
     if (!hydrology_.pristine())
         world.session.water = hydrology_.save();
+    world.session.construction = construction_;
     world.session.trees = trees_;
     world.session.ore_nodes = ore_nodes_;
     world.session.dropped_items = dropped_items_;

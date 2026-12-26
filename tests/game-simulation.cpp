@@ -263,6 +263,41 @@ void fixed_rate_and_messages()
           "save contains a coherent worker-owned world state");
 }
 
+void construction_messages()
+{
+    using namespace lc1;
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    auto &actor = *std::ranges::find(data.characters, data.session.players.front().character,
+                                     &SerializedCharacter::keyid);
+    actor.bag = {{game::wood.keyid, 3}};
+    Save::write(slot.directory(), data);
+    SimulationSettings settings;
+    settings.construction.chest = {1, .15F};
+    GameSimulation simulation{Save{slot.directory()}, dialog_catalog, fixtures, settings};
+    PlayerId const player{1};
+    auto connection = simulation.connect(player);
+    auto send = [&](BuildInput build) {
+        PlayerControls controls{};
+        controls.build = build;
+        return connection.submit(controls);
+    };
+    send({.action = BuildAction::Place, .point = {1.55F, 0, 64}});
+    send({});
+    auto plan = wait_for(simulation, [](auto const &s) { return !s.sites.empty(); });
+    auto id = plan->sites.front().id;
+    send({.action = BuildAction::Deliver, .site = id, .hammer = true});
+    wait_for(simulation, [](auto const &s) { return s.sites.front().complete(); });
+    auto const deposit =
+        send({.action = BuildAction::Deliver, .site = id, .item = game::wood.keyid});
+    auto state = wait_for(simulation, [&](auto const &s) { return s.tick > deposit.tick + 3; });
+    check(state->sites.size() == 1 &&
+              state->sites.front().contents == std::vector<unsigned>{game::wood.keyid} &&
+              state->player(player).bag.quantity_of(game::wood.keyid) == 1,
+          "the simulation holds hammering across ticks but consumes each placement and transfer "
+          "once");
+}
+
 void one_shot_inputs()
 {
     TestSaveSlot slot{lc1::game::sword.keyid};

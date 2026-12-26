@@ -300,7 +300,26 @@ struct GuideText {
     std::array<std::string, 9> topics, pages;
 };
 
+struct ConstructionText {
+    std::array<std::string, 5> names;
+    std::array<std::string, 4> placement;
+    std::string tools;
+    std::string plan;
+    std::string work;
+    std::string supplies;
+    std::string chest;
+    std::string storage;
+    std::string empty_chest;
+    std::string clear_site;
+    std::string approach;
+    std::string occupied;
+    std::string remove;
+    std::string other;
+    std::string missing;
+};
+
 struct Translations {
+    ConstructionText construction;
     GuideText guide;
     FormationText formation;
     MenuText menu;

@@ -261,7 +261,7 @@ lc1_add_suite(game_simulation lc1_game_simulation_tests lc1_game
     INTEGRATION
         presentation_interpolation interpolation_identity control_transfer_requests_are_consumed_once
         showcase_collision configured_gravity fixed_rate_and_messages one_shot_inputs independent_players client_views
-        equipment_and_tool_messages prepared_attack_input failure_and_shutdown
+        equipment_and_tool_messages construction_messages prepared_attack_input failure_and_shutdown
 )
 
 lc1_add_suite(game_world lc1_game_world_tests lc1_game
@@ -273,10 +273,12 @@ lc1_add_suite(game_world lc1_game_world_tests lc1_game
         game-world/formations.cpp
         game-world/relations.cpp
         game-world/gathering.cpp
+        game-world/construction.cpp
         game-world/inventory.cpp
         game-world/villager.cpp
     INTEGRATION
         inventory_equipment_and_flashlight iron_helmet_salvage
+        construction_resume construction_collision construction_helpers construction_storage construction_foundation construction_occupied
         discard_and_pick_up shovel_terrain iron_production authored_tree_placements
         forest_logging prototype_logging tree_felling_and_processing crouch_checkpoint proportions_checkpoint
         debug_flight_input melee_damage_and_save control_physics_camera_order simultaneous_decisions deferred_weapon_change sidearm_checkpoint
@@ -312,7 +314,7 @@ lc1_add_suite(game_ui lc1_game_ui_tests lc1_game
     SOURCES game-ui.cpp
     UNIT
         panel_input_gate escape_closes_player_info menu_overlay panel_binding quick_save_binding
-        input_contexts keyboard_orders
+        input_contexts construction_input keyboard_orders
     RUNTIME language_settings language_fallback
 )
 

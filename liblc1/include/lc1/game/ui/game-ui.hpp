@@ -125,6 +125,9 @@ class GameUi {
         group_ = 0;
     }
 
+    void construction_panel(GameUiContext const &info, Continent const &continent,
+                            GameInputRouter const &router, glm::vec2 cursor, BuildKind kind,
+                            unsigned turns, PlayerControls &controls);
     void command_panel(GameUiContext const &info, Continent const &continent,
                        GameInputRouter const &router, glm::vec2 cursor, PlayerControls &controls,
                        bool mouse, glm::vec2 delta = {});
@@ -194,6 +197,7 @@ class GameUi {
     Page page_ = Page::Character;
     std::array<char, 96> guide_search_{};
     unsigned topic_ = 0;
+    std::uint32_t chest_item_ = 0;
     std::uint32_t observer_ = 0;
     float last_health_ = 0, notice_seconds_ = 0, hit_seconds_ = 0;
     bool detained_ = false;

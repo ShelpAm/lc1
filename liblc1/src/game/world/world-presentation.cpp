@@ -204,7 +204,7 @@ void WorldPresentation::update_archery(glm::vec3 position)
     std::size_t strings = 0;
     std::set<std::uint32_t> drawing;
     for (auto const &actor : world_->characters) {
-        if (!actor.ranged || !actor.main_hand || actor.dead ||
+        if (!actor.ranged || !actor.main_hand || actor.dead || actor.hammer_phase ||
             glm::distance(actor.pose.position(), position) > 80)
             continue;
         auto const key = *actor.main_hand;
@@ -274,7 +274,7 @@ bool WorldPresentation::update_scene(float delta_seconds, WorldPresentationInput
     items_.update(scene_, position, world_->dropped_items);
     ore_.update(world_->ore_nodes);
     trees_.update(world_->trees);
-    characters_.update_instances(input.first_person);
+    characters_.update_instances(scene_, input.first_person);
     update_archery(position);
     auto const select = [this](scene::SceneLight &light) {
         light.enabled = lighting_mode_ == 0 ||
@@ -291,6 +291,7 @@ bool WorldPresentation::update_scene(float delta_seconds, WorldPresentationInput
     continent_view_.animate_wildlife(terrain_models_, position, delta_seconds,
                                      world_->time_of_day());
     particles_.begin_frame(delta_seconds);
+    update_construction(position);
     if (world_->water) {
         if (world_->water->raining)
             particles_.precipitation(position, *continent_, world_->water->snowing(position.y));

@@ -398,6 +398,7 @@ void Save::write(std::filesystem::path const &directory, SerializedWorld const &
         Relations relations;
         std::vector<SerializedPlayer> players;
         std::uint32_t example;
+        Construction construction;
         std::vector<Tree> trees;
         std::vector<OreNode> ore_nodes;
         std::vector<DroppedItem> dropped_items;
@@ -409,9 +410,9 @@ void Save::write(std::filesystem::path const &directory, SerializedWorld const &
 
     auto const &session = data.session;
     stage("session", SessionMetadata{session.relations.value(), session.players, session.example,
-                                     session.trees.value(), session.ore_nodes.value(),
-                                     session.dropped_items.value(), true, session.ruins.value(),
-                                     session.southfield, session.campaign});
+                                     session.construction.value(), session.trees.value(),
+                                     session.ore_nodes.value(), session.dropped_items.value(), true,
+                                     session.ruins.value(), session.southfield, session.campaign});
     write_terrain(directory / "terrain.bin.tmp", session.terrain.value(), session.water.value());
     stage("continent", data.continent);
     // Only a complete staged set can be published. A load or retry finishes interrupted renames.
@@ -483,6 +484,7 @@ void Save::read_session()
         std::vector<SerializedPlayer> players;
         std::uint32_t example;
         rfl::DefaultVal<std::vector<AmbientPatrolBinding>> ambient_patrols{};
+        rfl::DefaultVal<Construction> construction{};
         rfl::DefaultVal<std::vector<Tree>> trees{};
         rfl::DefaultVal<std::vector<OreNode>> ore_nodes{};
         rfl::DefaultVal<std::vector<DroppedItem>> dropped_items{};
@@ -505,6 +507,7 @@ void Save::read_session()
     session_.relations = std::move(file.relations);
     session_.players = std::move(file.players);
     session_.example = std::move(file.example);
+    session_.construction = std::move(file.construction);
     session_.trees = std::move(file.trees);
     session_.ore_nodes = std::move(file.ore_nodes);
     session_.dropped_items = std::move(file.dropped_items);
@@ -647,6 +650,29 @@ void Save::validate_references()
     }
 
     std::unordered_set<std::uint32_t> ore_ids;
+    auto const &build = construction();
+    if (!build.next_id)
+        throw Error("invalid construction sequence");
+    std::unordered_set<unsigned> sites, workers;
+    for (auto const &site : build.sites) {
+        if (!site.id || site.id >= build.next_id || !sites.insert(site.id).second ||
+            !parties_.contains(site.party) || !std::isfinite(site.x) || !std::isfinite(site.y) ||
+            !std::isfinite(site.z) || site.turns > 3 || !site.cost.wood ||
+            !(site.cost.seconds > 0 && std::isfinite(site.cost.seconds)) ||
+            site.delivered > site.cost.wood ||
+            !(site.work >= 0 && site.work <= site.cost.seconds) ||
+            site.work > site.cost.seconds * (float(site.delivered) / site.cost.wood) ||
+            (!site.contents.empty() && (!site.complete() || site.kind != BuildKind::Chest)) ||
+            site.contents.size() > BuildSite::chest_capacity ||
+            std::ranges::any_of(site.contents,
+                                [](unsigned id) { return !game::find_resource(id); }))
+            throw Error("invalid construction site {}", site.id);
+        for (auto id : site.helpers) {
+            character(id, "construction worker");
+            if (!workers.insert(id).second)
+                throw Error("duplicate construction worker {}", id);
+        }
+    }
     for (auto const &node : session_.ore_nodes.value()) {
         auto const &d = node.definition;
         auto const &i = node.instance;

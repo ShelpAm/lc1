@@ -162,6 +162,30 @@ void menu_overlay()
     check(ui.gameplay_enabled(), "the overlay closes without leaving stale panels behind");
 }
 
+void construction_input()
+{
+    using namespace lc1;
+    using enum GameAction;
+    GameInputRouter router{default_game_bindings(), GameInputContext::Gameplay};
+    InputState input;
+    for (auto key : {Key::MouseLeft, Key::MouseRight, Key::F})
+        input.on_key(key, true);
+    router.update_game(input, {.building = true}, false, false);
+    check(router.pressed(PlaceOrHammer) && router.held(PlaceOrHammer) &&
+              router.pressed(DeliverMaterial) && router.pressed(TakeStoredItem),
+          "construction consumes placement, supply and retrieval");
+    check(!router.pressed(SwingWeapon) && !router.pressed(FillSoil) && !router.pressed(Interact),
+          "building never attacks, edits terrain or enters dialog");
+    input.begin_frame();
+    router.update_game(input, {}, false, false);
+    check(!router.held(SwingWeapon) && !router.held(PlaceOrHammer),
+          "leaving construction while hammering does not start combat");
+    input.begin_frame();
+    input.on_key(Key::MouseLeft, false);
+    router.update_game(input, {}, false, false);
+    check(!router.released(SwingWeapon), "releasing a cancelled hammer cannot fire an arrow");
+}
+
 void input_contexts()
 {
     using namespace lc1;

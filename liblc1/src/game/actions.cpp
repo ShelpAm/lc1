@@ -31,6 +31,8 @@ GameInputLayers active_input_contexts(InputModes m)
                 add(Command);
             else if (m.service)
                 add(Service);
+            else if (m.building)
+                add(Building);
         }
         if (m.oblique)
             add(Oblique);
@@ -50,25 +52,28 @@ GameInputRouter::GameInputRouter(std::span<GameBinding const> bindings,
             command_keys_.push_back(binding.key);
     // Enumerate reachable overlay combinations using the same priorities as gameplay.
     for (bool dialog : {false, true})
-        for (bool command : {false, true}) {
-            auto layers = active_input_contexts({.dialog = dialog,
-                                                 .service = true,
-                                                 .orders = true,
-                                                 .command = command,
-                                                 .oblique = true});
-            std::array<GameBinding const *, key_count> seen{};
-            for (auto layer : layers.view())
-                for (auto const &b : bindings) {
-                    if (b.context != layer.context)
-                        continue;
-                    auto &prior = seen.at(std::size_t(b.key));
-                    if (prior && prior->context != b.context && !prior->overrides)
-                        throw Error("unmarked input conflict on {} between {} and {}",
-                                    rfl::enum_to_string(b.key), rfl::enum_to_string(prior->context),
-                                    rfl::enum_to_string(b.context));
-                    prior = &b;
-                }
-        }
+        for (bool command : {false, true})
+            for (bool building : {false, true}) {
+                auto layers = active_input_contexts({.dialog = dialog,
+                                                     .service = !building,
+                                                     .orders = true,
+                                                     .command = command,
+                                                     .oblique = true,
+                                                     .building = building});
+                std::array<GameBinding const *, key_count> seen{};
+                for (auto layer : layers.view())
+                    for (auto const &b : bindings) {
+                        if (b.context != layer.context)
+                            continue;
+                        auto &prior = seen.at(std::size_t(b.key));
+                        if (prior && prior->context != b.context && !prior->overrides)
+                            throw Error("unmarked input conflict on {} between {} and {}",
+                                        rfl::enum_to_string(b.key),
+                                        rfl::enum_to_string(prior->context),
+                                        rfl::enum_to_string(b.context));
+                        prior = &b;
+                    }
+            }
 }
 
 void GameInputRouter::update_game(InputState const &input, InputModes modes, bool can_command,
@@ -95,6 +100,16 @@ std::vector<GameBinding> default_game_bindings()
         {Gameplay, GameAction::MoveLeft, Key::Left},
         {Gameplay, GameAction::MoveRight, Key::D},
         {Gameplay, GameAction::MoveRight, Key::Right},
+        {Gameplay, GameAction::ToggleConstruction, Key::V},
+        {Building, GameAction::PlaceOrHammer, Key::MouseLeft, true},
+        {Building, GameAction::DeliverMaterial, Key::MouseRight, true},
+        {Building, GameAction::TakeStoredItem, Key::F, true},
+        {Building, GameAction::NextBlueprint, Key::Q},
+        {Building, GameAction::RotateBlueprint, Key::T},
+        {Building, GameAction::SnapBlueprint, Key::L},
+        {Building, GameAction::Dismantle, Key::X},
+        {Building, GameAction::AssignBuilders, Key::J},
+        {Building, GameAction::NextStoredItem, Key::K},
         {Gameplay, GameAction::ToggleWalk, Key::CapsLock},
         {Gameplay, GameAction::FreeLook, Key::LeftAlt},
         {Gameplay, GameAction::Sprint, Key::LeftShift},

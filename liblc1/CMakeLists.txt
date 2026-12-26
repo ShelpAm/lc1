@@ -210,6 +210,7 @@ add_library(lc1_game STATIC
     src/game/world/archery.cpp
     src/game/world/melee.cpp
     src/game/ui/formation-ui.cpp
+    src/game/ui/construction-ui.cpp
     src/game/party/faction.cpp
 
     src/game/resources/crafting.cpp
@@ -221,6 +222,8 @@ add_library(lc1_game STATIC
     src/game/world/world-save.cpp
     src/game/world/world-snapshot.cpp
     src/game/world/tree.cpp
+    src/game/world/construction.cpp
+    src/game/world/construction-presentation.cpp
     src/game/world/game-world.cpp
     src/game/world/marches.cpp
     src/game/world/relations.cpp

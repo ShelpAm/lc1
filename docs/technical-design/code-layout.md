@@ -137,6 +137,10 @@ CPU 侧的 `game/debug/world-setup.*` 装配示例内容。`game/world/world-set
 `GameSession` 在构造及每帧更新中直接调用借用的 `Window` 设置标题和光标捕获；`Window::set_title()` 缓存标题，
 相同内容不调用 GLFW，返回是否发生变化供会话按需记录日志。详见[对话与招募](dialog.md)。
 
+### 玩家建筑
+
+`GameWorld` 持有[动态建筑](construction.md)和施工状态。每个 tick 处理完角色交互后推进施工，通过 `WorldSnapshot` 发布工地、建筑和木槌动作。`WorldPresentation` 按可见范围增减 Scene 实例。
+
 ## 每帧时序
 
 带模拟时间的更新接口统一把 `delta_seconds` 放在第一个参数，其余参数保持职责顺序；

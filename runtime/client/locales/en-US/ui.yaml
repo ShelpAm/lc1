@@ -149,6 +149,22 @@ inventory:
   save: "Save preset"
   apply: "Apply preset"
   no_presets: "Equipment presets are not available yet."
+construction:
+  names: ["Chest", "Campfire", "Tent", "Fence", "Wooden wall"]
+  placement: ["Click to place blueprint", "Move within 8 m", "Uneven or unsupported", "Space occupied"]
+  tools: "Q Next   T Rotate   Hold L to snap   V Exit"
+  plan: "{0} wood   ·   {1:g} s"
+  work: "RMB Supply   Hold LMB to hammer   J Assign crew"
+  supplies: "Wood {0}/{1}   ·   {2:.1f} s left   ·   Helpers {3}"
+  chest: "{0}   Bag {1}   Chest {2}   ·   Slots {3}/{4}"
+  storage: "K Select item   RMB Store   F Take"
+  clear_site: "Move people and horses clear to finish"
+  approach: "Get closer with a clear line of sight"
+  empty_chest: "Chest and bag are empty"
+  occupied: "Empty the chest to dismantle"
+  remove: "X Dismantle"
+  other: "Other party's structure"
+  missing: "More wood needed"
 hud:
   runtime: "Window size: {0}x{1}\nFPS: {2:.1f}\nLighting: {3}\nExposure: {4:.2f}\nX {5:.2f}  Y {6:.2f}  Z {7:.2f}"
   window: "lc1 · {0} · {1} · Lighting: {2} · Exposure: {3:.2f}"
@@ -315,4 +331,4 @@ guide:
     - "Assault or murder can trigger a warrant. Press R to review charges and pay. You can move while guards pursue you. A defeating guard hit leaves 1 HP and collects the fine. If you cannot pay, detention lasts 5 seconds or 15 with a murder record. Release is automatic."
     - "R lets you challenge a nearby NPC, hold a grudge or forgive. Duels end at first blood, are nonlethal and allow surrender.\n\nUnder Factions, leaders can declare war, make peace, call a truce or ally. Alliances and truces prevent raids. Local warrants or opinion at −50 or below block trade."
     - "0 selects all, 1–9 select a group. Selection persists. F1 orders, F2 formations, F3 tactics, F4 fire, F6 layout. Use the displayed function keys without holding G.\n\nHold G and left-click a soldier to select their group or drag to select a roster. Right-click ground to move, drag to deploy or click a character to attack, including neutrals. Focus fire holds position. Release G to resume combat. Tab manages groups, commanders and spacing.\n\nThe party treats attacks on its leader as hostile. A neutral NPC’s first nonlethal hit only deals damage. A second hit by that NPC within 5 seconds provokes the party. Select a group or 0 for all. F3 then F6 sets Strict to fight from assigned positions. F3 then F7 sets Flexible (default) to allow autonomous combat and return to formation afterward.\n\nPress F1, then tap F1 to hold here. Hold the second F1 to aim at a rally point on the ground. Release to confirm or press Esc to cancel. 0 then F3 then F2 recalls everyone. Move, retreat and regroup finish before defending. Hold defends within 8 m of the destination, follow within 8 m of the leader. Advance engages along the way."
-    - "B inventory    R relations    H guide    Esc menu    F12 quicksave\nF interact    1–4 replies or services    N nod\nM view    Y lock    Space jump or recenter\nCaps Lock walk/run    Alt free look    Shift sprint    Ctrl / C crouch    Z prone\nLeft click attack or tool    Right click fill    Hold G to command    Tab panel    0–9 groups\n\nDebug: P flight, Space up, Ctrl down. F10 lighting, PageUp / PageDown exposure, F11 input."
+    - "V Build    B inventory    R relations    H guide    Esc menu    F12 quicksave\nF interact    1–4 replies or services    N nod\nM view    Y lock    Space jump or recenter\nCaps Lock walk/run    Alt free look    Shift sprint    Ctrl / C crouch    Z prone\nLeft click attack or tool    Right click fill    Hold G to command    Tab panel    0–9 groups\n\nDebug: P flight, Space up, Ctrl down. F10 lighting, PageUp / PageDown exposure, F11 input."

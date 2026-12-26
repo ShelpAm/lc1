@@ -74,6 +74,10 @@ bool any_environment_box(Continent const &continent, Terrain const &terrain,
                          GroundBounds query, Predicate predicate, std::uint32_t ignored_tree = 0,
                          std::uint32_t ignored_ore = 0)
 {
+    for (auto const &box : terrain.structures())
+        if (box.max.x >= query.min.x && box.min.x <= query.max.x && box.max.z >= query.min.y &&
+            box.min.z <= query.max.y && predicate(box.min, box.max))
+            return true;
     for (auto const &tree : trees) {
         if (tree.keyid == ignored_tree)
             continue;
@@ -114,10 +118,11 @@ bool finite(glm::vec3 value)
     return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
 }
 
-bool overlaps(glm::vec2 position, float half_width, GroundBounds obstacle)
+bool overlaps(glm::vec2 position, glm::vec2 half_width, GroundBounds obstacle)
 {
-    return position.x + half_width > obstacle.min.x && position.x - half_width < obstacle.max.x &&
-           position.y + half_width > obstacle.min.y && position.y - half_width < obstacle.max.y;
+    return position.x + half_width.x > obstacle.min.x &&
+           position.x - half_width.x < obstacle.max.x &&
+           position.y + half_width.y > obstacle.min.y && position.y - half_width.y < obstacle.max.y;
 }
 
 // Continuous separating-axis test: intersect the time intervals in which the
@@ -564,8 +569,13 @@ glm::vec3 WorldCollision::lift_above_obstacles(glm::vec3 feet, float half_width,
 
 bool WorldCollision::can_stand(glm::vec3 feet, float half_width, float height) const
 {
-    if (!finite(feet) || !std::isfinite(half_width) || !std::isfinite(height) ||
-        half_width <= 0.0F || height <= 0.0F)
+    return can_fit(feet, glm::vec2{half_width}, height);
+}
+
+bool WorldCollision::can_fit(glm::vec3 feet, glm::vec2 half_width, float height) const
+{
+    if (!finite(feet) || !finite(half_width) || !std::isfinite(height) || half_width.x <= 0.0F ||
+        half_width.y <= 0.0F || height <= 0.0F)
         return false;
     glm::vec2 const position{feet.x, feet.z};
     auto const area = continent_->bounds();
@@ -574,7 +584,7 @@ bool WorldCollision::can_stand(glm::vec3 feet, float half_width, float height) c
         return false;
     bool blocked = false;
     glm::vec3 const center = feet + glm::vec3(0, height * 0.5F, 0);
-    glm::vec3 const radius{half_width, height * 0.5F, half_width};
+    glm::vec3 const radius{half_width.x, height * 0.5F, half_width.y};
     if (terrain_sweep({*continent_, terrain_}, center, {}, radius * 0.999F, true, &body_cache_))
         return false;
     if (terrain_.sample(*continent_, glm::ivec3(glm::round(center / Terrain::spacing))).density < 0)
@@ -585,7 +595,8 @@ bool WorldCollision::can_stand(glm::vec3 feet, float half_width, float height) c
                             });
     if (blocked)
         return false;
-    for (auto index : continent_->collision_candidates(position, half_width)) {
+    for (auto index :
+         continent_->collision_candidates(position, std::max(half_width.x, half_width.y))) {
         auto const &block = continent_->blocks()[index];
         if (block.solid && block.max.y > feet.y && block.min.y < feet.y + height &&
             overlaps(position, half_width,

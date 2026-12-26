@@ -2,6 +2,7 @@
 #include "lc1/game/dialog/dialog-line.hpp"
 #include "lc1/game/player/action-feedback.hpp"
 #include "lc1/game/world/campaign.hpp"
+#include "lc1/game/world/construction.hpp"
 #include "lc1/game/world/relations.hpp"
 #include "lc1/game/world/southfield.hpp"
 #include <array>
@@ -78,6 +79,7 @@ struct CharacterSnapshot {
     game::Bag bag{0};
     bool flashlight_on = false;
     CharacterProportions proportions;
+    std::optional<float> hammer_phase{};
 };
 
 struct DialogSnapshot {
@@ -108,6 +110,7 @@ struct PlayerSnapshot {
 };
 
 struct WorldDefinitions {
+    ConstructionSettings construction{};
     std::map<std::uint32_t, Equipment> equipments;
     std::map<std::uint32_t, WeaponDefinition> weapons;
 };
@@ -156,6 +159,7 @@ struct WorldSnapshot {
 
     std::shared_ptr<std::vector<PartyMarker> const> party_markers{};
     std::vector<Party> parties{};
+    std::vector<BuildSite> sites{};
     std::vector<Tree> trees{};
     std::vector<OreNode> ore_nodes{};
     std::vector<Arrow> arrows{};

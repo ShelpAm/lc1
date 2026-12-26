@@ -53,6 +53,8 @@ void CharacterPresentation::sync(scene::Scene &scene)
         for (auto const &[id, weapon] : models.weapons)
             scene.remove_model(weapon.model);
         scene.remove_model(models.character);
+        if (models.mallet)
+            scene.remove_model(models.mallet);
         scene.remove_model(models.helmet);
         scene.remove_model(models.shield);
         scene.remove_light(models.hand_light);
@@ -186,6 +188,8 @@ scene::Model const *CharacterPresentation::weapon_model(std::uint32_t keyid) con
     auto const found = std::ranges::find(character_models_, keyid, &CharacterModels::keyid);
     if (found == character_models_.end())
         throw Error("unknown character model {}", keyid);
+    if (found->mallet && found->mallet->state.visible)
+        return found->mallet;
     return found->weapon ? found->weapon->model : nullptr;
 }
 
@@ -442,7 +446,10 @@ void CharacterPresentation::finish_animation(float delta_seconds)
             apply_archery(models.character->state, state.bow_draw.value_or(1), state.bow_release,
                           aim, models.proportion_pose);
         }
-        if (!state.dead && !state.main_hand && state.attack_progress < 1)
+        if (state.hammer_phase)
+            apply_punch(models.character->state, AttackDirection::Overhead, *state.hammer_phase,
+                        models.proportion_pose);
+        else if (!state.dead && !state.main_hand && state.attack_progress < 1)
             apply_punch(models.character->state, state.attack_direction, state.attack_phase,
                         models.proportion_pose);
     }
@@ -459,7 +466,7 @@ void CharacterPresentation::finish_animation(float delta_seconds)
     }
 }
 
-void CharacterPresentation::update_instances(bool first_person)
+void CharacterPresentation::update_instances(scene::Scene &scene, bool first_person)
 {
     auto const &local = world_->player(observer_);
     if (world_->campaign)
@@ -536,7 +543,30 @@ void CharacterPresentation::update_instances(bool first_person)
             glm::distance(local.pose.position(), state.pose.position()) <= visibility_distance;
         models.character->state.visible = nearby;
         if (models.weapon)
-            models.weapon->model->state.visible = nearby;
+            models.weapon->model->state.visible = nearby && !state.hammer_phase;
+        if (state.hammer_phase && !models.mallet) {
+            ModelAssetConfig config{};
+            config.path = "builtin:mallet";
+            config.first_person_hidden_nodes.clear();
+            models.mallet = scene.add_model(resources_->instantiate(config, {}));
+        }
+        if (models.mallet) {
+            auto &tool = models.mallet->state;
+            tool.visible = nearby && state.hammer_phase.has_value();
+            if (tool.visible) {
+                float const swing =
+                    .5F - .5F * std::cos(*state.hammer_phase * glm::two_pi<float>());
+                auto hand =
+                    models.mount
+                        ? glm::vec3{models.character->node_world_matrix(*models.mount)[3]}
+                        : state.pose.position() + state.pose.right() * .32F +
+                              glm::vec3{0, state.pose.body.eye_height - .22F - .34F * swing, 0} +
+                              state.pose.heading() * .48F;
+                auto mat = glm::rotate(glm::translate(glm::mat4{1}, hand),
+                                       glm::radians(state.pose.body_yaw()), glm::vec3{0, 1, 0});
+                tool.world_transform = glm::rotate(mat, .12F - 2.F * swing, glm::vec3{1, 0, 0});
+            }
+        }
         auto const observer = first_person && state.keyid == local.keyid;
         models.character->state.use_view_indices = observer;
         models.shield->state.visible =
@@ -634,7 +664,8 @@ void CharacterPresentation::update_lights(ParticleSystem &particles, std::size_t
         auto &light = *models.hand_light;
         auto const &state = world_->characters[active_[i]];
         bool const burning = models.character->state.visible && models.weapon &&
-                             models.weapon->action == WeaponAction::Torch && !state.dead;
+                             !state.hammer_phase && models.weapon->action == WeaponAction::Torch &&
+                             !state.dead;
 
         if (burning) {
             light.parameters = particles.emit_torch(models.torch, models.keyid,
@@ -651,7 +682,8 @@ void CharacterPresentation::update_lights(ParticleSystem &particles, std::size_t
             to_light(scene::SpotLight{.base = {.color = {1.0F, 0.95F, 0.8F}, .intensity = 64},
                                       .inner_angle = glm::radians(15.0F),
                                       .outer_angle = glm::radians(30.0F)});
-        light.enabled = models.character->state.visible && state.flashlight_on && models.weapon &&
+        light.enabled = models.character->state.visible && !state.hammer_phase &&
+                        state.flashlight_on && models.weapon &&
                         models.weapon->action == WeaponAction::ToggleLight &&
                         (lighting_mode == 0 || lighting_mode == 3);
         if (light.enabled) {
@@ -674,7 +706,7 @@ CharacterPreview CharacterPresentation::preview(CharacterId id, float yaw, float
         selection.players.emplace(observer_, PlayerSnapshot{.character_id = id});
         CharacterPresentation portrait{selection, observer_, *resources_, *items_};
         portrait.sync(scene);
-        portrait.update_instances(false);
+        portrait.update_instances(scene, false);
         return portrait.preview(id, yaw, zoom);
     }
     auto const normalization = glm::rotate(glm::mat4{1}, glm::radians(yaw), glm::vec3{0, 1, 0}) *

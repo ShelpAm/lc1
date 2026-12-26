@@ -351,7 +351,25 @@ scene::ModelDefinition::Source make_inventory_model(std::string_view name)
                 indices.push_back(base + index);
         }
     };
-    if (name == "iron")
+    if (name == "mallet") {
+        box({-.024F, -.12F, -.024F}, {.024F, .38F, .024F}, {.34F, .17F, .06F});
+        box({-.077F, .26F, -.14F}, {.077F, .40F, .14F}, {.48F, .27F, .10F});
+        for (float z : {-.10F, .10F})
+            box({-.08F, .255F, z - .012F}, {.08F, .405F, z + .012F}, {.12F, .09F, .06F});
+    }
+    else if (name.starts_with("construction/")) {
+        auto material = name.substr(13);
+        auto color = material == "beam"     ? glm::vec3{.20F, .091F, .038F}
+                     : material == "board"  ? glm::vec3{.43F, .23F, .094F}
+                     : material == "timber" ? glm::vec3{.32F, .146F, .048F}
+                     : material == "iron"   ? glm::vec3{.085F, .076F, .064F}
+                     : material == "rock"   ? glm::vec3{.24F, .21F, .18F}
+                     : material == "canvas" ? glm::vec3{.63F, .46F, .24F}
+                     : material == "trim"   ? glm::vec3{.42F, .077F, .034F}
+                                            : glm::vec3{.94F, .69F, .23F};
+        box(glm::vec3{-.5F}, glm::vec3{.5F}, color);
+    }
+    else if (name == "iron")
         box({-0.4F, -0.12F, -0.2F}, {0.4F, 0.12F, 0.2F}, {0.32F, 0.36F, 0.4F});
     else if (name == "body-armor") {
         box({-0.28F, -0.38F, -0.12F}, {0.28F, 0.28F, 0.12F}, {0.35F, 0.4F, 0.45F});

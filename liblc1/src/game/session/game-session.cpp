@@ -74,6 +74,7 @@ HostRequests GameSession::update(float delta_seconds, InputState const &input_st
     modes.text = imgui_io.WantTextInput;
     modes.dialog = player.dialog.has_value();
     modes.service = player.service.has_value();
+    modes.building = building_;
     modes.oblique = player_view_.oblique() && !actor.pose.debug_flying;
     input_router_.update_game(input_state, modes, can_command, imgui_io.WantCaptureMouse);
     bool const was_playing = ui_.gameplay_enabled();
@@ -199,6 +200,22 @@ HostRequests GameSession::update(float delta_seconds, InputState const &input_st
     if (keyboard_enabled && input_router_.pressed(GameAction::Ride) && snapshot_.campaign &&
         snapshot_.campaign->horse_for(actor.keyid))
         controls.social = SocialRequest{SocialAction::Ride, actor.keyid};
+    if (!controls_enabled || !ui_.gameplay_enabled() || ui_.command_overlay() || modes.dialog ||
+        modes.service || actor.dead || actor.pose.debug_flying)
+        building_ = false;
+    else if (keyboard_enabled && input_router_.pressed(GameAction::ToggleConstruction))
+        building_ = !building_;
+    if (building_) {
+        if (keyboard_enabled && input_router_.pressed(GameAction::NextBlueprint))
+            blueprint_ = build_kinds[(static_cast<unsigned>(blueprint_) + 1) % build_kinds.size()];
+        if (keyboard_enabled && input_router_.pressed(GameAction::RotateBlueprint))
+            turns_ = (turns_ + 1) % 4;
+        ui_.construction_panel(context, *continent_, input_router_, input_state.cursor(),
+                               blueprint_, turns_, controls);
+        controls.cancel_attack = true;
+        controls.swing_weapon = controls.hold_attack = controls.release_attack =
+            controls.fill_soil = controls.point = controls.interact = false;
+    }
     if (ui_.command_overlay() && controls_enabled && ui_.gameplay_enabled())
         ui_.command_panel(context, *continent_, input_router_, input_state.cursor(), controls,
                           mouse_enabled, input_state.cursor_delta());

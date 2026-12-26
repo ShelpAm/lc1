@@ -22,6 +22,7 @@ void particle_render_test(lc1::Device const &device, vk::SampleCountFlagBits sam
 void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &loader,
                             lc1::Instance const &instance, lc1::Window const &window);
 void first_person_test(lc1::Device const &device);
+void construction_test(lc1::Device const &device);
 void shovel_test(lc1::Device const &device);
 void tree_test(lc1::Device const &device);
 void torch_test(lc1::Device const &device);

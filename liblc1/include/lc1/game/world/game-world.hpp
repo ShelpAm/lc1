@@ -143,6 +143,11 @@ class GameWorld {
     auto const &weapons() const { return weapons_; }
 
   private:
+    void sync_structures();
+    void check_building_support();
+    void construct(float dt);
+    Construction construction_;
+    std::map<unsigned, float> hammer_phases_;
     ActionResult apply_equipment(Character &actor, EquipmentRequest const &request);
     void build_world(Save const &save);
     void link_party_members(Save const &save);

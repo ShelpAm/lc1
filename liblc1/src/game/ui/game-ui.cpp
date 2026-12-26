@@ -875,6 +875,7 @@ std::u32string hud_codepoints()
     for (auto language : {Language::English, Language::SimplifiedChinese}) {
         if (auto ui = read_ui(language)) {
             rfl::to_view(ui->hud).apply(append);
+            rfl::to_view(ui->construction).apply(append);
             rfl::to_view(ui->guide).apply(append);
             rfl::to_view(ui->formation).apply(append);
             rfl::to_view(ui->save).apply(append);

@@ -15,6 +15,7 @@
 | FormationOrders | Overlay | F1–F7 选择当前页的具体命令。军令页的第二次 F1 在松开时确认[坚守位置](../game-design/party.md#编队操作) |
 | Command | Overlay | 按住 G 或打开 Tab 面板时接管鼠标，左键选队或框选，右键指定目标、移动或拖动部署。屏蔽 F 交互 |
 | Service | Overlay | 交易或住宿时 1–4 选择服务，显式进入指挥后停用 |
+| Building | Overlay | V 切换[建造模式](../game-design/construction.md#第一版试玩)。建造时左键、右键和 F 分别用于放置或敲击、交料或存入、取出。打开队伍指挥或对话会退出建造 |
 | Oblique | Overlay | 非飞行的斜俯视角，Space 只回中 |
 | Gameplay | Overlay | 移动、战斗、交互、R 关系、H 指南、数字选队、F1–F4、F6 打开命令页 |
 | Global | Overlay | Esc 菜单、B 背包、F10 光照、F11 输入调试、F12 快速存档 |

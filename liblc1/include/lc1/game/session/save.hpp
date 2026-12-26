@@ -3,6 +3,7 @@
 #include "lc1/game/party/formation.hpp"
 #include "lc1/game/party/party.hpp"
 #include "lc1/game/world/campaign.hpp"
+#include "lc1/game/world/construction.hpp"
 
 #include "lc1/game/world/relations.hpp"
 #include "lc1/game/world/southfield.hpp"
@@ -121,6 +122,7 @@ struct SerializedSession {
     rfl::DefaultVal<Relations> relations{};
     std::vector<SerializedPlayer> players;
     std::uint32_t example; // 0 means this save has no AI demonstration.
+    rfl::DefaultVal<Construction> construction{};
     rfl::DefaultVal<std::vector<Tree>> trees{};
     rfl::DefaultVal<std::vector<OreNode>> ore_nodes{};
     rfl::DefaultVal<std::vector<DroppedItem>> dropped_items{};
@@ -224,6 +226,9 @@ class Save {
     // Validate and stage all record files before replacing the saved files.
     static void write(std::filesystem::path const &directory, SerializedWorld const &world);
     SerializedWorld data() const;
+
+    Construction const &construction() const { return session_.construction.value(); }
+
     std::span<Tree const> trees() const;
     std::span<OreNode const> ore_nodes() const;
 

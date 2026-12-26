@@ -124,6 +124,12 @@ InputStamp GameSimulation::submit(PlayerId id, PlayerControls input,
             input.fill_soil |= previous.fill_soil;
             input.release_attack |= previous.release_attack;
         }
+        if (input.build && previous.build && input.build->action == BuildAction::None &&
+            previous.build->action != BuildAction::None) {
+            bool const held = input.build->hammer;
+            input.build = previous.build;
+            input.build->hammer = held;
+        }
         input.nod |= previous.nod;
         input.interact |= previous.interact;
         input.formation_orders.insert(input.formation_orders.begin(),

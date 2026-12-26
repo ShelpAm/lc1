@@ -158,6 +158,13 @@ CharacterIntent PlayerCharacterController::decide(float)
         intent.face_movement = false;
         intent.look = glm::vec2{};
     }
+    if (input_->build && input_->build->hammer && mode == ViewMode::Oblique &&
+        intent.move == glm::vec2{}) {
+        auto direction = input_->build->point - character.position();
+        direction.y = 0;
+        if (glm::length(direction) > .01F)
+            intent.body_direction = direction;
+    }
     intent.point = input_->point && gestures;
     intent.point_direction = input_->point_direction;
     intent.nod = input_->nod;

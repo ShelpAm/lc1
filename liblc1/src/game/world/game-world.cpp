@@ -77,6 +77,10 @@ void GameWorld::load(Save const &save)
     }
     terrain_ = save.terrain();
     terrain_.restore_ruins(continent_, save.ruins());
+    construction_ = save.construction();
+    hammer_phases_.clear();
+    if (!construction_.sites.empty())
+        sync_structures();
     hydrology_.load(continent_, terrain_, save.water(), settings_.hydrology, settings_.weather,
                     settings_.world);
     ambient_patrols_ = std::move(patrols);
@@ -122,6 +126,7 @@ void GameWorld::load(Save const &save)
         definitions->equipments.emplace(id, *equipment);
     for (auto const &[id, weapon] : weapons_)
         definitions->weapons.emplace(id, weapon->definition());
+    definitions->construction = settings_.construction;
     definitions_ = std::move(definitions);
     std::vector<Character *> controlled;
     for (auto const &binding : save.players()) {
@@ -544,6 +549,8 @@ bool GameWorld::remove_npc(CharacterId id)
                 camp.contractor = camp.reward = 0;
     }
     std::erase_if(arrows_, [&](auto const &a) { return a.shooter == id; });
+    for (auto &site : construction_.sites)
+        std::erase(site.helpers, id.value);
     retired_character_ids_.insert(id.value);
     std::erase_if(relations_.grudges,
                   [&](auto g) { return g.holder == id.value || g.target == id.value; });
@@ -741,6 +748,7 @@ std::vector<ChunkCoord> GameWorld::edit_terrain(TerrainEdit const &edit)
     }
     hydrology_.reshape(continent_, candidate, terrain_);
     terrain_ = std::move(candidate);
+    check_building_support();
     return dirty;
 }
 
@@ -1506,6 +1514,7 @@ void GameWorld::update(float delta_seconds, std::map<PlayerId, PlayerControls> c
     double const skipped_hours = advance_lodging(delta_seconds);
     auto const dialog_players =
         process_interactions(delta_seconds, by_x, equipment_requests, drop_requests);
+    construct(delta_seconds);
     hydrology_.update(continent_, terrain_, delta_seconds);
     for (auto &[id, party] : parties_)
         if (!party.contracts().empty())

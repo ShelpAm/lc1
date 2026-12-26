@@ -19,7 +19,7 @@ class CharacterPresentation {
     void sync(scene::Scene &scene);
     void prepare_animation();
     void finish_animation(float delta_seconds);
-    void update_instances(bool first_person);
+    void update_instances(scene::Scene &scene, bool first_person);
     void update_lights(ParticleSystem &particles, std::size_t lighting_mode);
     scene::Model const &character_model(std::uint32_t keyid) const;
     scene::Model const *weapon_model(std::uint32_t keyid) const;
@@ -54,6 +54,7 @@ class CharacterPresentation {
         scene::SceneLight *hand_light = nullptr;
 
         TorchEmitter torch{};
+        scene::Model *mallet = nullptr;
         scene::Model *helmet = nullptr;
         scene::Model *shield = nullptr;
         std::optional<std::size_t> head_mount;

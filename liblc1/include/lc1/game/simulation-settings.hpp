@@ -1,4 +1,5 @@
 #pragma once
+#include "lc1/game/world/construction.hpp"
 #include <cstdint>
 #include <filesystem>
 
@@ -97,6 +98,7 @@ struct SimulationSettings {
     VillagerSettings villager;
     WeatherSettings weather;
     HydrologySettings hydrology;
+    ConstructionSettings construction{};
     static SimulationSettings load(std::filesystem::path const &server_root);
 };
 } // namespace lc1

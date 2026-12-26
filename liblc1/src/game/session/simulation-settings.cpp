@@ -56,6 +56,7 @@ struct GameplayFile {
     } villager;
 
     WeatherSettings weather;
+    ConstructionSettings construction;
 
     struct {
         double bank_drying_seconds;
@@ -100,11 +101,18 @@ SimulationSettings SimulationSettings::load(std::filesystem::path const &server_
         .weather = rules.weather,
         .hydrology = {sim.hydrology.time_scale, sim.hydrology.tick_rate, h.bank_drying_seconds,
                       h.runoff_fraction, h.flow_rate, h.inertia_decay_seconds,
-                      h.max_transfer_fraction, h.mixed_swe, rules.physics.gravity}};
-    auto const &[world, physics, character, interaction, villager, weather, hydrology] = settings;
+                      h.max_transfer_fraction, h.mixed_swe, rules.physics.gravity},
+        .construction = rules.construction};
+    auto const &[world, physics, character, interaction, villager, weather, hydrology,
+                 construction] = settings;
     auto positive = [](double x) { return std::isfinite(x) && x > 0; };
     auto nonnegative = [](double x) { return std::isfinite(x) && x >= 0; };
     auto fraction = [](double x) { return x >= 0 && x <= 1; };
+    for (auto kind : build_kinds) {
+        auto cost = construction.cost(kind);
+        if (!cost.wood || !positive(cost.seconds))
+            throw Error("{}: construction requires positive wood and seconds", path.string());
+    }
     if (!(world.initial_hour >= 0 && world.initial_hour < 24))
         throw Error("{}: world.initial_hour must be in [0,24)", path.string());
     if (!positive(world.seconds_per_hour) || !positive(physics.gravity))

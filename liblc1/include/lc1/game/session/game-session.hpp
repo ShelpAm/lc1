@@ -94,6 +94,9 @@ class GameSession {
 
     float stationary_input_seconds_ = 0;
     float debug_flight_speed_ = 8;
+    bool building_ = false;
+    BuildKind blueprint_ = BuildKind::Chest;
+    unsigned turns_ = 0;
     bool walking_ = false;
     bool crouch_toggled_ = false;
     bool quit_requested_ = false;

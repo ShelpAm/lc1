@@ -91,6 +91,7 @@ class WorldCollision {
 
     // Validates the upright body against static obstacles at its current feet height.
     bool can_stand(glm::vec3 feet, float half_width, float height) const;
+    bool can_fit(glm::vec3 feet, glm::vec2 half_extent, float height) const;
 
     // Sweeps an upright box, then slides along contact planes. The result preserves the
     // input feet height; vertical support is queried separately by the character.

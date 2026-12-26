@@ -63,6 +63,7 @@ struct Group {
 constexpr Group groups[]{
     {"--clusters", cluster_test},
     {"--materials", materials},
+    {"--construction", construction_test},
     {"--shovel", shovel_test},
     {"--trees", tree_test},
     {"--model-animation", model_animation_test},

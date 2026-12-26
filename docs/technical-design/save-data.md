@@ -387,6 +387,10 @@ example: 2
 `runtime_save_data` 另行检查构建树中的 `runtime/server/saves/01/` 能否完整加载。
 `character` 检查运行对象招募后的序列化结果。以上均为 CPU 测试，不能替代窗口内保存按钮和重启画面的实机验证。
 
+## 玩家建筑
+
+`session.yaml` 中的 `construction` 保存下一可用 ID 和工地列表。旧档缺少这个字段时从空列表开始。记录内容与恢复顺序见[动态建筑](construction.md#存档与恢复)。预置建筑继续使用下节的 `ruins`。
+
 ## 地形编辑
 
 新存档在 `session.yaml` 中设置 `terrain_binary: true`，同目录的 `terrain.bin` 保存所有已修改的 Brick 和水循环状态。`session.yaml` 中的 `ruins` 保存已经坍塌的建筑 ID。

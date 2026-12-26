@@ -17,6 +17,16 @@ enum class GameAction : std::uint8_t {
     MoveBackward,
     MoveLeft,
     MoveRight,
+    ToggleConstruction,
+    PlaceOrHammer,
+    DeliverMaterial,
+    TakeStoredItem,
+    NextBlueprint,
+    RotateBlueprint,
+    SnapBlueprint,
+    Dismantle,
+    AssignBuilders,
+    NextStoredItem,
     ToggleWalk,
     FreeLook,
     Sprint,
@@ -98,6 +108,7 @@ enum class GameInputContext : std::uint8_t {
     Global,
     Gameplay,
     Oblique,
+    Building,
     Command,
     FormationOrders,
     Dialog,
@@ -113,7 +124,8 @@ using GameInputLayer = InputLayer<GameInputContext>;
 
 struct InputModes {
     bool focused = true, text = false, modal = false, menu = false, inventory = false;
-    bool dialog = false, service = false, orders = false, command = false, oblique = false;
+    bool dialog = false, service = false, orders = false, command = false, oblique = false,
+         building = false;
 };
 
 struct GameInputLayers {

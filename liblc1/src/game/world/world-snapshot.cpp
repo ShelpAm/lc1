@@ -177,6 +177,7 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate, WorldSnapsh
     snapshot.relations = world.relations();
     for (auto const &[id, faction] : world.factions())
         snapshot.factions.emplace(id, faction->name());
+    snapshot.sites = world.construction_.sites;
     snapshot.trees.assign(world.trees().begin(), world.trees().end());
     snapshot.ore_nodes.assign(world.ore_nodes().begin(), world.ore_nodes().end());
     snapshot.arrows.assign(world.arrows().begin(), world.arrows().end());
@@ -323,6 +324,9 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate, WorldSnapsh
                 .bag = character->bag(),
                 .flashlight_on = character->flashlight_on(),
                 .proportions = character->proportions()};
+            if (auto it = world.hammer_phases_.find(character->id().value);
+                it != world.hammer_phases_.end())
+                view.hammer_phase = it->second;
             for (auto const &[slot, equipment] : character->loadout().slots())
                 view.equipment.emplace(slot, equipment->keyid());
             if (deferred)
