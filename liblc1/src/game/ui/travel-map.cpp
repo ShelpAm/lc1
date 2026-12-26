@@ -14,6 +14,50 @@
 #include <vector>
 
 namespace lc1 {
+std::vector<PinIndicator> pin_indicators(std::span<glm::vec2 const> pins, glm::vec2 player,
+                                         glm::vec2 heading, glm::vec2 viewport, glm::vec2 cell)
+{
+    std::vector<PinIndicator> result;
+    result.reserve(pins.size());
+    std::array<std::vector<std::size_t>, 4> edges;
+    auto const half = (viewport - cell) * .5F;
+    auto const right = glm::vec2{-heading.y, heading.x};
+    for (auto pin : pins) {
+        auto const delta = pin - player;
+        float const distance = glm::length(delta);
+        // Ground bearings stay meaningful behind the eye and when the camera looks down.
+        bool const arrived = distance < .5F;
+        auto const direction =
+            arrived ? glm::vec2{}
+                    : glm::vec2{glm::dot(delta, right), -glm::dot(delta, heading)} / distance;
+        auto const ray = arrived ? glm::vec2{0, -1} : direction;
+        auto const ratios = glm::abs(ray) / half;
+        int const axis = ratios.x > ratios.y ? 0 : 1;
+        edges[2 * axis + (ray[axis] > 0)].push_back(result.size());
+        result.push_back({viewport * .5F + ray / ratios[axis], direction, distance});
+    }
+
+    // Leave a square at each end of the side columns for the HUD and horizontal rows.
+    for (std::size_t edge = 0; edge < edges.size(); ++edge) {
+        auto &indices = edges[edge];
+        if (indices.empty())
+            continue;
+        int const along = edge < 2 ? 1 : 0;
+        auto center = [&](std::size_t i) -> float & { return result[i].center[along]; };
+        std::ranges::stable_sort(indices, {}, center);
+        float const margin = along == 1 ? cell.x : 0.F;
+        float const spacing = cell[along];
+        float first = margin + .5F * spacing;
+        float last = viewport[along] - first - spacing * static_cast<float>(indices.size() - 1);
+        for (auto i : indices) {
+            center(i) = std::min(std::max(center(i), first), last);
+            first = center(i) + spacing;
+            last += spacing;
+        }
+    }
+    return result;
+}
+
 bool TravelMap::open() const
 {
     return open_;
@@ -512,17 +556,29 @@ struct Box {
     }
 };
 
-void flag(ImDrawList &draw, ImVec2 p, float s)
+void flag(ImDrawList &draw, ImVec2 p, float s, std::size_t number = 0)
 {
     auto const top = p - ImVec2{0, 27} * s;
     auto const tip = top + ImVec2{20, 7} * s;
     auto const tail = top + ImVec2{0, 15} * s;
     draw.AddLine(top, p, ink, 4 * s);
     draw.AddLine(top, p, gold, 2 * s);
-    draw.AddTriangleFilled(top, tip, tail, paper);
-    draw.AddTriangle(top, tip, tail, ink, 1.5F * s);
-    draw.AddTriangleFilled(top + ImVec2{2, 2} * s, tip - ImVec2{3, 0} * s, tail + ImVec2{2, -2} * s,
-                           IM_COL32(32, 78, 154, 255));
+    constexpr auto blue = IM_COL32(32, 78, 154, 255);
+    if (number) {
+        auto const end = top + ImVec2{20, 18} * s;
+        draw.AddRectFilled(top, end, blue, 2 * s);
+        draw.AddRect(top, end, ink, 2 * s, 3 * s);
+        draw.AddRect(top, end, paper, 2 * s, s);
+        auto const label = std::to_string(number);
+        lettering(draw, (top + end) * .5F, label, 16 * s * std::min(1.F, 16.F / width(label, 16)),
+                  paper);
+    }
+    else {
+        draw.AddTriangleFilled(top, tip, tail, paper);
+        draw.AddTriangle(top, tip, tail, ink, 1.5F * s);
+        draw.AddTriangleFilled(top + ImVec2{2, 2} * s, tip - ImVec2{3, 0} * s,
+                               tail + ImVec2{2, -2} * s, blue);
+    }
     draw.AddCircleFilled(p, 4 * s, ink);
     draw.AddCircleFilled(p, 2.5F * s, gold);
 }
@@ -686,7 +742,8 @@ glm::vec2 landmarks(ImDrawList &draw, Chart const &chart, Continent const &conti
     auto const flag_box = [&](ImVec2 p) {
         return Box{p - ImVec2{5, 29} * icon_unit, p + ImVec2{21, 5} * icon_unit};
     };
-    for (auto pin : pins) {
+    for (std::size_t i = 0; i < pins.size(); ++i) {
+        auto const pin = pins[i];
         auto const anchor = chart.project(pin);
         if (!chart.contains(anchor))
             continue;
@@ -709,7 +766,7 @@ glm::vec2 landmarks(ImDrawList &draw, Chart const &chart, Continent const &conti
         if (hovered && (box.overlaps({mouse, mouse}) ||
                         square(anchor, 5 * icon_unit).overlaps({mouse, mouse})))
             hovered_pin = pin;
-        flag(draw, p, icon_unit);
+        flag(draw, p, icon_unit, pins.size() > 1 ? i + 1 : 0);
     }
     draw.PopClipRect();
     std::ranges::sort(key.places);
@@ -818,6 +875,50 @@ bool draw_paths(ImDrawList &draw, Chart const &chart, Continent const &continent
     return visible;
 }
 } // namespace
+
+void TravelMap::draw_guidance(glm::vec2 player, glm::vec2 heading, float scale) const
+{
+    auto const *viewport = ImGui::GetMainViewport();
+    auto const size = viewport->WorkSize;
+    if (size.x <= 0 || size.y <= 0)
+        return;
+    // Leave room even when all pins lie on the same bearing.
+    float const count = static_cast<float>(pins_.size());
+    constexpr glm::vec2 badge{134, guidance_height};
+    float const unit = std::min({scale, size.x / (std::max(2.F, count) * badge.x),
+                                 size.y / (2 * badge.x + count * badge.y)});
+    auto const cell = badge * unit;
+    auto const indicators = pin_indicators(pins_, player, heading, {size.x, size.y}, cell);
+    auto &draw = *ImGui::GetForegroundDrawList();
+    for (std::size_t i = 0; i < indicators.size(); ++i) {
+        auto const &[center, direction, distance] = indicators[i];
+        auto const p = viewport->WorkPos + ImVec2{center.x, center.y};
+        auto const half = ImVec2{62, 17} * unit;
+        draw.AddRectFilled(p - half, p + half, IM_COL32(31, 27, 26, 238), 7 * unit);
+        draw.AddRect(p - half, p + half, gold, 7 * unit, 1.4F * unit);
+        flag(draw, p + ImVec2{-23, 11} * unit, .85F * unit, pins_.size() > 1 ? i + 1 : 0);
+        auto const label = std::format("{} m", std::lround(distance));
+        auto const font = 20 * unit * std::min(1.F, 58.F / width(label, 20));
+        lettering(draw, p + ImVec2{29, 0} * unit, label, font, paper);
+
+        auto const dial = p - ImVec2{44, 0} * unit;
+        draw.AddCircleFilled(dial, 13 * unit, IM_COL32(32, 65, 93, 255));
+        draw.AddCircle(dial, 13 * unit, gold, 0, unit);
+        if (direction == glm::vec2{}) {
+            draw.AddLine(dial + ImVec2{-6, 0} * unit, dial + ImVec2{-2, 5} * unit, paper,
+                         2.5F * unit);
+            draw.AddLine(dial + ImVec2{-2, 5} * unit, dial + ImVec2{7, -5} * unit, paper,
+                         2.5F * unit);
+            continue;
+        }
+        auto const forward = ImVec2{direction.x, direction.y} * unit;
+        auto const side = ImVec2{-forward.y, forward.x};
+        auto const tip = dial + forward * 11;
+        auto const tail = dial - forward * 7;
+        draw.AddTriangleFilled(tip, tail + side * 7, dial - forward * 3, paper);
+        draw.AddTriangleFilled(tip, dial - forward * 3, tail - side * 7, gold);
+    }
+}
 
 void TravelMap::draw(Continent const &continent, glm::vec2 player, Translations const &text)
 {
