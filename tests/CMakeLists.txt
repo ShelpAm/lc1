@@ -259,7 +259,7 @@ lc1_add_suite(tangent_space lc1_tangent_tests lc1_engine
 lc1_add_suite(game_simulation lc1_game_simulation_tests lc1_game
     SOURCES game-simulation.cpp
     INTEGRATION
-        presentation_interpolation control_transfer_requests_are_consumed_once
+        presentation_interpolation interpolation_identity control_transfer_requests_are_consumed_once
         showcase_collision configured_gravity fixed_rate_and_messages one_shot_inputs independent_players
         equipment_and_tool_messages prepared_attack_input failure_and_shutdown
 )

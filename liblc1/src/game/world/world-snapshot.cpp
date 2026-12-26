@@ -9,6 +9,8 @@
 #include <cassert>
 #include <cmath>
 #include <format>
+#include <glm/gtx/hash.hpp>
+#include <unordered_map>
 
 namespace lc1 {
 CharacterSnapshot const &WorldSnapshot::character(CharacterId id) const
@@ -65,6 +67,26 @@ bool WorldSnapshot::can_manage_equipment(PlayerId player_id, CharacterSnapshot c
                .can_manage_equipment(CharacterId{actor.keyid}, target_id, target_is_player);
 }
 
+namespace {
+// Most entries retain their position. Index only the suffix after an insertion or removal.
+template <class T>
+void interpolate_matching(std::vector<T> const &from, std::vector<T> &to, auto key, auto blend)
+{
+    std::size_t i = 0;
+    for (; i < from.size() && i < to.size() && key(from[i]) == key(to[i]); ++i)
+        blend(from[i], to[i]);
+    if (i == from.size() || i == to.size())
+        return;
+    std::unordered_map<decltype(key(from.front())), T const *> index;
+    index.reserve(from.size() - i);
+    for (auto const &old : std::span{from}.subspan(i))
+        index.emplace(key(old), &old);
+    for (auto &current : std::span{to}.subspan(i))
+        if (auto it = index.find(key(current)); it != index.end())
+            blend(*it->second, current);
+}
+} // namespace
+
 WorldSnapshot interpolate_world(WorldSnapshot const &previous, WorldSnapshot const &current,
                                 float alpha)
 {
@@ -74,34 +96,31 @@ WorldSnapshot interpolate_world(WorldSnapshot const &previous, WorldSnapshot con
     result.simulation_seconds = std::lerp(previous.simulation_seconds, current.simulation_seconds,
                                           static_cast<double>(alpha));
     if (result.campaign && previous.campaign)
-        for (auto &horse : result.campaign->horses) {
-            auto const &older = previous.campaign->horses;
-            auto prev = std::ranges::find(older, horse.keyid, &Horse::keyid);
-            if (prev != older.end() && !horse.rider && !prev->rider) {
-                horse.place(glm::mix(prev->position(), horse.position(), alpha),
-                            prev->yaw + alpha * std::remainder(horse.yaw - prev->yaw, 360.F));
-            }
-        }
-    for (auto &arrow : result.arrows) {
-        auto old = std::ranges::find_if(previous.arrows, [&](Arrow const &a) {
-            return a.shooter == arrow.shooter && a.sequence == arrow.sequence;
+        interpolate_matching(
+            previous.campaign->horses, result.campaign->horses,
+            [](Horse const &h) { return h.keyid; },
+            [alpha](Horse const &prev, Horse &horse) {
+                if (!horse.rider && !prev.rider)
+                    horse.place(glm::mix(prev.position(), horse.position(), alpha),
+                                prev.yaw + alpha * std::remainder(horse.yaw - prev.yaw, 360.F));
+            });
+    interpolate_matching(
+        previous.arrows, result.arrows,
+        [](Arrow const &a) { return glm::u64vec2{a.shooter.value, a.sequence}; },
+        [alpha](Arrow const &old, Arrow &arrow) {
+            arrow.position = glm::mix(old.position, arrow.position, alpha);
+            arrow.velocity = glm::mix(old.velocity, arrow.velocity, alpha);
         });
-        if (old != previous.arrows.end()) {
-            arrow.position = glm::mix(old->position, arrow.position, alpha);
-            arrow.velocity = glm::mix(old->velocity, arrow.velocity, alpha);
-        }
-    }
-    for (auto &tree : result.trees) {
-        auto const old = std::ranges::find(previous.trees, tree.keyid, &Tree::keyid);
-        if (old == previous.trees.end())
-            continue;
-        if (old->instance.cuts == tree.instance.cuts)
-            tree.instance.fall_time =
-                glm::mix(old->instance.fall_time, tree.instance.fall_time, alpha);
-        for (std::size_t i = 0; i < 3; ++i)
-            tree.instance.log_offset[i] =
-                glm::mix(old->instance.log_offset[i], tree.instance.log_offset[i], alpha);
-    }
+    interpolate_matching(
+        previous.trees, result.trees, [](Tree const &t) { return t.keyid; },
+        [alpha](Tree const &old, Tree &tree) {
+            if (old.instance.cuts == tree.instance.cuts)
+                tree.instance.fall_time =
+                    glm::mix(old.instance.fall_time, tree.instance.fall_time, alpha);
+            for (std::size_t i = 0; i < 3; ++i)
+                tree.instance.log_offset[i] =
+                    glm::mix(old.instance.log_offset[i], tree.instance.log_offset[i], alpha);
+        });
     auto prior = previous.characters.begin();
     for (auto &character : result.characters) {
         while (prior != previous.characters.end() && prior->keyid < character.keyid)

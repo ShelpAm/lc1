@@ -32,6 +32,37 @@ std::shared_ptr<lc1::WorldSnapshot const> wait_for(lc1::GameSimulation const &si
     throw std::runtime_error("simulation did not publish the expected state within five seconds");
 }
 
+void interpolation_identity()
+{
+    using namespace lc1;
+    WorldSnapshot from{};
+    from.arrows = {{{1}, 2, {4, 0, 0}, {1, 0, 0}, 1, 1},
+                   {{2}, 2, {6, 0, 0}, {1, 0, 0}, 1, 1},
+                   {{1}, 3, {12, 0, 0}, {3, 0, 0}, 1, 1}};
+    from.campaign.emplace();
+    from.campaign->horses = {{7, 0, 0, 2, 0, 0, 350}, {3, 0, 0, 6, 0, 0, 10}};
+    from.trees = {{5, {}, {.cuts = 1, .fall_time = 1}}, {4, {}, {.cuts = 1, .fall_time = 2}}};
+    auto to = from;
+    std::ranges::reverse(to.arrows);
+    to.arrows[0].position.x = 16;
+    to.arrows[1].position.x = 8;
+    to.arrows[2].sequence = 4;
+    to.arrows[2].position.x = 99;
+    std::ranges::reverse(to.campaign->horses);
+    to.campaign->horses[0].x = 14;
+    to.campaign->horses[1].rider = 1;
+    to.campaign->horses[1].x = 21;
+    std::ranges::reverse(to.trees);
+    to.trees.front().instance.fall_time = 4;
+    auto mid = interpolate_world(from, to, .5F);
+    check(mid.arrows[0].position.x == 14 && mid.arrows[1].position.x == 7 &&
+              mid.arrows[2].position.x == 99,
+          "match projectiles by shooter and sequence and keep new shots intact");
+    check(mid.campaign->horses[0].x == 10 && mid.campaign->horses[1].x == 21 &&
+              mid.trees.front().instance.fall_time == 3,
+          "horse and tree interpolation follows identity and mount transitions");
+}
+
 void presentation_interpolation()
 {
     lc1::GameWorld world{lc1::Save{fixtures / "saves/01"}, dialog_catalog, fixtures};
