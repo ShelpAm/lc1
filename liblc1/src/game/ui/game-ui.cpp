@@ -1356,7 +1356,9 @@ std::vector<ScreenTextItem> GameUi::screen_labels(WorldSnapshot const &world, Pl
     };
     auto const metrics = text::measure_text(atlas, runtime_info.text, runtime_info.line_height,
                                             runtime_info.max_width);
-    runtime_info.position = {w - metrics.width - margin, margin};
+    float const runtime_top =
+        gameplay_enabled() && !map_.pins().empty() ? TravelMap::guidance_height * scale : margin;
+    runtime_info.position = {w - metrics.width - margin, runtime_top};
     labels.push_back(std::move(runtime_info));
 
     // Leave the top centre clear for the health bar.
@@ -1364,8 +1366,9 @@ std::vector<ScreenTextItem> GameUi::screen_labels(WorldSnapshot const &world, Pl
     auto add_hud = [&](std::string message) {
         if (message.empty())
             return;
-        float const available =
-            y < margin + metrics.height ? std::max(1.F, width - metrics.width - margin) : width;
+        float const available = y < runtime_top + metrics.height
+                                    ? std::max(1.F, width - metrics.width - margin)
+                                    : width;
         labels.push_back({.text = std::move(message),
                           .position = {margin, y},
                           .line_height = hud_height,
@@ -1580,11 +1583,20 @@ void GameUi::gameplay_feedback(GameUiContext const &info)
     auto const *viewport = ImGui::GetMainViewport();
     auto const &party = world.party(actor.party_id);
     auto const &player = world.players.at(info.player_id);
+    float top = 12 * ui_scale_;
+    float bottom = 18 * ui_scale_;
+    if (gameplay_enabled() && !map_.pins().empty()) {
+        auto const position = actor.pose.position();
+        auto const heading = info.player_view.camera().heading();
+        auto const scale = ui_scale_ / default_ui_scale;
+        map_.draw_guidance({position.x, position.z}, {heading.x, heading.z}, scale);
+        top = bottom = TravelMap::guidance_height * scale;
+    }
     if (!command_overlay() && !player.dialog && !player.service && !actor.dead && !detained &&
         party.leader() == player.character_id && (selection_ || !party.formations().empty())) {
         auto const &labels = text_.formation;
         ImGui::SetNextWindowPos({viewport->WorkPos.x + viewport->WorkSize.x * .5F,
-                                 viewport->WorkPos.y + viewport->WorkSize.y - 18 * ui_scale_},
+                                 viewport->WorkPos.y + viewport->WorkSize.y - bottom},
                                 ImGuiCond_Always, {.5F, 1});
         ImGui::SetNextWindowBgAlpha(.8F);
         if (ImGui::Begin("##groups", nullptr,
@@ -1623,7 +1635,7 @@ void GameUi::gameplay_feedback(GameUiContext const &info)
         ImGui::End();
     }
     ImGui::SetNextWindowPos(
-        {viewport->WorkPos.x + viewport->WorkSize.x * .5F, viewport->WorkPos.y + 12 * ui_scale_},
+        {viewport->WorkPos.x + viewport->WorkSize.x * .5F, viewport->WorkPos.y + top},
         ImGuiCond_Always, {.5F, 0});
     auto const &feedback = player.feedback;
     if (hit_seconds_ > 0 && !actor.dead && !detained) {

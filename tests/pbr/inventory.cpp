@@ -525,7 +525,42 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
     capture_page("map-pin-region");
     tap(lc1::Key::Tab);
     tap(lc1::Key::O);
-    draw_page();
+    check(ui.gameplay_enabled(), "closing the map with pins returns to the gameplay HUD");
+    auto const original_position = wearer.pose.position();
+    auto capture_guidance = [&](glm::vec2 point, std::string_view file) {
+        wearer.pose.world_transform.position = {point.x, original_position.y, point.y};
+        capture_page(file);
+    };
+    // Stand between the flags, then step past one so both arrows share the same bearing.
+    capture_guidance(glm::mix(center_pin, offset_pin, .3F), "map-guidance");
+    capture_guidance(center_pin - glm::normalize(offset_pin - center_pin) * 150.F,
+                     "map-guidance-turn");
+    capture_guidance(center_pin, "map-guidance-arrival");
+    wearer.pose.world_transform.position = original_position;
+    {
+        auto const saved_view = player_view;
+        player_view.set_aspect_ratio(1280.F / 900);
+        auto pose = wearer.pose;
+        pose.relative_look_pitch = -22;
+        player_view.toggle(pose);
+        player_view.toggle(pose);
+        auto view = player_view.camera();
+        presentation.update(0, {.camera_position = view.position()});
+        auto view_frame = renderer.make_frame_resources(presentation.object_capacity());
+        draw_page();
+        auto output = presentation.output();
+        output.encoding = lc1::OutputEncoding::Srgb;
+        auto picture = capture(
+            device, renderer, view_frame, view, presentation.scene(), {1280, 900}, output,
+            vk::Format::eR8G8B8A8Unorm,
+            {.font = &presentation.font(),
+             .world = {},
+             .screen = ui.screen_labels(state, lc1::PlayerId{1}, presentation, {1280, 900})},
+            nullptr, overlay);
+        save_capture(picture, "artifacts/map-guidance-view-zh-CN.ppm");
+        player_view = saved_view;
+        presentation.update(0, {.first_person = true});
+    }
     tap(lc1::Key::O);
     if (ui.map().regional())
         tap(lc1::Key::Tab);
