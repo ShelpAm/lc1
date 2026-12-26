@@ -337,6 +337,28 @@ void GameWorld::load(Save const &save)
         }
     }
     std::ranges::sort(traders_);
+    if (campaign_) {
+        update_journal();
+        // Legacy contracts had no issuer. Assign a living merchant once, before play resumes.
+        for (auto &quest : campaign_->journal.value()) {
+            if (quest.kind != QuestKind::Bounty || quest.issuer || quest.closed())
+                continue;
+            auto const &camp = *parties_.at(quest.target).raid_zone();
+            auto nearest = std::numeric_limits<float>::max();
+            for (auto const &market : campaign_->markets) {
+                auto const &vendor = character({market.vendor});
+                if (vendor.dead() || !vendor.ai_controller() || quest.actor == market.vendor)
+                    continue;
+                auto const pos = vendor.position();
+                auto const distance =
+                    glm::distance(glm::vec2{camp.x, camp.z}, glm::vec2{pos.x, pos.z});
+                if (distance < nearest) {
+                    nearest = distance;
+                    quest.issuer = market.vendor;
+                }
+            }
+        }
+    }
     spdlog::info("[world] ready continent={} characters={} players={} controllers={} elapsed_ms={}",
                  continent_.identity().id, characters_.size(), players_.size(), controllers_.size(),
                  std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -565,6 +587,8 @@ bool GameWorld::remove_npc(CharacterId id)
         for (auto &horse : state.horses)
             if (horse.owner == id.value)
                 horse.owner = horse.rider = 0;
+        std::erase_if(state.journal.value(),
+                      [&](auto const &quest) { return quest.actor == id.value; });
         std::erase_if(state.reports,
                       [&](auto &r) { return r.witness == id.value || r.subject == id.value; });
         std::erase_if(state.wounded, [&](auto &w) { return w.person == id.value; });
@@ -1485,11 +1509,20 @@ GameWorld::process_interactions(float delta_seconds, std::span<Character *const>
         else if (auto *dialog = dialogs_.find(actor)) {
             if (input.interact)
                 dialogs_.interrupt(actor);
+            else if (auto const *offer = dialog->bounty_request(actor, input.response_index)) {
+                auto const result = apply_bounty(actor, *dialog->target(), *offer, collision);
+                dialog->resolve_bounty(result == ActionResult::Done);
+                if (result != ActionResult::Done)
+                    player.feedback.show(result);
+            }
             else
                 dialog->respond(actor, input.response_index);
         }
         else if (input.interact && player.interaction_target) {
-            player.interaction_target->interactable()->interact(actor);
+            auto &target = *player.interaction_target;
+            target.interactable()->interact(actor);
+            if (auto *conversation = dialogs_.find(actor); campaign_ && conversation)
+                discuss_bounties(*conversation, collision);
         }
         dialog_players.push_back(
             {&actor, input.view.keyboard_enabled && actor.accepts_ambient_requests()});
@@ -1603,6 +1636,8 @@ void GameWorld::update(float delta_seconds, std::map<PlayerId, PlayerControls> c
             party.update_service(
                 hours, [this](CharacterId id) -> Character & { return character(id); }, parties_);
     dialogs_.update(delta_seconds, active_, dialog_players, by_x);
+    if (campaign_)
+        update_journal();
 }
 
 } // namespace lc1

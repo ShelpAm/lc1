@@ -237,10 +237,12 @@ class GameWorld {
     ActionResult buy_horse(Character &actor, Character &vendor);
     ActionResult manage_farm(Character &actor, Character &vendor, Holding &market,
                              SocialAction action);
-    ActionResult apply_outpost(Character &actor, SocialRequest request, Character *broker);
+    ActionResult apply_bounty(Character &actor, Character const &issuer, DialogBounty const &offer,
+                              WorldCollision const &collision);
+    void discuss_bounties(Dialog &dialog, WorldCollision const &collision);
     ActionResult ransom(Character &actor, Character &other, Character &broker);
     ActionResult apply_nearby(Character &actor, Character &other, SocialRequest request);
-    OutpostView outpost_view(Character const &actor, Outpost const &camp, bool at_market) const;
+    OutpostView outpost_view(Character const &actor, Outpost const &camp) const;
     CampaignView campaign_view(Character const &actor,
                                std::span<CharacterSnapshot const> nearby) const;
     ActionResult market_status(Character const &actor, Character const &vendor) const;
@@ -255,6 +257,8 @@ class GameWorld {
     bool garrison(Party const &owner, RaidZone const &zone) const;
     std::optional<glm::vec3> beside_horse(Character const &actor, bool buying) const;
     void advance_campaign(double from, double to);
+    Quest &open_quest(unsigned actor, QuestKind kind, unsigned target, unsigned reward);
+    void update_journal();
     void market_day(Character &vendor, Holding const &market, unsigned day);
     std::optional<TradePrice> local_price(Character const &vendor, Holding const &market,
                                           game::ResourceDefinition const &item) const;

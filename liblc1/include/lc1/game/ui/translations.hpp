@@ -322,6 +322,14 @@ struct FormationText {
     std::string face, strict, flexible;
 };
 
+struct JournalText {
+    std::string title, active, leads, completed, lapsed, empty, date;
+    std::string bounty, delivery, farm;
+    std::string bounty_lead, delivery_lead, farm_lead;
+    std::string accepted, cleared, secured, raided, lost, paid;
+    std::string shortage, delivered, restocked, purchased, expanded;
+};
+
 struct GuideText {
     std::string title, factions, search, hint, custody, released, hurt, empty_ammo, fine, paid,
         health, guard, nearby, crime, change, opinion, cut;
@@ -351,6 +359,7 @@ struct Translations {
     MapText map;
     ConstructionText construction;
     GuideText guide;
+    JournalText journal;
     FormationText formation;
     MenuText menu;
     SettingsText settings;

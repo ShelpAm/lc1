@@ -141,7 +141,12 @@ class Dialog {
 
     DialogLine line(std::string_view dialog_id) const;
 
-    std::size_t response_count() const { return state_.visible_choices.size(); }
+    // The world supplies offers only for player-initiated conversations with a merchant.
+    void offer_bounties(std::vector<DialogBounty> offers);
+    DialogBounty const *bounty_request(Character const &actor, int response_index) const;
+    void resolve_bounty(bool success);
+
+    std::size_t response_count() const;
 
     Bulletin bulletin() const;
     std::string_view current_node_id() const;
@@ -151,6 +156,7 @@ class Dialog {
     void clear();
 
   private:
+    std::span<std::string_view const> bounty_choices() const;
     Character *participant(DialogRole role) const;
     bool available(DialogChoice const &choice) const;
     void enter(std::string_view node_id);
@@ -165,6 +171,8 @@ class Dialog {
         Character *target{};
         Character *talker{};
         std::vector<DialogDetail> details;
+        std::vector<DialogBounty> bounties;
+        std::optional<std::size_t> bounty_index;
         std::uint32_t salvage_quantity{1}, salvage_held{}, salvage_reward{};
     };
 

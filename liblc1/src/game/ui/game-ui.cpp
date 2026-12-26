@@ -1693,6 +1693,8 @@ void GameUi::panel_keys(GameInputRouter const &router)
         map_.recenter();
     else if (router.pressed(GameAction::ClosePlayerInfo))
         player_info_opened_ = false;
+    else if (router.pressed(GameAction::ToggleJournal))
+        toggle_player_info(Page::Journal);
     else if (router.pressed(GameAction::ToggleGuide))
         toggle_player_info(Page::Guide);
     else if (router.pressed(GameAction::ToggleRelations))
@@ -1734,7 +1736,8 @@ void GameUi::player_info(GameUiContext const &info, GameUiActions &actions)
     PanelText const labels{text_.character, text_.inventory, info.presentation.dialogs(language_),
                            text_.save.cancel};
     std::string const campaign_title = language_ == Language::English ? "Campaign" : "征途";
-    auto const &title = page_ == Page::Campaign    ? campaign_title
+    auto const &title = page_ == Page::Journal     ? text_.journal.title
+                        : page_ == Page::Campaign  ? campaign_title
                         : page_ == Page::Guide     ? text_.guide.title
                         : page_ == Page::Relations ? text_.debug.relations
                         : page_ == Page::Factions  ? text_.guide.factions
@@ -1755,6 +1758,8 @@ void GameUi::player_info(GameUiContext const &info, GameUiActions &actions)
         tab(Page::Factions, guide.factions);
         ImGui::SameLine();
         tab(Page::Guide, guide.title);
+        ImGui::SameLine();
+        tab(Page::Journal, text_.journal.title);
         if (info.world.campaign) {
             ImGui::SameLine();
             tab(Page::Campaign, campaign_title);
@@ -1772,7 +1777,9 @@ void GameUi::player_info(GameUiContext const &info, GameUiActions &actions)
         };
         using enum SocialAction;
 
-        if (page_ == Page::Guide) {
+        if (page_ == Page::Journal)
+            journal(info);
+        else if (page_ == Page::Guide) {
             ImGui::InputTextWithHint("##guide", guide.search.c_str(), guide_search_.data(),
                                      guide_search_.size());
             std::string_view query{guide_search_.data()};
@@ -1933,9 +1940,11 @@ void GameUi::player_info(GameUiContext const &info, GameUiActions &actions)
             }
             ImGui::SeparatorText(en ? "Outposts" : "据点");
             ImGui::TextWrapped(
-                en ? "Take contracts at a market. Defeat the raiders, claim their camp and return "
-                     "for payment. Station troops for daily income."
-                   : "在市场接委托，清剿后进入营地占领，返回市场领赏。驻军每天获得收入。");
+                en ? "Ask a merchant about bounties [F]. Claim the camp and return to the same "
+                     "merchant to choose Collect bounty. Station troops for daily income."
+                   : "面向商人按 F "
+                     "询问悬赏。占领据点后，找原发单人谈悬赏，选择「领取赏金」。驻军每天获得收入"
+                     "。");
             if (ImGui::BeginTable("camps", 5,
                                   ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
                 ImGui::TableSetupColumn(en ? "Camp (X, Z)" : "据点 (X, Z)");
@@ -1964,13 +1973,8 @@ void GameUi::player_info(GameUiContext const &info, GameUiActions &actions)
                     if (camp.reward)
                         ImGui::Text("%u", camp.reward);
                     ImGui::TableNextColumn();
-                    if (camp.commission)
-                        command(en ? "Accept" : "接取", Commission, camp.party);
-                    if (camp.accepted) {
+                    if (camp.accepted)
                         ImGui::TextColored(accent, "%s", en ? "Accepted" : "已接取");
-                        if (camp.collect)
-                            command(en ? "Collect" : "领赏", Collect, camp.party);
-                    }
                     if (camp.claim == ActionResult::Done)
                         command(en ? "Claim" : "占领", Claim, camp.party);
                 }

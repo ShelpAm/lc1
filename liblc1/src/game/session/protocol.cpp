@@ -15,7 +15,7 @@
 
 namespace lc1::net {
 namespace {
-// Protocol v4 uses little-endian scalars, 32-bit lengths and declaration order.
+// Protocol v5 uses little-endian scalars, 32-bit lengths and declaration order.
 // Never copy aggregate memory, padding, handles or the object behind a raw pointer.
 static_assert(std::endian::native == std::endian::little && sizeof(std::size_t) == 8);
 
@@ -432,13 +432,16 @@ Bytes SnapshotStream::encode(std::shared_ptr<WorldSnapshot const> current, Playe
     fields.bytes.reserve(world.size());
     fields(s.tick, s.simulation_seconds, s.world_hours, rate);
     fields(s.relations);
-    if (s.campaign && !s.campaign->horses.empty()) {
+    if (s.campaign && (!s.campaign->horses.empty() || !s.campaign->journal.value().empty())) {
         auto campaign = *s.campaign;
         // A mounted model uses the rider's detailed pose. The owner also needs
         // their dismounted horse's location in the campaign panel.
         std::erase_if(campaign.horses, [&](Horse const &horse) {
             return !view.self ||
                    (horse.owner != view.self->keyid && !view.nearby(horse.x, horse.z));
+        });
+        std::erase_if(campaign.journal.value(), [&](Quest const &quest) {
+            return !view.self || quest.actor != view.self->keyid;
         });
         fields(true, campaign);
     }

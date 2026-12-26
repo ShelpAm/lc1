@@ -42,6 +42,27 @@ void dialog_glyphs()
           "same quote shows held, required and missing counts in both languages");
     check(english.response(line, "forge") != chinese.response(line, "forge"),
           "both clients resolve the same choice independently");
+    line.bounty = DialogBounty{217, 5, 15, -34, 48};
+    for (auto const *messages : {&english, &chinese}) {
+        auto const offer = messages->speech(line);
+        for (auto const *number : {"217", "-34", "48", "15"})
+            check(offer.contains(number), "bounty quotes include the camp, location and reward");
+    }
+    check(english.response(line, "bounty_accept") != chinese.response(line, "bounty_accept"),
+          "merchants offer a localized choice to accept");
+    line.bounty->status = DialogBounty::Status::Payable;
+    check(english.response(line, "bounty_collect") != chinese.response(line, "bounty_collect"),
+          "a payable bounty has a localized collection reply");
+    for (auto const *messages : {&english, &chinese}) {
+        line.bounty->status = DialogBounty::Status::Payable;
+        auto const payment = messages->speech(line);
+        line.bounty->status = DialogBounty::Status::Paid;
+        auto const receipt = messages->speech(line);
+        check(payment != receipt && payment.contains("217") && payment.contains("15") &&
+                  receipt.contains("217") && receipt.contains("15"),
+              "the payment prompt and receipt both identify the camp and amount");
+    }
+    line.bounty.reset();
     line.details.clear();
     line.details.emplace_back(DialogWages{11, 22});
     line.details.emplace_back(

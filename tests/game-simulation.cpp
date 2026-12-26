@@ -17,7 +17,9 @@
 #include <limits>
 #include <ranges>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
+#include <utility>
 
 namespace tests {
 template <typename Predicate>
@@ -689,6 +691,84 @@ void client_views()
     check(host->players.at(leader.player_id()).dialog &&
               host->players.at(member.player_id()).input_sequence == nod,
           "client views leave the host snapshot intact");
+}
+
+void journal_snapshot()
+{
+    using namespace lc1;
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.example = 0;
+    // A companion merchant with the existing four answers also exercises the fifth reply.
+    for (auto &actor : data.characters) {
+        if (actor.keyid == 100025)
+            actor.x = 40;
+        if (actor.keyid == 2) {
+            actor.x = 0;
+            actor.z = 62;
+            actor.bag = {{game::grain.keyid, 1}};
+        }
+    }
+    data.parties.push_back({4, 1, 0, {}, {}});
+    data.parties.back().raid_zone = RaidZone{0, 64, 5};
+    data.parties.push_back({5, 1, 0, {}, {}});
+    data.parties.back().raid_zone = RaidZone{40, 64, 5};
+    data.session.campaign = Campaign{.hour = 9,
+                                     .markets = {{2, 0, 0, 0, 0}},
+                                     .camps = {{4, 1, 1, 19, 0}, {5, 1, 1, 11, 0}},
+                                     .reports = {},
+                                     .wounded = {},
+                                     .horses = {}};
+    data.session.campaign->journal.value().push_back(
+        {1, QuestKind::Bounty, 4, 19, {{QuestStage::Accepted, 7}, {QuestStage::Secured, 8}}, 2});
+    data.session.campaign->journal.value().push_back(
+        {1, QuestKind::Bounty, 5, 11, {{QuestStage::Accepted, 7}, {QuestStage::Secured, 8}}, 2});
+    Save::write(slot.directory(), data);
+    GameServer server{slot.directory(), dialog_catalog, fixtures};
+    GameClient client{server.endpoint(), fixtures, dialog_catalog};
+    check(client.presentation_snapshot().campaign->journal.value().empty(),
+          "unbound clients receive no character's journal");
+    auto const bound = select_character(client, {1});
+    auto const id = client.player_id();
+    auto const coins = bound.player(id).bag.quantity_of(game::moneta.keyid);
+    auto submit = [&](PlayerControls controls) {
+        auto const sequence = client.send({.controls = std::move(controls)});
+        return wait_frame(client, [&](auto const &frame) {
+            return frame.players.at(id).input_sequence == sequence;
+        });
+    };
+    auto reply = [&](WorldSnapshot const &frame, std::string_view choice) {
+        auto const &dialog = frame.players.at(id).dialog;
+        check(dialog.has_value(), "client receives the merchant conversation");
+        auto const &options = dialog->responses;
+        auto const it = std::ranges::find(options, choice);
+        check(it != options.end(), "the requested bounty reply reaches the client");
+        return submit({.response_index = static_cast<int>(it - options.begin())});
+    };
+    auto const greeting = submit({.interact = true});
+    auto const terms = reply(greeting, "bounty_ask");
+    auto const &speech = terms.character({2}).speech;
+    check(speech && speech->bounty && speech->bounty->status == DialogBounty::Status::Payable &&
+              speech->bounty->camp == 4 && speech->bounty->reward == 19 &&
+              terms.player(id).bag.quantity_of(game::moneta.keyid) == coins,
+          "the client sees the earned bounty before choosing to collect");
+    auto const paid = reply(terms, "bounty_collect");
+    auto const &receipt = paid.character({2}).speech;
+    auto const &journal = paid.campaign->journal.value();
+    check(receipt && receipt->bounty && receipt->bounty->status == DialogBounty::Status::Paid &&
+              paid.player(id).bag.quantity_of(game::moneta.keyid) == coins + 19 &&
+              journal.size() == 2 && journal.front().issuer == 2 &&
+              !journal.front().notes.empty() && journal.front().notes.front().hour == 7 &&
+              journal.front().notes.back().stage == QuestStage::Paid,
+          "payment, receipt and dated quest history arrive together over TCP");
+    check(!journal.back().closed() && paid.campaign->camps.back().contractor == 1 &&
+              paid.campaign->camps.back().reward == 11,
+          "another payable contract with the same merchant remains outstanding");
+    submit({.interact = true});
+    auto const other = select_character(client, {100024});
+    check(other.campaign->journal.value().empty() &&
+              !server.simulation().snapshot()->campaign->journal.value().empty(),
+          "switching characters clears personal notes on the client only");
 }
 
 void selection_messages()

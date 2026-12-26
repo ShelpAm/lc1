@@ -138,6 +138,12 @@ DialogPresentation::DialogPresentation(DialogCatalog const &catalog,
         prepare(*label, {}, codepoints_, label_path);
     prepare(t.robbery, {"minutes", "trader", "raider", "x", "z", "coins", "source"}, codepoints_,
             label_path);
+    prepare(t.bounty_offer, {"camp", "x", "z", "defenders", "reward"}, codepoints_, label_path);
+    for (auto *label : {&t.bounty_accepted, &t.bounty_payable, &t.bounty_paid})
+        prepare(*label, {"camp", "reward"}, codepoints_, label_path);
+    for (auto *label : {&t.bounty_ask, &t.bounty_accept, &t.bounty_next, &t.bounty_previous,
+                        &t.bounty_back, &t.bounty_collect, &t.bounty_unavailable})
+        prepare(*label, {}, codepoints_, label_path);
     prepare(t.hunt, {"raider", "x", "z", "reward"}, codepoints_, label_path);
     prepare(t.earned, {"raider", "reward"}, codepoints_, label_path);
     prepare(t.supply, {"fee"}, codepoints_, label_path);
@@ -192,11 +198,39 @@ std::string DialogPresentation::talk(std::string_view target) const
 
 std::string DialogPresentation::response(DialogLine const &line, std::string const &choice) const
 {
+    if (choice == "bounty_ask")
+        return labels_.bounty_ask;
+    if (line.bounty) {
+        if (choice == "bounty_accept")
+            return labels_.bounty_accept;
+        if (choice == "bounty_collect")
+            return labels_.bounty_collect;
+        if (choice == "bounty_next")
+            return labels_.bounty_next;
+        if (choice == "bounty_previous")
+            return labels_.bounty_previous;
+        return labels_.bounty_back;
+    }
     return expand(scripts_.at(line.dialog_id).at(line.node_id).choices.at(choice), line);
 }
 
 std::string DialogPresentation::speech(DialogLine const &line) const
 {
+    if (line.bounty) {
+        auto const &offer = *line.bounty;
+        if (offer.status == DialogBounty::Status::Unavailable)
+            return labels_.bounty_unavailable;
+        if (offer.status != DialogBounty::Status::Offered) {
+            auto const &text =
+                offer.status == DialogBounty::Status::Payable ? labels_.bounty_payable
+                : offer.status == DialogBounty::Status::Paid  ? labels_.bounty_paid
+                                                              : labels_.bounty_accepted;
+            return std::vformat(text, std::make_format_args(offer.camp, offer.reward));
+        }
+        auto const x = std::lround(offer.x), z = std::lround(offer.z);
+        return std::vformat(labels_.bounty_offer,
+                            std::make_format_args(offer.camp, x, z, offer.defenders, offer.reward));
+    }
     if (!line.choice_id.empty())
         return response(line, line.choice_id);
     auto result = expand(scripts_.at(line.dialog_id).at(line.node_id).text, line);

@@ -583,6 +583,18 @@ void Save::validate_references()
                 throw Error("invalid campaign outpost {}", camp.party);
             role(camp.contractor);
         }
+        for (auto const &quest : state->journal.value()) {
+            character(quest.actor, "quest");
+            bool const known =
+                quest.kind == QuestKind::Bounty
+                    ? std::ranges::contains(state->camps, quest.target, &Outpost::party)
+                    : state->market(quest.target) != nullptr;
+            if (!known || (quest.issuer && !state->market(quest.issuer)) || quest.notes.empty() ||
+                std::ranges::any_of(quest.notes,
+                                    [&](auto const &note) { return !valid_hour(note.hour); }))
+                throw Error("invalid quest for character {} and target {}", quest.actor,
+                            quest.target);
+        }
         for (auto &r : state->reports) {
             character(r.witness, "witness");
             character(r.subject, "subject");

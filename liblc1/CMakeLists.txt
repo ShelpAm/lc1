@@ -256,6 +256,7 @@ add_library(lc1_game STATIC
     src/game/session/game-session.cpp
     src/game/ui/dialog-presentation.cpp
     src/game/ui/game-ui.cpp
+    src/game/ui/journal.cpp
     src/game/ui/travel-map.cpp
     src/game/ui/music-browser.cpp
 )

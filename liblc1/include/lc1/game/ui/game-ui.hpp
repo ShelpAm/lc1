@@ -92,7 +92,7 @@ class GameUi {
 
     void start_game();
 
-    enum class Page { Character, Relations, Factions, Guide, Campaign };
+    enum class Page { Character, Relations, Factions, Guide, Campaign, Journal };
     void toggle_player_info(Page page = Page::Character);
     void panel_keys(GameInputRouter const &router);
 
@@ -187,6 +187,7 @@ class GameUi {
 
     void gameplay_feedback(GameUiContext const &info);
     void player_info(GameUiContext const &info, GameUiActions &actions);
+    void journal(GameUiContext const &info);
     void load_language(Language language);
     void persist_settings() const;
 
@@ -211,6 +212,7 @@ class GameUi {
     bool player_info_opened_ = false;
     Page page_ = Page::Character;
     std::array<char, 96> character_search_{};
+    std::optional<std::size_t> selected_quest_;
     std::array<char, 96> guide_search_{};
     unsigned topic_ = 0;
     std::uint32_t chest_item_ = 0;

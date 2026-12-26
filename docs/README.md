@@ -38,6 +38,7 @@ lc1 是 C++23 / Vulkan 1.4 的 RPG / 策略沙盒原型。已有可行走大陆�
 | 规划玩家建造、营地、村庄与城防 | [建造与聚落](game-design/construction.md) | [动态建筑](technical-design/construction.md)、[分阶段验收](roadmap/construction.md#分阶段验收) |
 | 查看地形挖填、坍塌与水循环的需求和进度 | [可编辑地形](technical-design/continent.md#可编辑地形) | [角色物理](technical-design/physics.md)、[地形存档](technical-design/save-data.md#地形编辑) |
 | 编队、阵型和战术指挥 | [编队操作](game-design/party.md#编队操作) | [角色与战斗](technical-design/character.md)、[存档](technical-design/save-data.md) |
+| 修改任务笔记和据点悬赏 | [征途](game-design/campaign.md#任务笔记) | [对话接单和领赏](technical-design/dialog.md#据点悬赏)、[存档](technical-design/save-data.md#征途) |
 | 修改对话、招募、跟随 | [对话与招募](technical-design/dialog.md) | [存档格式](technical-design/save-data.md) |
 | 修改存档或内容数据 | [存档格式与装配](technical-design/save-data.md) | [对话目录](technical-design/dialog.md) |
 | 理解渲染调用链 | [项目 Vulkan 入门](technical-design/vulkan-minimal.md) | [Vulkan 分层](technical-design/vulkan-layers.md)、[RenderGraph](technical-design/render-graph.md) |
