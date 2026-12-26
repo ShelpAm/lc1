@@ -24,8 +24,8 @@ PlayerCharacterController::PlayerCharacterController(PlayerControls const &input
 {
 }
 
-CharacterIntent PlayerCharacterController::direct(Character const &character, glm::vec2 movement,
-                                                  glm::vec2 look_delta,
+CharacterIntent PlayerCharacterController::direct(CharacterPose const &character,
+                                                  glm::vec2 movement, glm::vec2 look_delta,
                                                   std::optional<glm::vec2> restored_angles)
 {
     if (!finite(movement) || !finite(look_delta))
@@ -108,25 +108,53 @@ PlayerControls PlayerCharacterController::read_input(GameInputRouter const &inpu
             .response_index = frame.keyboard_enabled ? response_index(input) : -1};
 }
 
+void PlayerCharacterInput::merge_previous(PlayerCharacterInput const &previous)
+{
+    if (!view_changed) {
+        look_delta += previous.look_delta;
+        view_changed = previous.view_changed;
+        restored_first_person_angles = previous.restored_first_person_angles;
+    }
+}
+
+CharacterIntent PlayerCharacterInput::movement_intent(CharacterPose const &pose,
+                                                      glm::vec2 movement) const
+{
+    bool const enabled = keyboard_enabled || mouse_enabled;
+    CharacterIntent intent;
+    if (mode != ViewMode::Oblique) {
+        if (enabled || view_changed || look_delta != glm::vec2{})
+            intent = PlayerCharacterController::direct(pose, movement, look_delta,
+                                                       view_changed ? restored_first_person_angles
+                                                                    : std::nullopt);
+    }
+    else {
+        if (enabled)
+            intent = PlayerCharacterController::oblique(movement, view_heading);
+        if (view_changed)
+            intent.look = glm::vec2{};
+    }
+    return intent;
+}
+
+CharacterIntent PlayerCharacterInput::preview(CharacterPose &pose, glm::vec2 movement) const
+{
+    auto intent = movement_intent(pose, movement);
+    if (intent.body_yaw)
+        pose.world_transform.rotation.y = std::remainder(*intent.body_yaw, 360.F);
+    if (intent.look) {
+        pose.relative_look_yaw = intent.look->x;
+        pose.relative_look_pitch = intent.look->y;
+    }
+    return intent;
+}
+
 CharacterIntent PlayerCharacterController::decide(float)
 {
     auto const &character = this->character();
     auto const &[look_delta, keyboard_enabled, mouse_enabled, mode, view_changed,
                  restored_first_person_angles, view_heading] = input_->view;
-    auto const movement = input_->movement;
-    bool const enabled = keyboard_enabled || mouse_enabled;
-    CharacterIntent intent;
-    if (mode != ViewMode::Oblique) {
-        if (enabled || view_changed || look_delta != glm::vec2{})
-            intent = direct(character, movement, look_delta,
-                            view_changed ? restored_first_person_angles : std::nullopt);
-    }
-    else {
-        if (enabled)
-            intent = oblique(movement, view_heading);
-        if (view_changed)
-            intent.look = glm::vec2{};
-    }
+    auto intent = input_->view.movement_intent(character, input_->movement);
     intent.gait = input_->gait;
     intent.crouch = input_->crouch;
     bool const gestures = character.control_style() == ControlStyle::Gestures;

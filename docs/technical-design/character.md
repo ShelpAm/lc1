@@ -208,7 +208,7 @@ base 在每次决策时查询绑定的只读 `DialogSystem`；对话期间只朝
 `ObliqueCameraController` 管理斜俯视的跟随、锁定、回中优先级和缩放，`ThirdPersonCameraController` 处理跟随距离和遮挡，
 `FirstPersonCameraController` 保存切回第一人称时要恢复的观察角，并根据角色姿态和可选的 `Eyes` 挂点计算镜头。
 M 切换只改变视角状态，身体/观察角由下一个模拟 tick 的 intent 更新；
-切换帧丢弃观察位移。主线程从已完成 tick 的快照跟随角色，不直接修改模拟中的玩家。
+切换帧丢弃观察位移。主线程从[本地预测与校正](simulation/network-sync.md#本地预测与校正)后的表现快照跟随角色，不直接修改模拟中的玩家。
 每个到期角色在决策阶段最多调用一次 controller。模拟层暂存返回的 Intent，等全部决定完成后才处理换装请求、执行 `Character::execute()` 和移动。受击硬直期间保留已有目标偏好的原到期时间，仍可维持视线接触，AI 不预订接战位置、不发出换装或攻击请求。远处固定刺击也直接消费本次 Intent。独立角色测试可用 `Character::update()` 连续完成一次决策和执行。
 控制器通过 `controller.possess(character)` 绑定只读角色借用，随后调用 `decide(delta_seconds)`，不再逐帧传入角色。
 `GameWorld` 统一拥有控制器，`Character` 仅保存可空的非拥有指针。

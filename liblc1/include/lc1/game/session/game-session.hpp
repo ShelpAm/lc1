@@ -7,7 +7,7 @@
 #include "lc1/game/ui/music-browser.hpp"
 #include "lc1/game/world/world-presentation.hpp"
 #include "lc1/vk/render/volumetric-clouds.hpp"
-#include <memory>
+#include <optional>
 
 namespace lc1 {
 
@@ -20,17 +20,16 @@ struct HostRequests {
     std::optional<TerrainEdit> terrain_edit;
 };
 
-// Application keeps the device, window, content and client backend alive until the
+// Application keeps the device and window alive until the
 // session is destroyed, and waits for submitted GPU work before teardown.
 class GameSession {
   public:
     // `clouds` is the renderer's live cloud configuration: the session enables the
     // layer for the game and the debug panel edits it. Application keeps it alive.
     GameSession(Device const &device, std::filesystem::path const &asset_root,
-                std::filesystem::path const &presentation_root, std::unique_ptr<GameClient> client,
-                Continent const &continent, DialogCatalog const &dialogs, std::string current_save,
-                OutputSettings output, Window *window, CloudSettings &clouds,
-                std::filesystem::path const &ui_settings_file);
+                std::filesystem::path const &presentation_root, GameClient client,
+                std::optional<std::string> current_save, OutputSettings output, Window *window,
+                CloudSettings &clouds, GameUi ui);
 
     GameSession(GameSession const &) = delete;
     GameSession &operator=(GameSession const &) = delete;
@@ -81,15 +80,14 @@ class GameSession {
     std::string last_input_;
     // Owners precede borrowers: presentation reads the local snapshot, music borrows the audio
     // context.
-    std::unique_ptr<GameClient> client_;
-    Continent const *continent_; // Non-null, immutable content outlives the session.
+    GameClient client_;
     WorldSnapshot snapshot_;
     WorldPresentation world_presentation_;
     PlayerView player_view_;
     MusicBrowser music_;
     GameUi ui_;
 
-    std::string current_save_;
+    std::optional<std::string> current_save_;
     std::vector<std::string> saves_;
 
     float stationary_input_seconds_ = 0;

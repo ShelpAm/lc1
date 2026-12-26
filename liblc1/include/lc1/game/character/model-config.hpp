@@ -3,7 +3,7 @@
 #include "lc1/game/character/character-animation.hpp"
 #include "lc1/scene/animation.hpp"
 #include "lc1/scene/model-definition.hpp"
-#include "lc1/vk/render/material.hpp"
+#include "lc1/scene/pbr-material.hpp"
 
 #include <rfl/DefaultVal.hpp>
 
@@ -67,7 +67,7 @@ struct ModelMaterialConfig {
     rfl::DefaultVal<std::string> normal_texture;
     rfl::DefaultVal<std::string> emissive_texture;
 
-    MaterialInfo material() const;
+    scene::PbrParameters parameters() const;
     bool operator==(ModelMaterialConfig const &other) const;
 };
 

@@ -151,10 +151,10 @@ void GameWorld::load(Save const &save)
         auto *character = characters_.at(binding.character).get();
         auto &player =
             players_.emplace(PlayerId{binding.keyid}, WorldPlayer{character, {}}).first->second;
+        player.saved_binding = true;
         controlled.push_back(character);
-        auto &controller =
-            controllers_.emplace_back(std::make_unique<PlayerCharacterController>(player.controls));
-        character->set_controller(controller.get());
+        player.controller = std::make_unique<PlayerCharacterController>(player.controls);
+        character->set_controller(player.controller.get());
         spdlog::debug("[control] player={} character={} bound", binding.keyid, binding.character);
     }
     if (save.has_example()) {
@@ -965,8 +965,10 @@ void GameWorld::schedule_characters(float dt, bool initial)
         bool const independent = independent_walker(actor);
         bool const retry = std::exchange(entry.separated, false);
         auto const *ai = independent || retry ? nullptr : actor.ai_controller();
+        bool const has_orders =
+            !entry.party->formations().empty() || !entry.party->selection_orders().empty();
         if (ai && !actor.engaged() && ai->companion_order() == CompanionOrder::Follow &&
-            entry.party->leader() && entry.party->formations().empty() && actor.walk_speed() > 0) {
+            entry.party->leader() && !has_orders && actor.walk_speed() > 0) {
             auto const id = *entry.party->leader();
             auto const &leader = std::as_const(*this).character(id);
             if (independent_walker(leader) &&
@@ -981,12 +983,12 @@ void GameWorld::schedule_characters(float dt, bool initial)
             (!initial && dt <= 0) || dt > .1F ||
             (terrain_changed && (terrain_.overlaps(p - glm::vec3{2}, p + glm::vec3{3}) ||
                                  motion_terrain_.overlaps(p - glm::vec3{2}, p + glm::vec3{3}))) ||
-            (entry.guide == i && !independent) || entry.party->raid_zone() ||
-            !entry.party->formations().empty() || entry.half_width > 1.F || !actor.can_act() ||
-            actor.reacting_to_hit() || !actor.on_ground() || actor.debug_flying() ||
-            actor.preparing_attack() || actor.melee().active() || actor.walk_speed() > 2 ||
-            actor.running() || actor.jump_pending() || actor.animation_motion() ||
-            dialogs_.find(actor) || std::ranges::any_of(players_, [&](auto const &player) {
+            (entry.guide == i && !independent) || entry.party->raid_zone() || has_orders ||
+            entry.half_width > 1.F || !actor.can_act() || actor.reacting_to_hit() ||
+            !actor.on_ground() || actor.debug_flying() || actor.preparing_attack() ||
+            actor.melee().active() || actor.walk_speed() > 2 || actor.running() ||
+            actor.jump_pending() || actor.animation_motion() || dialogs_.find(actor) ||
+            std::ranges::any_of(players_, [&](auto const &player) {
                 auto const d = player.second.character->position() - p;
                 return d.x * d.x + d.z * d.z <= range * range;
             });
@@ -1222,7 +1224,7 @@ void GameWorld::execute_characters(float delta_seconds, CharacterGrid &grid,
             actor.execute(intent, elapsed, continent_, trees_, ore_nodes_, &grid, distant, march);
             if (ai && actor.archery().shots() != shots) {
                 if (auto const *order = ai_.order(actor.id())) {
-                    for (auto &group : actor.party()->formations_)
+                    for (auto &group : actor.party()->orders())
                         if (&group == order->group)
                             group.volley =
                                 std::max(0.F, settings_.character.attack_cooldown_seconds -
@@ -1239,8 +1241,10 @@ void GameWorld::execute_characters(float delta_seconds, CharacterGrid &grid,
     }
 
     ai_.orders_.clear();
-    for (auto &[key, party] : parties_)
+    for (auto &[key, party] : parties_) {
         std::erase_if(party.formations_, [](auto const &g) { return g.members.empty(); });
+        std::erase_if(party.selection_orders_, [](auto const &g) { return g.members.empty(); });
+    }
 }
 
 void GameWorld::advance_obstacles(float delta_seconds)
@@ -1675,7 +1679,6 @@ Faction const &GameWorld::faction(std::uint32_t id) const
 
 bool GameWorld::transfer_control(PlayerId id, CharacterId target)
 {
-    auto &player = players_.at(id);
     auto found = characters_.find(target.value);
     if (found == characters_.end() || found->second->dead() ||
         std::ranges::any_of(players_, [&](auto const &entry) {
@@ -1689,25 +1692,36 @@ bool GameWorld::transfer_control(PlayerId id, CharacterId target)
         return false;
     }
     auto *next = found->second.get();
+    auto [it, joined] = players_.try_emplace(id);
+    auto &player = it->second;
     if (next == player.character)
         return true;
-    auto const previous = player.character->id();
-    auto *controller = player.character->controller();
-    player.character->set_controller(nullptr);
-    next->party()->remove_from_formation(next->id());
-    next->set_controller(controller);
+    if (joined)
+        player.controller = std::make_unique<PlayerCharacterController>(player.controls);
+    else {
+        player.character->set_controller(player.npc_controller);
+        player = WorldPlayer{.controls = {},
+                             .saved_binding = player.saved_binding,
+                             .controller = std::move(player.controller)};
+    }
     player.character = next;
-    player.feedback = {};
-    player.service.reset();
-    player.sleep_hit.reset();
-    player.controls = {};
-    player.interaction_target = nullptr;
-    player.tree_target.reset();
-    player.pickup_resource.reset();
-    player.pruning.reset();
-    spdlog::info("[control] player={} transferred from={} to={}", id.value, previous.value,
-                 target.value);
+    if (!player.saved_binding)
+        player.npc_controller = next->controller();
+    next->party()->remove_from_formation(next->id());
+    next->set_controller(player.controller.get());
+    spdlog::info("[control] player={} character={} {}", id.value, target.value,
+                 joined ? "joined" : "transferred");
     return true;
+}
+
+void GameWorld::release_control(PlayerId id)
+{
+    auto it = players_.find(id);
+    if (it == players_.end())
+        return;
+    auto &player = it->second;
+    player.character->set_controller(player.npc_controller);
+    players_.erase(it);
 }
 
 } // namespace lc1

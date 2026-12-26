@@ -71,7 +71,7 @@ template <> struct Reflector<lc1::CharacterLevel> {
 namespace lc1 {
 
 // Saves store one record kind per file, for both authored worlds and saved progress.
-// The session record stores player-to-character bindings. Records hold keyids where runtime
+// Offline scenarios may include player bindings. Records hold keyids where runtime
 // objects holds a borrowed pointer, so a file never depends on address or on load order. See
 // docs/technical-design/save-data.md.
 struct SerializedFaction {
@@ -117,7 +117,7 @@ struct AmbientPatrolBinding {
 };
 
 // Persistent bindings, independent of which local client is viewing the world.
-// An empty player list is valid for an NPC-only world.
+// Servers start without bindings. Only offline scenarios can specify a roster.
 struct SerializedSession {
     rfl::DefaultVal<Relations> relations{};
     std::vector<SerializedPlayer> players;
@@ -218,7 +218,9 @@ struct SerializedWorld {
 // borrows nothing back.
 class Save {
   public:
-    explicit Save(std::filesystem::path directory);
+    // Server connections and offline scenarios can supply their own player roster.
+    explicit Save(std::filesystem::path directory,
+                  std::optional<std::vector<SerializedPlayer>> players = std::nullopt);
 
     // Names identify one child directory under the save collection.
     static std::filesystem::path slot_directory(std::filesystem::path const &root,

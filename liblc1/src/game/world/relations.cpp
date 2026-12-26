@@ -298,10 +298,12 @@ void GameWorld::resolve_hit(Character &attacker, Character &victim, float damage
             consider(*leader);
         for (auto id : b->members())
             consider(id);
+        auto const *order = b->order_for(y);
         for (auto *member : survivors) {
             if (b->leader() == victim.id())
                 member->adjust_morale(-.3F);
             else if (glm::distance(member->position(), victim.position()) <= 16 &&
+                     !(order && order == b->order_for(member->id().value)) &&
                      !std::ranges::any_of(b->formations(), [&](auto const &group) {
                          return std::ranges::contains(group.members, y) &&
                                 std::ranges::contains(group.members, member->id().value);
@@ -320,9 +322,8 @@ void GameWorld::resolve_hit(Character &attacker, Character &victim, float damage
     bool const lawful = (defense && !(raid && a->raid_zone())) ||
                         (is_hostile(attacker, victim) && !intervention && !feud && !raid);
     // An explicit attack order is deliberate, even against a neutral character.
-    bool const ordered = std::ranges::any_of(a->formations(), [&](auto const &group) {
-        return group.target == y && std::ranges::contains(group.members, x);
-    });
+    auto const *order = a->order_for(x);
+    bool const ordered = order && order->target == y;
     if (!ordered && !lawful && !raid && !victim.dead() && !feud &&
         ((attacker.ai_controller() && !intervention) ||
          state.relation(f, g).status == DiplomaticStatus::Alliance ||

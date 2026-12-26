@@ -14,19 +14,16 @@
 
 namespace lc1 {
 GameSession::GameSession(Device const &device, std::filesystem::path const &asset_root,
-                         std::filesystem::path const &presentation_root,
-                         std::unique_ptr<GameClient> client, Continent const &continent,
-                         DialogCatalog const &dialogs, std::string current_save,
-                         OutputSettings output, Window *window, CloudSettings &clouds,
-                         std::filesystem::path const &ui_settings_file)
+                         std::filesystem::path const &presentation_root, GameClient client,
+                         std::optional<std::string> current_save, OutputSettings output,
+                         Window *window, CloudSettings &clouds, GameUi ui)
     : window_(window), clouds_(&clouds),
       input_router_(default_game_bindings(), GameInputContext::Gameplay),
-      client_(client ? std::move(client) : throw Error("game session requires a client")),
-      continent_(&continent), snapshot_(client_->presentation_snapshot()),
-      world_presentation_(device, asset_root, presentation_root, continent, snapshot_, output,
-                          player_id(), dialogs),
-      player_view_(continent, snapshot_.player(player_id()).pose.position()),
-      music_(world_presentation_.audio_context()), ui_(ui_settings_file),
+      client_(std::move(client)), snapshot_(client_.presentation_snapshot()),
+      world_presentation_(device, asset_root, presentation_root, client_.continent(), snapshot_,
+                          output, player_id(), client_.dialog_catalog()),
+      player_view_(client_.continent(), snapshot_.player(player_id()).pose.position()),
+      music_(world_presentation_.audio_context()), ui_(std::move(ui)),
       current_save_(std::move(current_save))
 {
     if (!window_)
@@ -36,13 +33,13 @@ GameSession::GameSession(Device const &device, std::filesystem::path const &asse
     // image; the game is the scene that asks for it. Debug-panel edits persist across
     // reloads because the settings belong to the renderer, not to the session.
     clouds_->enabled = true;
-    snapshot_.simulation_seconds =
-        0; // Include the ticks spent loading the scene on the first frame.
+    // Time before character selection does not belong to this presentation.
 
     crouch_toggled_ = snapshot_.player(player_id()).crouch_amount > 0;
     window_->set_cursor_captured(should_captures_cursor());
     update_title();
 
+    auto const &continent = client_.continent();
     spdlog::info("[world] {} regions, {} locations, {} roads; fixed oblique view",
                  continent.regions().size(), continent.locations().size(),
                  continent.roads().size());
@@ -57,7 +54,7 @@ HostRequests GameSession::update(float delta_seconds, InputState const &input_st
     auto const previous_seconds = snapshot_.simulation_seconds;
     auto const previous_position = snapshot_.player(player_id()).pose.position();
     auto const previous_tick = snapshot_.tick;
-    snapshot_ = client_->presentation_snapshot();
+    snapshot_ = client_.presentation_snapshot();
     auto const game_delta = static_cast<float>(snapshot_.simulation_seconds - previous_seconds);
     if (snapshot_.players.at(player_id()).character_id != previous_character)
         crouch_toggled_ = snapshot_.player(player_id()).crouch_amount > 0;
@@ -107,6 +104,10 @@ HostRequests GameSession::update(float delta_seconds, InputState const &input_st
     auto controls = PlayerCharacterController::read_input(input_router_,
                                                           player_view_.character_input(), walking_);
     controls.crouch |= crouch_toggled_;
+    // The snapshot already includes earlier sends. Preview this frame before resolving
+    // the eye mount, third-person camera and aim, then send the original delta once.
+    if (player.motion.can_act && !player_view_.oblique())
+        controls.view.preview(snapshot_.local_player(player_id()).pose, controls.movement);
     controls.formation_orders = std::move(commands.formation_orders);
     controls.cancel_attack =
         input_router_.cancelled(GameAction::SwingWeapon) || !mouse_enabled || ui_.commanding();
@@ -185,7 +186,7 @@ HostRequests GameSession::update(float delta_seconds, InputState const &input_st
         .window = *window_,
         .music = music_,
         .saves = saves_,
-        .current_save = current_save_,
+        .current_save = current_save_ ? std::string_view(*current_save_) : std::string_view{},
         .debug_flight_speed = debug_flight_speed_,
         .clouds = clouds_,
         .fog = &world_presentation_.fog_settings(),
@@ -210,15 +211,15 @@ HostRequests GameSession::update(float delta_seconds, InputState const &input_st
             blueprint_ = build_kinds[(static_cast<unsigned>(blueprint_) + 1) % build_kinds.size()];
         if (keyboard_enabled && input_router_.pressed(GameAction::RotateBlueprint))
             turns_ = (turns_ + 1) % 4;
-        ui_.construction_panel(context, *continent_, input_router_, input_state.cursor(),
+        ui_.construction_panel(context, client_.continent(), input_router_, input_state.cursor(),
                                blueprint_, turns_, controls);
         controls.cancel_attack = true;
         controls.swing_weapon = controls.hold_attack = controls.release_attack =
             controls.fill_soil = controls.point = controls.interact = false;
     }
     if (ui_.command_overlay() && controls_enabled && ui_.gameplay_enabled())
-        ui_.command_panel(context, *continent_, input_router_, input_state.cursor(), controls,
-                          mouse_enabled, input_state.cursor_delta());
+        ui_.command_panel(context, client_.continent(), input_router_, input_state.cursor(),
+                          controls, mouse_enabled, input_state.cursor_delta());
     if (input_debug_) {
         ImGui::SetNextWindowPos({ImGui::GetIO().DisplaySize.x - 12, 92}, ImGuiCond_Always, {1, 0});
         ImGui::Begin("Input   F11", nullptr,
@@ -245,9 +246,9 @@ HostRequests GameSession::update(float delta_seconds, InputState const &input_st
             ImGui::TextDisabled("Last press   %s", last_input_.c_str());
         ImGui::End();
     }
-    client_->send({std::move(controls), ui_actions.equipment, ui_actions.drop});
+    client_.send({std::move(controls), ui_actions.equipment, ui_actions.drop});
     if (ui_actions.control_target)
-        client_->transfer_control(*ui_actions.control_target);
+        client_.transfer_control(*ui_actions.control_target);
     if (ui_actions.start)
         ui_.start_game();
     quit_requested_ |= ui_actions.quit;
@@ -258,7 +259,8 @@ HostRequests GameSession::update(float delta_seconds, InputState const &input_st
 
     window_->set_cursor_captured(should_captures_cursor());
 
-    if (!ui_actions.save && keyboard_enabled && input_router_.pressed(GameAction::QuickSave))
+    if (current_save_ && !ui_actions.save && keyboard_enabled &&
+        input_router_.pressed(GameAction::QuickSave))
         ui_actions.save = GameUi::quick_save_slot;
     update_title();
     return {.save = std::move(ui_actions.save),
@@ -306,7 +308,7 @@ void GameSession::release_controls()
 {
     input_router_.update({}, active_input_contexts({.focused = false}).view());
     ui_.set_commanding(false);
-    client_->send({.controls = {.cancel_attack = true}});
+    client_.send({.controls = {.cancel_attack = true}});
 }
 
 void GameSession::set_aspect_ratio(float aspect_ratio)
@@ -341,7 +343,7 @@ WorldPresentation const &GameSession::world_presentation() const
 
 PlayerId GameSession::player_id() const
 {
-    return client_->player_id();
+    return client_.player_id();
 }
 
 PlayerView const &GameSession::player_view() const

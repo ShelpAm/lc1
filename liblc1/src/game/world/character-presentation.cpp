@@ -5,9 +5,6 @@
 #include <glm/gtx/quaternion.hpp>
 
 namespace lc1 {
-namespace {
-constexpr float visibility_distance = 500.F;
-}
 
 void CharacterPresentation::sync(scene::Scene &scene)
 {
@@ -24,7 +21,8 @@ void CharacterPresentation::sync(scene::Scene &scene)
                 existing != character_models_.end() && existing->keyid == person.keyid;
             // Preload just beyond the visible boundary and evict further out.
             if (glm::distance(origin, person.pose.position()) <=
-                visibility_distance + (resident ? 50.F : 20.F))
+                (resident ? CharacterSnapshot::residency_distance
+                          : CharacterSnapshot::visibility_distance + 20.F))
                 active_.push_back(i);
         }
     }
@@ -476,8 +474,8 @@ void CharacterPresentation::update_instances(scene::Scene &scene, bool first_per
             auto pose = rider ? rider->pose.transform()
                               : scene::Transform{.position = horse.position(),
                                                  .rotation = {0, horse.yaw, 0}};
-            instance.visible =
-                glm::distance(local.pose.position(), pose.position) <= visibility_distance;
+            instance.visible = glm::distance(local.pose.position(), pose.position) <=
+                               CharacterSnapshot::visibility_distance;
             instance.world_transform = pose.rigid_matrix();
             if (horse.dead()) {
                 auto t = 1.F - horse.reaction.value() / Horse::collapse_seconds;
@@ -539,8 +537,8 @@ void CharacterPresentation::update_instances(scene::Scene &scene, bool first_per
             glm::scale(body, state.pose.transform().scale) * reaction *
             glm::scale(glm::mat4{1}, glm::vec3{state.proportions.scale});
         // Keep remote residents in simulation without skinning an entire continent.
-        bool const nearby =
-            glm::distance(local.pose.position(), state.pose.position()) <= visibility_distance;
+        bool const nearby = glm::distance(local.pose.position(), state.pose.position()) <=
+                            CharacterSnapshot::visibility_distance;
         models.character->state.visible = nearby;
         if (models.weapon)
             models.weapon->model->state.visible = nearby && !state.hammer_phase;

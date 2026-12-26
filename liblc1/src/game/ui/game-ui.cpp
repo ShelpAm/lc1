@@ -37,6 +37,16 @@ struct UiSettingsFile {
     std::optional<std::string> language;
 };
 
+void apply_ui_scale(float scale)
+{
+    // Rebuild from the unscaled defaults so changing the slider never accumulates rounding error.
+    ImGuiStyle scaled_style{};
+    std::ranges::copy(ImGui::GetStyle().Colors, scaled_style.Colors);
+    scaled_style.ScaleAllSizes(scale);
+    scaled_style.FontScaleMain = scale;
+    ImGui::GetStyle() = scaled_style;
+}
+
 float ui_scale()
 {
     return ImGui::GetStyle().FontScaleMain;
@@ -814,7 +824,8 @@ GameUi::GameUi(Language language, Translations text) : language_(language), text
 {
 }
 
-GameUi::GameUi(std::filesystem::path settings_file) : settings_file_(std::move(settings_file))
+GameUi::GameUi(std::filesystem::path settings_file, bool local_host)
+    : settings_file_(std::move(settings_file)), local_host_(local_host)
 {
     auto language = Language::English;
     auto stream = std::ifstream{settings_file_};
@@ -954,6 +965,91 @@ void GameUi::toggle_menu()
     }
 }
 
+GameUiActions GameUi::choose_character(WorldSnapshot const &world, WorldNames const &names,
+                                       std::optional<CharacterId> pending)
+{
+    apply_ui_scale(ui_scale_);
+    GameUiActions actions;
+    auto const &menu = text_.menu;
+    auto const size = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowPos({size.x * .5F, size.y * .5F}, ImGuiCond_Always, {.5F, .5F});
+    ImGui::SetNextWindowSize(
+        {std::min(620.F * ui_scale_, size.x * .94F), std::min(540.F * ui_scale_, size.y * .9F)});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {20.F * ui_scale_, 16.F * ui_scale_});
+    ImGui::Begin("###choose_character", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::PopStyleVar();
+    ImGui::TextColored(accent, "%s", menu.choose_character.c_str());
+    ImGui::Spacing();
+    ImGui::SetNextItemWidth(-1);
+    bool const changed =
+        ImGui::InputTextWithHint("##character_search", menu.find_character.c_str(),
+                                 character_search_.data(), character_search_.size());
+    std::string_view query = character_search_.data();
+    std::vector<std::size_t> matches;
+    if (!query.empty()) {
+        for (std::size_t i = 0; i < world.character_count(); ++i) {
+            auto const &c = world.character_at(i);
+            if (names.character(c).contains(query) || std::to_string(c.keyid).contains(query))
+                matches.push_back(i);
+        }
+    }
+    auto const rows = query.empty() ? world.character_count() : matches.size();
+    auto const height =
+        ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() - 8 * ui_scale_;
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, {6 * ui_scale_, 5 * ui_scale_});
+    if (ImGui::BeginTable("##characters", 4,
+                          ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg |
+                              ImGuiTableFlags_SizingStretchProp,
+                          {0, height})) {
+        if (changed)
+            ImGui::SetScrollY(0);
+        ImGui::TableSetupColumn("ID", ImGuiTableColumnFlags_WidthFixed, 65 * ui_scale_);
+        ImGui::TableSetupColumn(text_.inventory.character.c_str(),
+                                ImGuiTableColumnFlags_WidthStretch, 2.F);
+        ImGui::TableSetupColumn(text_.guide.factions.c_str(), ImGuiTableColumnFlags_WidthStretch,
+                                1.F);
+        ImGui::TableSetupColumn("##availability", ImGuiTableColumnFlags_WidthFixed,
+                                108 * ui_scale_);
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableHeadersRow();
+        ImGuiListClipper clip;
+        clip.Begin(static_cast<int>(rows));
+        while (clip.Step())
+            for (int row = clip.DisplayStart; row < clip.DisplayEnd; ++row) {
+                auto const &c = world.character_at(query.empty() ? row : matches[row]);
+                CharacterId id{c.keyid};
+                bool occupied = world.controlled(id);
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::PushID(static_cast<int>(c.keyid));
+                ImGui::BeginDisabled(occupied || c.dead || pending.has_value());
+                if (ImGui::Selectable(std::to_string(c.keyid).c_str(), pending == id,
+                                      ImGuiSelectableFlags_SpanAllColumns))
+                    actions.control_target = id;
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(names.character(c).c_str());
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(text_.character.faction_name(c.faction).c_str());
+                ImGui::TableNextColumn();
+                if (c.dead)
+                    ImGui::TextUnformatted(text_.character.dead.c_str());
+                else if (occupied)
+                    ImGui::TextUnformatted(menu.occupied.c_str());
+                else if (pending == id)
+                    ImGui::TextUnformatted(menu.joining.c_str());
+                ImGui::EndDisabled();
+                ImGui::PopID();
+            }
+        ImGui::EndTable();
+    }
+    ImGui::PopStyleVar();
+    ImGui::Spacing();
+    actions.quit = ImGui::Button(menu.quit.c_str());
+    ImGui::End();
+    return actions;
+}
+
 GameUiActions GameUi::update(GameUiContext const &info)
 {
     character_preview_.reset();
@@ -961,12 +1057,7 @@ GameUiActions GameUi::update(GameUiContext const &info)
     auto const &debug_text = text_.debug;
     auto const &names = info.presentation.dialogs(language_).names();
 
-    // Rebuild from the unscaled defaults so changing the slider never accumulates rounding error.
-    ImGuiStyle scaled_style{};
-    std::ranges::copy(ImGui::GetStyle().Colors, scaled_style.Colors);
-    scaled_style.ScaleAllSizes(ui_scale_);
-    scaled_style.FontScaleMain = ui_scale_;
-    ImGui::GetStyle() = scaled_style;
+    apply_ui_scale(ui_scale_);
 
     if (state_ == State::InGame) {
         auto const &archer = info.world.player(info.player_id);
@@ -1017,17 +1108,20 @@ GameUiActions GameUi::update(GameUiContext const &info)
         ImGui::Begin((debug_text.title + "###debug_title").c_str());
         auto const minutes = static_cast<int>(info.presentation.time_of_day() * 60.0);
         show_text(debug_text.time, minutes / 60, minutes % 60);
-        ImGui::TextUnformatted(debug_text.speed.c_str());
-        ImGui::SameLine();
-        float rate = info.presentation.time_rate();
-        ImGui::SetNextItemWidth(90.0F * ui_scale_);
-        bool changed = ImGui::InputFloat("##time-rate-input", &rate, 0, 0, "%.2f");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(180.0F * ui_scale_);
-        changed |= ImGui::SliderFloat("##time-rate-slider", &rate, 0.01F, 100.0F, "%.2fx",
-                                      ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
-        if (changed && std::isfinite(rate))
-            actions.time_rate = std::clamp(rate, 0.01F, 100.0F);
+        if (local_host_) {
+            ImGui::TextUnformatted(debug_text.speed.c_str());
+            ImGui::SameLine();
+            float rate = info.presentation.time_rate();
+            ImGui::SetNextItemWidth(90.0F * ui_scale_);
+            bool changed = ImGui::InputFloat("##time-rate-input", &rate, 0, 0, "%.2f");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(180.0F * ui_scale_);
+            changed |=
+                ImGui::SliderFloat("##time-rate-slider", &rate, 0.01F, 100.0F, "%.2fx",
+                                   ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+            if (changed && std::isfinite(rate))
+                actions.time_rate = std::clamp(rate, 0.01F, 100.0F);
+        }
         float flight_speed = info.debug_flight_speed;
         if (ImGui::SliderFloat((debug_text.flight + "###debug_flight").c_str(), &flight_speed, 0.1F,
                                100.0F, "%.2fx",
@@ -1042,27 +1136,29 @@ GameUiActions GameUi::update(GameUiContext const &info)
                                                             : debug_text.clear.c_str(),
                           info.presentation.water_depth(pose.position()));
             show_text(debug_text.collapsed, info.world.terrain.ruins().size());
-            ImGui::SliderFloat((debug_text.ahead + "###debug_ahead").c_str(), &brush_distance_, 0,
-                               5, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat((debug_text.height + "###debug_height").c_str(), &brush_height_, -3,
-                               3, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat((debug_text.radius + "###debug_radius").c_str(), &brush_radius_,
-                               0.25F, 2, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat((debug_text.power + "###debug_power").c_str(), &brush_power_, 1, 25,
-                               "%.1f", ImGuiSliderFlags_AlwaysClamp);
-            auto const point =
-                pose.position() + pose.heading() * brush_distance_ + glm::vec3(0, brush_height_, 0);
-            bool const dig = ImGui::Button((debug_text.dig + "###debug_dig").c_str());
-            ImGui::SameLine();
-            bool const fill = ImGui::Button((debug_text.fill + "###debug_fill").c_str());
-            if (dig || fill)
-                actions.terrain_edit = TerrainEdit{
-                    point,
-                    point,
-                    brush_radius_,
-                    brush_power_,
-                    dig ? TerrainMaterial::Air : TerrainMaterial::Soil,
-                    brush_distance_ > 0 ? point - pose.eye_position() : glm::vec3{0, -1, 0}};
+            if (local_host_) {
+                ImGui::SliderFloat((debug_text.ahead + "###debug_ahead").c_str(), &brush_distance_,
+                                   0, 5, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::SliderFloat((debug_text.height + "###debug_height").c_str(), &brush_height_,
+                                   -3, 3, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::SliderFloat((debug_text.radius + "###debug_radius").c_str(), &brush_radius_,
+                                   0.25F, 2, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::SliderFloat((debug_text.power + "###debug_power").c_str(), &brush_power_, 1,
+                                   25, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+                auto const point = pose.position() + pose.heading() * brush_distance_ +
+                                   glm::vec3(0, brush_height_, 0);
+                bool const dig = ImGui::Button((debug_text.dig + "###debug_dig").c_str());
+                ImGui::SameLine();
+                bool const fill = ImGui::Button((debug_text.fill + "###debug_fill").c_str());
+                if (dig || fill)
+                    actions.terrain_edit = TerrainEdit{
+                        point,
+                        point,
+                        brush_radius_,
+                        brush_power_,
+                        dig ? TerrainMaterial::Air : TerrainMaterial::Soil,
+                        brush_distance_ > 0 ? point - pose.eye_position() : glm::vec3{0, -1, 0}};
+            }
         }
         int density = info.presentation.grass_density();
         auto const density_label = std::format("{}%%", density * 25);
@@ -1089,14 +1185,16 @@ GameUiActions GameUi::update(GameUiContext const &info)
             ImGui::EndDisabled();
         }
         clouds(info.clouds, debug_text);
-        if (ImGui::Button((text_.save.open + "###save_open").c_str()))
-            open_save(info.current_save == quick_save_slot ? std::string_view{}
-                                                           : info.current_save);
-        if (ImGui::Button((text_.save.load_title + "###save_load_title").c_str())) {
-            open_load();
-            actions.refresh_saves = true;
+        if (local_host_) {
+            if (ImGui::Button((text_.save.open + "###save_open").c_str()))
+                open_save(info.current_save == quick_save_slot ? std::string_view{}
+                                                               : info.current_save);
+            if (ImGui::Button((text_.save.load_title + "###save_load_title").c_str())) {
+                open_load();
+                actions.refresh_saves = true;
+            }
+            ImGui::TextUnformatted(save_status().c_str());
         }
-        ImGui::TextUnformatted(save_status().c_str());
         auto const &interaction_target = info.world.players.at(info.player_id).interaction_target;
         show_text(debug_text.target,
                   interaction_target ? names.character(info.world.character(*interaction_target))
@@ -1117,7 +1215,7 @@ GameUiActions GameUi::update(GameUiContext const &info)
         ImGui::Begin((text_.menu.title + "###menu_title").c_str(), nullptr, menu_flags);
         if (ImGui::Button((text_.menu.start + "###menu_start").c_str()))
             actions.start = true; // TODO
-        if (ImGui::Button((text_.menu.load + "###menu_load").c_str())) {
+        if (local_host_ && ImGui::Button((text_.menu.load + "###menu_load").c_str())) {
             open_load();
             actions.refresh_saves = true;
         }
@@ -1286,7 +1384,8 @@ std::vector<ScreenTextItem> GameUi::screen_labels(WorldSnapshot const &world, Pl
             break;
         }
     add_hud(std::move(roster));
-    add_hud(save_status());
+    if (local_host_)
+        add_hud(save_status());
     if (character.pose.debug_flying)
         add_hud(hud.flight);
     auto const *dialog = player.dialog ? &*player.dialog : nullptr;
@@ -1468,7 +1567,7 @@ void GameUi::gameplay_feedback(GameUiContext const &info)
     auto const &party = world.party(actor.party_id);
     auto const &player = world.players.at(info.player_id);
     if (!command_overlay() && !player.dialog && !player.service && !actor.dead && !detained &&
-        party.leader() == player.character_id && !party.formations().empty()) {
+        party.leader() == player.character_id && (selection_ || !party.formations().empty())) {
         auto const &labels = text_.formation;
         ImGui::SetNextWindowPos({viewport->WorkPos.x + viewport->WorkSize.x * .5F,
                                  viewport->WorkPos.y + viewport->WorkSize.y - 18 * ui_scale_},
@@ -1484,10 +1583,17 @@ void GameUi::gameplay_feedback(GameUiContext const &info)
                     ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + width + 24 * ui_scale_ <
                         viewport->WorkSize.x * .9F)
                     ImGui::SameLine(0, 18 * ui_scale_);
-                ImGui::TextColored(group_ == number ? ImVec4{1, .76F, .32F, 1}
-                                                    : ImGui::GetStyleColorVec4(ImGuiCol_Text),
+                ImGui::TextColored(!selection_ && group_ == number
+                                       ? ImVec4{1, .76F, .32F, 1}
+                                       : ImGui::GetStyleColorVec4(ImGuiCol_Text),
                                    "%s", label.c_str());
             };
+            if (selection_) {
+                ImGui::TextColored(
+                    {1, .76F, .32F, 1}, "%s",
+                    format_text(labels.selected, selection_->members.size()).c_str());
+                ImGui::SameLine(0, 18 * ui_scale_);
+            }
             group_label(0, "0  " + labels.all);
             for (auto const &unit : party.formations()) {
                 group_label(unit.number,
@@ -1984,11 +2090,8 @@ void GameUi::player_info(GameUiContext const &info, GameUiActions &actions)
                 while (rows.Step())
                     for (int i = rows.DisplayStart; i < rows.DisplayEnd; ++i) {
                         auto const &candidate = info.world.character_at(i);
-                        bool const occupied =
-                            std::ranges::any_of(info.world.players, [&](auto const &entry) {
-                                return entry.second.character_id == CharacterId{candidate.keyid} &&
-                                       candidate.keyid != controlled.keyid;
-                            });
+                        bool const occupied = candidate.keyid != controlled.keyid &&
+                                              info.world.controlled({candidate.keyid});
                         ImGui::BeginDisabled(candidate.dead || occupied);
                         auto const label =
                             std::format("{}###{}", labels.messages.names().character(candidate),

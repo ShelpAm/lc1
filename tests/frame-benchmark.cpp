@@ -145,8 +145,9 @@ void run(Options const &options)
     };
 
     auto const load_started = Clock::now();
-    lc1::GameWorld world{lc1::Save{"runtime/server/saves/01"},
-                         "runtime/server/dialogs/catalog.yaml", "runtime/server"};
+    lc1::GameWorld world{
+        lc1::Save{"runtime/server/saves/01", std::vector<lc1::SerializedPlayer>{{1, 1}}},
+        "runtime/server/dialogs/catalog.yaml", "runtime/server"};
     auto const world_loaded = Clock::now();
     auto snapshot = lc1::capture_world(world);
     lc1::WorldPresentation presentation{device,

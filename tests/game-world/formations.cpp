@@ -23,6 +23,13 @@ void formation_layouts()
         return slots;
     };
     using enum FormationShape;
+    auto const loose_slots = layout(Unformed);
+    for (auto const &a : loose_slots)
+        for (auto const &b : loose_slots)
+            if (&a != &b)
+                check(glm::distance(a.position, b.position) - 2 * FormationGoal{}.stop_distance() >=
+                          1.2F - .001F,
+                      "a late arrival can pass between two stopped companions");
     auto line = layout(Line);
     check(line.front().position.y == line.back().position.y, "line presents a single front");
     check(layout(Column).back().position.y > line.back().position.y,
@@ -121,7 +128,7 @@ void formation_depth()
         check(g.effective_depth() == 1 && !g.layout_options()[4].enabled,
               "a depleted perimeter cannot keep an incomplete inner layer");
     }
-    for (auto shape : {Line, Column, Loose, ShieldWall, Circle, Square, Wedge}) {
+    for (auto shape : {Unformed, Line, Column, Loose, ShieldWall, Circle, Square, Wedge}) {
         g.shape = shape;
         g.spacing = .8F;
         g.yaw = 37;
@@ -598,8 +605,86 @@ void unformed_follow()
     send({.action = Order, .number = 1, .order = FormationOrder::Move, .point = {0, 58}});
     for (int i = 0; i < 200; ++i)
         world.update(.02F, {});
-    check(group.order == FormationOrder::Hold && left.position().z > 56 && right.position().z > 56,
-          "unformed companions share a destination and hold on arrival");
+    auto const preview =
+        formation_slots(group, 2 * std::max(left.half_width(), right.half_width()));
+    check(group.order == FormationOrder::Hold && preview.size() == 2 &&
+              glm::distance(glm::vec2{left.position().x, left.position().z}, preview[0].position) <
+                  .5F &&
+              glm::distance(glm::vec2{right.position().x, right.position().z},
+                            preview[1].position) < .5F &&
+              left.position().z > 56 && right.position().z > 56,
+          "unformed companions hold their individual destinations on arrival");
+    send({.action = Order,
+          .number = 1,
+          .order = FormationOrder::Move,
+          .point = {0, 58},
+          .yaw = 180});
+    for (int i = 0; i < 50; ++i) {
+        world.update(.02F, {});
+        check(left.position().x < 0 && right.position().x > 0,
+              "reversing facing at the destination does not make unformed soldiers trade places");
+    }
+}
+
+void selection_orders()
+{
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.example = 0;
+    for (auto &c : data.characters) {
+        if (c.keyid >= 100025 && c.keyid <= 100028) {
+            c.x = 2.F * (float(c.keyid - 100025) - 1.5F);
+            c.z = 48;
+        }
+    }
+    Save::write(slot.directory(), data);
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    constexpr PlayerId player{1};
+    auto &leader = world.player(player);
+    auto *party = leader.party();
+    for (unsigned id : {100025, 100026, 100027, 100028})
+        party->recruit(leader, world.character(CharacterId{id}));
+    auto send = [&](FormationRequest r) { world.update(0, {{player, {.formation_orders = {r}}}}); };
+    auto run = [&] {
+        for (int i = 0; i < 240; ++i)
+            world.update(.02F, {});
+    };
+    auto position = [&](unsigned id) {
+        auto p = world.character(CharacterId{id}).position();
+        return glm::vec2{p.x, p.z};
+    };
+    using enum FormationAction;
+    using enum FormationOrder;
+    std::vector<std::uint32_t> const first{100025, 100026}, second{100027, 100028};
+    send({.action = Assign, .number = 1, .members = first});
+    send({.action = Assign, .number = 2, .members = second});
+    send({.action = Order, .order = Hold});
+    auto const left = position(100025), right = position(100028);
+    send({.action = Order, .members = {100026, 100027}, .order = Move, .point = {0, 58}});
+    run();
+    check(position(100026).y > 57 && position(100027).y > 57 &&
+              glm::distance(position(100025), left) < 1 &&
+              glm::distance(position(100028), right) < 1,
+          "a selection across numbered groups moves only the selected soldiers");
+    check(party->formations().size() == 2 && party->formations()[0].members == first &&
+              party->formations()[1].members == second,
+          "a selection order preserves both rosters");
+    send({.action = Order, .members = {100025}, .order = Move, .point = {-7, 50}});
+    run();
+    check(glm::distance(position(100025), glm::vec2{-7, 50}) < .5F && position(100026).y > 57 &&
+              position(100027).y > 57,
+          "independent selections continue to hold their destinations");
+    send({.action = Order, .number = 1, .order = Move, .point = {-5, 55}});
+    run();
+    check(glm::distance((position(100025) + position(100026)) * .5F, glm::vec2{-5, 55}) < .5F &&
+              party->formations()[0].order == Hold && position(100027).y > 57 &&
+              glm::distance(position(100028), right) < 1,
+          "a numbered order recalls just its own members from all selections");
+    send({.action = Order, .members = {100027, 100024}, .order = Follow});
+    check(party->order_for(100027)->order == Hold, "invalid selections cannot expand to the army");
+    send({.action = Order, .order = Follow});
+    check(party->selection_orders().empty() && party->order_for(100027)->order == Follow,
+          "an army order reaches soldiers on detached duty");
 }
 
 void formation_commands()

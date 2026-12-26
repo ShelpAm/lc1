@@ -791,8 +791,10 @@ int main(int argc, char **argv)
     if (argc == 2 && !std::string_view{argv[1]}.starts_with("--"))
         return tests::run_case("runtime_save_data", [&] {
             lc1::Save const save{argv[1]};
-            tests::check(save.characters().contains(save.player(lc1::PlayerId{1})),
-                         "the runtime player must be a character record");
+            tests::check(save.players().empty(),
+                         "the default world must not reserve any characters");
+            tests::check(save.characters().size() >= 2,
+                         "the default world needs enough characters for two clients");
         });
     return tests::run(tests::cases, argc, argv);
 }

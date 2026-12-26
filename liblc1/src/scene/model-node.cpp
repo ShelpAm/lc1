@@ -14,8 +14,9 @@ glm::mat4 NodeTransform::matrix() const
     if (!finite(translation) || !finite(scale) || !std::isfinite(length) || length == 0.0F ||
         scale.x == 0.0F || scale.y == 0.0F || scale.z == 0.0F)
         throw Error("model node transform must be finite and invertible");
-    auto const result = glm::translate(glm::mat4{1.0F}, translation) *
-                        glm::mat4_cast(rotation / length) * glm::scale(glm::mat4{1.0F}, scale);
+    // T * R * S scales the three basis columns and leaves the translation unscaled.
+    auto result = glm::scale(glm::mat4_cast(rotation / length), scale);
+    result[3] = glm::vec4{translation, 1.F};
     for (auto const column : {0, 1, 2, 3})
         if (!finite(result[column]))
             throw Error("model node transform matrix must be finite");

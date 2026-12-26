@@ -1,17 +1,19 @@
 # 应用、游戏与引擎的代码边界
 
-目录按职责划分，CMake 目标按依赖方向连接：`lc1` → `lc1_game` → `lc1_engine`。
+`lc1-server` 和 `lc1-client` 分别编译、独立运行。[构建目标图](module-dependencies.md#构建目标)列出共享库和两端各自的依赖。
 应用源码位于 `lc1/`，库代码整体位于 `liblc1/`。各目录维护自己的 `CMakeLists.txt`。
 游戏类型沿用现有 `lc1` 命名空间；渲染场景类型使用 `lc1::scene`，应用入口使用 `lc1::app`。
 模块依赖概览见 [模块依赖图](module-dependencies.md)。
 
 | 位置 | CMake 目标 | 职责 |
 |---|---|---|
-| `lc1/main.cpp`、`lc1/application.*` | `lc1` | 进程入口、窗口和 Vulkan 生命周期、输入接入、交换链和每帧调度 |
-| `liblc1/include/lc1/game/`、`liblc1/src/game/` | `lc1_game` | 按玩法功能域划分的规则、状态、控制与表现适配代码 |
+| `lc1/main.cpp` | 两端共用 | 统一处理退出信号和异常，链接时选择各自的 `lc1::app::run()` |
+| `lc1/server.cpp` | `lc1-server` | 读取世界配置、启动 Server、处理退出 |
+| `lc1/application.*` | `lc1-client` | 窗口和 Vulkan 生命周期、输入接入、交换链和每帧调度 |
+| `liblc1/include/lc1/game/`、`liblc1/src/game/` | `lc1_world`、`lc1_server`、`lc1_game` | 共享世界数据与规则、Server 模拟与监听、Client 表现与输入 |
 | `game/debug/pbr-showcase.*`，分别位于上述头文件和源码目录 | `lc1_pbr_tests` | GPU 测试用 PBR 展示 |
-| `liblc1/include/lc1/platform/`、`liblc1/src/platform/` | `lc1_engine` | 窗口、设备输入与通用输入路由；类型仍使用 `lc1` 命名空间 |
-| 其余引擎模块，包括 `scene/`、`vk/` 及资源模块 | `lc1_engine` | 场景表达、渲染和平台能力 |
+| `liblc1/include/lc1/platform/`、`liblc1/src/platform/` | `lc1_engine`、`lc1_core` | 窗口由 Client 持有。通用输入数据不依赖 GLFW。 |
+| `scene/`、`vk/` 及资源模块 | `lc1_core`、`lc1_engine` | CPU 数据和校验在 `lc1_core`，渲染与音频在 `lc1_engine` |
 
 `liblc1/include/lc1/game/` 与 `liblc1/src/game/` 使用相同的功能域子目录，便于按“要改哪个玩法”而不是
 按“controller/view/model”定位文件：
@@ -62,25 +64,26 @@
 ## 本地会话的职责
 
 `GameSession` 协调输入、表现和 UI，通过 `GameClient` 读写绑定玩家的数据。
-本地模拟与表现仍编入 `lc1_game`，支持多玩家绑定，尚无网络传输。身份、绑定和观察者约定见[玩家与多人模拟](players.md)。
+模拟和表现分别编入 `lc1_server` 和 `lc1_game`，通过 [TCP](simulation/network-sync.md) 交换数据。身份、绑定和观察者约定见[玩家与多人模拟](players.md)。
 
 | 对象 | 职责与边界 |
 |---|---|
 | `GameWorld` | 按存档标识和内容版本加载并拥有大陆、Terrain、Hydrology、势力、装备、武器、队伍、角色、角色控制器和 `DialogSystem`；装配世界、推进规则、生成存档快照；不依赖 Window、ImGui、音频或 Vulkan |
 | `GameSimulation` | 独占 `GameWorld`，以配置的固定步长推进规则，接收输入消息、发布不可变快照并处理存档快照请求 |
-| `GameClient` | 绑定一个玩家，提交输入和控制权请求，提供该玩家的表现快照。当前实现为 `GameSimulation::Connection` |
+| `GameServer` | 持有模拟和 TCP listener，按连接绑定玩家、收取输入、发送快照 |
+| `GameClient` | 通过 TCP 提交输入和控制权请求，持有本地大陆、对话目录和收到的快照，按渲染时间采样 |
 | `WorldPresentation` | 读取主线程的 `WorldSnapshot` 和只读大陆和对话目录，拥有地形/角色/武器 GPU 资源、字体、持久 Scene，并拥有 AudioPresentation；更新场景实例、灯光并生成世界文字 |
 | `PlayerView` | 管理视角切换和输入交接，持有相机并分派给当前视角的控制器 |
 | `GameUi` | 菜单、调试面板、保存反馈及屏幕文字；返回命名保存、读档请求和音量变化，由会话执行 |
 | `Soundscape` | 纯 CPU 的环境声音描述与混音规则，给出 clip、位置、gain 和 reference distance；不持有 OpenAL 对象 |
 | `AudioPresentation` | 由 WorldPresentation 持有，拥有 Soundscape、audio context/listener 和循环音源，将逻辑声音状态提交给 OpenAL |
 | `MusicBrowser` | 音乐目录、文件浏览 UI、播放状态与音源；借用 `AudioPresentation` 的音频 context |
-| `GameSession` | 读取输入、按焦点/context/ImGui capture 门控、协调各阶段、向 Application 返回宿主操作请求、直接设置窗口标题和光标捕获，并向 Application 提供退出状态和表现数据 |
+| `GameSession` | 读取输入、按焦点/context/ImGui capture 门控、协调各阶段、直接设置窗口标题和光标捕获，并向 Application 提供退出状态和表现数据 |
 
 `Character` 位于 `game/character/character.*`，内部唯一的 `scene::Transform` 保存脚底位置和身体朝向。
 它不保存 Scene 或模型实例借用。[角色组件](character.md#数据归属)推进近战轨迹、拉弓和扣箭。`GameWorld` 在 `world/melee.cpp` 结算近战与采集，在 `world/archery.cpp` 处理 AI 瞄准、箭矢飞行和命中，通过 `WorldSnapshot` 发布在途箭矢和拉弓状态。`Party` 管理成员、招募、命令和[服役合同](dialog.md#士兵服役)。`GameWorld` 按世界日历经过的小时数推进各队结算。
 
-`GameSession` 在启动和读档时把 `game_config.presentation_root` 传给 `WorldPresentation`。配置目录默认是 [runtime/client/presentation](../../runtime/client/presentation)。每次创建会话时读取一次，运行时调整不会写回 YAML 或存档。
+`GameSession` 在创建会话时把 `game_config.presentation_root` 传给 `WorldPresentation`。配置目录默认是 [runtime/client/presentation](../../runtime/client/presentation)。每次创建会话时读取一次，运行时调整不会写回 YAML 或存档。
 
 | 配置 | 用途 |
 |---|---|
@@ -158,7 +161,7 @@ Application 轮询事件、开始 ImGui 帧，然后调用一次 `GameSession::u
    `PlayerView::update_view_mode()` 接收已通过门控的 `CameraActions`，按当前视角应用这些动作。
 3. `PlayerView` 在切换帧丢弃旧光标模式下累计的鼠标位移，避免切入第一人称时镜头跳动。
 4. `PlayerView::prepare_input()` 准备视角、观察增量和输入门控；会话用 `PlayerCharacterController::read_input()`
-   把角色控制、交互和对话选项统一复制成不借用设备的 `PlayerControls`，合并 C 下蹲开关与 Ctrl 持续状态后提交给模拟线程。
+   把角色控制、交互和对话选项统一复制成不借用设备的 `PlayerControls`，合并 C 下蹲开关与 Ctrl 持续状态。第一、第三人称先在表现快照中应用当前帧的观察角，UI 更新后由 Client 提交原始输入。
    第三人称移动和随后的相机更新使用同一个由本帧观察角计算的水平朝向。
 5. 会话在本帧开始获取一次表现快照，保存到自己的 `WorldSnapshot`；UI、相机、表现和 Application
    都读取这一份状态，不访问模拟线程的角色、控制器、队伍或对话对象。
@@ -166,8 +169,7 @@ Application 轮询事件、开始 ImGui 帧，然后调用一次 `GameSession::u
    `WorldPresentation::update()` 按本帧表现快照与上一帧的模拟时间差推进 Scene 动画，用快照更新角色和武器实例。
    第一人称用角色快照的眼睛位置选择树木 LOD，等动画完成后再由 `PlayerView::update_camera()` 读取最终 `Eyes` 挂点。
    `AudioPresentation` 随后读取最终相机的位置与朝向，更新 listener 和 Soundscape。
-7. `GameUi::update()` 构建 UI 并返回开始、退出、保存及音量请求；会话接通开始操作，
-   会话把 F12 快速存档请求及界面确认的存读档请求交给 Application；Application 在下一帧开始执行宿主保存/读档并反馈结果，同时处理退出。主菜单/设置屏蔽玩法输入，世界继续模拟；返回主菜单会释放光标。
+7. `GameUi::update()` 构建 UI 并返回开始、退出及音量请求。主菜单和设置屏蔽玩法输入，世界继续模拟。返回主菜单会释放光标。
    菜单切换后的玩法门控在下一帧生效。
 8. 会话在处理 UI 返回的开始、退出及音量请求后，直接调用 `Window::set_cursor_captured()`，按菜单和视角状态应用光标捕获。捕获变化由 Window 重置设备鼠标基线；
    本帧视角切换已丢弃旧位移，下一次光标位置事件建立新基线。边缘推屏仅在斜视角且窗口光标已释放时允许。
@@ -203,11 +205,11 @@ HUD 与窗口标题按 `大陆 ID.类别.编号` 查找区域、地点和道路�
 
 ## Simulation 配置
 
-单机启动时 `Application` 分别读取 [Client 配置](../../runtime/client/config.yaml) 和 [Server 配置](../../runtime/server/config.yaml)。`--config-file` 只选择 Client 配置。路径相对于工作目录。
-Client 持有模型、音频、字体、表现配置、画质和本地偏好。Server 持有地图、对话、存档和 Gameplay 动作配置。
+`Application` 读取 [Client 配置](../../runtime/client/config.yaml)，[Server 入口](../../lc1/server.cpp) 读取 [Server 配置](../../runtime/server/config.yaml)。`--config-file` 只选择 Client 配置。路径相对于工作目录。
+Client 持有模型、音频、字体、表现配置、画质和本地偏好。Server 持有存档和 Gameplay 动作配置。两端各自加载地图和对话。
 [simulation.yaml](../../runtime/server/simulation.yaml) 定义世界与水文的频率和倍率、物理积分上限、居民决策距离和间隔。
 [gameplay.yaml](../../runtime/server/gameplay.yaml) 定义世界初始时间、昼夜长度、重力、角色与交互规则、居民日程、天气和水流参数。
-两份文件按子系统组装为 `SimulationSettings`。启动与读档共用本次启动的设置。修改文件后重启生效。
+两份文件按子系统组装为 `SimulationSettings`。修改文件后重启 Server 生效。
 
 | 分组 | 作用 |
 |---|---|
@@ -232,15 +234,15 @@ Client 持有模型、音频、字体、表现配置、画质和本地偏好。S
 4. 移动完成后，`advance_obstacles()` 推进环境碰撞体与坐骑，`update_arrows()` 按移动后的位置处理箭矢，`resolve_attacks()` 结算[近战命中](character.md#近战命中受击与死亡)与采集。随后结算行商到站交易、住宿和日历事件。`process_interactions()` 按玩家顺序处理交互，最后推进水文、服役和对话。
 
 `Game speed` 改变两次 tick 之间的现实时间，目标间隔为 `1 / (tick_rate × rate)` 秒。切换倍率时唤醒线程，保留正在等待的步内进度。若旧倍率下已过期，下一步立即执行，从切换时刻重新排期，避免退出快进后继续追赶旧进度。
-`WorldSnapshot::simulation_seconds` 按已完成的 tick 计算，表现快照和角色位姿用同一个插值系数。居民作息与日照共用 Simulation 发布的时间，每 `world.seconds_per_hour` 个游戏秒推进一小时。
+`WorldSnapshot::simulation_seconds` 按已完成的 tick 计算，表现时间和远端角色位姿用同一个插值系数。居民作息与日照共用 Simulation 发布的时间，每 `world.seconds_per_hour` 个游戏秒推进一小时。
 `GameSimulation` 从[存档时间](save-data.md#世界时间)起按 tick 计算连续的 `world_hours`，通过 `set_local_hour()` 提供本步结束时刻。独立运行的 `GameWorld` 未接入外部时钟时，按步长自行推进。日照对插值后的时间按 24 小时取余，跨午夜时保持连续。
 旅店休息时每模拟秒额外推进一个日历小时，最多到退房时刻。`GameWorld::settle_calendar()` 在受击处理后计入休息时间，南田村、征途和服役合同共用同一段时间。跨多个事件时，按各笔交易和据点结算当时的伤势判定参与者。跨多天时逐日结算，先过午夜再处理次日的交易与租约。GameSimulation 把额外时间计入日历起点。所有玩家共享日历，物理、战斗、天气与水文仍按实际模拟步长更新。
 倍率不变时，工作线程延误按原有截止时间补步，主线程卡顿不会暂停世界；
 若持续算不过来，模拟会落后于现实时间，不承诺跨机器浮点确定性。
 
-每位玩家的输入单独计序，在下一次尚未开始的 tick 消费。`GameClient::send` 返回序号。本地 `Connection::submit` 还可返回包含最早消费 tick 的 `InputStamp`，用于核对调度。
+每位玩家的输入单独计序，Server 收到后在下一次尚未开始的 tick 消费。`GameClient::send` 返回序号。Server 内的 `Connection::submit` 返回包含最早消费 tick 的 `InputStamp`，用于核对调度。
 快照包含完成的 `tick`；每个 `PlayerSnapshot` 包含该玩家已消费的最新 `input_sequence` 及对应的 `input_tick`；tick 从会话零开始，
-用于描述本次模拟进度，不写入存档格式，也不是网络协议。
+用于描述本次模拟进度，随快照发送，不写入存档。
 多个渲染帧落在同一 tick 前时，保留最新移动/冲刺/门控状态，累加鼠标位移，
 以奇偶合并飞行和趴下切换，合并跳跃、攻击、点头、交互的按下请求及攻击松开请求并保留最后一个对话选项。同一 tick 内同类请求合并成一次；
 一次性输入消费后清空，持续状态保持到新消息到达。装备和卸下是独立的命令。Connection 随输入一起提交命令，simulation 按每位玩家的提交顺序交给 GameWorld 执行一次。空输入保留待执行的装备命令。视角切换清除旧视角累计的观察位移。
@@ -256,17 +258,17 @@ reload 创建新的 definitions；旧 snapshot 保留旧 definitions，直到最
 队伍成员关系使用 `CharacterId`，模拟与表现共用名册查询；具体规则见[角色身份与队伍关系](character.md#身份与队伍关系)。
 人物面板从同一帧快照读取角色资料、装备值、背包与队员命令，不借用模拟中的角色、装备或队伍对象。
 启用征途时，`capture_world()` 为每个玩家生成只读 `CampaignView`，包含个人报价、据点兵力和可选操作。UI 展示该玩家的视图，`GameWorld` 在执行请求时按当前库存、关系和位置再判定。队伍关系和操作选项均取最新 tick，不插值。
-大陆在会话内不变，允许两线程共享只读访问。模拟保留相邻两个已完成 tick 的不可变快照。下一 tick 仍按计划时间调度。
-表现层从新快照实际发布时开始，用一个 tick 周期完成插值，避免模拟计算耗时占用插值时间。
+Server 的模拟线程发布最近完成的不可变快照，下一 tick 仍按计划时间调度。网络线程在锁外处理编码和传输。
+Client 保留最近收到的两个不同 tick，从新快照解码完成时开始，用一个 tick 周期完成插值。
 切换倍率时保留当前插值进度。会话按 `steady_clock` 的渲染采样时间生成表现快照：
 位置线性插值、身体 yaw 按最短弧插值、相对观察角线性插值；比例限制在 [0, 1]，
-尚无新 tick 时最多到达最新姿态，不外推。启动时两端均为初始快照；读档创建新模拟，自然重置两端。
+远端角色尚无新 tick 时最多到达最新姿态，不外推。本人可行动时应用[本地预测与校正](simulation/network-sync.md#本地预测与校正)。启动时两端均为初始快照；读档创建新模拟，自然重置两端。
 [详细角色与远处名册](players.md#快照与本地观察者)各自按 keyid 排序。插值按 keyid 配对，只插值连续两帧都在详细名单中的角色，
 新角色使用最新姿态，离开的角色从表现快照移除。
 马匹和树用 `keyid` 配对，箭矢用 `(shooter, sequence)` 配对。顺序相同的前缀直接遍历，遇到错位时仅给上一帧的剩余记录建索引，保持本帧顺序。
 同一攻击序号的连续出招帧对进度和阶段插值，身体、武器动画和程序轨迹共用同一份表现快照。
 模型、武器挂点、世界文字、光照和相机读取同一份表现姿态；背包、对话、攻击序号及输入确认取最新 tick，
-插值结果不写回模拟或存档。尚无客户端预测或回滚。
+插值和预测结果不写回模拟或存档。
 
 存档请求在模拟线程完成一步后生成 `SerializedWorld`，主线程等待结果再写盘。
 工作线程异常通过快照查询、输入提交或存档 future 重新抛给主线程，沿既有错误处理路径退出/反馈。
@@ -285,12 +287,13 @@ backend、font、texture 注册及 overlay pass；`GameUi` 仍负责游戏界面
 
 `GameSession` 拥有绑定的 `GameClient` 和游戏动作路由器，在更新入口统一解析动作，借用非空且比会话长寿的 `Window`，
 查询窗口状态并直接设置标题和光标捕获。窗口由 Application 拥有，不限制会话调用其公开操作。
-Application 分别通过 `unique_ptr` 拥有 `GameSimulation` 和 `GameSession`。启动和读档共用 `make_session()`，向会话传入已绑定的 Client、只读大陆和对话目录、当前槽位名。Client 和只读内容依赖的本地模拟在会话销毁之后释放。
+Client 进程的 `Application` 拥有 `GameSession`。`make_session()` 连接 Server，选定角色后将 `GameClient` 移交给会话。表现层借用 Client 的只读大陆和对话目录。
+Server 进程的 `run()` 持有 `GameServer`。
 `GameWorld` 构造和 `load()` 时消费 Save，不保留借用。
 世界可以只用 Save、大陆和对话目录构造、更新、生成快照，无需创建窗口或设备。
 
-Application 按 `GameSimulation → GameSession → FrameLoop` 构造并逆序销毁；会话不拥有模拟。
-会话成员按 `WorldSnapshot → WorldPresentation → PlayerView → MusicBrowser → GameUi` 构造并逆序销毁。
+进入游戏时 Application 按 `GameSession → FrameLoop` 构造并逆序销毁。
+会话成员按 `GameClient → WorldSnapshot → WorldPresentation → PlayerView → MusicBrowser → GameUi` 构造并逆序销毁。
 AudioPresentation 是 WorldPresentation 的成员；MusicBrowser 先销毁，随后 WorldPresentation 销毁其 audio 资源。
 模拟对象拥有世界和线程；表现与 UI 只读主线程快照，音频 context 先于音源存在。
 模型实例关联只保存在表现层，约束见[持久渲染场景](resources.md#持久渲染场景)。模拟侧规则可用
@@ -299,10 +302,7 @@ AudioPresentation 是 WorldPresentation 的成员；MusicBrowser 先销毁，随
 `remove_npc()` 可移除未被玩家控制且不是队长的角色，并清除队伍成员关系、活动对话与临时借用。
 `load()` 在销毁角色前清空活动对话，从所选存档重建角色名册并重新开始记录已移除的 ID，旧对象借用全部失效。
 Application 以 Scene 的 `draw_count()` 判断帧槽是否已满，包含隐藏模型。只有实际需求超过容量时，才在提交前等待设备空闲并扩大帧资源。新分配时计入草地预留量，后续 streaming 可以消耗这些空位。
-游戏内读档在 GPU 空闲后构造候选模拟、会话和帧资源。候选对象准备好后，
-Application 调用 `Renderer::reset_history()`，再替换帧资源、会话和模拟，
-确保旧会话在旧模拟之前销毁；构造失败保留原有对象。
-世界层重新加载的失败语义及表现层协调要求见[存档与装配](save-data.md)。
+Server 启动时的世界装配见[存档与装配](save-data.md)。
 `GameSession`、`GameSimulation`、`GameWorld`、`WorldPresentation`、`AudioPresentation` 和 `MusicBrowser` 禁止复制/移动。
 
 Application 在正常/异常退出时先等 GPU 完成。`DrawItem` 借用 WorldPresentation 的资源；渲染 pass 持有注册时复制的
@@ -311,8 +311,8 @@ FrameLoop 的帧资源在会话之后构造、之前销毁。`GameLocation` 的�
 
 ## 构建与验证
 
-游戏规则和表现目前仍在同一个 `lc1_game` 静态库中；这次隔离的是源码依赖与运行期构造，
-未声称已提供无图形依赖的独立构建目标。引擎不得包含游戏头文件，lc1/game 不包含引擎私有实现。
+`make build-server` 只配置 CPU 和网络依赖。Server 读取地图 PNG 并校验存档中的模型参数，模型导入、GPU 纹理校验和渲染由 Client 完成。
+引擎不得包含游戏头文件，lc1/game 不包含引擎私有实现。
 
 `lc1_game_simulation_tests` 覆盖固定 tick、无渲染推进、输入确认、一次性请求、存档、异常传递与停止回收。
 `lc1_game_world_tests` 覆盖无窗口世界装配、交互招募、跟随、存档恢复、完整时间以及
@@ -337,9 +337,9 @@ GPU 渲染和窗口交互需要单独验证。动作枚举、context、默认绑
 
 ## C/S 边界
 
-玩家操作和表现快照经过 [GameClient](players.md#输入与绑定)。`GameSession` 不依赖 `GameSimulation` 或 `Save`。本地宿主直接消费 `HostRequests`，存读档时序见[存档](save-data.md#运行进度与写入)。
+玩家操作和表现快照经过 [GameClient](players.md#输入与绑定)。`GameSession` 不依赖 `GameSimulation` 或 `Save`。Client 没有直接访问 Server 的接口。
 
-未来网络实现由服务端推进权威规则并校验请求。Client 在本地保存表现与允许的预测所需的副本，UI 和渲染读取这份副本。网络连接、认证、权限和网络复制尚未实现。
+`GameSimulation::Connection` 仅在 Server 内绑定玩家。本机和跨机连接都走 TCP。协议、信任范围和流量测量见[网络同步](simulation/network-sync.md)。
 
 ## 角色与背包界面
 

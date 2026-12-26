@@ -5,6 +5,19 @@
 项目使用 C++23、CMake 和 Conan 2。Linux 是主要开发平台，另提供 Linux 上的
 MinGW-w64 交叉编译和 Windows 原生 MSVC 配置。以下命令除特别说明外，均在仓库根目录执行。
 
+## 单独构建 Server
+
+`make build-server` 只编译 Server，`make server` 编译后启动。
+默认 Linux Release 产物是 `build/linux-x86_64-server/Release/lc1-server`。
+独立构建在 Conan 里启用 `server_only=True`，由生成的 preset 设置 `LC1_SERVER_ONLY`。
+这个配置跳过 Vulkan、VMA、Slang、shader、窗口、UI 和音频依赖。
+运行时从当前工作目录读取 `runtime/server/`，包括配置指定的存档、地图和对话。
+在仓库根目录可以直接执行以下命令。
+
+```sh
+./build/linux-x86_64-server/Release/lc1-server --listen 127.0.0.1:24680
+```
+
 ## 工具与环境
 
 | 工具 | 要求或仓库配置 |
@@ -56,15 +69,19 @@ make
 模型、贴图和字体分别放在 `models/`、`textures/`、`fonts/`。未使用的本地资源放在
 `unused/`，Git 会忽略该目录。
 
-`make` 默认使用 `PLATFORM=linux-x86_64`、`BUILD_TYPE=Debug`、`JOBS=8`，依次执行
+`make` 默认使用 `PLATFORM=linux-x86_64`、`BUILD_TYPE=Release`、`JOBS=8`，依次执行
 首次构建所需的依赖安装、CMake 配置和增量构建。后续不会无条件重复安装和配置。
 首次运行会下载依赖，并编译缓存中缺失的包，需要联网且耗时较长。
 
 ```sh
-make run                        # 构建并启动
-make run-gdb                    # 构建并在 GDB 中启动，仅 Linux
-make BUILD_TYPE=Release         # Release 构建
-make run BUILD_TYPE=Release      # 运行 Release
+make build-server               # 只编译 Server，使用独立构建目录
+make build-client               # 只编译 Client，使用完整构建目录
+make cs                         # 分进程启动 Server 和 Client
+make server                     # 只启动无窗口的 Server
+make client                     # 连接已启动的 Server
+make run-gdb                    # 用 GDB 调试 Client，需先启动 Server，仅 Linux
+make BUILD_TYPE=Debug           # Debug 构建
+make cs BUILD_TYPE=Debug        # 用 Debug 启动两个进程
 make JOBS=4                     # 限制依赖和项目构建的并行度
 ```
 
@@ -82,7 +99,7 @@ Make 默认的 8 个并行任务用于控制本地内存占用，可按机器资
 3. `make build`（也是 `make` 的默认目标）补齐缺失的依赖和配置，再调用 CMake build preset。
    后续仅在 `conanfile.py`、所选 host profile、默认 build profile 或已有的 `conan.lock`
    变化时重新执行 Conan。CMake 输入变化时由构建系统自动重新配置，无变化时不重复显式配置。
-   CMake 编译 `lc1_engine`、`lc1_game` 和可执行程序 `lc1`，并调用 Slang 生成 SPIR-V。
+   完整构建生成 `lc1-server` 和 `lc1-client`，只有 Client 需要 Slang 生成 SPIR-V。
 4. CMake 配置时会用一个 symlink 把构建目录的整个 `runtime/` 链接到源码树。
    同一个 checkout 的各个构建目录共用资源、配置、存档和用户设置。
    升级已有构建目录时，CMake 会把旧的 runtime 目录移到 `<构建目录>.runtime-backup`，以便取回旧存档。
@@ -99,7 +116,8 @@ build/linux-x86_64/Debug/
 ├── shaders/             # 生成的着色器接口和 .spv
 ├── runtime -> <源码树>/runtime  # 包含存档和用户设置
 ├── compile_commands.json
-└── lc1
+├── lc1-server
+└── lc1-client
 ```
 
 根目录的 `CMakeUserPresets.json` 由 Conan 自动生成，未纳入版本控制。
@@ -109,7 +127,7 @@ Linux Clang 和 GCC 共享平台目录命名，因此切换编译器时应先移
 
 ## 手动调用 Conan 和 CMake
 
-与默认 Linux Debug 构建对应的分步命令为：
+手动构建 Linux Debug 时，依次执行以下命令。
 
 ```sh
 conan install . -pr:h profiles/linux -pr:b default --build=missing -s build_type=Debug -c tools.build:jobs=8
@@ -125,27 +143,44 @@ cmake --build --preset linux-x86_64-debug -j 8
 
 ## 运行环境与数据
 
-推荐使用 `make run`：它先构建，再进入对应构建目录；Linux 下还会加载
+推荐使用 `make cs`：它先构建，再进入对应构建目录；Linux 下还会加载
 `generators/conanrun.sh`，提供依赖库路径、Debug 验证层的 `VK_LAYER_PATH` 和 XKB 环境。
 手动运行已有构建时使用：
 
 ```sh
-cd build/linux-x86_64/Debug
+cd build/linux-x86_64/Release
 . ./generators/conanrun.sh
-./lc1
+python3 ../../../tools/run-cs.py 127.0.0.1:24680 ./lc1-server ./lc1-client --
 ```
 
 ### 启动配置
 
 修改 [runtime/client/config.yaml](runtime/client/config.yaml) 后，指向这个源码树的构建目录都会读取更新后的启动设置。
-用 `make run ARGS='--config-file /绝对路径/custom.yaml'` 可指定另一份 Client 配置，`make run-gdb`
-也接受同样的参数。配置文件路径及其中的相对路径都以进程工作目录为基准。`make run` 在构建目录启动，包括 Release。
+用 `make cs ARGS='--config-file /绝对路径/custom.yaml'` 可指定另一份 Client 配置，`make run-gdb`
+也接受同样的参数。配置文件路径及其中的相对路径都以进程工作目录为基准。`make cs` 在构建目录启动，包括 Release。
 
 - `enable_validation: auto` 在 Debug 开启 Vulkan 验证，在 Release 关闭。设置为 `true` 或 `false`
   可显式覆盖。Conan 的 `with_validation_layers` 控制验证层的安装。
-- `local_player` 选择[本地玩家绑定](docs/technical-design/players.md)。`device_filter` 按名称子串筛选 GPU，空字符串匹配所有可用设备。
+- `device_filter` 按名称子串筛选 GPU，空字符串匹配所有可用设备。
 - `game_config` 设置资源根目录、[表现配置目录](runtime/client/presentation)（`presentation_root`）和 UI 设置文件。
 - [Server 配置](runtime/server/config.yaml) 选择对话目录、[存档根目录和启动槽位名](docs/technical-design/save-data.md)。[simulation.yaml](runtime/server/simulation.yaml) 设置模拟频率和倍速，[gameplay.yaml](runtime/server/gameplay.yaml) 设置世界规则。
+
+### TCP 联机
+
+`make cs` 通过 Python 3 启动 Server，等它开始监听后再启动 Client。关闭 Client 时会一并停止这次启动的 Server。`ARGS` 只传给 Client。
+如果要在 Client 退出后保留 Server，在两个终端分别执行 `make server` 和 `make client`。
+三个命令都接受 `ADDR`，默认值为 `127.0.0.1:24680`。
+
+手动启动时，在两个终端进入同时包含两个可执行文件的构建目录，加载运行环境后分别执行以下命令。
+
+```sh
+./lc1-server --listen 127.0.0.1:24680
+./lc1-client --connect 127.0.0.1:24680
+```
+
+在可信局域网测试时，两端的 `ADDR` 都填 Server 的局域网 IP 和端口。两端需使用同一版本的程序、地图和对话数据。
+Server 不创建窗口或初始化 GPU，启动时读取配置指定的存档，退出时不会自动保存。
+Client 连接后选择现有的空闲角色，也可以用 `make client ARGS='--character 3'` 请求角色 3。角色被占用时会显示选角界面。当前协议不提供存读档、调速和调试地形编辑，也没有认证和加密。详见[网络同步](docs/technical-design/simulation/network-sync.md)。
 
 ## Windows 构建
 
@@ -157,11 +192,11 @@ cd build/linux-x86_64/Debug
 make build PLATFORM=windows-x86_64 BUILD_TYPE=Release
 ```
 
-产物为 `build/windows-x86_64/Release/lc1.exe`。Slang 仍在 Linux 构建机上执行。
+完整构建在 `build/windows-x86_64/Release/` 下生成 `lc1-client.exe` 和 `lc1-server.exe`。Slang 仍在 Linux 构建机上执行。
 可安装 Wine 后运行：
 
 ```sh
-make run PLATFORM=windows-x86_64 BUILD_TYPE=Release
+make cs PLATFORM=windows-x86_64 BUILD_TYPE=Release
 ```
 
 Make 使用独立的 `build/wine-prefix`，不使用个人的 `~/.wine`。MinGW profile 默认不安装验证层；
@@ -169,7 +204,7 @@ Make 使用独立的 `build/wine-prefix`，不使用个人的 `~/.wine`。MinGW 
 `enable_validation` 设为 `false`，再用 Wine 中的路径指定该文件。
 
 ```sh
-make run PLATFORM=windows-x86_64 ARGS='--config-file Z:/绝对路径/wine.yaml'
+make cs PLATFORM=windows-x86_64 BUILD_TYPE=Debug ARGS='--config-file Z:/绝对路径/wine.yaml'
 ```
 
 ### Windows 原生 MSVC
@@ -190,7 +225,8 @@ cmake --preset windows-x86_64-debug
 cmake --build --preset windows-x86_64-debug
 cd build\windows-x86_64\Debug
 call generators\conanrun.bat
-lc1.exe
+start "" lc1-server.exe --listen 127.0.0.1:24680
+lc1-client.exe --connect 127.0.0.1:24680
 ```
 
 ## 测试与可选配置

@@ -4,23 +4,17 @@
 构建目录的整个 `runtime/` 链接到源码树。同一个 checkout 的各个构建目录共用 `runtime/server/saves/`，
 其中 `01` 是随游戏提供的可编辑槽位。游戏保存时会直接写入源码树，覆盖该槽位会修改 Git 跟踪的文件。
 
-游戏中按 F12 直接保存到专用槽位 `quicksave`，再次按下会覆盖上一次快速存档。快速保存不会切换当前手动存档槽位。
-调试面板里的 Save game 按钮打开命名保存窗口，输入名称后点击 Save；
-同名存档显示覆盖提示和 Overwrite save 按钮，保存成功后当前槽位切换到该名称。
-通过主菜单 Load Game 或调试面板 Load game 打开存档列表，选择一项 Load 即可读档。
-窗口打开时屏蔽玩法输入并释放第一人称光标，世界仍继续模拟。HUD 和窗口显示操作结果，详细错误写入日志。
-列表包含七个基础文件齐全的槽位，按名称排序，Refresh 重新扫描。
-不符合存档命名规则的目录通过普通条件过滤，不以异常控制列表扫描；显式提交非法名称时仍报告错误。
-七个文件齐全的槽位可在列表中选择，文件内容损坏时，读档会报告具体错误。
+Server 启动时读取指定的槽位。Client 暂不支持 F12 快速保存、命名保存或游戏内读档。要切换存档，修改 `default_save` 后重启 Server。
+
 [Server 配置](../../runtime/server/config.yaml) 中的 `save_root` 指定存档根目录，`default_save` 指定默认槽位名。
 默认配置下 `01` 加载 `runtime/server/saves/01/`，新建 `Trip` 将七个 YAML 和 `terrain.bin` 写入 `runtime/server/saves/Trip/`。
 名称为 1–128 字节，不能包含路径分隔符、控制字符、跨平台保留标点，也不能以空格开头或以空格、句点结尾；
 不允许通过名称写到上级或嵌套目录。退出不会自动保存。
 
-`Application` 用临时 `Save` 构造自己拥有的 `GameSimulation`，再为 `GameSession` 建立玩家连接；模拟拥有 `GameWorld`，后者在构造或调用 `load(Save const&)` 时消费 Save，
+`GameServer` 用临时 `Save` 构造自己拥有的 `GameSimulation`。模拟拥有 `GameWorld`，后者在构造或调用 `load(Save const&)` 时消费 Save，
 按依赖顺序装配势力、装备、武器、队伍和角色，不保留对 Save 的引用。
 Save 负责 YAML 与 binary 记录、文件读写及引用校验；GameWorld 负责运行对象和快照。
-两者都可以脱离 device、窗口和音频单独构造与测试。`session.yaml` 保存玩家到角色的绑定及 AI 示例；本地观察者由应用配置选择，见[玩家与多人模拟](players.md)。
+两者都可以脱离 device、窗口和音频单独构造与测试。Server 按连接分配玩家身份，角色归属见[玩家与多人模拟](players.md)。
 
 ## 文件与记录
 
@@ -148,11 +142,11 @@ instance 保存 `position`、`cuts`、`fall_time` 和 `log_offset`。位置和�
 
 一份合同记录普通成员 `member`、离队后返回的其他队伍 `home_party`、签约时的 `type` 和 `weekly_wage`、距发薪剩余的游戏小时 `hours_remaining`（大于 0 且不超过 168）与连续欠薪周数 `missed_weeks`（0 至 2）。一个成员最多一份合同。读档不重新签约或扣签约金。
 
-队伍保存的是具体角色的编号，不保存“士兵数量”；每个角色仍然只保存自己那一份数据。
+队伍保存具体角色的编号，每个角色只保存一份数据。框选及其临时命令不写入存档，读档后按原编队执行保存的命令。
 队长单独放在 `leader` 中，不得同时出现在 `members` 或 `captives`。
 两个列表各自无重复且互不重叠，列表内角色及队长的 `party` 必须指回本队。
 每个角色必须且只能作为所属队伍的队长、普通成员或俘虏出现；不再允许未部署状态，也不会推断或自动补齐成员。
-默认存档 01 的队伍 1 包含普通成员 3 和 6 名开局即 Follow 的士兵（1301–1306，盾兵、长矛兵、弓手各两名）。这些士兵没有雇佣合同，默认按盾兵、长矛兵、弓手编为三队，可直接用于[编队测试](../game-design/party.md#编队操作)。已有自定义种子／旧进度若存在未列出的角色，需显式修正其队伍记录。
+默认存档 01 的队伍 1 包含普通成员 3 和开局即 Follow 的士兵（1301–1330）。这些士兵没有雇佣合同，初始编队见[编队操作](../game-design/party.md#编队操作)。已有自定义种子／旧进度若存在未列出的角色，需显式修正其队伍记录。
 运行期通过一次性的 `Party::restore_roster()` 整体链接，先校验所属队伍、队长重叠、空指针和重复成员，
 成功才提交；失败不提交部分名单，成功后不能再次装配覆盖。运行期变更见[角色](character.md#身份与队伍关系)。
 
@@ -177,9 +171,7 @@ instance 保存 `position`、`cuts`、`fall_time` 和 `log_offset`。位置和�
 | `control_style` | 默认 `Combat`，选择 `Gestures` 启用指向与趴下 |
 | `model` | 模型节点、动画、局部变换和材质，见下文 |
 
-玩家 ID 与角色编号独立。`session.yaml` 的每条绑定指定一个玩家及其受控角色，
-玩家可绑定任意已有角色；种子绑定玩家 1 → 角色 1，并指定角色 2 为 AI 示例。
-角色 1、2 都不是引擎特殊编号。
+玩家 ID 与角色编号独立。默认世界没有预先绑定的角色，角色 2 是 AI 示例，也可以被选中。
 
 自主巡逻的 assignment 保存在对应角色的 `characters.yaml` 记录中：`patrol_route` 引用当前 scenario 的命名路线，空字符串或省略表示未绑定。路线的 waypoint 定义继续归 map/scenario 所有。命中 [地图 routines](map/README.md) 的居民由日程控制器驱动。日程居民读档后从当前位置走到当前时段的目的地。
 普通 waypoint 巡逻可选保存 `journey`。其中 `target` 是从 0 开始的目标站序号，`wait_remaining` 是当前站剩余秒数，`arrival_radius` 是到达半径。命名路线的 `stops` 为空，未命名路线保存各站 x、y、z、wait_seconds、sprint、market 和 sell_grain。market 为交易对象 CharacterId，0 表示无交易。旧档无进度时沿用原路线初始化逻辑。停站计时扣除上次低频更新后已过的时间。路线事件队列、碰撞缓存和队伍包围范围在读档时重建。
@@ -281,19 +273,15 @@ Save 在入口校验配置数值、显式节点和动画，不加载外部素材
 
 ### 会话 `session.yaml`
 
-`SerializedSession` 保存持久身份绑定，不指定谁是本地观察者：
+默认存档的玩家列表为空。角色由连接成功后的玩家选择。
 
 ```yaml
-players:
-  - keyid: 1
-    character: 1
-  - keyid: 2
-    character: 100024
+players: []
 example: 2
 ```
 
-`players[].keyid` 是非零且唯一的玩家编号，`character` 必须指向已有角色，
-同一角色不能重复绑定。`players: []` 是合法的纯 NPC 世界。
+`GameServer` 读档时以空列表覆盖旧的 `players`。运行中的连接不写入世界存档。玩家暂时接管的 NPC 仍保留原先的巡逻路线、商队进度或队员命令。
+独立加载 `Save` 的离线测试仍可显式指定绑定。`players[].keyid` 必须非零且唯一，`character` 必须指向已有角色，同一角色不能重复绑定。
 `example` 是 AI 演示角色编号，`0` 表示没有。
 旧 `session.yaml` 中显式的 `ambient_patrols` 在读取时迁入角色记录；若两处指定不同路线则拒绝读取。下一次保存只写角色中的 `patrol_route`。缺失的 assignment 不从模型文件名推断。
 
@@ -309,18 +297,13 @@ example: 2
    步已经保证引用成立，这里的查表不会再失败。
 4. `GameWorld::link_party_members` 最后通过 `Party::restore_roster()` 一次性链接每队的队长、成员和俘虏。该装配接口使用入口已校验的归属和唯一性，不再次遍历检查。
 5. `GameWorld` 从玩家绑定表装配各自的控制器，用 `save.example()` 取出 AI 示例（`0` 时跳过）。
-   `Application` 绑定配置选定的玩家。`GameSession` 从 `GameClient` 的第一份表现快照读取角色位置，构造本地 `PlayerView`。
+   `GameServer` 在选角成功后绑定角色。`GameSession` 从包含本人绑定的快照中读取角色位置，构造本地 `PlayerView`。
 
 `GameWorld::load(Save const&)` 先清空对话、冷却和交互目标，释放角色名单借用，再按依赖的
 逆序销毁旧角色、队伍及其资源，随后执行与构造相同的完整装配和状态恢复。
 大陆和对话目录保持不变，NPC 主动对话的初始等待重新计时；不保留对 Save 的引用。
 旧角色、队伍、装备、武器、势力及活动对话的指针和引用均失效，调用方必须重新查询。
 这是先清空再构建的接口：构建失败不恢复旧世界，必须成功重试 `load()` 后才能查询或更新世界。
-游戏内读档由 Application 在下一帧开始、取得交换链图像前执行：先等待 GPU 空闲，
-再构造完整候选 GameSimulation、GameSession 和对应容量的帧资源。候选成功后先释放旧帧资源，再替换会话及模拟，
-最后安装新帧资源；相机恢复默认斜视角并设置当前窗口宽高比，字体按新角色名单重建。
-因此 UI 读档也支持不同大陆，不使用同大陆限定的世界层 `load()`。
-解析、世界装配或候选资源构造失败时保留旧会话并显示错误；Vulkan 系统错误沿现有异常路径退出。
 
 角色借用模拟侧队伍，队伍名册只保存角色 ID；队伍先建、成员后装配，`Party` 因此允许暂时没有队长。
 
@@ -332,9 +315,7 @@ example: 2
 存档记录与 runtime 对象分开：载入记录先构造 `CharacterInit`，再创建独立的 `Character`；不把存档 aggregate 留作可变的配置对象。YAML 文件布局和字段保持原约定。
 
 `GameWorld::snapshot()` 在 `game/world/world-save.cpp` 把运行中的角色、AI 和队伍转换为 `SerializedWorld`。`Save::write()` 接收这些记录，校验后写入 YAML。
-运行中的保存由主线程提交请求，模拟线程在完整 tick 结束后生成该快照，再由主线程写盘；
-不从表现快照拼装存档，也不跨线程遍历运行对象。tick 和输入确认编号属于本次会话，不写入存档。
-`GameSession` 仅保留当前槽位名和可选名称列表。F12、命名保存和读档请求都以名称交给 `Application`。宿主通过 `Save::slot_directory` 解析路径，保存时请求完整快照交给 `Save::write`，并把结果反馈给界面。
+`GameSimulation::save_data()` 在完整 tick 结束后生成快照，调用方取得结果后可写盘。tick 和输入确认编号属于本次会话，不写入存档。当前 Server 的运行循环没有调用这个接口。
 
 `characters.yaml` 的每条角色记录还包含以下运行状态字段：
 

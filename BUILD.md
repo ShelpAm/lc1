@@ -6,6 +6,19 @@ The project uses C++23, CMake, and Conan 2. Linux is the primary development pla
 the repository also provides MinGW-w64 cross-compilation from Linux and native MSVC
 builds on Windows. Run commands from the repository root unless stated otherwise.
 
+## Dedicated Server
+
+Run `make build-server` to compile only the Server or `make server` to build and start it.
+The Linux Release binary is `build/linux-x86_64-server/Release/lc1-server`.
+This build uses Conan's `server_only=True` option and the `LC1_SERVER_ONLY` CMake setting.
+It skips Vulkan, VMA, Slang, shaders, windowing, UI and audio dependencies.
+The Server reads `runtime/server/` relative to its working directory, including the configured save,
+map and dialogue files. For a manual launch from the checkout root, use the following command.
+
+```sh
+./build/linux-x86_64-server/Release/lc1-server --listen 127.0.0.1:24680
+```
+
 ## Prerequisites
 
 | Tool | Requirement or repository configuration |
@@ -65,17 +78,21 @@ Unreferenced local resources live under `runtime/client/assets/unused/`, which G
 The prepared Rumble variant and atlas are included. After changing `models/rumble/source.glb`,
 run `python scripts/prepare-rumble.py` and commit the updated generated assets together.
 
-`make` defaults to `PLATFORM=linux-x86_64`, `BUILD_TYPE=Debug`, and `JOBS=8`.
+`make` defaults to `PLATFORM=linux-x86_64`, `BUILD_TYPE=Release`, and `JOBS=8`.
 It installs dependencies and configures CMake when preparing a build tree, then
 builds the project incrementally. The first run
 requires network access and can take a while because it downloads dependencies and
 builds packages missing from the cache.
 
 ```sh
-make run                        # Build and run
-make run-gdb                    # Build and run in GDB; Linux only
-make BUILD_TYPE=Release          # Build Release
-make run BUILD_TYPE=Release      # Run Release
+make build-server               # Build only the Server in a separate tree
+make build-client               # Build only the Client in the full tree
+make cs                         # Launch separate Server and Client processes
+make server                     # Start only the headless Server
+make client                     # Connect to a running Server
+make run-gdb                    # Debug the Client against a running Server on Linux
+make BUILD_TYPE=Debug           # Build Debug
+make cs BUILD_TYPE=Debug        # Run both processes in Debug
 make JOBS=4                     # Limit dependency and project build parallelism
 ```
 
@@ -99,8 +116,8 @@ suit your machine.
    configuration, then invokes the CMake build preset. Subsequent builds skip Conan
    unless `conanfile.py`, the selected host profile, the default build profile, or
    an existing `conan.lock` changes. CMake automatically reconfigures when its inputs
-   change; unchanged builds do not explicitly rerun configuration. CMake compiles `lc1_engine`, `lc1_game`, and the `lc1`
-   executable, and invokes Slang to generate SPIR-V.
+   change; unchanged builds do not explicitly rerun configuration. The full build produces `lc1-server`
+   and `lc1-client`. Only the Client requires Slang to generate SPIR-V.
 4. CMake configuration links the entire build-tree `runtime/` to the checkout's
    `runtime/`. Builds from the same checkout share assets, configuration, saves, and
    user settings. CMake moves any existing build-tree runtime directory to
@@ -119,7 +136,8 @@ build/linux-x86_64/Debug/
 ├── shaders/             # Generated shader interfaces and .spv files
 ├── runtime -> <checkout>/runtime  # Shared checkout runtime
 ├── compile_commands.json
-└── lc1
+├── lc1-server
+└── lc1-client
 ```
 
 Conan generates `CMakeUserPresets.json` at the repository root; it is not tracked
@@ -131,7 +149,7 @@ MSVC and MinGW.
 
 ## Invoking Conan and CMake directly
 
-The default Linux Debug build can be performed in separate steps:
+To build Linux Debug manually, run these commands.
 
 ```sh
 conan install . -pr:h profiles/linux -pr:b default --build=missing -s build_type=Debug -c tools.build:jobs=8
@@ -149,35 +167,55 @@ describes the environment where build tools run. These differ during cross-compi
 
 ## Runtime environment and data
 
-Use `make run` to build and enter the appropriate build directory. On Linux, it
+Use `make cs` to build and enter the appropriate build directory. On Linux, it
 also loads `generators/conanrun.sh`, which supplies dependency library paths,
 `VK_LAYER_PATH` for Debug validation layers, and the XKB environment.
 To run an existing build manually:
 
 ```sh
-cd build/linux-x86_64/Debug
+cd build/linux-x86_64/Release
 . ./generators/conanrun.sh
-./lc1
+python3 ../../../tools/run-cs.py 127.0.0.1:24680 ./lc1-server ./lc1-client --
 ```
 
 ### Startup configuration
 
 Edit [runtime/client/config.yaml](runtime/client/config.yaml) to change startup settings for build trees
-linked to this checkout. Use `make run ARGS='--config-file /absolute/path/custom.yaml'`
+linked to this checkout. Use `make cs ARGS='--config-file /absolute/path/custom.yaml'`
 to select a different Client configuration. The local Server still reads [runtime/server/config.yaml](runtime/server/config.yaml). `make run-gdb` accepts the same argument.
 Relative paths, including the config file path, resolve from the process working
-directory. `make run` uses the build directory, including for Release.
+directory. `make cs` uses the build directory, including for Release.
 
 - `enable_validation: auto` enables Vulkan validation in Debug and disables it in Release.
   Set `true` or `false` to override. Conan's `with_validation_layers` controls layer installation.
-- `local_player` selects the [local player binding](docs/technical-design/players.md). `device_filter`
-  matches a substring of the GPU name. An empty string allows all usable devices.
+- `device_filter` matches a substring of the GPU name. An empty string allows all usable devices.
 - `game_config` sets the asset root, [presentation root](runtime/client/presentation) (`presentation_root`) and UI settings file.
 - Server configuration selects the dialogue root, [save root and initial slot](docs/technical-design/save-data.md).
   [simulation.yaml](runtime/server/simulation.yaml) controls scheduling and [gameplay.yaml](runtime/server/gameplay.yaml) defines world rules.
 
-`--device SUBSTRING` filters GPUs by device name. Pass options through `make run`
-or `make run-gdb` with `ARGS`, for example `make run ARGS='--device Radeon --player-id 1'`.
+### Playing over TCP
+
+`make cs` uses Python 3 to start the Server, wait for it to listen, and launch the Client.
+Closing the Client stops that Server. `ARGS` goes to the Client. To keep the Server running
+across Client restarts, use `make server` and `make client` in separate terminals.
+All three targets accept `ADDR=127.0.0.1:24680` (the default).
+
+To launch manually from a build directory containing both executables,
+load the runtime environment in each terminal and run one command in each.
+
+```sh
+./lc1-server --listen 127.0.0.1:24680
+./lc1-client --connect 127.0.0.1:24680
+```
+
+On a trusted LAN, set `ADDR` to the Server's LAN IP and port on both ends. Both processes
+need matching builds, maps and dialogue content. The headless Server loads the configured
+save at startup and does not autosave on exit. Clients select an available character after
+connecting. To request a specific character, run `make client ARGS='--character 3'`.
+If the character is occupied, the selection screen stays open.
+The protocol does not expose save/load, time controls or debug terrain editing.
+See [network synchronization](docs/technical-design/simulation/network-sync.md) for multiplayer
+setup and limitations. The protocol has no authentication or encryption.
 
 ### Graphics quality
 
@@ -199,11 +237,12 @@ Install MinGW-w64 GCC 16, including the C, C++, and `windres` tools with the
 make build PLATFORM=windows-x86_64 BUILD_TYPE=Release
 ```
 
-The executable is `build/windows-x86_64/Release/lc1.exe`. Slang still runs on the
+The full build produces `lc1-client.exe` and `lc1-server.exe` under
+`build/windows-x86_64/Release/`. Slang still runs on the
 Linux build machine. With Wine installed, run it using:
 
 ```sh
-make run PLATFORM=windows-x86_64 BUILD_TYPE=Release
+make cs PLATFORM=windows-x86_64 BUILD_TYPE=Release
 ```
 
 Make uses a separate `build/wine-prefix` instead of your personal `~/.wine`.
@@ -211,7 +250,7 @@ The MinGW profile omits validation layers by default. For Wine Debug without lay
 copy `runtime/client/config.yaml` to a separate file and set `enable_validation: false`.
 
 ```sh
-make run PLATFORM=windows-x86_64 ARGS='--config-file Z:/absolute/path/wine.yaml'
+make cs PLATFORM=windows-x86_64 BUILD_TYPE=Debug ARGS='--config-file Z:/absolute/path/wine.yaml'
 ```
 
 ### Native Windows with MSVC
@@ -235,7 +274,8 @@ cmake --preset windows-x86_64-debug
 cmake --build --preset windows-x86_64-debug
 cd build\windows-x86_64\Debug
 call generators\conanrun.bat
-lc1.exe
+start "" lc1-server.exe --listen 127.0.0.1:24680
+lc1-client.exe --connect 127.0.0.1:24680
 ```
 
 ## Runtime logs
@@ -258,7 +298,7 @@ performance reproduction, set `level: debug`, `file: logs/lc1.log`, and
 
 A nonempty file path enables append-only file output alongside the console.
 Relative paths resolve from the process working directory (the build directory
-with `make run`). Files rotate at 10 MiB with three backup files. Logs flush once
+with `make cs`). Files rotate at 10 MiB with three backup files. Logs flush once
 per second and immediately for warnings or higher levels. Startup configuration
 errors before logging is configured are printed only to the console.
 

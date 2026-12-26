@@ -289,7 +289,8 @@ std::vector<std::string> Save::slots(std::filesystem::path const &root)
     return result;
 }
 
-Save::Save(std::filesystem::path directory) : directory_{std::move(directory)}, session_{}
+Save::Save(std::filesystem::path directory, std::optional<std::vector<SerializedPlayer>> players)
+    : directory_{std::move(directory)}, session_{}
 {
     auto const started = std::chrono::steady_clock::now();
     spdlog::info("[save] loading {}", path_utf8(directory_));
@@ -300,6 +301,8 @@ Save::Save(std::filesystem::path directory) : directory_{std::move(directory)}, 
     read_parties();
     read_characters();
     read_session();
+    if (players)
+        session_.players = std::move(*players);
     continent_ = read_save_file_single<ContinentIdentity>(directory_, "continent.yaml");
     validate_references();
     spdlog::info("[save] loaded {} continent={} players={} characters={} parties={} factions={} "

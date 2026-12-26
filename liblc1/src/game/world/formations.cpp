@@ -7,6 +7,7 @@
 #include <glm/glm.hpp>
 #include <limits>
 #include <numeric>
+#include <unordered_set>
 
 namespace lc1 {
 namespace {
@@ -54,11 +55,17 @@ ActionResult GameWorld::issue_formation(Character &leader, FormationRequest cons
         return !request.number || request.number == g.number;
     };
     using enum FormationAction;
+    bool const selected = request.action != Assign && !request.members.empty();
     if (request.action == Disband) {
+        if (selected)
+            return ActionResult::Squad;
+        for (auto const &g : groups)
+            if (matches(g))
+                party.clear_selection_orders(g.members);
         std::erase_if(groups, matches);
         return ActionResult::Done;
     }
-    if (request.action == Assign || (groups.empty() && !request.number)) {
+    if (request.action == Assign || (!selected && groups.empty() && !request.number)) {
         Formation group{.number = request.number ? request.number : 1,
                         .yaw = leader.body_yaw(),
                         .leader_x = origin.x,
@@ -74,6 +81,7 @@ ActionResult GameWorld::issue_formation(Character &leader, FormationRequest cons
             return ActionResult::Squad;
         if (auto current = std::ranges::find(groups, group.number, &Formation::number);
             current != groups.end()) {
+            party.clear_selection_orders(current->members);
             group.adherence = current->adherence;
             group.shape = current->shape;
             group.spacing = current->spacing;
@@ -93,25 +101,39 @@ ActionResult GameWorld::issue_formation(Character &leader, FormationRequest cons
         if (request.action == Assign)
             return ActionResult::Done;
     }
-    if (std::ranges::none_of(groups, matches))
+    Formation view;
+    std::span<Formation> targets = groups;
+    if (selected) {
+        std::unordered_set<std::uint32_t> seen;
+        for (auto id : request.members) {
+            auto it = characters_.find(id);
+            if (it == characters_.end() || !party.can_command(leader, *it->second) ||
+                it->second->dead() || !seen.insert(id).second)
+                return ActionResult::Squad;
+        }
+        view = party.selection(request.members);
+        targets = {&view, 1};
+    }
+    else if (request.number) {
+        auto it = std::ranges::find_if(groups, matches);
+        if (it == groups.end())
+            return ActionResult::Squad;
+        targets = {&*it, 1};
+    }
+    if (targets.empty())
         return ActionResult::Squad;
     if (request.action == AdjustLayout) {
         // Re-evaluate against the simulation roster, including earlier commands in this tick.
-        for (auto const &g : groups)
-            if (matches(g)) {
-                auto const options = g.layout_options();
-                if (!std::ranges::any_of(options, [&](auto option) {
-                        return option.enabled && option.command == request.adjustment;
-                    }))
-                    return ActionResult::Layout;
-            }
-        for (auto &g : groups)
-            if (matches(g))
-                g.adjust(request.adjustment);
-        return ActionResult::Done;
+        for (auto const &g : targets) {
+            auto const options = g.layout_options();
+            if (!std::ranges::any_of(options, [&](auto option) {
+                    return option.enabled && option.command == request.adjustment;
+                }))
+                return ActionResult::Layout;
+        }
     }
     std::vector<glm::vec2> destinations;
-    if (!request.number && request.action == Order && groups.size() > 1) {
+    if (request.action == Order && targets.size() > 1) {
         float diameter = 0;
         for (auto const &unit : groups)
             for (auto id : unit.members)
@@ -120,9 +142,9 @@ ActionResult GameWorld::issue_formation(Character &leader, FormationRequest cons
             deployment_centers(groups, request.point, request.yaw, request.columns, diameter);
     }
     std::size_t next = 0;
-    for (auto &g : groups) {
-        if (!matches(g))
-            continue;
+    for (auto &g : targets) {
+        if (!selected && request.action != Commander)
+            party.clear_selection_orders(g.members);
         auto const center = [&] {
             glm::vec2 sum{};
             for (auto id : g.members)
@@ -130,6 +152,9 @@ ActionResult GameWorld::issue_formation(Character &leader, FormationRequest cons
             return sum / float(g.members.size());
         };
         switch (request.action) {
+        case AdjustLayout:
+            g.adjust(request.adjustment);
+            break;
         case Adherence:
             g.adherence = request.adherence;
             break;
@@ -200,11 +225,42 @@ ActionResult GameWorld::issue_formation(Character &leader, FormationRequest cons
             }
             g.x = point.x;
             g.z = point.y;
+            if (g.shape == FormationShape::Unformed && g.order == FormationOrder::Move &&
+                g.members.size() > 1) {
+                // Remove crossed approaches once, then keep the assignment stable while moving.
+                auto const slots = formation_slots(g, 0);
+                std::vector<glm::vec2> starts;
+                for (auto id : g.members)
+                    starts.push_back(ground(character(CharacterId{id}).position()));
+                bool changed;
+                do {
+                    changed = false;
+                    for (std::size_t i = 0; i < slots.size(); ++i)
+                        for (auto j = i + 1; j < slots.size(); ++j) {
+                            // A negative dot product means swapping reduces total squared travel.
+                            if (glm::dot(starts[i] - starts[j],
+                                         slots[i].position - slots[j].position) < 0) {
+                                std::swap(starts[i], starts[j]);
+                                std::swap(g.members[i], g.members[j]);
+                                changed = true;
+                            }
+                        }
+                } while (changed);
+            }
             break;
         }
         default:
             break;
         }
+    }
+    if (selected) {
+        party.clear_selection_orders(view.members);
+        for (auto id : view.members) {
+            auto &member = character(CharacterId{id});
+            if (member.companion_order() != CompanionOrder::Follow)
+                member.ai_controller()->set_order(CompanionOrder::Follow);
+        }
+        party.selection_orders_.push_back(std::move(view));
     }
     return ActionResult::Done;
 }
@@ -225,12 +281,15 @@ void GameWorld::update_formations(float dt)
     formation_approaches_.clear();
     WorldCollision const collision{continent_, trees_, ore_nodes_, &terrain_};
     for (auto &[party_id, party] : parties_) {
-        if (!party.leader() || party.formations_.empty())
+        if (!party.leader() || (party.formations_.empty() && party.selection_orders_.empty()))
             continue;
         auto &leader = character(*party.leader());
         auto const leader_pos = ground(leader.position());
         float trailing = 0;
-        for (auto &g : party.formations_) {
+        std::unordered_set<std::uint32_t> detached;
+        for (auto const &order : party.selection_orders_)
+            detached.insert(order.members.begin(), order.members.end());
+        for (auto &g : party.orders()) {
             auto actor = [&](unsigned id) -> Character & { return character(CharacterId{id}); };
             // Fill each vacancy from the nearest surviving rear rank, leaving other slots stable.
             auto const initial = g.members.size();
@@ -278,16 +337,24 @@ void GameWorld::update_formations(float dt)
                 if (!std::ranges::is_sorted(g.members, {}, rank))
                     std::ranges::stable_sort(g.members, {}, rank);
             }
+            // Keep the original slots of the soldiers who stayed behind. Each soldier
+            // contributes to exactly one active order, including morale and arrival.
+            auto active = [&](auto id) { return !g.number || !detached.contains(id); };
+            auto members = g.members | std::views::filter(active);
             glm::vec2 center{};
+            unsigned count = 0;
             float radius = 0;
-            for (auto id : g.members) {
+            for (auto id : members) {
                 auto &member = actor(id);
+                ++count;
                 radius = std::max(radius, member.half_width());
                 center += ground(member.position());
             }
-            center /= float(n);
+            if (!count)
+                continue;
+            center /= float(count);
             bool const commanded =
-                g.commander && !actor(g.commander).incapacitated() &&
+                g.commander && active(g.commander) && !actor(g.commander).incapacitated() &&
                 glm::distance(center, ground(actor(g.commander).position())) < 12;
             float const discipline = std::min(1.F, g.training + (commanded ? .25F : 0.F));
             Character *enemy = nullptr;
@@ -314,12 +381,12 @@ void GameWorld::update_formations(float dt)
             float const recovery =
                 danger ? 0.F : dt * (commanded ? .045F : .022F) * (g.order == Regroup ? 2.F : 1.F);
             g.morale = 0;
-            for (auto id : g.members) {
+            for (auto id : members) {
                 auto &member = actor(id);
                 member.adjust_morale(recovery - loss, discipline);
                 g.morale += member.morale().value();
             }
-            g.morale /= float(n);
+            g.morale /= float(count);
             bool const routing = combat::routing(g.routing, g.morale, discipline);
             if (g.routing && !routing)
                 g.order = Regroup;
@@ -367,7 +434,8 @@ void GameWorld::update_formations(float dt)
             }
             // Narrow the moving ranks at a blocked cross-section, keeping authored width intact.
             g.passage = 0;
-            auto slots = formation_slots(g, 2 * radius);
+            auto slots =
+                free_follow ? std::vector<FormationSlot>{} : formation_slots(g, 2 * radius);
             if (!unformed && n > 1 &&
                 (follow || g.order == Move || g.order == Retreat || attacking)) {
                 auto const forward = heading(g.yaw);
@@ -445,6 +513,8 @@ void GameWorld::update_formations(float dt)
             bool const strict = g.adherence.value() == FormationAdherence::Strict;
             auto &approaches = formation_approaches_.emplace_back();
             for (std::size_t i = 0; i < n; ++i) {
+                if (!active(g.members[i]))
+                    continue;
                 auto &soldier = actor(g.members[i]);
                 if (!soldier.ai_controller())
                     continue;
@@ -454,8 +524,8 @@ void GameWorld::update_formations(float dt)
                                                                 .enemy = enemy,
                                                                 .leader = leader_pos,
                                                                 .approaches = &approaches});
-                auto slot = slots[unformed ? 0 : i];
                 auto const pos = ground(soldier.position());
+                auto const slot = free_follow ? FormationSlot{pos, heading(g.yaw), true} : slots[i];
                 if (free_follow) {
                     // Ordinary companion movement owns following. Combat may still hold here.
                     bool const returning =
@@ -482,16 +552,7 @@ void GameWorld::update_formations(float dt)
                     directive.neighbours = NeighbourSpacing{nearest, separation};
                     if (returning)
                         continue;
-                    slot.position = pos;
                 }
-                else if (unformed && n > 1) {
-                    // Stop anywhere within the destination area, without assigning ranks.
-                    auto const offset = pos - slot.position;
-                    float const extent = radius * std::sqrt(float(n)) * 1.5F;
-                    slot.position += offset * (extent / std::max(extent, glm::length(offset)));
-                }
-                if (unformed)
-                    slot.facing = heading(g.yaw);
                 auto const error = glm::distance(pos, slot.position);
                 if (error > .5F)
                     arrived = false;

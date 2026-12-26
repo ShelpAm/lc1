@@ -23,6 +23,7 @@
 #include "lc1/game/character/weapon.hpp"
 #include "lc1/game/party/party.hpp"
 #include "lc1/game/player/player-id.hpp"
+#include "lc1/game/player/player-motion.hpp"
 
 #include <cstdint>
 #include <map>
@@ -35,6 +36,10 @@ namespace lc1 {
 class GameWorld;
 
 struct CharacterSnapshot {
+    // The network AOI covers the entire interval in which a model can stay resident.
+    static constexpr float visibility_distance = 500.F;
+    static constexpr float residency_distance = visibility_distance + 50.F;
+
     std::uint32_t keyid;
     std::string name;
     std::string faction;
@@ -98,6 +103,7 @@ struct PlayerSnapshot {
     CharacterId character_id;
     std::uint64_t input_sequence = 0;
     std::uint64_t input_tick = 0;
+    PlayerMotion motion{};
     std::optional<CharacterId> interaction_target{};
     std::optional<DialogSnapshot> dialog{};
     std::optional<TreeInteraction> tree_target{};
@@ -117,7 +123,7 @@ struct WorldDefinitions {
 };
 
 // Values and shared immutable definitions only. Public character state and per-player state have
-// separate identities. This local exchange is not a network replication or visibility policy.
+// separate identities. On the client, distant roster entries omit live gameplay state.
 struct WorldSnapshot {
     Relations relations{};
     std::optional<Campaign> campaign{};
@@ -170,7 +176,10 @@ struct WorldSnapshot {
 
     CharacterSnapshot const &character(CharacterId id) const;
     CharacterSnapshot const &player(PlayerId id) const;
+    // A bound observer is always in the detailed array, never in a shared remote page.
+    CharacterSnapshot &local_player(PlayerId id);
     Party const &party(std::uint32_t id) const;
+    bool controlled(CharacterId id) const;
     bool can_manage_equipment(PlayerId player, CharacterSnapshot const &target) const;
 };
 

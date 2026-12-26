@@ -2,24 +2,31 @@
 # every build tree; the tree itself is build/<platform>/<build_type> (conanfile.py
 # pins that shape in layout()).
 #
-#   make                                    # Linux native, Debug
-#   make run                                # ... and then run it
-#   make run-gdb                            # ... under gdb (linux-x86_64 only)
-#   make run PLATFORM=windows-x86_64        # the cross build, under wine
+#   make                                    # Linux native, Release
+#   make BUILD_TYPE=Debug                   # opt into Debug
+#   make build-server                       # standalone server without graphics dependencies
+#   make build-client                       # build just the client
+#   make cs                                 # launch separate server and client processes
+#   make server                             # headless TCP server on 127.0.0.1:24680
+#   make client                             # connect to the local TCP server
+#   make client ADDR=192.168.1.10:24680     # use the same ADDR on the server
+#   make run-gdb                            # debug the client (linux-x86_64 only)
+#   make cs PLATFORM=windows-x86_64         # the cross build, under wine
 #   make build PLATFORM=windows-x86_64 BUILD_TYPE=Release
 #   make deps  PLATFORM=windows-x86_64      # conan install only
 #   make clean                              # rm -rf build/
 #
 # The platforms, and the preset each one selects:
 #
-#   linux-x86_64    profiles/linux    ->  cmake --preset linux-x86_64-debug
-#   windows-x86_64  profiles/mingw64  ->  cmake --preset windows-x86_64-debug
+#   linux-x86_64    profiles/linux    ->  cmake --preset linux-x86_64-release
+#   windows-x86_64  profiles/mingw64  ->  cmake --preset windows-x86_64-release
 #
 # Preset names carry the platform because CMakeUserPresets.json includes every
 # platform's generated presets at once, and CMake rejects duplicate preset names.
 
 PLATFORM   ?= linux-x86_64
-BUILD_TYPE ?= Debug
+BUILD_TYPE ?= Release
+ADDR       ?= 127.0.0.1:24680
 
 # Parallelism for both halves of a build: conan passes it to every dependency it
 # compiles (tools.build:jobs) and bakes it into the generated CMake preset, and the
@@ -47,8 +54,14 @@ ifndef HOST_PROFILE
 $(error no host profile for PLATFORM=$(PLATFORM); known platforms: linux-x86_64 windows-x86_64)
 endif
 
-PRESET    := $(PLATFORM)-$(shell echo $(BUILD_TYPE) | tr '[:upper:]' '[:lower:]')
-BUILD_DIR := build/$(PLATFORM)/$(BUILD_TYPE)
+# A headless Conan graph must never replace the full build's generators or presets.
+TREE := $(PLATFORM)
+ifeq ($(SERVER_ONLY),1)
+TREE := $(PLATFORM)-server
+CONAN_OPTIONS := -o:h "lc1/*:server_only=True"
+endif
+PRESET    := $(TREE)-$(shell echo $(BUILD_TYPE) | tr '[:upper:]' '[:lower:]')
+BUILD_DIR := build/$(TREE)/$(BUILD_TYPE)
 CONAN_TOOLCHAIN := $(BUILD_DIR)/generators/conan_toolchain.cmake
 CONAN_BUILD_PROFILE := $(or $(CONAN_HOME),$(HOME)/.conan2)/profiles/default
 
@@ -60,7 +73,7 @@ CONAN_BUILD_PROFILE := $(or $(CONAN_HOME),$(HOME)/.conan2)/profiles/default
 WINE_PREFIX ?= $(CURDIR)/build/wine-prefix
 WINE_ENV    := WINEPREFIX=$(WINE_PREFIX) WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml="
 
-.PHONY: all deps configure build run run-gdb clean \
+.PHONY: all deps configure build build-server build-client build-cs cs server client run-gdb clean \
         build-debug run-debug install-debug-deps install-debug-deps-windows
 
 all: build
@@ -68,7 +81,7 @@ all: build
 # --build=missing builds whatever the local cache has no binary for, which is every
 # dependency the first time a platform is built.
 deps $(CONAN_TOOLCHAIN): conanfile.py $(HOST_PROFILE) $(wildcard $(CONAN_BUILD_PROFILE) conan.lock)
-	conan install . -pr:h $(HOST_PROFILE) -pr:b default --build=missing -s build_type=$(BUILD_TYPE) -c tools.build:jobs=$(JOBS)
+	conan install . -pr:h $(HOST_PROFILE) -pr:b default --build=missing $(CONAN_OPTIONS) -s build_type=$(BUILD_TYPE) -c tools.build:jobs=$(JOBS)
 
 # Bootstrap a fresh tree; subsequent builds let Ninja/CMake detect configuration
 # changes themselves. Keep explicit configure and deps targets for manual refreshes.
@@ -76,46 +89,45 @@ deps $(CONAN_TOOLCHAIN): conanfile.py $(HOST_PROFILE) $(wildcard $(CONAN_BUILD_P
 configure $(BUILD_DIR)/CMakeCache.txt: | $(CONAN_TOOLCHAIN)
 	cmake --preset $(PRESET) $(if $(SLANGC),-DSLANGC_EXECUTABLE=$(SLANGC))
 
-build: $(CONAN_TOOLCHAIN) $(if $(SLANGC),configure,$(BUILD_DIR)/CMakeCache.txt)
-	cmake --build --preset $(PRESET) -j $(JOBS)
+build-server:
+	$(MAKE) SERVER_ONLY=1 build
 
-# `make run` runs whichever platform was asked for, because running the Windows build
-# under wine is the whole point of having it.
-#
-# Two things in the invocation are load-bearing: shaders/shader.spv is opened relative
-# to the working directory, so it cd's into the build tree first, and the Linux side
-# sources the conan run env, which is what puts the conan validation layer on
-# VK_LAYER_PATH -- startup fails without it, with a "layer not found" error that looks
-# like the layer is missing when it is not.
-#
-# The Windows side has the mirror-image problem: profiles/mingw64 deliberately does not
-# build the layers (see conanfile.py), and a plain wine prefix has none either, so a
-# Debug exe needs a config with enable_validation: false in that environment.
-run: build
+build-client: private targets = --target lc1-client
+build-cs: private targets = --target lc1-server lc1-client
+build build-client build-cs: $(CONAN_TOOLCHAIN) $(if $(SLANGC),configure,$(BUILD_DIR)/CMakeCache.txt)
+	cmake --build --preset $(PRESET) -j $(JOBS) $(targets)
+
+# Both executables resolve runtime files from their own build directory.
+EXE := $(if $(filter windows-x86_64,$(PLATFORM)),.exe)
+server: build-server
+server: private BUILD_DIR = build/$(PLATFORM)-server/$(BUILD_TYPE)
+server: private command = ./lc1-server$(EXE) --listen "$(ADDR)"
+client: build-client
+client: private command = ./lc1-client$(EXE) --connect "$(ADDR)"
+cs: build-cs
+cs: private launcher = python3 "$(CURDIR)/tools/run-cs.py" "$(ADDR)"
+cs: private command = ./lc1-server$(EXE) ./lc1-client$(EXE) --
+cs server client:
 	@case "$(PLATFORM)" in \
 	linux-x86_64) \
-		cd $(BUILD_DIR) && . ./generators/conanrun.sh && ./lc1 $(ARGS) ;; \
+		cd $(BUILD_DIR) && . ./generators/conanrun.sh && exec $(launcher) $(command) $(ARGS) ;; \
 	windows-x86_64) \
-		command -v wine >/dev/null || { echo "run: wine is not installed"; exit 1; }; \
+		command -v wine >/dev/null || { echo "$@: wine is not installed"; exit 1; }; \
 		if [ ! -d $(WINE_PREFIX) ]; then \
-			echo "run: creating $(WINE_PREFIX) (first time only)"; \
+			echo "$@: creating $(WINE_PREFIX) (first time only)"; \
 			$(WINE_ENV) wineboot -u >/dev/null 2>&1; \
 		fi; \
-		echo "run: if validation layers are unavailable, select a config with enable_validation: false via --config-file"; \
-		cd $(BUILD_DIR) && $(WINE_ENV) wine ./lc1.exe $(ARGS) ;; \
+		cd $(BUILD_DIR) && $(WINE_ENV) exec $(launcher) wine $(command) $(ARGS) ;; \
 	*) \
-		echo "run: unknown platform $(PLATFORM)"; exit 1 ;; \
+		echo "$@: unknown platform $(PLATFORM)"; exit 1 ;; \
 	esac
 
-# Same run, under gdb. Linux only: the wine build has no debugger worth pretending to
-# here. The conan env is sourced before exec for the same reason `run` needs it -- the
-# inferior must find the conan libraries, and gdb must find their debug info -- and
-# `exec` keeps Ctrl-C reaching gdb instead of a wrapper shell. Debug builds carry the
-# symbols; Release runs with a mostly-empty backtrace, which is left to the caller.
-run-gdb: build
+# Debug the Client against an existing Server. Use BUILD_TYPE=Debug for symbols.
+# Source the Conan environment for library lookup and exec gdb so it receives Ctrl-C.
+run-gdb: build-client
 	@case "$(PLATFORM)" in \
 	linux-x86_64) \
-		cd $(BUILD_DIR) && . ./generators/conanrun.sh && exec gdb --args ./lc1 $(ARGS) ;; \
+		cd $(BUILD_DIR) && . ./generators/conanrun.sh && exec gdb --args ./lc1-client --connect "$(ADDR)" $(ARGS) ;; \
 	*) \
 		echo "run-gdb: cannot debug PLATFORM=$(PLATFORM); only linux-x86_64 runs natively"; exit 1 ;; \
 	esac
@@ -129,7 +141,7 @@ build-debug:
 	$(MAKE) BUILD_TYPE=Debug build
 
 run-debug:
-	$(MAKE) BUILD_TYPE=Debug run
+	$(MAKE) BUILD_TYPE=Debug cs
 
 install-debug-deps:
 	$(MAKE) BUILD_TYPE=Debug deps

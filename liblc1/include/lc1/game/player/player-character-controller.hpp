@@ -7,6 +7,7 @@
 #include "lc1/game/actions.hpp"
 #include "lc1/game/character/character-controller.hpp"
 #include "lc1/game/character/character-id.hpp"
+#include "lc1/game/character/character-pose.hpp"
 #include "lc1/game/character/character-proportions.hpp"
 
 #include <glm/glm.hpp>
@@ -32,6 +33,10 @@ struct PlayerCharacterInput {
     bool view_changed = false;
     std::optional<glm::vec2> restored_first_person_angles{};
     glm::vec3 view_heading{0, 0, -1};
+
+    void merge_previous(PlayerCharacterInput const &previous);
+    CharacterIntent movement_intent(CharacterPose const &pose, glm::vec2 movement) const;
+    CharacterIntent preview(CharacterPose &pose, glm::vec2 movement) const;
 };
 
 struct ProportionsRequest {
@@ -85,7 +90,7 @@ class PlayerCharacterController : public CharacterController {
 
     // Pure resolution for both direct views. `restored_angles` supplies the remembered
     // absolute yaw/pitch after a view switch; std::nullopt derives them from the character.
-    static CharacterIntent direct(Character const &character, glm::vec2 movement,
+    static CharacterIntent direct(CharacterPose const &character, glm::vec2 movement,
                                   glm::vec2 look_delta,
                                   std::optional<glm::vec2> restored_angles = {});
     // WASD in the horizontal camera basis; the body turns toward the requested movement.

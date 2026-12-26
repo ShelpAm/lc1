@@ -16,7 +16,7 @@
 namespace tests::pbr {
 void player_models_test(lc1::Device const &device)
 {
-    lc1::Save const data{"runtime/server/saves/01"};
+    lc1::Save const data{"runtime/server/saves/01", std::vector<lc1::SerializedPlayer>{{1, 1}}};
     auto const &character = data.characters().at(data.player(lc1::PlayerId{1})).model.value();
     auto const weapon_id = data.characters().at(data.player(lc1::PlayerId{1})).main_hand;
     auto const &weapon_config = data.weapons().at(weapon_id).model.value();
@@ -26,7 +26,7 @@ void player_models_test(lc1::Device const &device)
     lc1::scene::GpuModel sword{
         device,
         lc1::load_configured_model(weapon_config, "runtime/client/assets", lc1::CharacterBody{})};
-    auto const metal = weapon_config.material.value().material();
+    lc1::MaterialInfo const metal{.parameters = weapon_config.material.value().parameters()};
     lc1::scene::Scene scene;
     auto *player = scene.add_model({.asset = &barrel});
     auto const grip = *barrel.definition().find_node(character.weapon_mount.value());

@@ -48,6 +48,14 @@ CharacterSnapshot const &WorldSnapshot::player(PlayerId id) const
     return character(players.at(id).character_id);
 }
 
+CharacterSnapshot &WorldSnapshot::local_player(PlayerId id)
+{
+    auto const key = players.at(id).character_id.value;
+    auto it = std::ranges::lower_bound(characters, key, {}, &CharacterSnapshot::keyid);
+    assert(it != characters.end() && it->keyid == key);
+    return *it;
+}
+
 Party const &WorldSnapshot::party(std::uint32_t id) const
 {
     auto const found = std::ranges::lower_bound(parties, id, {}, &Party::keyid);
@@ -56,15 +64,19 @@ Party const &WorldSnapshot::party(std::uint32_t id) const
     return *found;
 }
 
+bool WorldSnapshot::controlled(CharacterId id) const
+{
+    return std::ranges::any_of(players,
+                               [&](auto const &entry) { return entry.second.character_id == id; });
+}
+
 bool WorldSnapshot::can_manage_equipment(PlayerId player_id, CharacterSnapshot const &target) const
 {
     auto const &actor = player(player_id);
     CharacterId const target_id{target.keyid};
-    bool const target_is_player = std::ranges::any_of(
-        players, [&](auto const &entry) { return entry.second.character_id == target_id; });
     return !actor.dead && !target.dead &&
            party(actor.party_id)
-               .can_manage_equipment(CharacterId{actor.keyid}, target_id, target_is_player);
+               .can_manage_equipment(CharacterId{actor.keyid}, target_id, controlled(target_id));
 }
 
 namespace {
@@ -360,6 +372,7 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate, WorldSnapsh
         auto const &actor = *player.character;
         auto &view =
             snapshot.players.emplace(id, PlayerSnapshot{.character_id = actor.id()}).first->second;
+        view.motion = actor.player_motion();
         if (world.campaign())
             view.campaign = std::make_shared<CampaignView const>(
                 world.campaign_view(actor, snapshot.characters));

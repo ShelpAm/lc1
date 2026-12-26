@@ -2,9 +2,10 @@
 #include "lc1/game/character/patrol-ai-character-controller.hpp"
 #include "lc1/game/physics/world-collision.hpp"
 #include "lc1/game/resources/catalog.hpp"
-#include "lc1/game/session/game-simulation.hpp"
+#include "lc1/game/session/game-server.hpp"
 #include "lc1/game/world/game-world.hpp"
 #include "lc1/game/world/world-snapshot.hpp"
+#include "support/client.hpp"
 #include "support/save-slot.hpp"
 #include <algorithm>
 #include <chrono>
@@ -94,33 +95,52 @@ int main(int argc, char **argv)
     float dt = 1.F / settings.world.tick_rate;
     bool const preview = argc == 2 && std::string_view{argv[1]} == "--preview";
     bool const threaded = argc == 2 && std::string_view{argv[1]} == "--threaded";
+    bool const network = argc == 2 && std::string_view{argv[1]} == "--network";
     Save save{preview || threaded ? "runtime/server/saves/100k" : "runtime/server/saves/01"};
     std::cout << "base " << save.characters().size() << " dt " << 1000 * dt << std::endl;
-    if (threaded) {
+    if (threaded || network) {
         using namespace std::chrono_literals;
-        GameSimulation simulation{save, "runtime/server/dialogs/catalog.yaml", "runtime/server",
-                                  settings};
+        GameServer server{save.directory(), "runtime/server/dialogs/catalog.yaml", "runtime/server",
+                          settings};
+        auto &simulation = server.simulation();
         auto const initial = simulation.snapshot();
-        if (initial->character_count() != 100000 || initial->players.empty())
+        if ((threaded && initial->character_count() != 100000) || !initial->players.empty())
             return EXIT_FAILURE;
-        auto const player = initial->players.begin()->first;
+        GameClient connection{server.endpoint(), "runtime/server",
+                              "runtime/server/dialogs/catalog.yaml"};
+        auto const player = connection.player_id();
+        tests::select_character(connection, {1});
+        auto const sequence = connection.send({});
+        // Exclude startup and any snapshots queued while the client loaded the map.
+        auto const deadline = Clock::now() + 60s;
+        while (connection.presentation_snapshot().players.at(player).input_sequence != sequence) {
+            if (Clock::now() > deadline)
+                return EXIT_FAILURE;
+            std::this_thread::sleep_for(1ms);
+        }
+        auto const first_tick = connection.presentation_snapshot().tick;
+        auto const baseline_bytes = connection.received_bytes();
         auto const start = Clock::now();
-        auto const connection = simulation.connect(player);
-        auto const stamp = connection.submit({});
         unsigned frames = 0;
-        auto state = initial;
-        while (state->tick < initial->tick + 150) {
+        auto tick = first_tick;
+        while (tick < first_tick + 150) {
             auto const frame = connection.presentation_snapshot();
             if (frame.character_count() != initial->character_count() || Clock::now() - start > 60s)
                 return EXIT_FAILURE;
             ++frames;
+            tick = frame.tick;
+            if (tick >= first_tick + 150)
+                break;
             std::this_thread::sleep_until(start +
                                           std::chrono::microseconds{frames * 1000000LL / 60});
-            state = simulation.snapshot();
         }
         auto const elapsed = ms(start, Clock::now());
-        auto const &ack = state->players.at(player);
-        if (ack.input_sequence != stamp.sequence || ack.input_tick != stamp.tick)
+        auto const bytes = connection.received_bytes() - baseline_bytes;
+        auto const frame = connection.presentation_snapshot();
+        auto const &ack = frame.players.at(player);
+        auto const host = simulation.snapshot();
+        if (ack.input_sequence != sequence || !ack.input_tick ||
+            ack.input_tick != host->players.at(player).input_tick)
             return EXIT_FAILURE;
         auto const saving = Clock::now();
         auto saved = simulation.save_data().get();
@@ -130,10 +150,10 @@ int main(int argc, char **argv)
         for (std::size_t i = 0; i < saved.characters.size(); ++i)
             if (saved.characters[i].keyid != initial->character_at(i).keyid)
                 return EXIT_FAILURE;
-        std::cout << "threaded ticks=" << state->tick - initial->tick << " elapsed_ms=" << elapsed
-                  << " frames=" << frames << " input_tick=" << ack.input_tick
-                  << " saved_ids=" << saved.characters.size() << " save_request_ms=" << save_ms
-                  << std::endl;
+        std::cout << "threaded ticks=" << tick - first_tick << " elapsed_ms=" << elapsed
+                  << " snapshot_kB_s=" << bytes / elapsed << " frames=" << frames
+                  << " input_tick=" << ack.input_tick << " saved_ids=" << saved.characters.size()
+                  << " save_request_ms=" << save_ms << std::endl;
         return EXIT_SUCCESS;
     }
     std::mt19937 gen(11);

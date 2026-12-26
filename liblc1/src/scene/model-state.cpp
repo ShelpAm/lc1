@@ -5,10 +5,9 @@
 #include <utility>
 
 namespace lc1::scene {
-namespace {
-glm::mat4 compose_world_matrix(glm::mat4 const &world, glm::mat4 const &local)
+glm::mat4 ModelState::compose_world_matrix(glm::mat4 const &local) const
 {
-    auto const matrix = world * local;
+    auto const matrix = world_transform * local;
     for (int column = 0; column < 4; ++column)
         for (int row = 0; row < 4; ++row)
             if (!std::isfinite(matrix[column][row]))
@@ -19,6 +18,7 @@ glm::mat4 compose_world_matrix(glm::mat4 const &world, glm::mat4 const &local)
     return matrix;
 }
 
+namespace {
 double playback_time(double time, double duration, bool looping)
 {
     if (duration == 0)
@@ -63,9 +63,10 @@ std::vector<glm::mat4> ModelState::model_matrices() const
 {
     std::vector<glm::mat4> matrices;
     matrices.reserve(local_transforms_.size());
+    auto const nodes = definition_->nodes();
     for (std::size_t i = 0; i < local_transforms_.size(); ++i) {
         auto matrix = local_transforms_[i].matrix();
-        if (auto const parent = definition_->nodes()[i].parent_index)
+        if (auto const parent = nodes[i].parent_index)
             matrix = matrices[*parent] * matrix;
         for (int column = 0; column < 4; ++column)
             for (int row = 0; row < 4; ++row)
@@ -216,14 +217,14 @@ glm::mat4 ModelState::node_world_matrix(std::size_t node) const
     auto const nodes = definition_->nodes();
     while (auto const parent = nodes[root].parent_index) {
         if (size == chain.size())
-            return compose_world_matrix(world_transform, model_matrices()[node]);
+            return compose_world_matrix(model_matrices()[node]);
         chain[size++] = root;
         root = *parent;
     }
     auto matrix = local_transforms_[root].matrix();
     while (size > 0)
         matrix = matrix * local_transforms_[chain[--size]].matrix();
-    return compose_world_matrix(world_transform, matrix);
+    return compose_world_matrix(matrix);
 }
 
 glm::quat ModelState::node_rotation(std::size_t node) const
@@ -247,10 +248,11 @@ std::vector<MeshPlacement> ModelState::mesh_placements(std::span<glm::mat4 const
 {
     std::vector<MeshPlacement> instances;
     instances.reserve(definition_->draw_count());
-    for (std::size_t i = 0; i < definition_->nodes().size(); ++i) {
-        if (auto const mesh = definition_->nodes()[i].mesh_index) {
-            instances.push_back(MeshPlacement{
-                .mesh = *mesh, .model_matrix = compose_world_matrix(world_transform, matrices[i])});
+    auto const nodes = definition_->nodes();
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        if (auto const mesh = nodes[i].mesh_index) {
+            instances.push_back(
+                MeshPlacement{.mesh = *mesh, .model_matrix = compose_world_matrix(matrices[i])});
         }
     }
     return instances;

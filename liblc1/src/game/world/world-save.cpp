@@ -103,8 +103,13 @@ SerializedWorld GameWorld::snapshot() const
     world.session.trees = trees_;
     world.session.ore_nodes = ore_nodes_;
     world.session.dropped_items = dropped_items_;
-    for (auto const &[id, player] : players_)
-        world.session.players.push_back({id.value, player.character->id().value});
+    std::map<CharacterId, CharacterController const *> suspended;
+    for (auto const &[id, player] : players_) {
+        if (!player.saved_binding)
+            suspended.emplace(player.character->id(), player.npc_controller);
+        else
+            world.session.players.push_back({id.value, player.character->id().value});
+    }
     for (auto const &[id, faction] : factions_)
         world.factions.push_back({.keyid = id, .name = faction->name()});
     for (auto const &[id, equipment] : equipments_)
@@ -127,9 +132,18 @@ SerializedWorld GameWorld::snapshot() const
             record.patrol_route = found->second;
         if (auto &strike = record.thrust.value(); strike)
             std::erase_if(strike->victims, [&](auto id) { return !characters_.contains(id); });
+        // A network seat is temporary. Preserve the NPC's assignment across a save.
+        auto controller = character->controller();
+        if (auto found = suspended.find(character->id()); found != suspended.end()) {
+            controller = found->second;
+            if (auto ai = dynamic_cast<AiCharacterController const *>(controller)) {
+                record.patrol = ai->patrolling();
+                record.companion_order = ai->companion_order().value_or(CompanionOrder::None);
+            }
+        }
         if (record.patrol && character != example_) {
             if (auto const *patrol =
-                    dynamic_cast<PatrolAiCharacterController const *>(character->controller())) {
+                    dynamic_cast<PatrolAiCharacterController const *>(controller)) {
                 Journey state{static_cast<std::uint32_t>(patrol->target()),
                               patrol->wait_remaining(),
                               patrol->arrival_radius(),

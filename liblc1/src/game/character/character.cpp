@@ -7,6 +7,7 @@
 #include "lc1/game/party/faction.hpp"
 #include "lc1/game/party/party.hpp"
 #include "lc1/game/physics/world-collision.hpp"
+#include "lc1/game/player/player-motion.hpp"
 #include "lc1/game/resources/catalog.hpp"
 #include "lc1/game/terrain/terrain.hpp"
 #include "lc1/game/world/interactable.hpp"
@@ -409,35 +410,66 @@ void Character::advance_march(Continent const &continent, glm::vec2 displacement
 
 void Character::turn_toward(glm::vec3 direction, float delta_seconds)
 {
+    set_body_yaw(
+        turn_yaw(body_yaw(), direction, settings_.turn_degrees_per_second * delta_seconds));
+}
+
+float turn_yaw(float yaw, glm::vec3 direction, float max_degrees)
+{
     if (direction.x == 0.0F && direction.z == 0.0F)
-        return;
+        return yaw;
     auto const target = glm::degrees(std::atan2(-direction.x, -direction.z));
-    auto const difference = std::remainder(target - body_yaw(), 360.0F);
-    auto const step = settings_.turn_degrees_per_second * delta_seconds;
-    set_body_yaw(body_yaw() + std::clamp(difference, -step, step));
+    auto const difference = std::remainder(target - yaw, 360.0F);
+    return yaw + std::clamp(difference, -max_degrees, max_degrees);
+}
+
+glm::vec3 walking_direction(glm::vec3 direction)
+{
+    direction.y = 0.0F;
+    // double avoids overflow when normalizing large but finite input vectors.
+    double const length =
+        std::hypot(static_cast<double>(direction.x), static_cast<double>(direction.z));
+    return direction * static_cast<float>(1.0 / std::max(length, 1.0));
+}
+
+std::optional<float> Character::walking_speed(float speed) const
+{
+    if (mounted_)
+        return speed * mounted_->pace;
+    if (!melee_.preparing() && melee_.active())
+        return std::nullopt;
+    return preparing_attack() ? walk_speed() * settings_.preparation_move_scale : speed;
+}
+
+PlayerMotion Character::player_motion() const
+{
+    auto const &motion = mounted_ ? mounted_->motion : motion_;
+    auto const scale = debug_flying() ? 1.F : posture_.speed_scale(settings_);
+    auto speed = [&](float base) {
+        if (!posture_.upright() && !debug_flying())
+            base = walk_speed();
+        return walking_speed(base).value_or(0.F) * scale;
+    };
+    return {.motion = motion.state(),
+            .walk = speed(walk_speed()),
+            .run = speed(run_speed()),
+            .sprint = speed(stamina_.exhausted() && !debug_flying() ? run_speed() : sprint_speed()),
+            .turn_degrees_per_second = settings_.turn_degrees_per_second,
+            .can_jump = posture_.upright() && !posture_.wants_prone() && !melee_.active() &&
+                        !debug_flying(),
+            .can_act = can_act() && !reacting_to_hit()};
 }
 
 glm::vec3 Character::walking_velocity(glm::vec3 direction, float speed, bool face_movement,
                                       float delta_seconds)
 {
-    if (!mounted_ && !melee_.preparing() && melee_.active())
+    auto const effective = walking_speed(speed);
+    if (!effective)
         return {};
-    direction.y = 0.0F;
-    // double avoids overflow when normalizing large but finite input vectors.
-    double const length =
-        std::hypot(static_cast<double>(direction.x), static_cast<double>(direction.z));
-    if (length == 0.0)
-        return {};
-    direction *= static_cast<float>(1.0 / std::max(length, 1.0));
-
-    if (face_movement)
+    direction = walking_direction(direction);
+    if (face_movement && direction != glm::vec3{})
         turn_toward(direction, delta_seconds);
-
-    if (mounted_)
-        speed *= mounted_->pace;
-    else if (preparing_attack())
-        speed = walk_speed() * settings_.preparation_move_scale;
-    return direction * speed;
+    return direction * *effective;
 }
 
 void Character::walk(float delta_seconds, Continent const &continent, glm::vec3 direction,

@@ -67,6 +67,8 @@ class ModelState {
 
     // Model-space matrices exclude placement, so moving an object does not change skinning.
     std::vector<glm::mat4> model_matrices() const;
+    // Place a precomputed node matrix with the same checks used for mount queries.
+    glm::mat4 compose_world_matrix(glm::mat4 const &local) const;
     // Query any node, including mesh-less mounts.
     glm::mat4 node_world_matrix(std::size_t node) const;
     // Animated orientation in model space, independent of scale along the node hierarchy.

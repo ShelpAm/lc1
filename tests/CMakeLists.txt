@@ -121,6 +121,7 @@ lc1_add_suite(world_map lc1_world_map_tests lc1_game
 lc1_add_test_executable(lc1_swe_benchmark lc1_game EXCLUDE_FROM_ALL swe-benchmark.cpp)
 lc1_add_test_executable(lc1_economy_benchmark lc1_game EXCLUDE_FROM_ALL economy-benchmark.cpp)
 lc1_add_test_executable(lc1_population_benchmark lc1_game EXCLUDE_FROM_ALL population-benchmark.cpp)
+target_link_libraries(lc1_population_benchmark PRIVATE lc1_server)
 target_compile_definitions(lc1_population_benchmark PRIVATE LC1_TEST_FIXTURES_DIR="${fixtures}")
 
 lc1_add_suite(terrain lc1_terrain_tests lc1_game
@@ -128,6 +129,7 @@ lc1_add_suite(terrain lc1_terrain_tests lc1_game
     UNIT terrain_edits terrain_materials terrain_surface terrain_backfill tunnel_collision terrain_stability water_inertia water_cycle dry_excavation spring_source mountain_stream divert_river foundation_failure
     INTEGRATION terrain_save terrain_generated terrain_simulation cave_traversal ridge_traversal pit_rim landscape_save
 )
+target_link_libraries(lc1_terrain_tests PRIVATE lc1_server)
 
 lc1_add_suite(continent lc1_continent_tests lc1_game
     SOURCES continent.cpp
@@ -261,9 +263,13 @@ lc1_add_suite(game_simulation lc1_game_simulation_tests lc1_game
     SOURCES game-simulation.cpp
     INTEGRATION
         presentation_interpolation interpolation_identity control_transfer_requests_are_consumed_once
-        showcase_collision configured_gravity fixed_rate_and_messages one_shot_inputs independent_players client_views
+        showcase_collision configured_gravity fixed_rate_and_messages one_shot_inputs independent_players
+        client_views selection_messages observer_interest interest_crossing interest_campaign
+        predicted_controls predicted_motion prediction_walk_cadence prediction_stall prediction_reconciliation
+        reconnect_player simultaneous_selection temporary_patrol_control
         equipment_and_tool_messages construction_messages prepared_attack_input failure_and_shutdown
 )
+target_link_libraries(lc1_game_simulation_tests PRIVATE lc1_server)
 
 lc1_add_suite(game_world lc1_game_world_tests lc1_game
     CUSTOM_MAIN
@@ -294,7 +300,7 @@ lc1_add_suite(game_world lc1_game_world_tests lc1_game
         campaign_market campaign_loot campaign_horse campaign_horse_wall campaign_horse_collision
         campaign_horse_melee campaign_horse_arrow campaign_horse_fall campaign_moving_fall campaign_horse_replacement campaign_charge campaign_escape campaign_capture
         campaign_supply wound_and_detention campaign_news campaign_outpost campaign_capacity campaign_delivery
-        formation_layouts companion_yields companion_at_contact companion_spacing crowd_settles unformed_follow formation_depth neutral_attack_order formation_recall archer_recall formation_adherence formation_commands bow_flight archery_equipment archery_damage archery_training archer_accuracy archer_reposition archery_orders archery_movement formation_fire formation_march formation_passage
+        formation_layouts selection_orders companion_yields companion_at_contact companion_spacing crowd_settles unformed_follow formation_depth neutral_attack_order formation_recall archer_recall formation_adherence formation_commands bow_flight archery_equipment archery_damage archery_training archer_accuracy archer_reposition archery_orders archery_movement formation_fire formation_march formation_passage
         follow_detour character_contacts movement_during_npc_dialog bandit_ambush social_rules neutral_accident party_hostility service_contracts dynamic_npc_roster world_and_save reload_world world_applies_control
         player_movement_and_save attack_animation_timing house_patrol_save
         village_residents daily_routine caravan_robbery robbery_reward southfield_services scenario_inventory processing_checkpoint
@@ -321,7 +327,7 @@ lc1_add_suite(game_ui lc1_game_ui_tests lc1_game
     SOURCES game-ui.cpp
     UNIT
         panel_input_gate escape_closes_player_info menu_overlay panel_binding quick_save_binding
-        input_contexts construction_input keyboard_orders
+        input_contexts construction_input keyboard_orders selection_keys
     RUNTIME language_settings language_fallback
 )
 

@@ -251,6 +251,41 @@ void input_contexts()
     check(rejects({GameInputContext::Command, Jump, Key::W}), "reject unmarked overrides");
 }
 
+void selection_keys()
+{
+    using namespace lc1;
+    GameUi ui{Language::English, {}};
+    ui.start_game();
+    GameInputRouter router{default_game_bindings(), GameInputContext::Gameplay};
+    std::array groups{Formation{.number = 1, .members = {10, 11}}};
+    PlayerControls controls;
+    auto tap = [&](Key key) {
+        InputState input;
+        input.on_key(key, true);
+        input.on_key(key, false);
+        router.update(input, active_input_contexts(ui.input_modes()).view());
+        ui.command_keys(router, groups, {}, {0, 0, -1}, controls);
+    };
+    auto const &orders = controls.formation_orders;
+    Party party{1, 1};
+    tap(Key::Digit1);
+    ui.select_soldiers(party, {11, 12});
+    tap(Key::F1);
+    tap(Key::F2);
+    check(orders.size() == 1 && orders.back().order == FormationOrder::Follow &&
+              orders.back().members == std::vector<std::uint32_t>{11, 12} && !orders.back().number,
+          "selection supersedes the previous numbered group");
+    ui.select_soldiers(party, {});
+    tap(Key::F1);
+    tap(Key::F3);
+    check(orders.size() == 1, "empty selection never issues an army order");
+    tap(Key::Digit1);
+    tap(Key::F1);
+    tap(Key::F3);
+    check(orders.size() == 2 && orders.back().number == 1 && orders.back().members.empty(),
+          "number keys restore whole group commands");
+}
+
 void keyboard_orders()
 {
     using namespace lc1;

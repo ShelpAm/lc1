@@ -38,7 +38,7 @@ struct TreePruning {
 };
 
 struct WorldPlayer {
-    Character *character; // Non-null; owned by the world.
+    Character *character{}; // Non-null while bound; owned by the world.
     PlayerControls controls;
     Character *interaction_target = nullptr;
     std::optional<TreeInteraction> tree_target{};
@@ -49,6 +49,10 @@ struct WorldPlayer {
     ActionFeedback feedback{};
     std::optional<std::uint64_t> sleep_hit{};
     float feedback_seconds = 0;
+    bool saved_binding = false; // Only explicit offline scenario bindings persist.
+    // The world's NPC controller stays alive while a player controls its character.
+    CharacterController *npc_controller{};
+    std::unique_ptr<PlayerCharacterController> controller{};
 };
 
 // Owns the local simulation. No window, renderer, audio or input-device dependencies.
@@ -75,6 +79,7 @@ class GameWorld {
 
     std::vector<ChunkCoord> edit_terrain(TerrainEdit const &edit);
     bool transfer_control(PlayerId id, CharacterId target);
+    void release_control(PlayerId id);
     Character &character(CharacterId id);
     Character const &character(CharacterId id) const;
 

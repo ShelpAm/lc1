@@ -530,6 +530,66 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
     }
     state.world_hours = 12;
     auto const viewport = window.window_size();
+    {
+        ui.set_commanding(false);
+        lc1::GameInputRouter commands{lc1::default_game_bindings(),
+                                      lc1::GameInputContext::Gameplay};
+        lc1::PlayerControls request;
+        lc1::InputState keys;
+        keys.on_key(lc1::Key::G, true);
+        auto step = [&](lc1::WorldSnapshot const &snapshot, lc1::Key key, bool down, glm::vec2 at) {
+            keys.on_key(key, down);
+            commands.update_game(keys, ui.input_modes(), true, false);
+            ui.command_keys(commands, snapshot.party(party->keyid()).formations(),
+                            leader.position(), player_view.camera().heading(), request);
+            imgui.begin_frame();
+            io.DisplaySize = {1280, 900};
+            ui.command_panel({.world = snapshot,
+                              .player_id = lc1::PlayerId{1},
+                              .presentation = presentation,
+                              .player_view = player_view,
+                              .window = window,
+                              .music = music,
+                              .saves = {},
+                              .current_save = "01"},
+                             world.continent(), commands, viewport * at, request, true);
+            imgui.end_frame();
+            keys.begin_frame();
+        };
+        step(state, lc1::Key::MouseRight, true, {.5F, .45F});
+        save_capture(capture_overlay(0), "artifacts/command-deployment.ppm");
+        step(state, lc1::Key::MouseRight, false, {.5F, .45F});
+        request.formation_orders.clear();
+        auto selected = troops;
+        auto member = party->formations().front().members.front();
+        for (auto &c : selected.characters) {
+            if (c.party_id != party->keyid() || c.keyid == id.value)
+                continue;
+            auto pixel = viewport * glm::vec2{c.keyid == member ? .25F : .75F, .5F};
+            c.pose.world_transform.position =
+                player_view.camera().position() + player_view.screen_ray(pixel, viewport) * 10.F;
+        }
+        step(selected, lc1::Key::MouseLeft, true, {.2F, .4F});
+        step(selected, lc1::Key::MouseLeft, false, {.3F, .6F});
+        step(selected, lc1::Key::MouseRight, true, {.4F, .45F});
+        step(selected, lc1::Key::MouseRight, false, {.65F, .45F});
+        auto const &sent = request.formation_orders;
+        check(sent.size() == 1 && sent.front().order == lc1::FormationOrder::Move &&
+                  sent.front().members == std::vector{member} && !sent.front().number,
+              "box selection and a right drag deploy only the selected soldier");
+        auto &enemy =
+            *std::ranges::find(selected.characters, target.keyid, &lc1::CharacterSnapshot::keyid);
+        glm::vec2 const aim{.72F, .4F};
+        enemy.pose.world_transform.position =
+            player_view.camera().position() +
+            player_view.screen_ray(viewport * aim, viewport) * 10.F -
+            glm::vec3{0, enemy.pose.body.height * .5F, 0};
+        step(selected, lc1::Key::MouseRight, true, aim);
+        step(selected, lc1::Key::MouseRight, false, aim);
+        check(sent.size() == 2 && sent.back().target == enemy.keyid &&
+                  sent.back().members == std::vector{member},
+              "right-click attack keeps the selected soldier without reassigning the group");
+    }
     for (bool first : {true, false}) {
         // Aim down the street from above the player in third person.
         pose.relative_look_pitch = first ? 0.F : -25.F;

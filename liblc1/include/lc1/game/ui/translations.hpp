@@ -16,6 +16,10 @@ inline std::filesystem::path locale_path(Language language)
 }
 
 struct MenuText {
+    std::string choose_character;
+    std::string find_character;
+    std::string occupied;
+    std::string joining;
     std::string title;
     std::string start;
     std::string load;

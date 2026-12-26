@@ -151,20 +151,27 @@ void ImGuiLayer::add_pass(RenderGraph &graph, RenderTarget const &target)
                                  vk::AccessFlagBits2::eColorAttachmentWrite,
             };
             commands.raii().pipelineBarrier2(vk::DependencyInfo{}.setMemoryBarriers(barrier));
-            vk::RenderingAttachmentInfo const color{
-                .imageView = **target.view,
-                .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
-                .loadOp = vk::AttachmentLoadOp::eLoad,
-                .storeOp = vk::AttachmentStoreOp::eStore,
-            };
-            vk::RenderingInfo rendering{
-                .renderArea = {.offset = {.x = 0, .y = 0}, .extent = target.extent},
-                .layerCount = 1,
-            };
-            rendering.setColorAttachments(color);
-            commands.raii().beginRendering(rendering);
-            ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), *commands.raii());
-            commands.raii().endRendering();
+            draw(commands, target, vk::AttachmentLoadOp::eLoad);
         });
+}
+
+void ImGuiLayer::draw(CommandBuffer &commands, RenderTarget const &target,
+                      vk::AttachmentLoadOp load)
+{
+    vk::RenderingAttachmentInfo const color{
+        .imageView = **target.view,
+        .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
+        .loadOp = load,
+        .storeOp = vk::AttachmentStoreOp::eStore,
+        .clearValue = vk::ClearColorValue{std::array{.009F, .014F, .023F, 1.F}},
+    };
+    vk::RenderingInfo rendering{
+        .renderArea = {.offset = {.x = 0, .y = 0}, .extent = target.extent},
+        .layerCount = 1,
+    };
+    rendering.setColorAttachments(color);
+    commands.raii().beginRendering(rendering);
+    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), *commands.raii());
+    commands.raii().endRendering();
 }
 } // namespace lc1::app

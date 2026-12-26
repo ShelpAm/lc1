@@ -15,17 +15,21 @@ include(cmake/CompilerOptions.cmake)
 
 
 #################################### Options ##########
+option(LC1_SERVER_ONLY "Build the dedicated server without client dependencies" OFF)
 option(BUILD_TESTING "Build tests" OFF)
 #######################################################
 
 include(third-party/Dependencies.cmake)
 
-add_subdirectory(shaders)
+if(NOT LC1_SERVER_ONLY)
+    add_subdirectory(shaders)
+endif()
 add_subdirectory(liblc1)
 
-add_executable(lc1_export_animation EXCLUDE_FROM_ALL tools/export-animation.cpp)
-target_link_libraries(lc1_export_animation PRIVATE lc1_engine)
-# The binary directory must leave the root lc1 executable path available.
+if(NOT LC1_SERVER_ONLY)
+    add_executable(lc1_export_animation EXCLUDE_FROM_ALL tools/export-animation.cpp)
+    target_link_libraries(lc1_export_animation PRIVATE lc1_engine)
+endif()
 add_subdirectory(lc1 app)
 
 # The build tree shares the checkout's entire runtime directory.
@@ -49,5 +53,7 @@ if(NOT CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_CURRENT_BINARY_DIR)
     endif()
 endif()
 
-include(CTest)
-add_subdirectory(tests)
+if(NOT LC1_SERVER_ONLY)
+    include(CTest)
+    add_subdirectory(tests)
+endif()

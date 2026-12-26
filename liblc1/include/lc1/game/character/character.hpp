@@ -43,6 +43,9 @@ class WorldCollision;
 struct Tree;
 struct OreNode;
 class CharacterGrid;
+struct PlayerMotion;
+glm::vec3 walking_direction(glm::vec3 direction);
+float turn_yaw(float yaw, glm::vec3 direction, float max_degrees);
 class Equipment;
 class Faction;
 class Interactable;
@@ -159,6 +162,7 @@ class Character {
     float walk_speed() const;
     float run_speed() const;
     float sprint_speed() const;
+    PlayerMotion player_motion() const;
 
     CharacterId id() const { return CharacterId{keyid_}; }
 
@@ -327,6 +331,7 @@ class Character {
     // Resolves the requested actions before physics. Called only by execute().
     void apply_intent(float delta_seconds, CharacterIntent const &intent);
     void turn_toward(glm::vec3 direction, float delta_seconds);
+    std::optional<float> walking_speed(float speed) const;
     glm::vec3 walking_velocity(glm::vec3 direction, float speed, bool face_movement,
                                float delta_seconds);
     float reaction_limit() const;

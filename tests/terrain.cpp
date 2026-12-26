@@ -1,10 +1,11 @@
 #include "lc1/game/terrain/terrain.hpp"
 #include "lc1/game/physics/character-motion.hpp"
 #include "lc1/game/physics/world-collision.hpp"
-#include "lc1/game/session/game-simulation.hpp"
+#include "lc1/game/session/game-server.hpp"
 #include "lc1/game/world/game-world.hpp"
 #include "lc1/game/world/world-snapshot.hpp"
 #include "support/check.hpp"
+#include "support/client.hpp"
 #include "support/save-slot.hpp"
 #include "support/valley.hpp"
 #include <algorithm>
@@ -293,12 +294,17 @@ void terrain_stability()
 
 void terrain_simulation()
 {
-    GameSimulation simulation{Save{fixtures / "saves/01"}, dialog_catalog, fixtures};
+    GameServer server{fixtures / "saves/01", dialog_catalog, fixtures};
+    auto &simulation = server.simulation();
+    GameClient client{server.endpoint(), fixtures, dialog_catalog};
+    select_character(client, {1});
     auto const before = simulation.snapshot();
     simulation.edit_terrain({{-1, -4, 4}, {1, -4, 4}, 0.75F, 10});
     simulation.edit_terrain({{0, -5, 4}, {0, -4, 4}, 0.35F, 0, TerrainMaterial::Soil});
     auto const saved = simulation.save_data().get();
-    auto const after = simulation.connect(PlayerId{1}).presentation_snapshot();
+    auto const after = wait_frame(client, [&](auto const &s) {
+        return s.terrain.records() == saved.session.terrain.value();
+    });
     check(before->terrain.empty() &&
               after.terrain.sample(simulation.continent(), {0, -16, 16}).material ==
                   TerrainMaterial::Soil &&

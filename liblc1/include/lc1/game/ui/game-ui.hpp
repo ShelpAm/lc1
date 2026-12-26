@@ -17,6 +17,7 @@
 
 namespace lc1 {
 class MusicBrowser;
+class WorldNames;
 struct FogSettings;
 class PlayerView;
 class WorldPresentation;
@@ -65,10 +66,12 @@ struct CharacterPreviewRequest {
 
 class GameUi {
   public:
-    explicit GameUi(std::filesystem::path settings_file);
+    explicit GameUi(std::filesystem::path settings_file, bool local_host = true);
     // In-memory session with supplied UI text and no persisted settings.
     GameUi(Language language, Translations text);
 
+    GameUiActions choose_character(WorldSnapshot const &world, WorldNames const &names,
+                                   std::optional<CharacterId> pending);
     GameUiActions update(GameUiContext const &context);
 
     bool gameplay_enabled() const;
@@ -107,6 +110,8 @@ class GameUi {
 
     unsigned command_group() const { return group_; }
 
+    void select_soldiers(Party const &party, std::vector<std::uint32_t> members);
+
     void command_keys(GameInputRouter const &router, std::span<Formation const> groups,
                       glm::vec3 position, glm::vec3 heading, PlayerControls &controls,
                       std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
@@ -122,6 +127,7 @@ class GameUi {
         selection_start_.reset();
         line_start_.reset();
         selected_soldiers_.clear();
+        selection_.reset();
         group_ = 0;
     }
 
@@ -156,6 +162,7 @@ class GameUi {
     std::optional<glm::vec2> pointer_;
     unsigned group_ = 0;
     std::vector<std::uint32_t> selected_soldiers_;
+    std::optional<Formation> selection_;
     std::optional<glm::vec2> selection_start_, line_start_;
     std::optional<std::chrono::steady_clock::time_point> hold_start_;
     bool picking_point_ = false;
@@ -171,6 +178,8 @@ class GameUi {
     std::vector<CommandOption> command_options(std::span<Formation const> groups,
                                                glm::vec3 position, glm::vec3 heading) const;
     void select_group(unsigned number, std::span<Formation const> groups);
+    Formation const *command_target(std::span<Formation const> groups) const;
+    void send_command(PlayerControls &controls, FormationRequest request) const;
 
     void gameplay_feedback(GameUiContext const &info);
     void player_info(GameUiContext const &info, GameUiActions &actions);
@@ -179,6 +188,7 @@ class GameUi {
 
     enum class State { MainMenu, InSettings, InGame };
     std::filesystem::path settings_file_;
+    bool local_host_ = true;
     State state_ = State::MainMenu;
     float ui_scale_ = 1.3F;
     float volume_ = 50.0F;
@@ -195,6 +205,7 @@ class GameUi {
     bool load_open_ = false;
     bool player_info_opened_ = false;
     Page page_ = Page::Character;
+    std::array<char, 96> character_search_{};
     std::array<char, 96> guide_search_{};
     unsigned topic_ = 0;
     std::uint32_t chest_item_ = 0;

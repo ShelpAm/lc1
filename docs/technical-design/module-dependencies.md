@@ -2,17 +2,15 @@
 
 ## 运行时总览
 
-lc1 在一个进程里运行。[Application](../../lc1/application.cpp) 创建本地会话和模拟，主线程按帧更新表现，独立的 worker 按固定步长推进世界。箭头沿数据和请求的传递方向。
+[Application](../../lc1/application.cpp) 创建本地会话，主线程按帧更新表现。`GameServer` 在独立进程中运行，模拟线程按固定步长推进世界。箭头沿数据和请求的传递方向。
 
 ```mermaid
 flowchart TB
-    A["Application · 本地 Host"]
+    A["Application · Client"]
     A -->|InputState| S
-    S -.->|HostRequests| A
-    A -->|存读档 · 调速 · 地形编辑| T
 
     S["GameSession · 主线程每帧"]
-    S -->|ClientInput| C["GameClient<br/>GameSimulation::Connection"]
+    S -->|ClientInput| C["GameClient"]
     C -->|插值后的快照| S
     S -->|本帧快照| V["PlayerView · GameUi<br/>WorldPresentation"]
     V -->|Camera · UI · Scene| R["Renderer · ImGuiLayer<br/>RenderGraph"]
@@ -21,15 +19,17 @@ flowchart TB
     T["GameSimulation<br/>Worker · 1× 时 15 Hz"]
     T -->|固定步长更新| W["GameWorld<br/>角色 · AI · 战斗 · 队伍<br/>经济 · 商队 · 建造 · 地形"]
 
-    C -->|按 PlayerId 提交| T
-    T -->|WorldSnapshot| C
+    C -->|TCP 输入| N["GameServer · Connection"]
+    N -->|按 PlayerId 提交| T
+    T -->|WorldSnapshot| N
+    N -->|TCP 快照| C
 
     classDef host fill:#283950,stroke:#283950,color:#fff
     classDef client fill:#e8f2ff,stroke:#4776ae,color:#163660
     classDef sim fill:#e3f6ec,stroke:#268267,color:#104838
     class A host
     class S,C,V,R,F client
-    class T,W sim
+    class T,W,N sim
 ```
 
 图中的 15 Hz 来自 [simulation.yaml](../../runtime/server/simulation.yaml) 的 `world.tick_rate`，对应 1× 倍速下的目标频率。玩家挖掘和建造走 `ClientInput`，图中 Host 处理的地形编辑专指调试操作。
@@ -41,27 +41,30 @@ flowchart TB
 
 ## 本地会话
 
-实线表示持有，虚线表示实现或借用。[GameSession](../../liblc1/include/lc1/game/session/game-session.hpp) 通过 [GameClient](../../liblc1/include/lc1/game/session/game-client.hpp) 访问绑定玩家的数据。
+实线表示持有，虚线表示通信或借用。[GameSession](../../liblc1/include/lc1/game/session/game-session.hpp) 通过 [GameClient](../../liblc1/include/lc1/game/session/game-client.hpp) 访问绑定玩家的数据。
 
 ```mermaid
 flowchart TB
     app[Application] --> session[GameSession]
-    app --> simulation[GameSimulation]
+    entry["lc1-server"] --> server[GameServer]
+    server --> simulation[GameSimulation]
     session --> local["PlayerView · GameUi<br/>WorldPresentation · MusicBrowser"]
     session --> snapshot["WorldSnapshot<br/>本帧的表现数据"]
     session --> client[GameClient]
-    connection["GameSimulation::Connection"] -. 实现 .-> client
+    client -. TCP .-> server
+    server --> connection["GameSimulation::Connection"]
     connection -. 借用 .-> simulation
     simulation --> world[GameWorld]
-    simulation --> pair["WorldSnapshot<br/>相邻两次已完成的 tick"]
+    client --> pair["WorldSnapshot<br/>最近收到的两个 tick"]
+    client --> assets["本地 Continent · DialogCatalog"]
     world --> content["Continent · DialogCatalog"]
     classDef clientSide fill:#e8f2ff,stroke:#4776ae,color:#163660
     classDef sim fill:#e3f6ec,stroke:#268267,color:#104838
-    class app,session,local,snapshot,client,connection clientSide
-    class simulation,world,pair,content sim
+    class app,session,local,snapshot,client,pair,assets clientSide
+    class server,connection,simulation,world,content sim
 ```
 
-[Application::make_session](../../lc1/application.cpp) 把同一个 `Connection` 作为 `GameClient` 交给会话，同时传入只读的大陆和对话目录。模拟比会话活得久，见[生命周期与资源](code-layout.md#生命周期与资源)。
+[Application::make_session](../../lc1/application.cpp) 收到本人的角色绑定后，把 `GameClient` 交给会话。Client 和 Server 各自持有只读内容，见[生命周期与资源](code-layout.md#生命周期与资源)。
 
 ## 输入与快照
 
@@ -70,50 +73,35 @@ flowchart TB
 ```mermaid
 sequenceDiagram
     participant S as GameSession
-    participant C as Connection
+    participant C as GameClient
+    participant N as GameServer
     participant T as GameSimulation
     participant W as GameWorld
     S->>C: presentation_snapshot()
     C-->>S: 本帧 WorldSnapshot
     S->>S: 解析输入，更新相机、场景和 UI
     S->>C: send(ClientInput)
-    C->>T: 按 PlayerId 合并待处理输入
     C-->>S: 返回输入序号
+    C->>N: TCP 发送输入
+    N->>T: 按绑定的 PlayerId 合并输入
     Note over T,W: 下一次尚未开始的 tick
     T->>W: update(固定步长, 玩家输入与请求)
     T->>T: capture_world，发布快照与输入确认
-    Note over S,C: 新快照发布后的某一帧
+    T->>N: 通知新快照可用
+    N->>C: 筛选玩家记录，编码并发送 Delta
+    Note over S,C: 新快照解码后的某一帧
     S->>C: presentation_snapshot()
-    C->>C: interpolate_world，筛选玩家记录
+    C->>C: interpolate_world
     C-->>S: 表现快照含 input_sequence 和 input_tick
 ```
 
 [GameInputRouter](../../liblc1/include/lc1/game/actions.hpp) 将设备的 `InputState` 解析为动作。`PlayerView` 提供视角输入，`PlayerCharacterController::read_input` 生成 `PlayerControls`，会话再将装备和丢弃请求一起打包。切换角色单独调用 `transfer_control`。
 
-[Connection](../../liblc1/src/game/session/game-simulation.cpp) 在读取时对相邻快照做[插值](../../liblc1/src/game/world/world-snapshot.cpp)。角色位置等连续量可以插值，背包与输入确认取最新完成的 tick。其他玩家的 `PlayerSnapshot` 只保留角色绑定。详见[输入](input.md)和[玩家与多人模拟](players.md)。
+[GameClient](../../liblc1/src/game/session/game-client.cpp) 在读取时对最近收到的快照做[插值](../../liblc1/src/game/world/world-snapshot.cpp)。角色位置等连续量可以插值，背包与输入确认取最新完成的 tick。其他玩家的 `PlayerSnapshot` 只保留角色绑定。详见[输入](input.md)和[玩家与多人模拟](players.md)。
 
 ## 存读档
 
-[Application](../../lc1/application.cpp) 在下一帧开始处理存读档。保存使用 worker 在 tick 结束后生成的 [SerializedWorld](../../liblc1/src/game/world/world-save.cpp)，不含表现插值。
-
-```mermaid
-flowchart TB
-    ui["GameSession · HostRequests"] --> app[Application]
-    app -->|保存| save["GameSimulation::save_data"]
-    save -->|tick 完成| state["GameWorld::snapshot<br/>SerializedWorld"]
-    state -->|主线程取得结果| write["Save::write"]
-    write --> disk[("YAML 存档")]
-    app -->|读档| wait["等待 GPU 空闲"]
-    wait --> read["Save 读取并校验"]
-    disk --> read
-    read --> create["依次构造 GameSimulation<br/>GameSession · FrameLoop"]
-    create -->|全部就绪| swap["替换旧会话与帧资源"]
-    create -. 装配失败 .-> keep["原会话显示错误"]
-    classDef sim fill:#e3f6ec,stroke:#268267,color:#104838
-    class save,state sim
-```
-
-旧对象按 `FrameLoop → GameSession → GameSimulation` 的顺序释放，避免帧资源和连接借用已销毁的对象。槽位、文件与校验见[存档格式](save-data.md)。
+[Server 入口](../../lc1/server.cpp)根据配置解析启动槽位。`GameServer` 读取 [Save](save-data.md)，再创建 `GameSimulation`。Client 不持有存档路径。当前协议没有存读档指令，退出时不会自动保存。
 
 ## 世界更新
 
@@ -295,15 +283,20 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    app["lc1 · lc1/"] --> game["lc1_game · game/"]
-    game --> engine["lc1_engine · 平台、资源、场景、Vulkan"]
-    app --> backend["imgui_backend"]
+    server["lc1-server"] --> sim["lc1_server · 监听与模拟"]
+    sim --> world["lc1_world · 规则、存档、协议"]
+    world --> core["lc1_core · CPU 数据与校验"]
+    client["lc1-client"] --> game["lc1_game · Client、表现和 UI"]
+    game --> world
+    game --> engine["lc1_engine · 窗口、渲染、音频"]
+    engine --> core
+    client --> backend["imgui_backend"]
     game --> imgui["ImGui"]
 ```
 
-这是实际链接目标的简图，不是每个头文件的完整依赖图。规则与表现仍在同一个游戏库中；
-能无窗口运行 CPU 测试，不代表已经有独立的无图形依赖构建目标。具体源文件与第三方链接见
-[CMakeLists.txt](../../CMakeLists.txt)，包配置见 [conanfile.py](../../conanfile.py)。
+`make build-server` 使用独立的 Conan 和 CMake 配置，只构建图中 Server 可达的目标。
+完整构建共享 `lc1_world` 和 `lc1_core`。源文件与链接关系见
+[liblc1/CMakeLists.txt](../../liblc1/CMakeLists.txt)，包配置见 [conanfile.py](../../conanfile.py)。
 
 ## 容易误读的边界
 
