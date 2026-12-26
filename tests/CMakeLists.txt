@@ -260,7 +260,7 @@ lc1_add_suite(game_simulation lc1_game_simulation_tests lc1_game
     SOURCES game-simulation.cpp
     INTEGRATION
         presentation_interpolation interpolation_identity control_transfer_requests_are_consumed_once
-        showcase_collision configured_gravity fixed_rate_and_messages one_shot_inputs independent_players
+        showcase_collision configured_gravity fixed_rate_and_messages one_shot_inputs independent_players client_views
         equipment_and_tool_messages prepared_attack_input failure_and_shutdown
 )
 

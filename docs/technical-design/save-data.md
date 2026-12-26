@@ -17,7 +17,7 @@
 名称为 1–128 字节，不能包含路径分隔符、控制字符、跨平台保留标点，也不能以空格开头或以空格、句点结尾；
 不允许通过名称写到上级或嵌套目录。退出不会自动保存。
 
-`Application` 用临时 `Save` 构造自己拥有的 `GameSimulation`，再将模拟借给 `GameSession`；模拟拥有 `GameWorld`，后者在构造或调用 `load(Save const&)` 时消费 Save，
+`Application` 用临时 `Save` 构造自己拥有的 `GameSimulation`，再为 `GameSession` 建立玩家连接；模拟拥有 `GameWorld`，后者在构造或调用 `load(Save const&)` 时消费 Save，
 按依赖顺序装配势力、装备、武器、队伍和角色，不保留对 Save 的引用。
 Save 负责 YAML 与 binary 记录、文件读写及引用校验；GameWorld 负责运行对象和快照。
 两者都可以脱离 device、窗口和音频单独构造与测试。`session.yaml` 保存玩家到角色的绑定及 AI 示例；本地观察者由应用配置选择，见[玩家与多人模拟](players.md)。
@@ -298,7 +298,7 @@ example: 2
    步已经保证引用成立，这里的查表不会再失败。
 4. `GameWorld::link_party_members` 最后通过 `Party::restore_roster()` 一次性链接每队的队长、成员和俘虏。该装配接口使用入口已校验的归属和唯一性，不再次遍历检查。
 5. `GameWorld` 从玩家绑定表装配各自的控制器，用 `save.example()` 取出 AI 示例（`0` 时跳过）。
-   `GameSession` 根据应用选定的玩家建立 Connection，并以该角色的位置构造本地 `PlayerView`。
+   `Application` 绑定配置选定的玩家。`GameSession` 从 `GameClient` 的第一份表现快照读取角色位置，构造本地 `PlayerView`。
 
 `GameWorld::load(Save const&)` 先清空对话、冷却和交互目标，释放角色名单借用，再按依赖的
 逆序销毁旧角色、队伍及其资源，随后执行与构造相同的完整装配和状态恢复。
@@ -323,9 +323,7 @@ example: 2
 `GameWorld::snapshot()` 在 `game/world/world-save.cpp` 把运行中的角色、AI 和队伍转换为 `SerializedWorld`。`Save::write()` 接收这些记录，校验后写入 YAML。
 运行中的保存由主线程提交请求，模拟线程在完整 tick 结束后生成该快照，再由主线程写盘；
 不从表现快照拼装存档，也不跨线程遍历运行对象。tick 和输入确认编号属于本次会话，不写入存档。
-`GameSession` 在按下 F12 或确认命名保存时向宿主 Application 提交槽位路径。Application 请求完整快照并交给 `Save::write`，
-并把成功或失败反馈给界面。
-会话持有存档目录的副本，不借用 `Save`。
+`GameSession` 仅保留当前槽位名和可选名称列表。F12、命名保存和读档请求都以名称交给 `Application`。宿主通过 `Save::slot_directory` 解析路径，保存时请求完整快照交给 `Save::write`，并把结果反馈给界面。
 
 `characters.yaml` 的每条角色记录还包含以下运行状态字段：
 

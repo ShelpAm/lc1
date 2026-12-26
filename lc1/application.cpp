@@ -291,18 +291,15 @@ Application::Application(int argc, char const *const *argv)
                 {surface_format_.format},
                 std::min(device_.max_sample_count(), vk::SampleCountFlagBits::e4)},
       preview_renderer_{device_, output_settings(surface_format_.format).encoding},
+      saves_root_(
+          std::filesystem::weakly_canonical(config_.server.initial_save_directory).parent_path()),
       simulation_{
           std::make_unique<GameSimulation>(Save{config_.server.initial_save_directory},
                                            config_.server.dialog_root / "catalog.yaml",
                                            config_.server.server_root, config_.server.simulation),
       },
-      game_{
-          std::make_unique<GameSession>(
-              device_, config_.client.asset_root, config_.client.presentation_root, *simulation_,
-              config_.server.initial_save_directory, output_settings(surface_format_.format),
-              &window_, config_.local_player, renderer_.cloud_settings(),
-              config_.client.ui_settings_file),
-      },
+      game_(make_session(*simulation_, config_.server.initial_save_directory,
+                         output_settings(surface_format_.format))),
       frame_object_capacity_(game_->world_presentation().object_capacity()),
       frame_loop_(std::make_unique<FrameLoop<ApplicationFrame>>(
           device_, config_.performance,
@@ -363,11 +360,40 @@ bool Application::prepare_swapchain()
     return true;
 }
 
-void Application::save_game(std::filesystem::path const &directory)
+std::unique_ptr<GameSession> Application::make_session(GameSimulation &simulation,
+                                                       std::filesystem::path const &directory,
+                                                       OutputSettings output)
+{
+    auto const filename = directory.filename().u8string();
+    auto client =
+        std::make_unique<GameSimulation::Connection>(simulation.connect(config_.local_player));
+    auto session = std::make_unique<GameSession>(
+        device_, config_.client.asset_root, config_.client.presentation_root, std::move(client),
+        simulation.continent(), simulation.dialog_catalog(),
+        std::string(filename.begin(), filename.end()), output, &window_, renderer_.cloud_settings(),
+        config_.client.ui_settings_file);
+    refresh_saves(*session);
+    return session;
+}
+
+void Application::refresh_saves(GameSession &session)
 {
     try {
+        session.set_saves(Save::slots(saves_root_));
+    }
+    catch (std::exception const &error) {
+        spdlog::error("[save] cannot list saves: {}", error.what());
+        session.save_list_failed();
+    }
+}
+
+void Application::save_game(std::string const &name)
+{
+    try {
+        auto const directory = Save::slot_directory(saves_root_, name);
         Save::write(directory, simulation_->save_data().get());
-        game_->save_completed(directory);
+        game_->save_completed(name);
+        refresh_saves(*game_);
     }
     catch (Error const &error) {
         spdlog::error("[save] {}", error.diagnostic());
@@ -379,18 +405,16 @@ void Application::save_game(std::filesystem::path const &directory)
     }
 }
 
-void Application::load_game(std::filesystem::path const &directory)
+void Application::load_game(std::string const &name)
 {
     // Drain all slots before creating uploads or releasing any resources borrowed by a frame.
     device_.wait_idle();
     try {
+        auto const directory = Save::slot_directory(saves_root_, name);
         auto simulation = std::make_unique<GameSimulation>(
             Save{directory}, config_.server.dialog_root / "catalog.yaml",
             config_.server.server_root, config_.server.simulation);
-        auto next = std::make_unique<GameSession>(
-            device_, config_.client.asset_root, config_.client.presentation_root, *simulation,
-            directory, game_->world_presentation().output(), &window_, config_.local_player,
-            renderer_.cloud_settings(), config_.client.ui_settings_file);
+        auto next = make_session(*simulation, directory, game_->world_presentation().output());
         auto const capacity = next->world_presentation().object_capacity();
         auto frames =
             std::make_unique<FrameLoop<ApplicationFrame>>(device_, config_.performance, [&] {
@@ -470,16 +494,17 @@ void Application::run_loop(std::function<bool()> const &stop_requested)
             graph.execute(command_buffer);
         };
 
+    HostRequests requests;
     while (!game_->quit_requested() && !stop_requested()) {
         auto const frame_started = std::chrono::steady_clock::now();
         window_.poll_events();
 
-        if (auto directory = game_->take_save_request()) {
-            save_game(*directory);
+        if (auto name = std::exchange(requests.save, {})) {
+            save_game(*name);
             stopwatch.tick();
         }
-        if (auto directory = game_->take_load_request()) {
-            load_game(*directory);
+        if (auto name = std::exchange(requests.load, {})) {
+            load_game(*name);
             stopwatch.tick(); // Do not feed loading time to camera/presentation.
         }
 
@@ -492,7 +517,13 @@ void Application::run_loop(std::function<bool()> const &stop_requested)
         imgui_.begin_frame();
 
         auto const delta_seconds = stopwatch.tick();
-        game_->update(delta_seconds, window_.input(), preview_texture_);
+        requests = game_->update(delta_seconds, window_.input(), preview_texture_);
+        if (requests.terrain_edit)
+            simulation_->edit_terrain(*requests.terrain_edit);
+        if (requests.time_rate)
+            simulation_->set_time_rate(*requests.time_rate);
+        if (requests.refresh_saves)
+            refresh_saves(*game_);
         if (game_->quit_requested())
             break;
         bool const preview_open = game_->ui().character_preview().has_value();

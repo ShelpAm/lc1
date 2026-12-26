@@ -105,11 +105,12 @@ int main(int argc, char **argv)
             return EXIT_FAILURE;
         auto const player = initial->players.begin()->first;
         auto const start = Clock::now();
-        auto const stamp = simulation.connect(player).submit({});
+        auto const connection = simulation.connect(player);
+        auto const stamp = connection.submit({});
         unsigned frames = 0;
         auto state = initial;
         while (state->tick < initial->tick + 150) {
-            auto const frame = simulation.presentation_snapshot();
+            auto const frame = connection.presentation_snapshot();
             if (frame.character_count() != initial->character_count() || Clock::now() - start > 60s)
                 return EXIT_FAILURE;
             ++frames;

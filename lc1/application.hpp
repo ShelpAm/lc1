@@ -6,6 +6,7 @@
 #include "lc1/vk/render/renderer.hpp"
 
 #include "lc1/game/session/game-session.hpp"
+#include "lc1/game/session/game-simulation.hpp"
 #include "lc1/game/session/save.hpp"
 
 #include "lc1/game/actions.hpp"
@@ -46,8 +47,7 @@ struct ApplicationConfig {
     std::string device_filter;
 };
 
-// Owns platform/graphics lifetime and the local simulation. GameSession borrows the
-// simulation and owns presentation and in-session UI.
+// Owns platform/graphics lifetime and the local host. The session owns its bound client.
 class Application {
   public:
     Application(int argc, char const *const *argv);
@@ -64,8 +64,12 @@ class Application {
 
   private:
     bool prepare_swapchain();
-    void load_game(std::filesystem::path const &directory);
-    void save_game(std::filesystem::path const &directory);
+    std::unique_ptr<GameSession> make_session(GameSimulation &simulation,
+                                              std::filesystem::path const &directory,
+                                              OutputSettings output);
+    void refresh_saves(GameSession &session);
+    void load_game(std::string const &name);
+    void save_game(std::string const &name);
     void run_loop(std::function<bool()> const &stop_requested);
 
     ApplicationConfig config_;
@@ -94,6 +98,7 @@ class Application {
 
     // The frame factory sizes GPU resources from the session's current draw count.
     // Keep the session alive until all frame resources have been destroyed.
+    std::filesystem::path saves_root_;
     std::unique_ptr<GameSimulation> simulation_;
     std::unique_ptr<GameSession> game_;
     std::uint32_t frame_object_capacity_;

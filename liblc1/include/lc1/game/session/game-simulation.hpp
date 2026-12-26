@@ -1,8 +1,7 @@
 #pragma once
 
-#include "lc1/game/player/player-character-controller.hpp"
+#include "lc1/game/session/game-client.hpp"
 #include "lc1/game/world/game-world.hpp"
-#include "lc1/game/world/world-snapshot.hpp"
 
 #include <chrono>
 #include <condition_variable>
@@ -32,12 +31,15 @@ class GameSimulation {
 
     ~GameSimulation();
 
-    class Connection {
+    class Connection final : public GameClient {
       public:
+        std::uint64_t send(ClientInput input) const override;
+        // Local callers can also inspect the fixed-step scheduler's input stamp.
         InputStamp submit(PlayerControls input, std::optional<EquipmentRequest> equipment = {},
                           std::optional<DropRequest> drop = {}) const;
-        void transfer_control(CharacterId target) const;
-        PlayerId player_id() const;
+        void transfer_control(CharacterId target) const override;
+        PlayerId player_id() const override;
+        WorldSnapshot presentation_snapshot() const override;
 
       private:
         friend class GameSimulation;
@@ -48,9 +50,8 @@ class GameSimulation {
 
     // Bind an already identified player. No authentication or network transport here.
     Connection connect(PlayerId id);
+    // Host diagnostics and checkpoints see every player, without interpolation.
     std::shared_ptr<WorldSnapshot const> snapshot() const;
-    // One tick behind simulation; all presentation consumers share this sampled pose.
-    WorldSnapshot presentation_snapshot() const;
     std::future<SerializedWorld> save_data();
     void edit_terrain(TerrainEdit edit);
     void set_time_rate(float rate);

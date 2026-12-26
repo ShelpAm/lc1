@@ -23,14 +23,18 @@ flowchart LR
 flowchart TD
     app[Application] --> session[GameSession]
     app --> simulation[GameSimulation]
-    session -. 借用 .-> simulation
+    session --> client[GameClient]
+    connection["GameSimulation::Connection"] -. 实现 .-> client
+    connection -. 借用 .-> simulation
     simulation --> world["GameWorld · 规则与快照"]
     session --> view["WorldPresentation · 世界表现"]
     session --> player["PlayerView · 控制意图与相机"]
     session --> ui[GameUi]
     session --> music[MusicBrowser]
-    view --> world
-    ui --> world
+    simulation --> snapshot[WorldSnapshot]
+    client --> snapshot
+    view --> snapshot
+    ui --> snapshot
     ui -. 借用 .-> view
     ui -. 借用 .-> player
     ui -. 借用 .-> music

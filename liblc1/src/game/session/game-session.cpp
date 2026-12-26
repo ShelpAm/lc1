@@ -10,31 +10,24 @@
 #include <ranges>
 #include <rfl/enums.hpp>
 #include <spdlog/spdlog.h>
+#include <utility>
 
 namespace lc1 {
-namespace {
-std::string slot_name(std::filesystem::path const &directory)
-{
-    auto const utf8 = directory.filename().u8string();
-    return {utf8.begin(), utf8.end()};
-}
-} // namespace
-
 GameSession::GameSession(Device const &device, std::filesystem::path const &asset_root,
-                         std::filesystem::path const &presentation_root, GameSimulation &simulation,
-                         std::filesystem::path const &save_directory, OutputSettings output,
-                         Window *window, PlayerId player, CloudSettings &clouds,
+                         std::filesystem::path const &presentation_root,
+                         std::unique_ptr<GameClient> client, Continent const &continent,
+                         DialogCatalog const &dialogs, std::string current_save,
+                         OutputSettings output, Window *window, CloudSettings &clouds,
                          std::filesystem::path const &ui_settings_file)
     : window_(window), clouds_(&clouds),
-      input_router_(default_game_bindings(), GameInputContext::Gameplay), simulation_(&simulation),
-      connection_(simulation.connect(player)), snapshot_(*simulation_->snapshot()),
-      world_presentation_(device, asset_root, presentation_root, simulation_->continent(),
-                          snapshot_, output, player, simulation_->dialog_catalog()),
-      player_view_(simulation_->continent(),
-                   snapshot_.player(connection_.player_id()).pose.position()),
+      input_router_(default_game_bindings(), GameInputContext::Gameplay),
+      client_(client ? std::move(client) : throw Error("game session requires a client")),
+      continent_(&continent), snapshot_(client_->presentation_snapshot()),
+      world_presentation_(device, asset_root, presentation_root, continent, snapshot_, output,
+                          player_id(), dialogs),
+      player_view_(continent, snapshot_.player(player_id()).pose.position()),
       music_(world_presentation_.audio_context()), ui_(ui_settings_file),
-      save_directory_(std::filesystem::weakly_canonical(save_directory)),
-      saves_root_(save_directory_.parent_path())
+      current_save_(std::move(current_save))
 {
     if (!window_)
         throw Error("game session requires a window");
@@ -46,32 +39,30 @@ GameSession::GameSession(Device const &device, std::filesystem::path const &asse
     snapshot_.simulation_seconds =
         0; // Include the ticks spent loading the scene on the first frame.
 
-    crouch_toggled_ = snapshot_.player(connection_.player_id()).crouch_amount > 0;
-    refresh_saves();
+    crouch_toggled_ = snapshot_.player(player_id()).crouch_amount > 0;
     window_->set_cursor_captured(should_captures_cursor());
     update_title();
 
     spdlog::info("[world] {} regions, {} locations, {} roads; fixed oblique view",
-                 simulation_->continent().regions().size(),
-                 simulation_->continent().locations().size(),
-                 simulation_->continent().roads().size());
+                 continent.regions().size(), continent.locations().size(),
+                 continent.roads().size());
 }
 
-void GameSession::update(float delta_seconds, InputState const &input_state,
-                         std::uint64_t character_preview_texture)
+HostRequests GameSession::update(float delta_seconds, InputState const &input_state,
+                                 std::uint64_t character_preview_texture)
 {
     if (!std::isfinite(delta_seconds) || delta_seconds < 0)
         throw Error("invalid session frame time");
-    auto const previous_character = snapshot_.players.at(connection_.player_id()).character_id;
+    auto const previous_character = snapshot_.players.at(player_id()).character_id;
     auto const previous_seconds = snapshot_.simulation_seconds;
-    auto const previous_position = snapshot_.player(connection_.player_id()).pose.position();
+    auto const previous_position = snapshot_.player(player_id()).pose.position();
     auto const previous_tick = snapshot_.tick;
-    snapshot_ = simulation_->presentation_snapshot();
+    snapshot_ = client_->presentation_snapshot();
     auto const game_delta = static_cast<float>(snapshot_.simulation_seconds - previous_seconds);
-    if (snapshot_.players.at(connection_.player_id()).character_id != previous_character)
-        crouch_toggled_ = snapshot_.player(connection_.player_id()).crouch_amount > 0;
-    auto const &actor = snapshot_.player(connection_.player_id());
-    auto const &player = snapshot_.players.at(connection_.player_id());
+    if (snapshot_.players.at(player_id()).character_id != previous_character)
+        crouch_toggled_ = snapshot_.player(player_id()).crouch_amount > 0;
+    auto const &actor = snapshot_.player(player_id());
+    auto const &player = snapshot_.players.at(player_id());
     auto const &party = snapshot_.party(actor.party_id);
     bool const can_command = !actor.dead && party.leader() == player.character_id;
     bool const changed = previous_character != player.character_id;
@@ -103,7 +94,7 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
             .toggle_lock = keyboard_enabled && input_router_.pressed(GameAction::ToggleCameraLock),
             .recenter_held = keyboard_enabled && input_router_.held(GameAction::RecenterCamera),
         },
-        snapshot_.player(connection_.player_id()).pose);
+        snapshot_.player(player_id()).pose);
     if (keyboard_enabled && input_router_.pressed(GameAction::ToggleCrouch))
         crouch_toggled_ = !crouch_toggled_;
 
@@ -130,7 +121,7 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
         auto const elapsed = stationary_input_seconds_;
         stationary_input_seconds_ += delta_seconds;
         if (elapsed < 0.5F && stationary_input_seconds_ >= 0.5F) {
-            auto const &player = snapshot_.players.at(connection_.player_id());
+            auto const &player = snapshot_.players.at(player_id());
             auto const speakers = std::ranges::count_if(snapshot_.characters, [&](auto const &c) {
                 return c.speech && c.keyid != actor.keyid && c.dialog_partner != actor.keyid &&
                        glm::distance(c.pose.position(), actor.pose.position()) <= 16;
@@ -150,7 +141,7 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
     if (mouse_enabled)
         player_view_.update_pointer(delta_seconds, input_state, window_->window_size(),
                                     window_->hovered() && !window_->cursor_captured());
-    auto const &pose = snapshot_.player(connection_.player_id()).pose;
+    auto const &pose = snapshot_.player(player_id()).pose;
     // Only first person needs the animated eye mount. Resolve the other
     // cameras before selecting tree LODs, including zoom and unlocked pan.
     if (!player_view_.first_person())
@@ -185,24 +176,21 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
     }
     world_presentation_.update_listener(player_view_.camera());
 
-    auto const current_save = slot_name(save_directory_);
     GameUiContext const context{
         .world = snapshot_,
-        .player_id = connection_.player_id(),
+        .player_id = player_id(),
         .presentation = world_presentation_,
         .player_view = player_view_,
         .window = *window_,
         .music = music_,
         .saves = saves_,
-        .current_save = current_save,
+        .current_save = current_save_,
         .debug_flight_speed = debug_flight_speed_,
         .clouds = clouds_,
         .fog = &world_presentation_.fog_settings(),
         .character_preview_texture = character_preview_texture,
     };
-    auto const ui_actions = ui_.update(context);
-    if (ui_actions.terrain_edit)
-        simulation_->edit_terrain(*ui_actions.terrain_edit);
+    auto ui_actions = ui_.update(context);
     if (ui_actions.debug_flight_speed)
         debug_flight_speed_ = *ui_actions.debug_flight_speed;
     controls.debug_flight_speed = debug_flight_speed_;
@@ -212,8 +200,8 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
         snapshot_.campaign->horse_for(actor.keyid))
         controls.social = SocialRequest{SocialAction::Ride, actor.keyid};
     if (ui_.command_overlay() && controls_enabled && ui_.gameplay_enabled())
-        ui_.command_panel(context, simulation_->continent(), input_router_, input_state.cursor(),
-                          controls, mouse_enabled, input_state.cursor_delta());
+        ui_.command_panel(context, *continent_, input_router_, input_state.cursor(), controls,
+                          mouse_enabled, input_state.cursor_delta());
     if (input_debug_) {
         ImGui::SetNextWindowPos({ImGui::GetIO().DisplaySize.x - 12, 92}, ImGuiCond_Always, {1, 0});
         ImGui::Begin("Input   F11", nullptr,
@@ -240,14 +228,12 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
             ImGui::TextDisabled("Last press   %s", last_input_.c_str());
         ImGui::End();
     }
-    connection_.submit(std::move(controls), ui_actions.equipment, ui_actions.drop);
+    client_->send({std::move(controls), ui_actions.equipment, ui_actions.drop});
     if (ui_actions.control_target)
-        connection_.transfer_control(*ui_actions.control_target);
+        client_->transfer_control(*ui_actions.control_target);
     if (ui_actions.start)
         ui_.start_game();
     quit_requested_ |= ui_actions.quit;
-    if (ui_actions.time_rate)
-        simulation_->set_time_rate(*ui_actions.time_rate);
     if (ui_actions.grass_density)
         world_presentation_.set_grass_density(*ui_actions.grass_density);
     if (ui_actions.volume)
@@ -255,23 +241,14 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
 
     window_->set_cursor_captured(should_captures_cursor());
 
-    if (ui_actions.refresh_saves)
-        refresh_saves();
-    if (ui_actions.save)
-        request_save(*ui_actions.save);
-    else if (keyboard_enabled && input_router_.pressed(GameAction::QuickSave))
-        request_save(GameUi::quick_save_slot);
-    if (ui_actions.load) {
-        try {
-            load_request_ = Save::slot_directory(saves_root_, *ui_actions.load);
-        }
-        catch (Error const &error) {
-            spdlog::error("[load] {}", error.diagnostic());
-            load_failed(error.what());
-        }
-    }
-
+    if (!ui_actions.save && keyboard_enabled && input_router_.pressed(GameAction::QuickSave))
+        ui_actions.save = GameUi::quick_save_slot;
     update_title();
+    return {.save = std::move(ui_actions.save),
+            .load = std::move(ui_actions.load),
+            .refresh_saves = ui_actions.refresh_saves,
+            .time_rate = ui_actions.time_rate,
+            .terrain_edit = ui_actions.terrain_edit};
 }
 
 void GameSession::update_title()
@@ -285,36 +262,22 @@ void GameSession::update_title()
         spdlog::debug("[world] {}", title);
 }
 
-void GameSession::refresh_saves()
+void GameSession::set_saves(std::vector<std::string> names)
 {
-    try {
-        saves_ = Save::slots(saves_root_);
-    }
-    catch (std::exception const &error) {
-        spdlog::error("[save] cannot list saves: {}", error.what());
-        ui_.set_save_status(GameUi::SaveStatus::ListFailed);
-    }
+    saves_ = std::move(names);
 }
 
-void GameSession::request_save(std::string_view name)
+void GameSession::save_list_failed()
 {
-    try {
-        save_request_ = Save::slot_directory(saves_root_, name);
-    }
-    catch (Error const &error) {
-        spdlog::error("[save] {}", error.diagnostic());
-        save_failed(error.what());
-    }
+    ui_.set_save_status(GameUi::SaveStatus::ListFailed);
 }
 
-void GameSession::save_completed(std::filesystem::path directory)
+void GameSession::save_completed(std::string name)
 {
-    auto const name = slot_name(directory);
     if (name != GameUi::quick_save_slot)
-        save_directory_ = std::move(directory);
-    ui_.set_save_status(GameUi::SaveStatus::Saved, name);
+        current_save_ = name;
+    ui_.set_save_status(GameUi::SaveStatus::Saved, std::move(name));
     ui_.saved();
-    refresh_saves();
 }
 
 void GameSession::save_failed(std::string message)
@@ -322,30 +285,16 @@ void GameSession::save_failed(std::string message)
     ui_.set_save_status(GameUi::SaveStatus::SaveFailed, std::move(message));
 }
 
-std::optional<std::filesystem::path> GameSession::take_save_request()
-{
-    return std::exchange(save_request_, std::nullopt);
-}
-
-} // namespace lc1
-
-namespace lc1 {
-
 void GameSession::release_controls()
 {
     input_router_.update({}, active_input_contexts({.focused = false}).view());
     ui_.set_commanding(false);
-    connection_.submit({.cancel_attack = true});
+    client_->send({.controls = {.cancel_attack = true}});
 }
 
 void GameSession::set_aspect_ratio(float aspect_ratio)
 {
     player_view_.set_aspect_ratio(aspect_ratio);
-}
-
-std::optional<std::filesystem::path> GameSession::take_load_request()
-{
-    return std::exchange(load_request_, std::nullopt);
 }
 
 void GameSession::resume_loaded()
@@ -375,7 +324,7 @@ WorldPresentation const &GameSession::world_presentation() const
 
 PlayerId GameSession::player_id() const
 {
-    return connection_.player_id();
+    return client_->player_id();
 }
 
 PlayerView const &GameSession::player_view() const

@@ -65,6 +65,11 @@ GameSimulation::Connection::Connection(GameSimulation &simulation, PlayerId id)
 {
 }
 
+std::uint64_t GameSimulation::Connection::send(ClientInput input) const
+{
+    return submit(std::move(input.controls), input.equipment, input.drop).sequence;
+}
+
 InputStamp GameSimulation::Connection::submit(PlayerControls input,
                                               std::optional<EquipmentRequest> equipment,
                                               std::optional<DropRequest> drop) const
@@ -153,25 +158,30 @@ std::shared_ptr<WorldSnapshot const> GameSimulation::snapshot() const
     return snapshot_;
 }
 
-WorldSnapshot GameSimulation::presentation_snapshot() const
+WorldSnapshot GameSimulation::Connection::presentation_snapshot() const
 {
+    auto const &host = *simulation_;
     std::shared_ptr<WorldSnapshot const> previous;
     std::shared_ptr<WorldSnapshot const> current;
     float alpha;
     float rate;
     {
-        std::lock_guard lock{mutex_};
-        if (failure_)
-            std::rethrow_exception(failure_);
-        previous = previous_snapshot_;
-        rate = time_rate_;
-        current = snapshot_;
+        std::lock_guard lock{host.mutex_};
+        if (host.failure_)
+            std::rethrow_exception(host.failure_);
+        previous = host.previous_snapshot_;
+        rate = host.time_rate_;
+        current = host.snapshot_;
         std::chrono::duration<double> const remaining =
-            presentation_end_ - std::chrono::steady_clock::now();
+            host.presentation_end_ - std::chrono::steady_clock::now();
         alpha = static_cast<float>(
-            std::clamp(1.0 - remaining.count() * clock_.tick_rate * time_rate_, 0.0, 1.0));
+            std::clamp(1.0 - remaining.count() * host.clock_.tick_rate * rate, 0.0, 1.0));
     }
     auto frame = interpolate_world(*previous, *current, alpha);
+    // Occupied characters remain visible for control, formation and equipment eligibility.
+    for (auto &[id, player] : frame.players)
+        if (id != id_)
+            player = PlayerSnapshot{.character_id = player.character_id};
     // A rate change applies to the pending interval, even before the next tick.
     frame.time_rate = rate;
     return frame;

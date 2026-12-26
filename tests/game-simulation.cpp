@@ -187,7 +187,7 @@ void fixed_rate_and_messages()
     input.view.keyboard_enabled = true;
     input.movement = {0, 1};
     simulation.set_time_rate(0.01F);
-    check(simulation.presentation_snapshot().time_rate == 0.01F,
+    check(connection.presentation_snapshot().time_rate == 0.01F,
           "presentation follows rate changes between ticks");
     simulation.set_time_rate(4.F);
     auto const started = connection.submit(input);
@@ -229,7 +229,7 @@ void fixed_rate_and_messages()
             before_publish = before_read;
             return false;
         }
-        auto const frame = simulation.presentation_snapshot();
+        auto const frame = connection.presentation_snapshot();
         std::chrono::duration<double> const elapsed =
             std::chrono::steady_clock::now() - before_publish;
         check(frame.simulation_seconds <=
@@ -239,7 +239,7 @@ void fixed_rate_and_messages()
     });
     // Exercise the clock-to-alpha conversion, not just interpolate_world with a supplied alpha.
     wait_for(simulation, [&](auto const &) {
-        auto const frame = simulation.presentation_snapshot();
+        auto const frame = connection.presentation_snapshot();
         auto const ticks = frame.simulation_seconds * settings.world.tick_rate;
         return ticks > frame.tick - 0.9 && ticks < frame.tick - 0.1;
     });
@@ -371,6 +371,46 @@ void independent_players()
     check(saved.session.players.size() == 2, "host checkpoint includes both players");
 }
 
+void client_views()
+{
+    using namespace lc1;
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.players = {{17, 1}, {29, 2}};
+    Save::write(slot.directory(), data);
+    GameSimulation simulation{Save{slot.directory()}, dialog_catalog, fixtures};
+    auto const first = simulation.connect(PlayerId{17});
+    auto const second = simulation.connect(PlayerId{29});
+    GameClient const &leader = first;
+    GameClient const &member = second;
+    auto const talk =
+        leader.send({.controls = {.view = {.keyboard_enabled = true}, .interact = true}});
+    auto const nod = member.send({.controls = {.nod = true}});
+    auto const host = wait_for(simulation, [&](WorldSnapshot const &state) {
+        return state.players.at(leader.player_id()).input_sequence == talk &&
+               state.players.at(member.player_id()).input_sequence == nod;
+    });
+    auto const a = leader.presentation_snapshot();
+    auto const b = member.presentation_snapshot();
+    auto const &own = a.players.at(leader.player_id());
+    auto const &other = b.players.at(leader.player_id());
+    check(own.dialog && !own.dialog->responses.empty() && own.interaction_target &&
+              own.input_sequence == talk &&
+              own.input_tick == host->players.at(leader.player_id()).input_tick,
+          "the respondent gets its choices, interaction target and input receipt");
+    check(!other.dialog && !other.interaction_target && !other.input_sequence &&
+              !other.input_tick && !a.players.at(member.player_id()).input_sequence &&
+              b.players.at(member.player_id()).input_sequence == nod,
+          "neither client receives the other player's choices or input receipt");
+    check(b.character(own.dialog->speaker).speech &&
+              a.player(member.player_id()).nod_sequence == 1 &&
+              !a.can_manage_equipment(leader.player_id(), a.player(member.player_id())),
+          "public speech, gestures and human control remain visible to both clients");
+    check(host->players.at(leader.player_id()).dialog &&
+              host->players.at(member.player_id()).input_sequence == nod,
+          "client views leave the host snapshot intact");
+}
+
 void control_transfer_requests_are_consumed_once()
 {
     TestSaveSlot checkpoint{lc1::game::sword.keyid};
@@ -397,6 +437,8 @@ void control_transfer_requests_are_consumed_once()
     check(settled->players.at(lc1::PlayerId{1}).character_id == third &&
               settled->players.at(lc1::PlayerId{1}).character_id != original,
           "successive control transfers do not replay an earlier request");
+    check(connection.presentation_snapshot().player(connection.player_id()).keyid == third.value,
+          "the bound client follows the new character without reconnecting");
     connection.submit({.crouch = true});
     auto const crouched = wait_for(simulation, [&](auto const &state) {
         return state.player(lc1::PlayerId{1}).crouch_amount == 1;
@@ -428,8 +470,9 @@ void equipment_and_tool_messages()
     GameSimulation simulation{Save{slot.directory()}, dialog_catalog, fixtures};
     auto connection = simulation.connect(PlayerId{1});
     auto const before = simulation.snapshot();
-    connection.submit({}, EquipmentRequest{CharacterId{id}, game::iron_helmet.keyid, true});
-    connection.submit({}, EquipmentRequest{CharacterId{id}, game::flashlight.keyid, true});
+    connection.send(
+        {.equipment = EquipmentRequest{CharacterId{id}, game::iron_helmet.keyid, true}});
+    connection.send({.equipment = EquipmentRequest{CharacterId{id}, game::flashlight.keyid, true}});
     auto const released = connection.submit({});
     auto const equipped = wait_for(simulation, [&](auto const &state) {
         return state.players.at(PlayerId{1}).input_sequence >= released.sequence;
@@ -454,8 +497,8 @@ void equipment_and_tool_messages()
         wait_for(simulation, [&](auto const &state) { return state.tick >= lit->tick + 2; });
     check(lit->player(PlayerId{1}).flashlight_on && later->player(PlayerId{1}).flashlight_on,
           "left-click tool use survives release and is consumed once");
-    connection.submit({}, {}, DropRequest{CharacterId{id}, {game::wood.keyid, 1}});
-    connection.submit({}, {}, DropRequest{CharacterId{id}, {game::wood.keyid, 1}});
+    connection.send({.drop = DropRequest{CharacterId{id}, {game::wood.keyid, 1}}});
+    connection.send({.drop = DropRequest{CharacterId{id}, {game::wood.keyid, 1}}});
     auto const after_drop = connection.submit({});
     auto const dropped = wait_for(simulation, [&](auto const &state) {
         return state.players.at(PlayerId{1}).input_sequence >= after_drop.sequence &&
@@ -537,6 +580,14 @@ void failure_and_shutdown()
             rejected = true;
         }
         check(rejected, "simulation exceptions propagate when the main thread polls state");
+        rejected = false;
+        try {
+            connection.presentation_snapshot();
+        }
+        catch (lc1::Error const &) {
+            rejected = true;
+        }
+        check(rejected, "the client reports a failed simulation instead of presenting stale state");
     }
     // Exercise cancellation both while sleeping and immediately after construction.
     for (int i = 0; i < 5; ++i) {

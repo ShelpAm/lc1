@@ -7,10 +7,12 @@
 
 ## 输入与绑定
 
-宿主以已确定的玩家身份调用 `GameSimulation::connect(PlayerId)`，得到 `Connection`。
-未知身份在绑定入口报错；之后只通过 `connection.submit(PlayerControls)` 提交操作，
-输入消息不携带可更换的玩家 ID。句柄借用模拟，模拟必须比句柄长寿。
-这是本地输入句柄，不是认证服务或网络连接，不提供独占登录语义。
+`Application` 在启动和读档时调用 `GameSimulation::connect(PlayerId)`。未知身份在绑定入口报错。
+返回的 `Connection` 是 [GameClient](../../liblc1/include/lc1/game/session/game-client.hpp) 的进程内实现，借用的模拟必须比连接长寿。绑定不提供认证或独占登录语义。
+
+`GameSession` 通过 `GameClient::send(ClientInput)` 提交控制输入、装备和丢弃请求。消息不携带可更换的玩家 ID。
+返回值是该玩家的输入序号。客户端从后续快照的 `input_sequence` 和 `input_tick` 读取消费进度，提交时无需知道服务端会在哪个 tick 处理。控制权请求单独通过 `transfer_control(CharacterId)` 提交。
+
 GameSimulation 从存档确定玩家名单和初始角色绑定。人物面板可以请求控制存活且未被其他玩家控制的角色，simulation 在下一 tick 消费请求，释放原角色的 controller，并把 player controller 交给目标角色。当前绑定随七文件 save 保存。GameWorld 可以生成和移除 NPC；Connection 提交玩家输入和装备请求。
 释放控制时通过绑定句柄提交空输入；销毁句柄本身不改变持久玩家身份。
 
@@ -30,10 +32,11 @@ GameSimulation 从存档确定玩家名单和初始角色绑定。人物面板�
 
 `party_markers` 按 Party 编号发布存活队长的 XZ 坐标、身份、势力和名册人数（含队长，不含俘虏）。没有存活队长的 Party 不提供单一代表坐标。内容不变时共享之前的摘要。它是地图数据接口，不改变现有地图显示。
 
-`players` 按 `PlayerId` 保存受控角色的 `CharacterId`、输入确认、交互目标和对话选项。
-HUD 通过这份绑定找到角色，再从角色所属 `Party` 的名册读取队员数。
-这只是本地值交换的数据划分，不是网络广播协议，也不提供背包或对话的网络可见性策略。
-表现插值只改变角色姿态，玩家数据和动作序号取最新已完成 tick。
+`GameSimulation::snapshot()` 给宿主提供全部玩家的已完成 tick。`GameClient::presentation_snapshot()` 为绑定玩家生成表现快照。
+`players` 中只有本人的记录包含输入确认、交互目标、对话选项、个人报价和操作反馈。其他记录只保留受控角色的 `CharacterId`，供控制权列表、编队和装备权限查询。
+公开台词和动作仍由角色发布。玩家绑定、个人数据和动作序号取最新已完成 tick。
+
+本地表现仍使用完整名册、角色背包、世界状态及共享的只读资源。上述筛选仅适用于 `PlayerSnapshot`。跨进程复制还需要单独定义 AOI、数据可见范围和编码。
 
 `GameSession` 持有一个绑定句柄。`WorldPresentation` 和 HUD 显式使用这个本地观察者，
 不能从共享世界里推断“唯一玩家”。涉及观察者的台词显示在 HUD，其余台词显示在头顶。
@@ -46,9 +49,8 @@ HUD 通过这份绑定找到角色，再从角色所属 `Party` 的名册读取�
 
 ## 宿主职责与验证边界
 
-当前 `Application` 同时拥有本地宿主和客户端：会话只提交命名保存/读档请求，
-由 Application 向模拟请求存档数据、写盘或替换整个模拟。
-绑定输入句柄不提供保存和读档操作。未来远程客户端不能直接复用宿主的世界管理入口。
+`GameSession::update()` 将宿主操作作为 `HostRequests` 交给 `Application`。世界倍率、调试地形编辑和存档管理都在宿主侧处理，不经过玩家连接。
+正常挖掘和建造仍走玩家输入，规则在 `GameWorld` 结算。
 
 CPU 测试覆盖双玩家独立输入与释放、独立确认、并行交互、人工回答、各自背包和存档往返，
 以及没有玩家的世界。网络传输、身份认证、动态加入/离开、预测和回滚尚未实现。

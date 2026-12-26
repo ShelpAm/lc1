@@ -298,7 +298,7 @@ void terrain_simulation()
     simulation.edit_terrain({{-1, -4, 4}, {1, -4, 4}, 0.75F, 10});
     simulation.edit_terrain({{0, -5, 4}, {0, -4, 4}, 0.35F, 0, TerrainMaterial::Soil});
     auto const saved = simulation.save_data().get();
-    auto const after = simulation.presentation_snapshot();
+    auto const after = simulation.connect(PlayerId{1}).presentation_snapshot();
     check(before->terrain.empty() &&
               after.terrain.sample(simulation.continent(), {0, -16, 16}).material ==
                   TerrainMaterial::Soil &&
