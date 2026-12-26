@@ -328,6 +328,7 @@ lc1_add_suite(game_ui lc1_game_ui_tests lc1_game
     UNIT
         panel_input_gate escape_closes_player_info menu_overlay panel_binding quick_save_binding
         input_contexts map_navigation map_input_capture construction_input keyboard_orders selection_keys
+        pin_cardinal_directions pin_turn_and_movement pin_viewport_aspect pin_separation pin_arrival
     RUNTIME language_settings language_fallback
 )
 

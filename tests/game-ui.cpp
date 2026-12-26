@@ -1,8 +1,11 @@
 #include "lc1/game/ui/game-ui.hpp"
 #include "lc1/game/actions.hpp"
+#include "lc1/game/ui/travel-map.hpp"
 #include "support/check.hpp"
 
+#include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <format>
 #include <fstream>
@@ -241,6 +244,89 @@ void map_input_capture()
     check(ui.gameplay_enabled() && !router.held(GameAction::MoveForward) &&
               !router.held(GameAction::SwingWeapon),
           "keys held across the map do not resume movement or attacks on close");
+}
+
+namespace {
+constexpr glm::vec2 viewport{1000, 600};
+constexpr glm::vec2 indicator_cell{100, 60};
+constexpr glm::vec2 north{0, -1};
+} // namespace
+
+void pin_cardinal_directions()
+{
+    std::array const pins{glm::vec2{10, 8}, glm::vec2{10, 40}, glm::vec2{-5, 20},
+                          glm::vec2{40, 20}};
+    auto const indicators = lc1::pin_indicators(pins, {10, 20}, north, viewport, indicator_cell);
+    std::array<lc1::PinIndicator, 4> const expected{{
+        {{500, 30}, {0, -1}, 12},
+        {{500, 570}, {0, 1}, 20},
+        {{50, 300}, {-1, 0}, 15},
+        {{950, 300}, {1, 0}, 30},
+    }};
+    check(indicators.size() == pins.size(), "each pin has an indicator");
+    for (std::size_t i = 0; i < pins.size(); ++i) {
+        check(glm::distance(indicators[i].center, expected[i].center) < .001F &&
+                  glm::distance(indicators[i].direction, expected[i].direction) < .001F &&
+                  std::abs(indicators[i].distance - expected[i].distance) < .001F,
+              "indicators report each pin's edge, bearing and distance in pin order");
+    }
+}
+
+void pin_turn_and_movement()
+{
+    std::array const pins{glm::vec2{10, 0}};
+    glm::vec2 const east{1, 0};
+    auto const before = lc1::pin_indicators(pins, {}, north, viewport, indicator_cell).at(0);
+    auto const turned = lc1::pin_indicators(pins, {}, east, viewport, indicator_cell).at(0);
+    check(glm::distance(before.direction, glm::vec2{1, 0}) < .001F &&
+              glm::distance(turned.direction, glm::vec2{0, -1}) < .001F &&
+              turned.distance == before.distance,
+          "turning toward an eastern pin moves its arrow from right to ahead at the same distance");
+    auto const passed = lc1::pin_indicators(pins, {14, 0}, east, viewport, indicator_cell).at(0);
+    check(glm::distance(passed.direction, glm::vec2{0, 1}) < .001F && passed.distance == 4,
+          "passing the pin leaves it four metres behind");
+}
+
+void pin_viewport_aspect()
+{
+    std::array const pins{glm::vec2{3, -4}};
+    auto const wide = lc1::pin_indicators(pins, {}, north, viewport, indicator_cell).at(0);
+    auto const tall = lc1::pin_indicators(pins, {}, north, {580, 960}, indicator_cell).at(0);
+    check(glm::distance(wide.center, glm::vec2{702.5F, 30}) < .001F &&
+              glm::distance(tall.center, glm::vec2{530, 160}) < .001F,
+          "the same diagonal meets the top of a wide display and the right of a tall display");
+    for (auto const &arrow : {wide, tall})
+        check(glm::distance(arrow.direction, glm::vec2{.6F, -.8F}) < .001F &&
+                  std::abs(arrow.distance - 5) < .001F,
+              "viewport shape preserves the unit bearing and ground distance");
+}
+
+void pin_separation()
+{
+    std::array const pins{glm::vec2{0, -1500}, glm::vec2{0, -32}};
+    auto const arrows = lc1::pin_indicators(pins, {}, north, viewport, indicator_cell);
+    check(arrows.size() == 2 && arrows[0].distance == 1500 && arrows[1].distance == 32,
+          "a shared bearing keeps both distances in pin order");
+    for (auto const &arrow : arrows)
+        check(glm::distance(arrow.direction, glm::vec2{0, -1}) < .001F &&
+                  std::abs(arrow.center.y - 30) < .001F && arrow.center.x >= 50 &&
+                  arrow.center.x <= 950,
+              "separated indicators stay on the top edge and point forward");
+    check(std::abs(arrows[0].center.x - arrows[1].center.x) >= indicator_cell.x,
+          "two labels with the same bearing have room for both cells");
+}
+
+void pin_arrival()
+{
+    glm::vec2 const player{-7, 14};
+    std::array const pins{player};
+    auto const arrival = lc1::pin_indicators(pins, player, north, viewport, indicator_cell);
+    check(arrival.size() == 1 && arrival[0].distance == 0 && arrival[0].direction == glm::vec2{},
+          "an arrived pin stays visible at zero metres without a direction");
+    auto const x = arrival[0].center.x, y = arrival[0].center.y;
+    check(((x == 50 || x == 950) && y >= 30 && y <= 570) ||
+              ((y == 30 || y == 570) && x >= 50 && x <= 950),
+          "an arrived pin remains on the inset screen edge");
 }
 
 void construction_input()

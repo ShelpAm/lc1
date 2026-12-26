@@ -8,9 +8,20 @@
 namespace lc1 {
 struct Translations;
 
+struct PinIndicator {
+    glm::vec2 center;
+    glm::vec2 direction;
+    float distance;
+};
+
+// Heading is the camera's horizontal unit vector in world XZ. Results follow pin order.
+std::vector<PinIndicator> pin_indicators(std::span<glm::vec2 const> pins, glm::vec2 player,
+                                         glm::vec2 heading, glm::vec2 viewport, glm::vec2 cell);
+
 // Local UI state only. An unset focus follows the current player's ground position.
 class TravelMap {
   public:
+    static constexpr float guidance_height = 44.F;
     bool open() const;
     bool regional() const;
     std::span<glm::vec2 const> pins() const;
@@ -18,6 +29,7 @@ class TravelMap {
     void switch_view();
     void recenter();
     void draw(Continent const &continent, glm::vec2 player, Translations const &text);
+    void draw_guidance(glm::vec2 player, glm::vec2 heading, float scale) const;
 
   private:
     bool open_ = false;
