@@ -26,7 +26,9 @@ namespace lc1 {
 
 struct WorldDefinitions;
 struct WorldSnapshot;
+struct CharacterSnapshot;
 struct BatchWorkers;
+class PatrolAiCharacterController;
 
 struct TreePruning {
     std::uint32_t tree;
@@ -120,7 +122,8 @@ class GameWorld {
 
     double local_hour() const { return local_hour_; }
 
-    void set_local_hour(double hour) { local_hour_ = hour; }
+    // External clock: use the supplied endpoint until the driver supplies the next one.
+    void set_local_hour(double hour) { supplied_hour_ = hour; }
 
     SerializedWorld snapshot() const;
 
@@ -162,7 +165,8 @@ class GameWorld {
     static std::span<Character *const> nearby_x(std::span<Character *const> by_x, float lower,
                                                 float upper);
     void resolve_attacks(std::span<Character *const> by_x);
-    double advance_lodging(float dt);
+    double settle_calendar(double start_hour, float dt);
+    void advance_lodging(float dt);
     std::vector<DroppedItem>::iterator select_pickup(WorldPlayer &player,
                                                      WorldCollision const &collision);
     std::vector<DialogPlayer>
@@ -181,15 +185,20 @@ class GameWorld {
     Character *character_by_id(std::uint32_t keyid, std::string_view what) const;
     Character *find_interaction_target(Character &actor, std::span<Character *const> nearby) const;
 
-    void advance_southfield();
+    void advance_southfield(double hour);
+    void update_news();
     void record_robbery(Character const &attacker, Character const &victim);
     DialogBulletin bulletin(Bulletin topic, Character const &speaker,
                             Character const &listener) const;
     void settle_market_visits();
     std::vector<CharacterId> traders_;
+    std::map<CharacterId, Caravan> caravans_;
+    void trade_caravan(Character &trader, Character &vendor, PatrolAiCharacterController &route,
+                       Caravan &caravan);
     void visit_southfield(WorldPlayer &player, float delta_seconds);
     std::optional<Southfield> southfield_;
     double local_hour_;
+    std::optional<double> supplied_hour_;
     MotionProfiles motion_profiles_;
     Continent continent_;
     Terrain terrain_;
@@ -218,9 +227,32 @@ class GameWorld {
     void hit_horse(Character &attacker, Horse &horse, float damage);
     void unseat(Horse &horse, Character &rider, bool thrown);
     ActionResult apply_campaign(Character &actor, SocialRequest request);
+    ActionResult escape(Character &actor, WorldCollision const &collision);
+    ActionResult ride(Character &actor, WorldCollision const &collision);
+    ActionResult buy_horse(Character &actor, Character &vendor);
+    ActionResult manage_farm(Character &actor, Character &vendor, Holding &market,
+                             SocialAction action);
+    ActionResult apply_outpost(Character &actor, SocialRequest request, Character *broker);
+    ActionResult ransom(Character &actor, Character &other, Character &broker);
+    ActionResult apply_nearby(Character &actor, Character &other, SocialRequest request);
+    OutpostView outpost_view(Character const &actor, Outpost const &camp, bool at_market) const;
+    CampaignView campaign_view(Character const &actor,
+                               std::span<CharacterSnapshot const> nearby) const;
+    ActionResult market_status(Character const &actor, Character const &vendor) const;
+    ActionResult market_access(Character const &actor, Character const &vendor,
+                               WorldCollision const &collision) const;
+    TradePrice grain_price(Character const &vendor) const;
+    std::optional<TradePrice> trade_price(Character const &actor, Character const &vendor,
+                                          game::ResourceDefinition const &item) const;
+    ServiceResult trade(Character &actor, Character &vendor, game::ResourceDefinition const &item,
+                        bool buy);
+    ActionResult deliver(Character &actor, Character &vendor, Holding const &market);
     bool garrison(Party const &owner, RaidZone const &zone) const;
     std::optional<glm::vec3> beside_horse(Character const &actor, bool buying) const;
-    void advance_campaign(double hours);
+    void advance_campaign(double from, double to);
+    void market_day(Character &vendor, Holding const &market, unsigned day);
+    std::optional<TradePrice> local_price(Character const &vendor, Holding const &market,
+                                          game::ResourceDefinition const &item) const;
     void campaign_hit(Character &attacker, Character &victim, float &damage);
     std::map<Relation, float> warnings_;
     // Directed (victim, attacker) contacts that do not implicate the attacker's party.

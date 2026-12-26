@@ -6,6 +6,8 @@ tile_size: 16
 seed: 417
 minimum_support: 0.5
 spawn: [0, 0, 32]
+shop_signs:
+  test_stall: {base: [36, 0, 30], goods: Grain}
 rivers: []
 pilgrim_path: []
 ridges: []

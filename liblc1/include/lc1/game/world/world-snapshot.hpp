@@ -105,6 +105,7 @@ struct PlayerSnapshot {
     std::optional<std::uint32_t> pickup_resource{};
     std::optional<OreHint> ore_hint{};
     std::optional<ServiceView> service{};
+    std::shared_ptr<CampaignView const> campaign{};
     ActionFeedback feedback{};
     std::optional<float> pruning_progress{};
 };

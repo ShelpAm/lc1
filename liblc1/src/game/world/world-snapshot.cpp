@@ -360,6 +360,9 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate, WorldSnapsh
         auto const &actor = *player.character;
         auto &view =
             snapshot.players.emplace(id, PlayerSnapshot{.character_id = actor.id()}).first->second;
+        if (world.campaign())
+            view.campaign = std::make_shared<CampaignView const>(
+                world.campaign_view(actor, snapshot.characters));
         view.service = player.service;
         view.feedback = player.feedback;
         view.tree_target = player.tree_target;

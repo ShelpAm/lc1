@@ -12,26 +12,108 @@ namespace lc1 {
 namespace {
 using namespace game;
 
-unsigned grain_price(Character const &merchant)
-{
-    return merchant.bag().quantity_of(grain.keyid) <= 1 ? 3U : 2U;
-}
-
 bool available(Character const &actor)
 {
     return actor.can_act() && !actor.party()->has_captive(actor.id());
 }
 
-bool can_deal(GameWorld const &world, Character const &customer, Character const &vendor)
+ActionResult deal_status(GameWorld const &world, Character const &customer, Character const &vendor)
 {
+    using enum ActionResult;
+    if (&customer == &vendor || !available(customer) || !available(vendor) ||
+        !vendor.ai_controller())
+        return Unavailable;
+    if (world.is_hostile(customer, vendor) || world.is_hostile(vendor, customer))
+        return Hostile;
     auto const faction = vendor.party()->faction();
-    return &customer != &vendor && available(customer) && available(vendor) &&
-           vendor.ai_controller() && !world.relations().wanted(customer.id().value, faction) &&
-           world.relations().relation(customer.party()->faction(), faction).opinion > -50 &&
-           !world.is_hostile(customer, vendor) && !world.is_hostile(vendor, customer);
+    if (world.relations().wanted(customer.id().value, faction) ||
+        world.relations().relation(customer.party()->faction(), faction).opinion <= -50)
+        return Embargo;
+    return Done;
+}
+} // namespace
+
+TradePrice GameWorld::grain_price(Character const &vendor) const
+{
+    auto const *holding = campaign_ ? campaign_->market(vendor.id().value) : nullptr;
+    if (holding && holding->economy.value())
+        return *local_price(vendor, *holding, grain);
+    static Holding const fallback{};
+    auto const price = (holding ? *holding : fallback).price(vendor.bag().quantity_of(grain.keyid));
+    // A caravan stop can name an ordinary trading partner without a retail market.
+    bool const market = holding || (southfield_ && vendor.id().value == southfield_->merchant);
+    return {price, market ? price - 1 : price};
 }
 
-} // namespace
+std::optional<TradePrice> GameWorld::trade_price(Character const &actor, Character const &vendor,
+                                                 ResourceDefinition const &item) const
+{
+    if (&item == &grain)
+        return grain_price(vendor);
+    auto const *market = campaign_ ? campaign_->market(vendor.id().value) : nullptr;
+    if (market && market->economy.value())
+        if (auto quote = local_price(vendor, *market, item))
+            return quote;
+    if (&item == &wood)
+        return TradePrice{1, 1};
+    if (!campaign_ || item.category == ResourceCategory::Currency)
+        return std::nullopt;
+    if (item.category == ResourceCategory::Equipment)
+        return TradePrice{campaign_->equipment_price(vendor.id().value, actor.id().value), 5};
+    if (!market)
+        return std::nullopt;
+    auto const &materials = market->materials.value();
+    auto it = std::ranges::find(materials, item.keyid, &MaterialTrade::item);
+    if (it == materials.end())
+        return std::nullopt;
+    return TradePrice{it->buy, it->sell, it->quantity};
+}
+
+ActionResult GameWorld::market_status(Character const &actor, Character const &vendor) const
+{
+    if (southfield_ && vendor.id().value == southfield_->merchant &&
+        !Southfield::market_open(local_hour_))
+        return ActionResult::Unavailable;
+    return deal_status(*this, actor, vendor);
+}
+
+ActionResult GameWorld::market_access(Character const &actor, Character const &vendor,
+                                      WorldCollision const &collision) const
+{
+    if (glm::distance(actor.position(), vendor.position()) > 4 ||
+        collision.segment_blocked(actor.eye_position(), vendor.eye_position(), 0))
+        return ActionResult::Distance;
+    return market_status(actor, vendor);
+}
+
+ServiceResult GameWorld::trade(Character &actor, Character &vendor, ResourceDefinition const &item,
+                               bool buy)
+{
+    auto const price = trade_price(actor, vendor, item);
+    if (!price)
+        return ServiceResult::Unavailable;
+    auto result = buy ? purchase(actor, vendor, price->buy, &item, price->quantity)
+                      : purchase(vendor, actor, price->sell, &item, price->quantity);
+    if (result == ServiceResult::Done && campaign_ && campaign_->market(vendor.id().value))
+        ++campaign_->remember(vendor.id().value, actor.id().value).trust;
+    return result;
+}
+
+ActionResult trade_result(ServiceResult result)
+{
+    switch (result) {
+    case ServiceResult::Done:
+        return ActionResult::Done;
+    case ServiceResult::Funds:
+        return ActionResult::Funds;
+    case ServiceResult::Stock:
+        return ActionResult::Stock;
+    case ServiceResult::Capacity:
+        return ActionResult::Capacity;
+    default:
+        return ActionResult::Unavailable;
+    }
+}
 
 // Stage both bags before committing a purchase, including the change in carried weight.
 ServiceResult purchase(Character &buyer, Character &seller, unsigned price,
@@ -79,8 +161,17 @@ void GameWorld::settle_market_visits()
         if (it == characters_.end())
             continue;
         auto &vendor = *it->second;
-        if (glm::distance(trader.position(), vendor.position()) > 4.F ||
-            !can_deal(*this, trader, vendor))
+        auto const caravan = caravans_.find(id);
+        if (caravan != caravans_.end()) {
+            WorldCollision const collision{continent_, trees_, ore_nodes_, &terrain_};
+            if (market_access(trader, vendor, collision) != ActionResult::Done) {
+                if (visit->market == route->path().front().market)
+                    route->wait_for_trade(static_cast<float>(settings_.world.seconds_per_hour));
+                continue;
+            }
+        }
+        else if (glm::distance(trader.position(), vendor.position()) > 4.F ||
+                 deal_status(*this, trader, vendor) != ActionResult::Done)
             continue;
         // A courier carries a report only after meeting its witness. Copy the latest
         // news each way without invalidating iterators while adding a new witness.
@@ -106,18 +197,15 @@ void GameWorld::settle_market_visits()
                 relay(id.value, visit->market);
             }
         }
-        auto price = grain_price(vendor);
-        if (campaign_) {
-            auto &markets = campaign_->markets;
-            auto market = std::ranges::find(markets, visit->market, &Holding::vendor);
-            if (market != markets.end())
-                price = market->price(vendor.bag().quantity_of(game::grain.keyid)) -
-                        unsigned(visit->sell_grain);
+        if (caravan != caravans_.end()) {
+            trade_caravan(trader, vendor, *route, caravan->second);
+            continue;
         }
+        auto const price = grain_price(vendor);
         if (visit->sell_grain)
-            purchase(vendor, trader, price, &game::grain);
+            purchase(vendor, trader, price.sell, &game::grain);
         else
-            purchase(trader, vendor, price, &game::grain);
+            purchase(trader, vendor, price.buy, &game::grain);
     }
 }
 
@@ -192,35 +280,39 @@ void GameWorld::record_robbery(Character const &attacker, Character const &victi
         route->resume_at(home - path.begin(), 0);
 }
 
-void GameWorld::advance_southfield()
+void GameWorld::advance_southfield(double hour)
 {
     auto &v = *southfield_;
     auto &merchant = character({v.merchant});
     auto &host = character({v.host});
     auto &traveller = character({v.traveller});
     auto &farmer = character({v.farmer});
-    // Daily deliveries, procurement and arrivals are settled once, even across a rest.
-    for (double day = std::floor(v.hour / 24) * 24; day <= local_hour_; day += 24) {
-        auto const due = [&](int hour) { return v.hour < day + hour && day + hour <= local_hour_; };
-        if (due(8)) {
-            v.guest = 0;
-            v.checkout = 0;
-            if (farmer.ai_controller() && can_deal(*this, farmer, merchant))
-                purchase(merchant, farmer, grain_price(merchant) - 1, &grain);
-        }
-        if (due(12) && host.ai_controller() && can_deal(*this, host, merchant) &&
-            purchase(host, merchant, grain_price(merchant), &grain) == ServiceResult::Done) {
-            // A 500 g sack yields two 250 g meals in the same bag.
-            host.bag().remove(grain, 1);
-            host.bag().add(meal, 2);
-        }
-        if (due(18) && traveller.ai_controller() && can_deal(*this, traveller, host)) {
-            reserve(v, traveller, host, day + 18);
-            if (purchase(traveller, host, meal_price, &meal) == ServiceResult::Done)
-                traveller.bag().remove(meal, 1);
-        }
+    auto const time = std::fmod(hour, 24.);
+    if (time == 8) {
+        v.guest = 0;
+        v.checkout = 0;
+        if (farmer.ai_controller() && deal_status(*this, farmer, merchant) == ActionResult::Done)
+            purchase(merchant, farmer, grain_price(merchant).sell, &grain);
     }
-    v.hour = local_hour_;
+    else if (time == 12 && host.ai_controller() &&
+             deal_status(*this, host, merchant) == ActionResult::Done &&
+             purchase(host, merchant, grain_price(merchant).buy, &grain) == ServiceResult::Done) {
+        // A 500 g sack yields two 250 g meals in the same bag.
+        host.bag().remove(grain, 1);
+        host.bag().add(meal, 2);
+    }
+    else if (time == 18 && traveller.ai_controller() &&
+             deal_status(*this, traveller, host) == ActionResult::Done) {
+        reserve(v, traveller, host, hour);
+        if (purchase(traveller, host, meal_price, &meal) == ServiceResult::Done)
+            traveller.bag().remove(meal, 1);
+    }
+}
+
+void GameWorld::update_news()
+{
+    auto &v = *southfield_;
+    auto &merchant = character({v.merchant});
     std::erase_if(v.robberies.value(), [&](auto const &r) {
         if (!r.heard_by(v.host))
             return v.hour >= r.hour + 24;
@@ -379,7 +471,7 @@ void GameWorld::visit_southfield(WorldPlayer &player, float delta_seconds)
 
     bool const market = point == ServicePoint::Market;
     auto &vendor = character({market ? v.merchant : v.host});
-    bool const open = !market || v.market_open();
+    bool const open = !market || Southfield::market_open(local_hour_);
     player.feedback_seconds -= delta_seconds;
     auto result = previous && previous->point == point && player.feedback_seconds > 0
                       ? previous->result
@@ -405,20 +497,15 @@ void GameWorld::visit_southfield(WorldPlayer &player, float delta_seconds)
                 result = ServiceResult::Done;
             }
         }
-        else if (!open || !can_deal(*this, actor, vendor) ||
-                 glm::distance(pos, vendor.position()) > 4 ||
-                 WorldCollision{continent_, trees_, ore_nodes_, &terrain_}.segment_blocked(
-                     actor.eye_position(), vendor.eye_position(), 0))
+        else if (market_access(actor, vendor,
+                               WorldCollision{continent_, trees_, ore_nodes_, &terrain_}) !=
+                 ActionResult::Done)
             result = ServiceResult::Refused;
         else if (market) {
-            if (action == DialogAction::BuyGrain)
-                result = purchase(actor, vendor, grain_price(vendor), &grain);
-            else if (action == DialogAction::SellGrain)
-                result = purchase(vendor, actor, grain_price(vendor) - 1, &grain);
-            else if (action == DialogAction::BuyWood)
-                result = purchase(actor, vendor, 1, &wood);
-            else if (action == DialogAction::SellWood)
-                result = purchase(vendor, actor, 1, &wood);
+            if (action == DialogAction::BuyGrain || action == DialogAction::SellGrain)
+                result = trade(actor, vendor, grain, action == DialogAction::BuyGrain);
+            else if (action == DialogAction::BuyWood || action == DialogAction::SellWood)
+                result = trade(actor, vendor, wood, action == DialogAction::BuyWood);
         }
         else if (action == DialogAction::CollectBounty) {
             result = ServiceResult::NoBounty;
@@ -449,9 +536,11 @@ void GameWorld::visit_southfield(WorldPlayer &player, float delta_seconds)
         }
         player.feedback_seconds = 2;
     }
+    auto const price = market ? grain_price(vendor) : TradePrice{meal_price, 0};
     player.service = ServiceView{point,
                                  vendor.bag().quantity_of(market ? grain.keyid : meal.keyid),
-                                 market ? grain_price(vendor) : meal_price,
+                                 price.buy,
+                                 price.sell,
                                  actor.bag().quantity_of(moneta.keyid),
                                  actor.bag().quantity_of(grain.keyid),
                                  open,
@@ -463,9 +552,8 @@ void GameWorld::visit_southfield(WorldPlayer &player, float delta_seconds)
                                  actor.bag().quantity_of(wood.keyid)};
 }
 
-double GameWorld::advance_lodging(float delta_seconds)
+void GameWorld::advance_lodging(float delta_seconds)
 {
-    double skipped_hours = 0;
     if (southfield_) {
         for (auto &[id, p] : players_) {
             if (!p.sleep_hit)
@@ -476,15 +564,12 @@ double GameWorld::advance_lodging(float delta_seconds)
                 p.sleep_hit.reset();
                 continue;
             }
-            skipped_hours =
+            local_hour_ +=
                 std::clamp(southfield_->checkout - local_hour_, 0., double(delta_seconds));
-            local_hour_ += skipped_hours;
             if (local_hour_ >= southfield_->checkout)
                 p.sleep_hit.reset();
         }
-        advance_southfield();
     }
-    return skipped_hours;
 }
 
 } // namespace lc1

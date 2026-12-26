@@ -490,7 +490,11 @@ void caravan_robbery()
     arrive(100027, 11.5F, 62);
     talk();
     check(read().grain == 1, "a second visit brings the new quote");
-    w.set_local_hour(33);
+    auto const expiry = saved.session.southfield->robberies.value().front().arrival + 24;
+    w.set_local_hour(expiry - .01);
+    w.update(0, {});
+    check(read().incident.has_value(), "a lead lasts a full day after it reaches the inn");
+    w.set_local_hour(expiry);
     w.update(0, {});
     check(!read().incident, "an expired lead no longer offers work");
 }

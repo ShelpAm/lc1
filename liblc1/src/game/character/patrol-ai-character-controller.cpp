@@ -32,6 +32,19 @@ void PatrolAiCharacterController::resume_at(std::size_t target, float wait)
     wait_remaining_ = wait;
 }
 
+void PatrolAiCharacterController::depart(std::vector<Waypoint> trip)
+{
+    path_ = std::move(trip);
+    resume_at(wait_remaining_ > 0 ? 0 : 1, wait_remaining_);
+}
+
+void PatrolAiCharacterController::wait_for_trade(float seconds)
+{
+    auto const home = path_.front();
+    path_ = {home, {home.position, seconds}};
+    resume_at(1, seconds);
+}
+
 bool PatrolAiCharacterController::patrolling() const
 {
     return autonomous();

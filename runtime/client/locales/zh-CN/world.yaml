@@ -1,4 +1,12 @@
 signs:
+  grain_shop: '粮铺'
+  arms_shop: '兵器铺'
+  shop_closed: '歇业中'
+  shop_goods: '商品'
+  shop_stock: '库存'
+  shop_buy: '买'
+  shop_sell: '卖'
+  shop_bundle: '{0} ×{1}'
   patrol_house: 巡逻屋
   bell_warning: 钟声一响，立刻离开河边。
   washed_out_bridge: 洪水冲垮了桥，守望者仍在敲钟。

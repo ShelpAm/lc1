@@ -54,6 +54,11 @@ struct RoutineFile {
     DailyTask task;
 };
 
+struct ShopSignFile {
+    XYZ base;
+    ShopSign::Goods goods;
+};
+
 struct MapFile {
     std::string id;
     std::uint32_t version;
@@ -69,6 +74,7 @@ struct MapFile {
     float minimum_support;
     std::vector<RiverFile> rivers;
     std::vector<XYZ> pilgrim_path;
+    rfl::DefaultVal<std::map<std::string, ShopSignFile>> shop_signs{};
 };
 
 template <class T> T read_map(std::filesystem::path const &path)
@@ -108,6 +114,18 @@ ContinentData read_layout(std::filesystem::path const &path,
         .locations = {},
         .roads = {},
     };
+    for (auto const &[name, sign] : map.shop_signs.value()) {
+        auto const base = xyz(sign.base);
+        data.shop_signs.emplace(name, ShopSign{base, sign.goods});
+        // Both printed faces share one solid panel and two posts.
+        data.blocks.push_back({base + glm::vec3{-.86F, ShopSign::bottom, -.08F},
+                               base + glm::vec3{.86F, ShopSign::top, .08F},
+                               ContinentSurface::Wood});
+        for (float x : {-.75F, .75F})
+            data.blocks.push_back({base + glm::vec3{x - .07F, 0, -.075F},
+                                   base + glm::vec3{x + .07F, ShopSign::bottom, .075F},
+                                   ContinentSurface::Wood});
+    }
     for (auto const &r : map.routines) {
         if (!data.routines
                  .emplace(r.name, DailyRoutine{xz(r.home), xz(r.work), xz(r.exchange), xz(r.rest),

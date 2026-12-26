@@ -2,18 +2,69 @@
 #include "lc1/game/physics/world-collision.hpp"
 #include "lc1/game/resources/catalog.hpp"
 #include "lc1/game/world/game-world.hpp"
+#include "lc1/game/world/world-snapshot.hpp"
 #include <cmath>
+#include <tuple>
 
 namespace lc1 {
 namespace {
+// A fall or detention is temporary and does not clear a camp.
+bool defending(Character const &actor)
+{
+    return !actor.dead() && !actor.wounded();
+}
+
 unsigned defenders(GameWorld const &world, Party const &party)
 {
     auto fighting = [&](CharacterId id) {
         auto const &c = world.character(id);
-        return c.can_act();
+        return defending(c);
     };
     return unsigned(party.leader() && fighting(*party.leader())) +
            unsigned(std::ranges::count_if(party.members(), fighting));
+}
+
+bool in_reach(Character const &actor, Character const &other, WorldCollision const &collision)
+{
+    return glm::distance(actor.position(), other.position()) <= 4 &&
+           !collision.segment_blocked(actor.eye_position(), other.eye_position(), 0);
+}
+
+bool can_capture(Character const &actor, Character const &other)
+{
+    auto const &source = *other.party();
+    return other.wounded() && source.raid_zone() && source.has_member(other.id()) &&
+           other.ai_controller() && !source.contract(other.id()) && &source != actor.party() &&
+           actor.party()->leader() == actor.id();
+}
+
+bool can_tend(Character const &actor, Character const &other)
+{
+    return !other.dead() && other.party() == actor.party() &&
+           actor.party()->has_member(other.id()) && other.health().lost() > 0;
+}
+
+bool can_supply(Character const &actor, Character const &other)
+{
+    return other.can_act() && other.ai_controller() && other.party() == actor.party() &&
+           actor.party()->can_manage_equipment(actor.id(), other.id(), false);
+}
+
+ActionResult mount_access(Character const &actor, Horse const &horse,
+                          WorldCollision const &collision)
+{
+    if (horse.dead() || !actor.on_ground() || actor.debug_flying())
+        return ActionResult::Unavailable;
+    if (horse.rider)
+        return ActionResult::Done;
+    if (glm::distance(actor.position(), horse.position()) > Horse::reach ||
+        collision.segment_blocked(actor.eye_position(), horse.position() + glm::vec3{0, 1, 0}, 0))
+        return ActionResult::Distance;
+    if (!actor.posture().upright() ||
+        !collision.can_stand(horse.position(), std::max(Horse::radius, actor.half_width()),
+                             actor.height() + saddle_height))
+        return ActionResult::Unavailable;
+    return ActionResult::Done;
 }
 } // namespace
 
@@ -86,145 +137,235 @@ ActionResult GameWorld::apply_campaign(Character &actor, SocialRequest request)
     if (!campaign_ || actor.dead() || actor.party()->has_captive(actor.id()) ||
         relations_.detained(actor.id().value))
         return Unavailable;
-    auto &state = *campaign_;
-    auto const x = actor.id().value, y = request.target;
     auto const action = request.action;
-    auto &bag = actor.bag();
-    auto &party = *actor.party();
     WorldCollision collision{continent_, trees_, ore_nodes_, &terrain_};
-    if (action == Escape) {
-        auto injury = std::ranges::find(state.wounded, x, &Casualty::person);
-        if (injury == state.wounded.end() || !injury->captor)
-            return Unavailable;
-        for (auto const &market : state.markets) {
-            auto const &vendor = character({market.vendor});
-            if (vendor.dead())
-                continue;
-            auto pos = vendor.position();
-            pos.x += 2;
-            auto ground = collision.ground_height({pos.x, pos.z});
-            if (!ground)
-                continue;
-            pos.y = *ground;
-            if (!collision.can_stand(pos, actor.collision_body().half_width, actor.height()))
-                continue;
-            auto const cost = std::min(5U, bag.quantity_of(game::moneta.keyid));
-            if (cost && character({injury->captor}).bag().add(game::moneta, cost))
-                bag.remove(game::moneta, cost);
-            actor.transform_.position = pos;
-            actor.recover(actor.health().maximum() * .7F);
-            state.wounded.erase(injury);
-            return Done;
-        }
-        return Unavailable;
-    }
+    if (action == Escape)
+        return escape(actor, collision);
     if (actor.incapacitated())
         return Unavailable;
-    if (action == Ride) {
-        auto horse = std::ranges::find(state.horses, x, &Horse::owner);
-        if (horse == state.horses.end() || horse->dead() || !actor.on_ground() ||
-            actor.debug_flying())
-            return Unavailable;
-        if (horse->rider) {
-            auto beside = beside_horse(actor, false);
-            if (!beside)
-                return Unavailable;
-            horse->place(actor.position(), actor.body_yaw());
-            horse->rider = 0;
-            actor.mounted_ = nullptr;
-            actor.transform_.position = *beside;
+    if (action == Ride)
+        return ride(actor, collision);
+    if (action == Claim)
+        return apply_outpost(actor, request, nullptr);
+    if (action == Commission || action == Collect || action == Ransom) {
+        Character *broker = nullptr;
+        for (auto const &market : campaign_->markets) {
+            auto &vendor = character({market.vendor});
+            if (market_access(actor, vendor, collision) == Done) {
+                broker = &vendor;
+                break;
+            }
         }
-        else {
-            if (glm::distance(actor.position(), horse->position()) > Horse::reach ||
-                collision.segment_blocked(actor.eye_position(),
-                                          horse->position() + glm::vec3{0, 1, 0}, 0))
-                return Distance;
-            if (!actor.posture().upright() ||
-                !collision.can_stand(horse->position(), std::max(Horse::radius, actor.half_width()),
-                                     actor.height() + saddle_height))
-                return Unavailable;
-            actor.transform_.position = horse->position();
-            actor.set_body_yaw(horse->yaw);
-            horse->rider = x;
-            horse->ai = HorseAi{};
-            actor.mounted_ = &mount_motion_.at(horse->id());
-        }
-        return Done;
-    }
-    auto nearby_market = [&] {
-        return std::ranges::find_if(state.markets, [&](auto &m) {
-            auto &v = character({m.vendor});
-            return v.ai_controller() && v.can_act() &&
-                   !relations_.wanted(x, v.party()->faction()) && !is_hostile(v, actor) &&
-                   !is_hostile(actor, v) && glm::distance(v.position(), actor.position()) <= 4 &&
-                   !collision.segment_blocked(actor.eye_position(), v.eye_position(), 0);
-        });
-    };
-    if (action == Claim || action == Commission || action == Collect) {
-        auto camp = std::ranges::find(state.camps, y, &Outpost::party);
-        if (camp == state.camps.end())
-            return Target;
-        auto &gang = parties_.at(y);
-        auto count = defenders(*this, gang);
-        if (action == Claim) {
-            if (camp->ruler && garrison(parties_.at(camp->ruler), *gang.raid_zone()))
-                return Busy;
-            if (count || party.leader() != actor.id() || camp->ruler == party.keyid())
-                return Unavailable;
-            if (!gang.raid_zone()->contains(actor.position()))
-                return Distance;
-            camp->ruler = party.keyid();
-            camp->hours = 0;
-            return Done;
-        }
-        auto market = nearby_market();
-        if (market == state.markets.end())
+        if (!broker)
             return Distance;
-        if (action == Commission) {
-            if (!count || camp->contractor)
-                return Busy;
-            camp->contractor = x;
-            camp->reward = 5 + count * 2;
-        }
-        else {
-            if (camp->contractor != x || count || camp->ruler != party.keyid())
-                return Unavailable;
-            if (!bag.add(game::moneta, camp->reward))
-                return Capacity;
-            actor.renown_ += camp->reward;
-            camp->contractor = camp->reward = 0;
-            auto &report = state.remember(market->vendor, x);
-            report.camp = y;
-            report.hour = state.hour;
-            report.trust += 2;
-        }
-        return Done;
+        if (action != Ransom)
+            return apply_outpost(actor, request, broker);
+        if (!characters_.contains(request.target))
+            return Target;
+        return ransom(actor, character({request.target}), *broker);
     }
-    if (!characters_.contains(y) || x == y)
+    auto const y = request.target;
+    if (!characters_.contains(y) || y == actor.id().value)
         return Target;
     auto &other = character({y});
-    auto &goods = other.bag();
-    if (action == Ransom) {
-        if (party.leader() != actor.id() || !party.has_captive(other.id()) || other.dead())
-            return Target;
-        auto market = nearby_market();
-        if (market == state.markets.end())
+    if (action == Loot || action == Capture || action == Supply || action == Tend) {
+        if (!in_reach(actor, other, collision))
             return Distance;
-        auto &broker = character({market->vendor});
-        if (broker.bag().quantity_of(game::moneta.keyid) < 6)
-            return Funds;
-        if (purchase(broker, actor, 6, nullptr) != ServiceResult::Done)
-            return Capacity;
-        std::erase(party.captives_, other.id());
-        auto &host = *character({market->vendor}).party();
-        host.edit_members().push_back(other.id());
-        other.party_ = &host;
-        other.recover(0);
+        return apply_nearby(actor, other, request);
+    }
+    auto market = std::ranges::find(campaign_->markets, y, &Holding::vendor);
+    if (market == campaign_->markets.end())
+        return Embargo;
+    auto access = market_access(actor, other, collision);
+    if (access != Done)
+        return access;
+    switch (action) {
+    case BuyHorse:
+        return buy_horse(actor, other);
+    case PurchaseLand:
+    case ExpandFarm:
+    case Harvest:
+        return manage_farm(actor, other, *market, action);
+    case Deliver:
+        return deliver(actor, other, *market);
+    case Buy:
+    case Sell: {
+        auto const *item = game::find_resource(request.item);
+        if (!item)
+            return Target;
+        return trade_result(trade(actor, other, *item, action == Buy));
+    }
+    default:
+        return Target;
+    }
+}
+
+ActionResult GameWorld::escape(Character &actor, WorldCollision const &collision)
+{
+    using enum ActionResult;
+    auto &state = *campaign_;
+    auto x = actor.id().value;
+    auto &bag = actor.bag();
+    auto injury = std::ranges::find(state.wounded, x, &Casualty::person);
+    if (injury == state.wounded.end() || !injury->captor)
+        return Unavailable;
+    for (auto const &market : state.markets) {
+        auto const &vendor = character({market.vendor});
+        if (vendor.dead())
+            continue;
+        auto pos = vendor.position();
+        pos.x += 2;
+        auto ground = collision.ground_height({pos.x, pos.z});
+        if (!ground)
+            continue;
+        pos.y = *ground;
+        if (!collision.can_stand(pos, actor.collision_body().half_width, actor.height()))
+            continue;
+        auto const cost = std::min(Campaign::max_escape_cost, bag.quantity_of(game::moneta.keyid));
+        if (cost && character({injury->captor}).bag().add(game::moneta, cost))
+            bag.remove(game::moneta, cost);
+        actor.transform_.position = pos;
+        actor.recover(actor.health().maximum() * .7F);
+        state.wounded.erase(injury);
         return Done;
     }
-    if (glm::distance(actor.position(), other.position()) > 4 ||
-        collision.segment_blocked(actor.eye_position(), other.eye_position(), 0))
-        return Distance;
+    return Unavailable;
+}
+
+ActionResult GameWorld::ride(Character &actor, WorldCollision const &collision)
+{
+    using enum ActionResult;
+    auto &state = *campaign_;
+    auto x = actor.id().value;
+    auto horse = std::ranges::find(state.horses, x, &Horse::owner);
+    if (horse == state.horses.end())
+        return Unavailable;
+    auto result = mount_access(actor, *horse, collision);
+    if (result != Done)
+        return result;
+    if (horse->rider) {
+        auto beside = beside_horse(actor, false);
+        if (!beside)
+            return Unavailable;
+        horse->place(actor.position(), actor.body_yaw());
+        horse->rider = 0;
+        actor.mounted_ = nullptr;
+        actor.transform_.position = *beside;
+    }
+    else {
+        actor.transform_.position = horse->position();
+        actor.set_body_yaw(horse->yaw);
+        horse->rider = x;
+        horse->ai = HorseAi{};
+        actor.mounted_ = &mount_motion_.at(horse->id());
+    }
+    return Done;
+}
+
+ActionResult GameWorld::buy_horse(Character &actor, Character &vendor)
+{
+    using enum ActionResult;
+    auto &state = *campaign_;
+    auto x = actor.id().value;
+    auto &bag = actor.bag();
+    auto previous = std::ranges::find(state.horses, x, &Horse::owner);
+    if (previous != state.horses.end() && !previous->dead())
+        return Unavailable;
+    if (bag.quantity_of(game::moneta.keyid) < Campaign::horse_price)
+        return Funds;
+    auto pos = beside_horse(actor, true);
+    if (!pos)
+        return Unavailable;
+    auto result = purchase(actor, vendor, Campaign::horse_price, nullptr);
+    if (result != ServiceResult::Done)
+        return trade_result(result);
+    unsigned id = 1;
+    for (auto &horse : state.horses)
+        id = std::max(id, horse.keyid + 1);
+    if (previous != state.horses.end())
+        previous->owner = 0;
+    state.horses.push_back({id, x, 0, pos->x, pos->y, pos->z, actor.body_yaw()});
+    add_mount_motion(state.horses.back());
+    return Done;
+}
+
+ActionResult GameWorld::manage_farm(Character &actor, Character &vendor, Holding &market,
+                                    SocialAction action)
+{
+    using enum ActionResult;
+    using enum SocialAction;
+    auto x = actor.id().value;
+    auto &bag = actor.bag();
+    if (action == PurchaseLand) {
+        if (market.owner)
+            return Busy;
+        auto result = purchase(actor, vendor, Holding::land_price, nullptr);
+        if (result != ServiceResult::Done)
+            return trade_result(result);
+        market.owner = x;
+        market.fields = 1;
+        market.hours = 0;
+        return Done;
+    }
+    else {
+        if (market.owner != x)
+            return Target;
+        if (action == ExpandFarm) {
+            if (!bag.remove(game::wood, Holding::wood_per_field))
+                return Stock;
+            ++market.fields;
+        }
+        else {
+            if (!market.harvest)
+                return Stock;
+            if (!bag.add(game::grain, 1))
+                return Capacity;
+            --market.harvest;
+        }
+        return Done;
+    }
+}
+
+ActionResult GameWorld::deliver(Character &actor, Character &vendor, Holding const &market)
+{
+    if (vendor.bag().quantity_of(game::grain.keyid))
+        return ActionResult::Unavailable;
+    auto result =
+        purchase(vendor, actor, market.delivery_fee(), &game::grain, Holding::delivery_quantity);
+    if (result == ServiceResult::Done) {
+        campaign_->remember(vendor.id().value, actor.id().value).trust += 3;
+        ++actor.renown_;
+    }
+    return trade_result(result);
+}
+
+ActionResult GameWorld::ransom(Character &actor, Character &other, Character &broker)
+{
+    using enum ActionResult;
+    auto &party = *actor.party();
+    if (party.leader() != actor.id() || !party.has_captive(other.id()) || other.dead())
+        return Target;
+    auto result = purchase(broker, actor, Campaign::ransom_fee, nullptr);
+    if (result != ServiceResult::Done)
+        return trade_result(result);
+    std::erase(party.captives_, other.id());
+    auto &host = *broker.party();
+    host.edit_members().push_back(other.id());
+    other.party_ = &host;
+    other.recover(0);
+    return Done;
+}
+
+ActionResult GameWorld::apply_nearby(Character &actor, Character &other, SocialRequest request)
+{
+    using enum ActionResult;
+    using enum SocialAction;
+    auto const x = actor.id().value, y = other.id().value;
+    auto &state = *campaign_;
+    auto &party = *actor.party();
+    auto const action = request.action;
+    auto &bag = actor.bag();
+    auto &goods = other.bag();
     auto const *item = game::find_resource(request.item);
     if (action == Loot) {
         if (!other.dead() || !item)
@@ -241,9 +382,7 @@ ActionResult GameWorld::apply_campaign(Character &actor, SocialRequest request)
     auto injury = std::ranges::find(state.wounded, y, &Casualty::person);
     if (action == Capture) {
         auto &source = *other.party();
-        if (injury == state.wounded.end() || !source.raid_zone() ||
-            !source.has_member(other.id()) || !other.ai_controller() ||
-            source.contract(other.id()) || &source == &party || party.leader() != actor.id())
+        if (!can_capture(actor, other))
             return Target;
         other.ai_controller()->set_order(CompanionOrder::None);
         source.remove_from_formation(other.id());
@@ -255,7 +394,7 @@ ActionResult GameWorld::apply_campaign(Character &actor, SocialRequest request)
         return Done;
     }
     if (action == Tend) {
-        if (other.party() != &party || !party.has_member(other.id()) || !other.health().lost())
+        if (!can_tend(actor, other))
             return Target;
         if (!bag.remove(game::meal, 1))
             return Stock;
@@ -268,8 +407,8 @@ ActionResult GameWorld::apply_campaign(Character &actor, SocialRequest request)
     if (other.incapacitated() || !other.ai_controller())
         return Unavailable;
     if (action == Supply) {
-        if (!party.can_manage_equipment(actor.id(), other.id(), false) || other.party() != &party ||
-            !item || item->category != game::ResourceCategory::Equipment)
+        if (!can_supply(actor, other) || !item ||
+            item->category != game::ResourceCategory::Equipment)
             return Target;
         if (!bag.quantity_of(request.item))
             return Stock;
@@ -278,108 +417,194 @@ ActionResult GameWorld::apply_campaign(Character &actor, SocialRequest request)
         bag.remove(*item, 1);
         return Done;
     }
-    if (is_hostile(actor, other) || is_hostile(other, actor))
-        return Hostile;
-    auto market = std::ranges::find(state.markets, y, &Holding::vendor);
-    if (market == state.markets.end() || relations_.wanted(x, other.party()->faction()) ||
-        relations_.relation(party.faction(), other.party()->faction()).opinion <= -50)
-        return Embargo;
+    return Target;
+}
 
-    if (action == BuyHorse) {
-        auto previous = std::ranges::find(state.horses, x, &Horse::owner);
-        if (previous != state.horses.end() && !previous->dead())
-            return Unavailable;
-        if (bag.quantity_of(game::moneta.keyid) < 8)
-            return Funds;
-        auto pos = beside_horse(actor, true);
-        if (!pos)
-            return Unavailable;
-        if (purchase(actor, other, 8, nullptr) != ServiceResult::Done)
-            return Capacity;
-        unsigned id = 1;
-        for (auto &horse : state.horses)
-            id = std::max(id, horse.keyid + 1);
-        if (previous != state.horses.end())
-            previous->owner = 0;
-        state.horses.push_back({id, x, 0, pos->x, pos->y, pos->z, actor.body_yaw()});
-        add_mount_motion(state.horses.back());
-        return Done;
+OutpostView GameWorld::outpost_view(Character const &actor, Outpost const &camp,
+                                    bool at_market) const
+{
+    auto const &gang = parties_.at(camp.party);
+    auto const &zone = *gang.raid_zone();
+    auto const &party = *actor.party();
+    auto count = defenders(*this, gang);
+    OutpostView view{camp.party,
+                     camp.ruler,
+                     count,
+                     camp.contractor ? camp.reward
+                     : count         ? 5 + 2 * count
+                                     : 0,
+                     {zone.x, zone.z},
+                     camp.contractor == actor.id().value};
+    if (!actor.can_act() || party.has_captive(actor.id()))
+        return view;
+    view.commission = at_market && count && !camp.contractor;
+    view.collect = at_market && view.accepted && !count && camp.ruler == party.keyid();
+    if (camp.ruler && garrison(parties_.at(camp.ruler), zone))
+        view.claim = ActionResult::Busy;
+    else if (!count && party.leader() == actor.id() && camp.ruler != party.keyid())
+        view.claim = zone.contains(actor.position()) ? ActionResult::Done : ActionResult::Distance;
+    return view;
+}
+
+ActionResult GameWorld::apply_outpost(Character &actor, SocialRequest request, Character *broker)
+{
+    using enum ActionResult;
+    auto &state = *campaign_;
+    auto camp = std::ranges::find(state.camps, request.target, &Outpost::party);
+    if (camp == state.camps.end())
+        return Target;
+    auto view = outpost_view(actor, *camp, broker != nullptr);
+    if (request.action == SocialAction::Claim) {
+        if (view.claim != Done)
+            return view.claim;
+        camp->ruler = actor.party()->keyid();
+        camp->hours = 0;
     }
-    if (action == PurchaseLand) {
-        if (market->owner)
+    else if (request.action == SocialAction::Commission) {
+        if (!view.commission)
             return Busy;
-        if (bag.quantity_of(game::moneta.keyid) < 15)
-            return Funds;
-        if (purchase(actor, other, 15, nullptr) != ServiceResult::Done)
-            return Capacity;
-        market->owner = x;
-        market->fields = 1;
-        market->hours = 0;
-        return Done;
-    }
-    if (action == ExpandFarm || action == Harvest) {
-        if (market->owner != x)
-            return Target;
-        if (action == ExpandFarm) {
-            if (!bag.remove(game::wood, 2))
-                return Stock;
-            ++market->fields;
-        }
-        else {
-            if (!market->harvest)
-                return Stock;
-            if (!bag.add(game::grain, 1))
-                return Capacity;
-            --market->harvest;
-        }
-        return Done;
-    }
-    if (southfield_ && y == southfield_->merchant && !southfield_->market_open())
-        return Unavailable;
-    ServiceResult result;
-    if (action == Deliver) {
-        if (goods.quantity_of(game::grain.keyid))
-            return Unavailable;
-        result = purchase(other, actor, market->delivery_fee(), &game::grain, 3);
+        camp->contractor = actor.id().value;
+        camp->reward = view.reward;
     }
     else {
-        if ((action != Buy && action != Sell) || !item ||
-            (item != &game::grain && item->category != game::ResourceCategory::Equipment))
-            return Target;
-        auto const grain = item == &game::grain;
-        auto const price =
-            grain ? market->price(goods.quantity_of(request.item)) : state.equipment_price(y, x);
-        auto const cost = action == Buy ? price : (grain ? price - 1 : 5U);
-        result =
-            action == Buy ? purchase(actor, other, cost, item) : purchase(other, actor, cost, item);
+        if (!view.collect)
+            return Unavailable;
+        if (!actor.bag().add(game::moneta, camp->reward))
+            return Capacity;
+        actor.renown_ += camp->reward;
+        camp->contractor = camp->reward = 0;
+        auto &report = state.remember(broker->id().value, actor.id().value);
+        report.camp = camp->party;
+        report.hour = local_hour_;
+        report.trust += 2;
     }
-    if (result == ServiceResult::Stock)
-        return Stock;
-    if (result == ServiceResult::Funds)
-        return Funds;
-    if (result != ServiceResult::Done)
-        return Capacity;
-    state.remember(y, x).trust += action == Deliver ? 3 : 1;
-    if (action == Deliver)
-        ++actor.renown_;
     return Done;
+}
+
+CampaignView GameWorld::campaign_view(Character const &actor,
+                                      std::span<CharacterSnapshot const> nearby) const
+{
+    auto const &state = *campaign_;
+    auto const id = actor.id().value;
+    auto const &party = *actor.party();
+    auto const *horse = state.horse_for(id);
+    bool const free = !actor.dead() && !party.has_captive(actor.id()) && !relations_.detained(id);
+    bool const ready = free && actor.can_act();
+    WorldCollision collision{continent_, trees_, ore_nodes_, &terrain_};
+    CampaignView view;
+    view.escape = free && std::ranges::any_of(state.wounded, [&](auto const &w) {
+                      return w.person == id && w.captor;
+                  });
+    view.ride = ready && horse && mount_access(actor, *horse, collision) == ActionResult::Done &&
+                (!horse->rider || beside_horse(actor, false).has_value());
+    bool at_market = false;
+    for (auto const &m : state.markets) {
+        auto const &vendor = character({m.vendor});
+        auto &market = view.markets.emplace_back();
+        market.vendor = m.vendor;
+        if (!m.sign.value().empty()) {
+            auto const &sign = continent_.shop_signs().at(m.sign.value());
+            if (glm::distance(actor.position(), sign.base) <= 18.F) {
+                auto const &goods =
+                    sign.goods == ShopSign::Goods::Grain ? game::grain : game::sword;
+                bool const open = glm::distance(vendor.position(), sign.base) <= 4.F &&
+                                  market_status(actor, vendor) == ActionResult::Done;
+                market.sign = MarketView::Sign{sign.base, goods.keyid, open};
+            }
+        }
+        market.accessible = ready && market_access(actor, vendor, collision) == ActionResult::Done;
+        if (market.accessible) {
+            at_market = true;
+            market.buy_horse = !horse || horse->dead();
+            market.buy_land = !m.owner;
+            if (m.owner == id) {
+                market.fields = m.fields;
+                market.expand = true;
+                market.harvest = m.harvest;
+            }
+            if (!vendor.bag().quantity_of(game::grain.keyid))
+                market.delivery = m.delivery_fee();
+        }
+        else if (!market.sign || !market.sign->open)
+            continue;
+
+        // A readable sign publishes the same offers, without extending trade range.
+        for (auto item : game::resources) {
+            auto const held = actor.bag().quantity_of(item->keyid);
+            auto const stock = vendor.bag().quantity_of(item->keyid);
+            if (!held && !stock && (!market.sign || market.sign->featured != item->keyid))
+                continue;
+            if (auto price = trade_price(actor, vendor, *item))
+                market.items.push_back({item->keyid, held, stock, *price});
+        }
+        std::ranges::sort(market.items, {}, [&](auto const &item) {
+            return std::tuple{item.stock < item.price.quantity,
+                              market.sign && item.id != market.sign->featured, item.id};
+        });
+    }
+    if (at_market && party.leader() == actor.id())
+        for (auto captive : party.captives())
+            if (!character(captive).dead())
+                view.ransoms.push_back(captive.value);
+    for (auto const &camp : state.camps)
+        view.camps.push_back(outpost_view(actor, camp, at_market));
+    for (auto const &other : nearby) {
+        if (other.keyid == id || glm::distance(actor.position(), other.pose.position()) > 4)
+            continue;
+        auto const &person = character({other.keyid});
+        auto report = std::ranges::find_if(state.reports, [&](auto const &r) {
+            return r.witness == other.keyid && r.subject == id;
+        });
+        if (!person.dead() && !person.wounded() && !party.has_member(person.id()) &&
+            report == state.reports.end())
+            continue;
+        auto &entry = view.nearby.emplace_back();
+        entry.id = other.keyid;
+        entry.wounded = person.wounded();
+        if (report != state.reports.end())
+            entry.report = *report;
+        if (!ready || !in_reach(actor, person, collision))
+            continue;
+        entry.capture = can_capture(actor, person);
+        entry.tend = can_tend(actor, person);
+        entry.supply = can_supply(actor, person);
+        if (!other.dead && !entry.supply)
+            continue;
+        for (auto item : game::resources) {
+            auto key = item->keyid;
+            if (other.dead) {
+                unsigned qty = other.bag.quantity_of(key) + unsigned(other.main_hand == key) +
+                               unsigned(std::ranges::any_of(other.equipment, [&](auto const &e) {
+                                   return e.second == key;
+                               }));
+                if (qty)
+                    entry.items.push_back({key, qty});
+            }
+            else if (item->category == game::ResourceCategory::Equipment &&
+                     actor.bag().quantity_of(key))
+                entry.items.push_back({key, 1});
+        }
+    }
+    std::stable_partition(view.nearby.begin(), view.nearby.end(),
+                          [&](auto const &p) { return p.wounded || character({p.id}).dead(); });
+    return view;
 }
 
 bool GameWorld::garrison(Party const &owner, RaidZone const &zone) const
 {
     auto guards = [&](CharacterId id) {
         auto &a = character(id);
-        return a.can_act() && zone.contains(a.position());
+        return defending(a) && zone.contains(a.position());
     };
     return (owner.leader() && guards(*owner.leader())) ||
            std::ranges::any_of(owner.members(), guards);
 }
 
-void GameWorld::advance_campaign(double hours)
+void GameWorld::advance_campaign(double from, double to)
 {
     auto &state = *campaign_;
-    auto const dawn = std::floor((state.hour + hours) / 24) > std::floor(state.hour / 24);
-    state.hour += hours;
+    double const hours = to - from;
+    auto const dawn = std::floor(to / 24) > std::floor(from / 24);
     std::erase_if(state.wounded, [&](auto &w) {
         w.hours -= hours;
         if (w.hours > 0)
@@ -394,7 +619,9 @@ void GameWorld::advance_campaign(double hours)
             farmer.bag().add(game::grain, 1);
     }
     for (auto &m : state.markets) {
-        if (dawn && m.grain_base > 2) {
+        if (dawn && m.economy.value())
+            market_day(character({m.vendor}), m, static_cast<unsigned>(to / 24));
+        else if (dawn && m.grain_base > 2) {
             auto &vendor = character({m.vendor});
             if (!vendor.dead() && vendor.bag().remove(game::grain, 1))
                 vendor.bag().add(game::moneta, m.grain_base);

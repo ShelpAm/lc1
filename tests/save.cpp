@@ -375,6 +375,32 @@ template <typename Function> void rejects_write(Function &&function, std::string
     check(message.contains(expected), std::format("expected '{}', got '{}'", expected, message));
 }
 
+void invalid_material_trades()
+{
+    using namespace lc1;
+    ScratchSave slot{"invalid-lots"};
+    auto data = save_data();
+    auto &campaign = data.session.campaign.emplace();
+    campaign.markets.push_back({100025, 0, 0, 0, 0});
+    auto &lots = campaign.markets.front().materials.value();
+    auto reject = [&] {
+        rejects_write([&] { Save::write(slot.directory(), data); }, "invalid material trade");
+    };
+    for (MaterialTrade lot : {MaterialTrade{12, 0, 2, 1},
+                              {12, 1, 2, 0},
+                              {12, 1, 1, 2},
+                              {1, 1, 1, 1},
+                              {1001, 1, 6, 5},
+                              {10, 1, 3, 2},
+                              {2, 1, 1, 1},
+                              {999999, 1, 3, 2}}) {
+        lots = {lot};
+        reject();
+    }
+    lots = {{12, 10, 2, 1}, {12, 7, 2, 1}};
+    reject();
+}
+
 void saved_files_remain_editable()
 {
     ScratchSave scratch{"editable-records"};

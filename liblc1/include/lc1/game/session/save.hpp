@@ -131,6 +131,7 @@ struct SerializedSession {
     rfl::DefaultVal<WaterState> water{};
     std::optional<Southfield> southfield{};
     std::optional<Campaign> campaign{};
+    std::optional<double> world_hours{};
 };
 
 using SerializedResourceStack = game::ResourceStack;
@@ -148,6 +149,7 @@ struct Journey {
     float wait_remaining;
     float arrival_radius;
     std::vector<RouteStop> stops; // Empty when patrol_route names the authored path.
+    rfl::DefaultVal<std::optional<Caravan>> caravan{};
 };
 
 struct SerializedCharacter {
@@ -235,6 +237,8 @@ class Save {
     std::span<DroppedItem const> dropped_items() const { return session_.dropped_items.value(); }
 
     std::filesystem::path const &directory() const;
+
+    auto world_hours() const { return session_.world_hours; }
 
     auto const &campaign() const { return session_.campaign; }
 

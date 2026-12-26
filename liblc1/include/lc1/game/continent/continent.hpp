@@ -54,6 +54,14 @@ struct GroundBounds {
     glm::vec2 max;
 };
 
+struct ShopSign {
+    static constexpr float bottom = .4F, top = 2.34F;
+
+    enum class Goods { Grain, Equipment };
+    glm::vec3 base;
+    Goods goods;
+};
+
 struct GroundPatch {
     GroundBounds bounds;
     ContinentSurface surface = ContinentSurface::Grass;
@@ -188,6 +196,7 @@ struct ContinentData {
     std::vector<TerrainTunnel> tunnels{};
     ContinentIdentity identity{.id = "custom", .version = 1};
     std::map<std::string, glm::vec3> anchors{};
+    std::map<std::string, ShopSign> shop_signs{};
     std::vector<LandmarkLabel> labels{};
     std::vector<Foundation> foundations{};
     std::vector<River> rivers{};
@@ -265,6 +274,8 @@ class Continent {
     glm::vec4 trail_sample(glm::vec2 point) const;
 
     auto const &anchors() const { return data_.anchors; }
+
+    auto const &shop_signs() const { return data_.shop_signs; }
 
     std::span<LandmarkLabel const> labels() const { return data_.labels; }
 

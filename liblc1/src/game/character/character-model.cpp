@@ -394,6 +394,41 @@ scene::ModelDefinition::Source make_inventory_model(std::string_view name)
         box({-.16F, -.07F, -.1F}, {.16F, .07F, .1F}, {.47F, .6F, .23F});
         box({-.02F, -.08F, -.11F}, {.02F, .08F, .11F}, {.85F, .66F, .4F});
     }
+    else if (name == "lamb") {
+        glm::vec3 const fleece{.88F, .80F, .62F}, face{.21F, .14F, .09F};
+        box({-.105F, .105F, -.155F}, {.105F, .285F, .17F}, fleece);
+        box({-.084F, .275F, -.13F}, {.084F, .306F, .14F}, fleece);
+        box({-.045F, .18F, .165F}, {.045F, .245F, .215F}, fleece);
+        box({-.079F, .19F, -.255F}, {.079F, .325F, -.14F}, face);
+        box({-.09F, .303F, -.239F}, {.09F, .35F, -.136F}, fleece);
+        box({-.05F, .17F, -.277F}, {.05F, .225F, -.252F}, {.40F, .24F, .17F});
+        for (float side : {-1.F, 1.F}) {
+            float const x = side * .068F;
+            for (float z : {-.107F, .119F}) {
+                box({x - .019F, 0, z - .02F}, {x + .019F, .13F, z + .02F}, face);
+                box({x - .026F, .068F, z - .026F}, {x + .026F, .122F, z + .026F}, fleece);
+            }
+            box({side * .125F - .05F, .266F, -.204F}, {side * .125F + .05F, .303F, -.154F}, face);
+            box({x * .72F - .011F, .255F, -.26F}, {x * .72F + .011F, .279F, -.25F},
+                {.01F, .008F, .005F});
+        }
+    }
+    else if (name == "wool") {
+        for (int i = -1; i <= 1; ++i) {
+            float const x = .11F * i, h = i == 0 ? .115F : .096F;
+            box({x - .06F, -h, -.1F}, {x + .06F, h, .1F}, {.87F, .79F, .63F});
+        }
+        for (float x : {-.078F, .078F})
+            box({x - .012F, -.12F, -.105F}, {x + .012F, .12F, .105F}, {.31F, .16F, .07F});
+    }
+    else if (name == "cloth") {
+        for (int i = 0; i < 4; ++i) {
+            float const y = .036F * i;
+            box({-.18F, y, -.114F}, {.18F, y + .034F, .114F},
+                i % 2 ? glm::vec3{.08F, .35F, .42F} : glm::vec3{.05F, .19F, .29F});
+            box({.113F, y, -.115F}, {.135F, y + .035F, .115F}, {.94F, .63F, .23F});
+        }
+    }
     else if (name == "soil")
         box({-0.22F, -0.1F, -0.17F}, {0.22F, 0.1F, 0.17F}, {0.26F, 0.13F, 0.055F});
     else if (name == "shovel") {

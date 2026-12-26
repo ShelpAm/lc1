@@ -61,11 +61,17 @@ Save 负责 YAML 与 binary 记录、文件读写及引用校验；GameWorld 负
 
 设计里的“独立势力”是分类而不是势力，因此每个具体势力各自一条记录、各自一个编号。
 
+### 世界时间
+
+`session.yaml` 记录已结算到的连续游戏小时，跨午夜不归零。读档依次取 `southfield.hour`、`campaign.hour`、`world_hours`，都缺省时使用 `world.initial_hour`。旧档两处时间有差异时，以居民作息和日照原来使用的南田村时间为准。读档只同步时间，不重放旧事件。
+
+保存时，已启用的南田村和征途都写入同一个世界时间。两者都未启用且时间已偏离初始值时，才单独写入 `world_hours`。
+
 ### 南田村经营状态
 
 现世 `session.yaml` 的可选 `southfield` 绑定四个不同的角色编号 `merchant`、`host`、`traveller`、`farmer`。钱货只保存在角色背包。省略整个字段的存档不启用经营，不自动插入 NPC。
 
-`hour` 是已结算到的连续游戏小时，跨午夜不归零。`guest` 指向住客，`checkout` 是到期小时，空床时两者为零。`courier` 可指定往返市场和旅店的信使，行程由角色的 `journey` 保存。`quotes` 保存每个人获知的库存、报酬和报价时刻。`robberies` 保存案发位置与时间、商人、匪徒、损失、战果和付款状态。每案的 `accounts` 分别记录知情人、直接来源、获知的损失和是否得知战果。只有店主拥有记录时，`arrival` 才表示当面获知消息的时间。旧存档缺少知情人时不会靠预计时间生成消息。读档不会重新触发抢劫或重复支付。存档不保存服务提示和休息操作。规则见[南田村第一版](../game-design/settlement-life.md#南田村第一版)。
+`guest` 指向住客，`checkout` 是到期小时，空床时两者为零。`courier` 可指定往返市场和旅店的信使，行程由角色的 `journey` 保存。`quotes` 保存每个人获知的库存、报酬和报价时刻。`robberies` 保存案发位置与时间、商人、匪徒、损失、战果和付款状态。每案的 `accounts` 分别记录知情人、直接来源、获知的损失和是否得知战果。只有店主拥有记录时，`arrival` 才表示当面获知消息的时间。旧存档缺少知情人时不会靠预计时间生成消息。读档不会重新触发抢劫或重复支付。存档不保存服务提示和休息操作。规则见[南田村第一版](../game-design/settlement-life.md#南田村第一版)。
 
 ### 关系与执法
 
@@ -177,6 +183,11 @@ instance 保存 `position`、`cuts`、`fall_time` 和 `log_offset`。位置和�
 
 自主巡逻的 assignment 保存在对应角色的 `characters.yaml` 记录中：`patrol_route` 引用当前 scenario 的命名路线，空字符串或省略表示未绑定。路线的 waypoint 定义继续归 map/scenario 所有。命中 [地图 routines](map/README.md) 的居民由日程控制器驱动。日程居民读档后从当前位置走到当前时段的目的地。
 普通 waypoint 巡逻可选保存 `journey`。其中 `target` 是从 0 开始的目标站序号，`wait_remaining` 是当前站剩余秒数，`arrival_radius` 是到达半径。命名路线的 `stops` 为空，未命名路线保存各站 x、y、z、wait_seconds、sprint、market 和 sell_grain。market 为交易对象 CharacterId，0 表示无交易。旧档无进度时沿用原路线初始化逻辑。停站计时扣除上次低频更新后已过的时间。路线事件队列、碰撞缓存和队伍包围范围在读档时重建。
+
+未命名路线可在 `journey.caravan` 启用[自主贸易](../game-design/world-simulation.md#商队)。首站位于出发地，`market` 指定供货人。初始行程可只写首站和聚落入口，`target` 为 0。出发后 `stops` 保存本次往返的实际路线。省略 `caravan` 继续使用原定行程和 `sell_grain`。
+
+- `max_lots` 是两种在途货物合计的批数上限。`bids` 按买家 `buyer` 和商品 `item` 记录每批件数 `quantity` 和开局整批估价 `price`。买家为首站供货人时表示回程订单。可选的 `observed` 记录最近当面获知的整批价 `price` 与连续游戏小时 `hour`，价格为 0 表示暂不收货。
+- 可选的 `cargo` 和 `backhaul` 分别保存去程与返程商品 `item`、每批件数 `quantity`、每批进价 `cost` 和剩余批数 `lots`。货物和钱仍保存在人物背包，护卫合同保存在队伍中。读档沿用当前行程和合同。
 
 NPC 的 `attack_recovery` 保存剩余攻击冷却。受击中的 `hit_reaction` 记录反应计时器距其上限的秒数。普通 AI 已出手的近战攻击沿用 `thrust` 字段，保存方向 `direction`、归一化时间轴上的秒数、是否空手和已命中的角色编号。缺少方向的旧记录按 Thrust 恢复。伤害和射程从角色及武器定义恢复。旧档缺省为无冷却、无受击、无待结算攻击。玩家动作和带位移动画不使用该字段。
 
@@ -452,7 +463,13 @@ version: 3
 
 `session.yaml` 的可选 `campaign` 由 GameWorld 持有，随 WorldSnapshot 发布。未写入此字段的旧存档沿用原规则。随附存档 `01` 启用[征途](../game-design/campaign.md)。玩家通过 SocialRequest 提交动作，目标为角色编号或据点的 Party 编号，物品用资源编号表示。
 
-`markets` 保存商人、粮价基数、田主、产量和收获计时。`camps` 引用带 raid_zone 的 Party，保存控制方、接单者、赏金和补员计时。`reports` 记录见证人、当事人、最近获知的据点事件、时间和好感。`wounded` 保存伤者、俘获者和剩余恢复时间。
+`markets` 保存商人、粮价基数、田主、产量和收获计时。可选的 `sign` 用名称绑定[地图上的招牌](continent.md#商人招牌)，所属商人由 `vendor` 指定，和农田的 `owner` 无关。一个招牌只能绑定一位商人。读档时拒绝未知或重复绑定，旧存档没有绑定时保留原有交易功能。
+
+市场可选的 `economy` 关联[聚落生产和消费](../game-design/world-simulation.md#聚落生产和消费)。`industry` 为 `Farm`、`Mill`、`Pasture`、`Forest`、`Mine` 或 `Town`，`land` 为可耕地块数，`residents` 指向居民 Party。店主可以属于另一支队伍。结算进度共用世界日历，读档不会再次发放工钱。旧档未指定此字段时保留原市场规则。
+
+市场可选的 `materials` 为额外的材料报价。每项指定资源编号 `item`、每笔件数 `quantity` 和从玩家角度计算的整笔买价 `buy`、卖价 `sell`。同一商人在此处只能为一种材料报价一次，数量和价格均为正数，回收价不能高于售价。启用聚落生产后，本地供需报价优先。其余粮袋、木材和装备沿用[市场规则](../game-design/campaign.md#贸易与农田)。库存和货款来自 `characters.yaml` 中商人自己的背包，读档不自动补货。
+
+`camps` 引用带 raid_zone 的 Party，保存控制方、接单者、赏金和补员计时。`reports` 记录见证人、当事人、最近获知的据点事件、时间和好感。`wounded` 保存伤者、俘获者和剩余恢复时间。
 
 `horses` 按马匹保存 keyid、owner、rider、位置和朝向。`health.lost` 是已损失的生命值，`ai` 记录逃跑时间和威胁位置，`reaction`、`speed` 用于恢复表现。旧马匹记录缺少这些字段时按满血静止加载。死亡的马不能有骑手。骑乘时以马的位置为准，读档重建对运动状态的借用。角色记录的 `fall` 保存起身前剩余秒数及惯性速度。箭矢的 `impact.horse` 和 `impact.attached` 分别引用马和人，两个编号空间互相独立。
 

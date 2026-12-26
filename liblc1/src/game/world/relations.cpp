@@ -164,40 +164,32 @@ ActionResult GameWorld::apply_social(Character &actor, SocialRequest request)
                 state.grudges.push_back({x, y});
             return ActionResult::Done;
         }
-        auto const g = other.party()->faction();
-        if (is_hostile(actor, other) || is_hostile(other, actor))
-            return ActionResult::Hostile;
-        if (!other.ai_controller() || glm::distance(actor.position(), other.position()) > 4 ||
-            WorldCollision{continent_, trees_, ore_nodes_, &terrain_}.segment_blocked(
-                actor.eye_position(), other.eye_position(), 0))
-            return ActionResult::Distance;
-        if (action == Duel) {
-            if (std::ranges::any_of(state.duels, [&](auto d) {
-                    return d.first == x || d.second == x || d.first == y || d.second == y;
-                }))
-                return ActionResult::Busy;
-            state.duels.push_back({x, y});
-        }
-        else {
-            auto relation = state.relation(f, g);
-            if (relation.opinion <= -50 || state.wanted(x, g))
-                return ActionResult::Embargo;
-            if (southfield_ && y == southfield_->merchant && !southfield_->market_open())
-                return ActionResult::Unavailable;
-            auto buyer = actor.bag(), seller = other.bag();
-            if (!buyer.remove(game::moneta, 1))
-                return ActionResult::Funds;
-            if (!seller.remove(game::wood, 1))
-                return ActionResult::Stock;
-            if (!buyer.add(game::wood, 1) || !seller.add(game::moneta, 1))
-                return ActionResult::Capacity;
-            actor.bag() = std::move(buyer);
-            other.bag() = std::move(seller);
+        WorldCollision collision{continent_, trees_, ore_nodes_, &terrain_};
+        if (action == Trade) {
+            auto access = market_access(actor, other, collision);
+            if (access != ActionResult::Done)
+                return access;
+            auto result = trade(actor, other, game::wood, true);
+            if (result != ServiceResult::Done)
+                return trade_result(result);
+            auto const g = other.party()->faction();
             if (f != g) {
+                auto relation = state.relation(f, g);
                 ++relation.opinion;
                 change_relation(relation);
             }
+            return ActionResult::Done;
         }
+        if (is_hostile(actor, other) || is_hostile(other, actor))
+            return ActionResult::Hostile;
+        if (!other.ai_controller() || glm::distance(actor.position(), other.position()) > 4 ||
+            collision.segment_blocked(actor.eye_position(), other.eye_position(), 0))
+            return ActionResult::Distance;
+        if (std::ranges::any_of(state.duels, [&](auto d) {
+                return d.first == x || d.second == x || d.first == y || d.second == y;
+            }))
+            return ActionResult::Busy;
+        state.duels.push_back({x, y});
         return ActionResult::Done;
     }
     if (!factions_.contains(y) || y == f)

@@ -25,6 +25,10 @@ class PatrolAiCharacterController : public AiCharacterController {
 
     void resume_at(std::size_t target, float wait);
 
+    // Called by the world after settling the visit at the first stop.
+    void depart(std::vector<Waypoint> trip);
+    void wait_for_trade(float seconds);
+
     std::optional<Waypoint> take_market_visit() { return std::exchange(visit_, std::nullopt); }
 
   protected:

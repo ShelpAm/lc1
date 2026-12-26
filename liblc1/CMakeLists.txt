@@ -228,6 +228,8 @@ add_library(lc1_game STATIC
     src/game/world/marches.cpp
     src/game/world/relations.cpp
     src/game/world/campaign.cpp
+    src/game/world/caravan.cpp
+    src/game/world/economy.cpp
     src/game/world/horse.cpp
     src/game/world/building-models.cpp
     src/game/world/world-presentation.cpp

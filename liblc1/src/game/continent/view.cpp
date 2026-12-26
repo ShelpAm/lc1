@@ -928,6 +928,63 @@ void gable(Geometry &buildings, ContinentBlock const &block, bool detail)
     buildings.quad(base + along, across, -along, color);
 }
 
+// Inlaid faces share the static scenery mesh with the collidable timber panel.
+void shop_sign(Geometry &mesh, ShopSign const &sign)
+{
+    bool const grain = sign.goods == ShopSign::Goods::Grain;
+    glm::vec3 const brass{.78F, .42F, .095F}, light{1, .78F, .31F}, iron{.09F, .10F, .11F};
+    auto const paint = grain ? glm::vec3{.026F, .16F, .115F} : glm::vec3{.035F, .072F, .15F};
+    auto const base = sign.base;
+    mesh.box(base + glm::vec3{-.93F, ShopSign::top, -.14F},
+             base + glm::vec3{.93F, ShopSign::top + .08F, .14F}, color_of(ContinentSurface::Wood));
+    for (float x : {-.75F, .75F}) {
+        mesh.box(base + glm::vec3{x - .12F, 0, -.12F}, base + glm::vec3{x + .12F, .24F, .12F},
+                 color_of(ContinentSurface::Stone));
+        mesh.box(base + glm::vec3{x - .084F, .24F, -.09F}, base + glm::vec3{x + .084F, .3F, .09F},
+                 iron);
+    }
+    for (float face : {-1.F, 1.F}) {
+        auto point = [&](float x, float y, float z = .10F) {
+            return base + glm::vec3{x * face, y, z * face};
+        };
+        auto plate = [&](float x, float y, float w, float h, float z, glm::vec3 color) {
+            mesh.quad(point(x, y, z), {face * w, 0, 0}, {0, h, 0}, color);
+        };
+        constexpr float height = ShopSign::top - ShopSign::bottom;
+        plate(-.8F, ShopSign::bottom + .06F, 1.6F, height - .12F, .082F, brass);
+        plate(-.78F, ShopSign::bottom + .08F, 1.56F, height - .16F, .085F, paint);
+        plate(-.7F, 1.748F, 1.4F, .012F, .09F, brass);
+        for (float x : {-.726F, .726F})
+            for (float y : {ShopSign::bottom + .14F, ShopSign::top - .14F})
+                mesh.ellipsoid(point(x, y, .087F), {.022F, .022F, .012F}, light);
+        if (grain) {
+            plate(-.493F, 1.8F, .022F, .32F, .096F, brass);
+            for (float side : {-1.F, 1.F})
+                for (int i = 0; i < 4; ++i) {
+                    float const y = 1.83F + i * .067F;
+                    auto a = point(-.48F, y), b = point(-.48F + .09F * side, y + .024F);
+                    auto tip = point(-.48F + .14F * side, y + .096F),
+                         c = point(-.48F + .058F * side, y + .07F);
+                    mesh.triangle(a, b, tip, brass, true);
+                    mesh.triangle(a, tip, c, light, true);
+                }
+            mesh.triangle(point(-.524F, 2.13F), point(-.436F, 2.13F), point(-.48F, 2.22F), light);
+        }
+        else {
+            // A steel blade set over a red heater shield.
+            glm::vec3 const red{.52F, .055F, .028F}, steel{.79F, .87F, .93F};
+            plate(-.65F, 1.93F, .34F, .165F, .092F, red);
+            mesh.triangle(point(-.65F, 1.93F, .092F), point(-.48F, 1.8F, .092F),
+                          point(-.31F, 1.93F, .092F), red);
+            plate(-.515F, 1.93F, .07F, .22F, .098F, steel);
+            mesh.triangle(point(-.515F, 2.15F), point(-.445F, 2.15F), point(-.48F, 2.23F), steel);
+            plate(-.50F, 1.835F, .04F, .09F, .098F, brass);
+            plate(-.61F, 1.909F, .26F, .035F, .1F, light);
+            mesh.ellipsoid(point(-.48F, 1.844F), {.035F, .03F, .018F}, light);
+        }
+    }
+}
+
 // A tower keeps its complete roof and wall model out to the landmark range.
 bool landmark(Foundation const &f)
 {
@@ -1021,6 +1078,12 @@ std::map<std::uint32_t, Geometry> scenery(Continent const &continent, GroundBoun
 
     wild_landscape(groups[0], continent, chunk, distant, trees);
     if (!distant) {
+        for (auto const &[_, sign] : continent.shop_signs()) {
+            glm::vec2 const at{sign.base.x, sign.base.z};
+            if (glm::all(glm::greaterThanEqual(at, chunk.min)) &&
+                glm::all(glm::lessThan(at, chunk.max)))
+                shop_sign(groups[0], sign);
+        }
         mill_fields(groups[0], continent, chunk);
         roadside_details(groups[0], continent, chunk);
     }

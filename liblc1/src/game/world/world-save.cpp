@@ -90,6 +90,8 @@ SerializedWorld GameWorld::snapshot() const
         .weapons = {},
         .parties = {},
         .characters = {}};
+    if (!southfield_ && !campaign_ && local_hour_ != settings_.world.initial_hour)
+        world.session.world_hours = local_hour_;
     world.session.campaign = campaign_;
     world.session.southfield = southfield_;
     world.session.relations = relations_;
@@ -147,6 +149,8 @@ SerializedWorld GameWorld::snapshot() const
                                                stop.wait_seconds, stop.sprint,
                                                characters_.contains(stop.market) ? stop.market : 0,
                                                stop.sell_grain});
+                if (auto it = caravans_.find(character->id()); it != caravans_.end())
+                    state.caravan = it->second;
                 record.journey = std::move(state);
             }
         }

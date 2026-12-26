@@ -1,5 +1,6 @@
 #pragma once
 
+#include "lc1/game/player/action-feedback.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -56,7 +57,7 @@ struct Southfield {
     rfl::DefaultVal<unsigned> courier{0};
     rfl::DefaultVal<std::vector<MarketQuote>> quotes{};
 
-    bool market_open() const
+    static bool market_open(double hour)
     {
         auto const time = std::fmod(hour, 24.);
         return time >= 8 && time < 18;
@@ -84,13 +85,14 @@ namespace game {
 struct ResourceDefinition;
 }
 
+ActionResult trade_result(ServiceResult result);
 ServiceResult purchase(Character &buyer, Character &seller, unsigned price,
                        game::ResourceDefinition const *goods, unsigned quantity = 1);
 
 struct ServiceView {
     ServicePoint point;
     unsigned stock;
-    unsigned price;
+    unsigned price, buyback;
     unsigned coins;
     unsigned grain;
     bool open;

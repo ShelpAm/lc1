@@ -50,14 +50,31 @@ GameWorld::GameWorld(Save const &save, std::filesystem::path const &dialog_catal
 
 void GameWorld::load(Save const &save)
 {
-    campaign_ = save.campaign();
-    southfield_ = save.southfield();
-    local_hour_ = southfield_ ? southfield_->hour : settings_.world.initial_hour;
     auto const started = std::chrono::steady_clock::now();
     spdlog::info("[world] loading continent={} save={}", save.continent().id,
                  save.directory().string());
     if (save.continent() != continent_.identity())
         throw Error("cannot load a different continent into an existing world");
+    if (save.campaign()) {
+        std::set<std::string_view> signs;
+        for (auto const &market : save.campaign()->markets) {
+            auto const &sign = market.sign.value();
+            if (!sign.empty() &&
+                (!continent_.shop_signs().contains(sign) || !signs.insert(sign).second))
+                throw Error("unknown or duplicate shop sign '{}'", sign);
+        }
+    }
+    campaign_ = save.campaign();
+    southfield_ = save.southfield();
+    local_hour_ = southfield_ ? southfield_->hour
+                  : campaign_ ? campaign_->hour
+                              : save.world_hours().value_or(settings_.world.initial_hour);
+    if (supplied_hour_)
+        supplied_hour_ = local_hour_;
+    if (campaign_)
+        campaign_->hour = local_hour_;
+    if (southfield_)
+        southfield_->hour = local_hour_;
     std::map<std::uint32_t, std::unique_ptr<AiCharacterController>> patrol_controllers;
     std::map<std::uint32_t, std::string> patrols;
     // Resolve live bindings so a control transfer also moves the high-frequency area.
@@ -92,6 +109,7 @@ void GameWorld::load(Save const &save)
     character_roster_.clear();
     active_.clear();
     traders_.clear();
+    caravans_.clear();
     remote_steps_.clear();
     columns_.clear();
     march_events_.clear();
@@ -183,6 +201,12 @@ void GameWorld::load(Save const &save)
                 if (!patrol)
                     throw Error("character {} has no waypoint patrol", id);
                 patrol->resume_at(journey->target, journey->wait_remaining);
+                if (auto const &caravan = journey->caravan.value()) {
+                    auto const &origin = journey->stops.front();
+                    if (!continent_.location_at({origin.x, origin.z}))
+                        throw Error("caravan {} has no settlement at its source", id);
+                    caravans_.emplace(character->id(), *caravan);
+                }
                 if (std::ranges::any_of(patrol->path(),
                                         [](auto const &stop) { return stop.market != 0; }))
                     traders_.push_back(character->id());
@@ -506,6 +530,14 @@ bool GameWorld::remove_npc(CharacterId id)
             return entry.second.character == &npc;
         }))
         return false;
+    if (campaign_ && std::ranges::contains(campaign_->markets, id.value, &Holding::vendor))
+        return false;
+    for (auto const &[trader, _] : caravans_) {
+        auto const *route =
+            dynamic_cast<PatrolAiCharacterController const *>(character(trader).controller());
+        if (route && route->path().front().market == id.value)
+            return false;
+    }
     if (auto &v = southfield_) {
         if (id.value == v->host || id.value == v->merchant || id.value == v->traveller ||
             id.value == v->farmer)
@@ -530,8 +562,6 @@ bool GameWorld::remove_npc(CharacterId id)
     }
     if (campaign_) {
         auto &state = *campaign_;
-        if (std::ranges::contains(state.markets, id.value, &Holding::vendor))
-            return false;
         for (auto &horse : state.horses)
             if (horse.owner == id.value)
                 horse.owner = horse.rider = 0;
@@ -579,6 +609,9 @@ bool GameWorld::remove_npc(CharacterId id)
         example_ = nullptr;
     ambient_patrols_.erase(id.value);
     std::erase(traders_, id);
+    caravans_.erase(id);
+    for (auto &[_, caravan] : caravans_)
+        std::erase_if(caravan.bids, [id](auto const &bid) { return bid.buyer == id.value; });
     auto const index = std::ranges::find(character_roster_, &npc);
     columns_.clear();
     march_events_.clear();
@@ -1471,10 +1504,55 @@ GameWorld::process_interactions(float delta_seconds, std::span<Character *const>
     return dialog_players;
 }
 
+double GameWorld::settle_calendar(double start_hour, float delta_seconds)
+{
+    advance_lodging(delta_seconds);
+    if (supplied_hour_)
+        supplied_hour_ = local_hour_;
+    double const hours = std::max(0., local_hour_ - start_hour);
+    // Recovery and stock changes must be visible at the time of each scheduled transaction.
+    if (campaign_ || southfield_) {
+        for (double from = start_hour; from < local_hour_;) {
+            auto const day = std::floor(from / 24) * 24;
+            auto to = std::min(local_hour_, day + 24);
+            double service = 0;
+            if (southfield_)
+                for (int hour : {8, 12, 18})
+                    if (from < day + hour && day + hour <= to) {
+                        service = day + hour;
+                        to = service;
+                        break;
+                    }
+            if (campaign_) {
+                if (!campaign_->wounded.empty())
+                    for (auto const &camp : campaign_->camps) {
+                        double const due = from + (24 - camp.hours);
+                        if (due > from)
+                            to = std::min(to, due);
+                    }
+                advance_campaign(from, to);
+            }
+            if (to == service)
+                advance_southfield(to);
+            from = to;
+        }
+        if (campaign_)
+            campaign_->hour = local_hour_;
+        if (southfield_) {
+            southfield_->hour = local_hour_;
+            update_news();
+        }
+    }
+    return hours;
+}
+
 void GameWorld::update(float delta_seconds, std::map<PlayerId, PlayerControls> const &inputs,
                        std::multimap<PlayerId, EquipmentRequest> const &equipment_requests,
                        std::multimap<PlayerId, DropRequest> const &drop_requests)
 {
+    double const start_hour = local_hour_;
+    local_hour_ =
+        supplied_hour_.value_or(start_hour + delta_seconds / settings_.world.seconds_per_hour);
     for (auto const &[id, input] : inputs)
         players_.at(id).controls = input;
     for (auto &[id, player] : players_) {
@@ -1511,7 +1589,7 @@ void GameWorld::update(float delta_seconds, std::map<PlayerId, PlayerControls> c
             dialogs_.interrupt(*character);
 
     settle_market_visits();
-    double const skipped_hours = advance_lodging(delta_seconds);
+    auto const hours = settle_calendar(start_hour, delta_seconds);
     auto const dialog_players =
         process_interactions(delta_seconds, by_x, equipment_requests, drop_requests);
     construct(delta_seconds);
@@ -1519,11 +1597,8 @@ void GameWorld::update(float delta_seconds, std::map<PlayerId, PlayerControls> c
     for (auto &[id, party] : parties_)
         if (!party.contracts().empty())
             party.update_service(
-                delta_seconds / settings_.world.seconds_per_hour + skipped_hours,
-                [this](CharacterId id) -> Character & { return character(id); }, parties_);
+                hours, [this](CharacterId id) -> Character & { return character(id); }, parties_);
     dialogs_.update(delta_seconds, active_, dialog_players, by_x);
-    if (campaign_)
-        advance_campaign(delta_seconds / settings_.world.seconds_per_hour + skipped_hours);
 }
 
 } // namespace lc1

@@ -4,6 +4,7 @@
 #include "lc1/game/resources/catalog.hpp"
 #include "lc1/image.hpp"
 #include "lc1/scene/lights/directional-light.hpp"
+#include "lc1/text/text-layout.hpp"
 #include "lc1/text/utf8.hpp"
 #include <algorithm>
 #include <array>
@@ -59,6 +60,67 @@ std::u32string font_codepoints(WorldSnapshot const &world, DialogPresentation co
     return codepoints;
 }
 
+void append_shop_sign(std::vector<WorldTextItem> &labels, float face, text::GlyphAtlas const &atlas,
+                      DialogPresentation const &messages, MarketView const &market,
+                      CharacterSnapshot const &vendor)
+{
+    auto const &sign = *market.sign;
+    auto const &names = messages.names();
+    auto print = [&](std::string text, float x, float top, float height, float width,
+                     glm::vec3 ink) {
+        labels.push_back({.text = std::move(text),
+                          .center = sign.base + glm::vec3{x * face, top, .096F * face},
+                          .line_height = height,
+                          .max_width = width,
+                          .color = ink,
+                          .normal = {0, 0, face}});
+    };
+    constexpr glm::vec3 gold{.58F, .39F, .11F}, ivory{.55F, .49F, .36F}, sage{.27F, .48F, .34F};
+    print(names.sign(sign.featured == game::grain.keyid ? "grain_shop" : "arms_shop"), .19F, 2.236F,
+          .265F, .94F, gold);
+    print(names.character(vendor), .19F, 1.957F, .172F, .94F, ivory);
+    if (!sign.open) {
+        print(names.sign("shop_closed"), 0, 1.26F, .26F, 1.34F, gold);
+        return;
+    }
+
+    // Split longer lists down the middle. Each half repeats its own column headings.
+    auto const columns = market.items.size() > 10 ? 2U : 1U;
+    auto const rows = (market.items.size() + columns - 1) / columns;
+    float const pitch = std::min(.168F, 1.16F / static_cast<float>(rows + 1));
+    float const width = columns == 1 ? 1.48F : .715F;
+    for (unsigned col = 0; col < columns; ++col) {
+        float const left = col == 0 ? -.74F : .025F;
+        auto row = [&](float top, std::string name, std::string stock, std::string buy,
+                       std::string sell, bool heading) {
+            float const size = std::min(.93F * pitch, heading ? width * .106F : pitch);
+            top -= (pitch - size) * .5F;
+            // Shorten the type for a long product name without moving it above its price.
+            float const name_width = width * .445F;
+            float const measured = text::measure_text(atlas, name, size).width;
+            float const name_size = measured > name_width ? size * name_width / measured : size;
+            print(std::move(name), left + width * .235F, top - (size - name_size) * .5F, name_size,
+                  name_width, heading ? gold : ivory);
+            print(std::move(stock), left + width * .57F, top, size, width * .145F,
+                  heading ? gold : ivory);
+            print(std::move(buy), left + width * .74F, top, size, width * .14F, gold);
+            print(std::move(sell), left + width * .91F, top, size, width * .14F,
+                  heading ? gold : sage);
+        };
+        constexpr float top = 1.715F;
+        row(top, names.sign("shop_goods"), names.sign("shop_stock"), names.sign("shop_buy"),
+            names.sign("shop_sell"), true);
+        for (std::size_t i = 0; i < rows && col * rows + i < market.items.size(); ++i) {
+            auto const &item = market.items[col * rows + i];
+            auto name = messages.item_name(item.id);
+            if (item.price.quantity > 1)
+                name = format_text(names.sign("shop_bundle"), name, item.price.quantity);
+            row(top - pitch * float(i + 1), std::move(name), std::to_string(item.stock),
+                item.stock >= item.price.quantity ? std::to_string(item.price.buy) : "–",
+                std::to_string(item.price.sell), false);
+        }
+    }
+}
 } // namespace
 
 WorldPresentation::WorldPresentation(Device const &device, std::filesystem::path const &asset_root,
@@ -341,6 +403,14 @@ std::vector<WorldTextItem> WorldPresentation::world_labels(scene::FpsCamera cons
                               .line_height = label.line_height,
                               .color = label_color,
                               .normal = camera.position() - label.position});
+
+    if (auto const &campaign = world_->players.at(observer_).campaign)
+        for (auto const &market : campaign->markets)
+            if (market.sign) {
+                float const face = camera.position().z >= market.sign->base.z ? 1.F : -1.F;
+                append_shop_sign(labels, face, font_.atlas(), dialogs(language), market,
+                                 world_->character({market.vendor}));
+            }
 
     auto const local_id = world_->player(observer_).keyid;
     for (auto const &character : world_->characters) {

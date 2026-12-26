@@ -289,6 +289,7 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
                 player.service = lc1::ServiceView{.point = point,
                                                   .stock = 1,
                                                   .price = 3,
+                                                  .buyback = 2,
                                                   .coins = 10,
                                                   .grain = 0,
                                                   .open = true,

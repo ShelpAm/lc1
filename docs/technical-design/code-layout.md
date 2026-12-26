@@ -78,7 +78,7 @@
 | `GameSession` | 读取输入、按焦点/context/ImGui capture 门控、协调各阶段、向 Application 返回宿主操作请求、直接设置窗口标题和光标捕获，并向 Application 提供退出状态和表现数据 |
 
 `Character` 位于 `game/character/character.*`，内部唯一的 `scene::Transform` 保存脚底位置和身体朝向。
-它不保存 Scene 或模型实例借用。[角色组件](character.md#数据归属)推进近战轨迹、拉弓和扣箭。`GameWorld` 在 `world/melee.cpp` 结算近战与采集，在 `world/archery.cpp` 处理 AI 瞄准、箭矢飞行和命中，通过 `WorldSnapshot` 发布在途箭矢和拉弓状态。`Party` 管理成员、招募、命令和[服役合同](dialog.md#士兵服役)。`GameWorld` 按模拟步长换算游戏小时，推进各队结算。
+它不保存 Scene 或模型实例借用。[角色组件](character.md#数据归属)推进近战轨迹、拉弓和扣箭。`GameWorld` 在 `world/melee.cpp` 结算近战与采集，在 `world/archery.cpp` 处理 AI 瞄准、箭矢飞行和命中，通过 `WorldSnapshot` 发布在途箭矢和拉弓状态。`Party` 管理成员、招募、命令和[服役合同](dialog.md#士兵服役)。`GameWorld` 按世界日历经过的小时数推进各队结算。
 
 `GameSession` 在启动和读档时把 `game_config.presentation_root` 传给 `WorldPresentation`。配置目录默认是 [runtime/client/presentation](../../runtime/client/presentation)。每次创建会话时读取一次，运行时调整不会写回 YAML 或存档。
 
@@ -121,6 +121,10 @@ CPU 侧的 `game/debug/world-setup.*` 装配示例内容。`game/world/world-set
 `GameWorld` 同时持有可编辑的 `Terrain`。只有 simulation 线程写入，`WorldSnapshot` 共享不可变的地形数据，主线程的相机与 `ContinentView` 使用同一版。
 
 `GameWorld` 直接拥有 `Continent`，按存档标识加载地图，接受可选的出生点相对碰撞体。示例及 ambient controller 由具体 factory 装配 route、arrival radius 和 resume position；不经过 `WorldSetup` / `PatrolSetup` 中间对象。角色与 ambient route 的绑定见[存档格式](save-data.md#会话-sessionyaml)。
+
+`GameWorld` 在 `advance_campaign` 跨午夜时调用 [economy.cpp](../../liblc1/src/game/world/economy.cpp) 结算各市场的用工、生产和居民购买。商户持有真实库存，市场视图和商队通过同一套 `trade_price` 取得报价。
+
+商队的 controller 只报告到站事件。`GameWorld` 在移动和命中结算后依次处理交易，在 [caravan.cpp](../../liblc1/src/game/world/caravan.cpp) 更新[商人掌握的行情与在途货物](save-data.md#角色-charactersyaml)，按路网生成下一趟行程并通过 `Party` 招募护卫。
 游戏启动与读档均使用普通大陆。PBR 展台的碰撞、灯光、模型和动画只由测试显式装配，见[独立展示测试](lighting.md#pbr-独立展示测试)。
 `GameWorld` 的对话目录路径由外部调用方显式传入，构造函数不提供默认参数。
 展示绘制和碰撞共用 `showcase_blocks()`；原 `PbrShowcase::spawn_blocks()` 转发该 CPU 数据入口。
@@ -225,12 +229,12 @@ Client 持有模型、音频、字体、表现配置、画质和本地偏好。S
 1. 消费 SocialRequest 和军令，调度到期角色，准备移动前的感知索引、编队站位和射击约束。
 2. `decide_characters()` 先收集独立远处角色的决策，随后收集玩家等非 AI controller 的请求，再按 keyid 顺序执行活动 AI 的决策。未骑乘的马也在移动前决定逃跑方向。所有角色共享移动前的姿态、装备和碰撞位置。允许读取本 tick 已提交的玩家移动请求和先前 AI 的目标分配。
 3. `execute_characters()` 按[角色控制契约](character.md#控制与视角)执行已经收集的 Intent。独立远处批次和整队行军先推进，局部物理仍按非跟随者、跟随者的顺序逐人发布碰撞体。同行护卫使用队长碰撞后的实际位移。
-4. 移动完成后，`advance_obstacles()` 推进环境碰撞体与坐骑，`update_arrows()` 按移动后的位置处理箭矢，`resolve_attacks()` 结算[近战命中](character.md#近战命中受击与死亡)与采集。随后结算交易和住宿，`process_interactions()` 按玩家顺序处理交互，最后推进水文、服役、对话和 campaign。
+4. 移动完成后，`advance_obstacles()` 推进环境碰撞体与坐骑，`update_arrows()` 按移动后的位置处理箭矢，`resolve_attacks()` 结算[近战命中](character.md#近战命中受击与死亡)与采集。随后结算行商到站交易、住宿和日历事件。`process_interactions()` 按玩家顺序处理交互，最后推进水文、服役和对话。
 
 `Game speed` 改变两次 tick 之间的现实时间，目标间隔为 `1 / (tick_rate × rate)` 秒。切换倍率时唤醒线程，保留正在等待的步内进度。若旧倍率下已过期，下一步立即执行，从切换时刻重新排期，避免退出快进后继续追赶旧进度。
 `WorldSnapshot::simulation_seconds` 按已完成的 tick 计算，表现快照和角色位姿用同一个插值系数。居民作息与日照共用 Simulation 发布的时间，每 `world.seconds_per_hour` 个游戏秒推进一小时。
-`GameSimulation` 从[存档时间](save-data.md#南田村经营状态)或 `world.initial_hour` 起按 tick 计算连续的 `world_hours`，先更新居民作息，再发布 Snapshot。插值后按 24 小时取余，跨午夜时保持连续。
-旅店休息时每模拟秒额外推进一个日历小时，最多到退房时刻。GameWorld 在角色受击处理后结算休息、南田村营业和租约，额外时间也计入服役合同。GameSimulation 把额外时间计入日历起点。所有玩家共享日历，物理、战斗、天气与水文仍按实际模拟步长更新。
+`GameSimulation` 从[存档时间](save-data.md#世界时间)起按 tick 计算连续的 `world_hours`，通过 `set_local_hour()` 提供本步结束时刻。独立运行的 `GameWorld` 未接入外部时钟时，按步长自行推进。日照对插值后的时间按 24 小时取余，跨午夜时保持连续。
+旅店休息时每模拟秒额外推进一个日历小时，最多到退房时刻。`GameWorld::settle_calendar()` 在受击处理后计入休息时间，南田村、征途和服役合同共用同一段时间。跨多个事件时，按各笔交易和据点结算当时的伤势判定参与者。跨多天时逐日结算，先过午夜再处理次日的交易与租约。GameSimulation 把额外时间计入日历起点。所有玩家共享日历，物理、战斗、天气与水文仍按实际模拟步长更新。
 倍率不变时，工作线程延误按原有截止时间补步，主线程卡顿不会暂停世界；
 若持续算不过来，模拟会落后于现实时间，不承诺跨机器浮点确定性。
 
@@ -251,7 +255,7 @@ reload 创建新的 definitions；旧 snapshot 保留旧 definitions，直到最
 `WorldSnapshot::parties` 按 keyid 排序，保存模拟队伍的独立 `Party` 值副本，不另定义 `PartySnapshot`。
 队伍成员关系使用 `CharacterId`，模拟与表现共用名册查询；具体规则见[角色身份与队伍关系](character.md#身份与队伍关系)。
 人物面板从同一帧快照读取角色资料、装备值、背包与队员命令，不借用模拟中的角色、装备或队伍对象。
-队伍关系与其他离散状态一样采用最新 tick，不插值。
+启用征途时，`capture_world()` 为每个玩家生成只读 `CampaignView`，包含个人报价、据点兵力和可选操作。UI 展示该玩家的视图，`GameWorld` 在执行请求时按当前库存、关系和位置再判定。队伍关系和操作选项均取最新 tick，不插值。
 大陆在会话内不变，允许两线程共享只读访问。模拟保留相邻两个已完成 tick 的不可变快照。下一 tick 仍按计划时间调度。
 表现层从新快照实际发布时开始，用一个 tick 周期完成插值，避免模拟计算耗时占用插值时间。
 切换倍率时保留当前插值进度。会话按 `steady_clock` 的渲染采样时间生成表现快照：

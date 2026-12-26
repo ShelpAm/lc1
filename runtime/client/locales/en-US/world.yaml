@@ -1,4 +1,12 @@
 signs:
+  grain_shop: 'Grain'
+  arms_shop: 'Armoury'
+  shop_closed: 'Closed'
+  shop_goods: 'Goods'
+  shop_stock: 'Qty'
+  shop_buy: 'Buy'
+  shop_sell: 'Sell'
+  shop_bundle: '{0} ×{1}'
   patrol_house: Patrol House
   bell_warning: When the bell rings, leave the river.
   washed_out_bridge: The flood took the span. The watch kept ringing.
