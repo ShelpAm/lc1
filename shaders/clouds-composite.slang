@@ -1,21 +1,38 @@
 import modules.sky_gradient;
-#include "cloud-data.slang"
+#include "cloud-march.slang"
 
 // Composite of the cloud radiance/transmittance image onto the HDR scene.
-//
-//   result = cloud_radiance + cloud_transmittance * background
-//
-// Both inputs are read at the same pixel: the march ran at full resolution, so this
-// pass needs no sampler and no filtering, which keeps geometry edges exact until the
-// low-resolution path exists.
-
 struct CompositePushData {
+    CloudInputs inputs;
     uint cloud; // rgb accumulated radiance, a accumulated transmittance
     uint hdr;   // linear HDR scene colour, alpha 1 for opaque geometry
-    uint data;
-    uint depth;
 };
 [[vk::push_constant]] ConstantBuffer<CompositePushData> push;
+
+float4 resolve_clouds(CloudData data, float2 pixel, float2 uv, float2 ndc, float3 ray_direction,
+                      float depth)
+{
+    Texture2D<float4> cloud = ResourceDescriptorHeap[push.cloud];
+    if (data.steps.w == 1)
+        return cloud.Load(int3(int2(pixel), 0));
+
+    // Only rays crossing the whole layer can share a filtered texel. A peak
+    // above it is unobscured, and a slope inside it needs its own endpoint.
+    if (depth < 1.0) {
+        float3 offset = camera_offset(ndc, depth, data);
+        float surface_height = data.camera_position_time.y + offset.y;
+        if (surface_height >= data.layer.y)
+            return float4(0.0, 0.0, 0.0, 1.0);
+        if (surface_height > data.layer.x)
+            return march_clouds(push.inputs, data, pixel, ray_direction, length(offset));
+    }
+    // Reuse the linear noise sampler, clamping to texel centres to avoid wrapping.
+    uint width, height;
+    cloud.GetDimensions(width, height);
+    float2 margin = 0.5 / float2(width, height);
+    SamplerState filter = SamplerDescriptorHeap[push.inputs.noise_sampler];
+    return cloud.SampleLevel(filter, clamp(uv, margin, 1.0 - margin), 0);
+}
 
 [shader("vertex")]
 float4 vertMain(uint vertex_id : SV_VertexID) : SV_Position
@@ -27,21 +44,17 @@ float4 vertMain(uint vertex_id : SV_VertexID) : SV_Position
 [shader("fragment")]
 float4 fragMain(float4 position : SV_Position) : SV_Target
 {
-    Texture2D<float4> cloud = ResourceDescriptorHeap[push.cloud];
     Texture2D<float4> background = ResourceDescriptorHeap[push.hdr];
     int3 pixel = int3(int2(position.xy), 0);
-    float4 cloud_value = cloud.Load(pixel);
     float4 scene_value = background.Load(pixel);
-    CloudData data = load_cloud_data(ResourceDescriptorHeap[push.data]);
-    Texture2DMS<float> scene_depth = ResourceDescriptorHeap[push.depth];
+    CloudData data = load_cloud_data(ResourceDescriptorHeap[push.inputs.data]);
+    Texture2DMS<float> scene_depth = ResourceDescriptorHeap[push.inputs.depth];
     uint width, height, sample_count;
     scene_depth.GetDimensions(width, height, sample_count);
     float2 uv = position.xy / float2(width, height);
-    float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    float2 ndc = cloud_ndc(uv);
     float3 ray_direction = world_ray(ndc, data);
-    float depth = 1.0;
-    for (uint i = 0; i < max(sample_count, 1u); ++i)
-        depth = min(depth, scene_depth.Load(int2(position.xy), int(i)));
+    float depth = nearest_depth(scene_depth, pixel.xy, sample_count);
     // Solar disc plus a compact forward-scattering aureole. These are sky
     // radiances, not a screen overlay: geometry masks them and the cloud result
     // attenuates them together below. Keep the true angular disc size; its bright
@@ -81,5 +94,6 @@ float4 fragMain(float4 position : SV_Position) : SV_Target
                sunset * facing_sun * horizon;
         scene_value.rgb = sky + solar_radiance;
     }
+    float4 cloud_value = resolve_clouds(data, position.xy, uv, ndc, ray_direction, depth);
     return float4(cloud_value.rgb + cloud_value.a * scene_value.rgb, scene_value.a);
 }

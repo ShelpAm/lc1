@@ -335,7 +335,8 @@ cd build/linux-x86_64/Release
 ./lc1_frame_benchmark --view player --preset "Native Performance" --width 1920 --height 1080 --warmup 60 --frames 300 --capture native.ppm
 ```
 
-Repeat with `--preset High` and a different capture path. Use the same benchmark source on
+Use `--view aerial` for the oblique camera 2.5 km above its target. To compare graphics
+presets, repeat with `--preset High` and a different capture path. Use the same benchmark source on
 both revisions, build each revision's own shaders and alternate run order. Check that the
 settled and final draw counts agree across runs. The benchmark polls terrain streaming with
 zero simulation time before warm-up. A 30-second timeout or renewed streaming during measurement

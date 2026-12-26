@@ -243,7 +243,8 @@ cd build/linux-x86_64/Release
 ./lc1_frame_benchmark --view player --preset "Native Performance" --width 1920 --height 1080 --warmup 60 --frames 300 --capture native.ppm
 ```
 
-把画质改成 `--preset High`，另选截图路径再跑一次。两个版本用相同基准源码，各自编译着色器，
+用 `--view aerial` 测试相机高出注视点 2.5 km 的斜俯视场景。
+对比画质时，把画质改成 `--preset High`，另选截图路径再跑一次。两个版本用相同基准源码，各自编译着色器，
 交替运行并核对地形就绪和最后一帧的绘制数。预热前，基准程序以零时间步等待地形加载完成。
 等待超过 30 秒或计时期间重新加载地形，本轮会报错退出。场景超过帧槽容量时，先等待两个帧槽完成再扩容。
 

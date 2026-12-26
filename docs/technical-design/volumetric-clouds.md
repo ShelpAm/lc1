@@ -14,7 +14,8 @@
 | `CloudSettings` | `liblc1/include/lc1/vk/render/volumetric-clouds.hpp` | 高度、覆盖率、密度、风、光学与步进参数 |
 | `make_cloud_shape_noise()` | `src/cloud-noise.cpp` | 生成可平铺的 Perlin-Worley R8 体数据，纯 CPU、确定性 |
 | `VolumetricCloudRenderer` | `liblc1/src/vk/render/volumetric-clouds.cpp` | 持有形态、细节体纹理与两个 shader，注册并录制两个 pass |
-| `shaders/clouds.slang` | 视线步进 + 光照步进 | 输出 `float4(辐亮度, 透射率)` |
+| `shaders/cloud-march.slang` | 两个 pass 共用的积分 | 密度、视线和日光步进、MSAA 最近深度 |
+| `shaders/clouds.slang` | 生成云层图 | 输出 `float4(辐亮度, 透射率)` |
 | `shaders/clouds-composite.slang` | 合成 | 输出 `cloud.rgb + cloud.a * scene.rgb` |
 
 资源由帧槽持有，两张噪声体纹理属于 `VolumetricCloudRenderer`：
@@ -39,29 +40,35 @@ Depth attachment 带 `SAMPLED_BIT`。两个 Cloud pass 都声明读取 `scene.de
 两张噪声体在首次启用云层时一次性生成并上传，Debug 构型下有可见的启动开销；
 之后常驻显存，不会逐帧重算。生成算法是确定性的整数哈希，因此同一尺寸每次得到相同字节；测试据此校验。
 
-`sampleCloudDensity(worldPosition, time)` 是视线步进和光照步进共用的唯一定义：
+`sample_cloud_density` 是视线步进和光照步进共用的密度定义。以下省略天气场的坐标变换。
 
 ```text
 p        = worldPosition - windVelocity * time
 h        = (worldPosition.y - CloudBottom) / (CloudTop - CloudBottom)
 profile  = smoothstep(0, 0.3, h) * (1 - smoothstep(0.55, 1, h))
 q        = p / NoiseScale * (1, 2, 1)
-mass     = ShapeNoise.Sample(q)
-u        = q * DetailScale + 偏移 + (mass - 0.5) * (1.3, -0.9, 1.1)
+weather  = ShapeNoise.Sample(WeatherUV(q.xz), 0.37) - 0.5
+q.xz     = Warp(q.xz, weather)
+mass     = ShapeNoise.Sample(q) + weather * 0.88
+apron    = 0.085 * smoothstep(-0.04, 0.14, weather) * (1 - smoothstep(0.36, 0.7, h))
+u        = q * DetailScale + 偏移 + (mass - 0.5) * (0.7, -0.5, 0.6)
 fields   = DetailNoise.Sample(u)
 billow   = lerp(0.5, smoothstep(0.2, 0.8, fields.r), BillowWeight)
 detail   = lerp(0.5, fields.g, DetailWeight)
-mass     = saturate(mass + (billow - 0.5) * 0.2)
-remapped = saturate((mass * profile - (1 - Coverage)) / max(Coverage, eps))
+mass     = saturate(mass + (billow - 0.5) * 0.095 + (detail - 0.5) * 0.12)
+coverage = max(Coverage, 0.001)
+remapped = saturate((saturate(mass + apron) * profile - (1 - coverage)) / coverage)
 erosion  = DetailStrength * (1 - detail) * 0.25
-bodies   = smoothstep(0, 0.45, saturate((remapped - erosion) / (1 - erosion)))
+bodies   = smoothstep(0, 0.68, saturate((remapped - erosion) / (1 - erosion)))
 density  = bodies * Density
 ```
 
 形态体决定大云团的位置；独立细节体的 R 通道保存 2 格周期 Worley，G 通道保存 8、16 格
 周期 Worley 按 0.75、0.25 权重合成的结果，亮值靠近胞元中心。一次 RG 采样同时获得
-中频翻卷与高频侵蚀：前者扰动云团形态，后者切掉胞元间的薄边缘。每次密度求值共三次
+中频翻卷与高频侵蚀：前者扰动云团形态，后者切掉胞元间的薄边缘。每次密度求值最多三次
 三线性采样。形态体另按倾斜的低频坐标采样一次，用于控制成片云带的位置、形变和云团间的薄层。细节坐标受低频形态场扰动，避免形成整齐、等大的小泡。
+当高度包络本身就不超过覆盖阈值时，密度必为零，可以跳过所有纹理读取。读取天气和形态后，
+如果两个细节通道都取最大值仍无法越过阈值，就跳过细节采样。这两个判断保留原有采样位置与步数。
 视线与太阳射线共用密度定义，并按各自积分步长估计采样足迹：中频/高频超过可解析范围时，
 `BillowWeight` / `DetailWeight` 平滑减小到零，噪声回到均值 0.5，减少远处的颗粒走样。
 这属于振幅滤波近似，不是完整的体纹理 mip 预滤波。
@@ -82,8 +89,8 @@ density  = bodies * Density
 ## 视线步进
 
 1. 由像素构造 NDC，使用 inverse projection 和相机旋转的转置还原相机相对向量。用 near plane 上的向量确定射线方向，步进时再加相机位置。这样远距离俯视时，改变 far plane 不会因大数相减带动云层。
-2. 深度在四个 MSAA 采样点里取最近值；深度仍是清除值（1.0）时视为无几何体，用最大追踪
-   距离截断，而不是把远平面距离当作终点的假象。
+2. 场景深度取当前像素所有 MSAA samples 的最近值。清除值（1.0）表示没有几何体，用最大追踪距离截断。
+   高空半分辨率路径在合成时按场景深度确定每个像素的积分终点。
 3. 求交云底与云顶两个高度平面，得到进入/离开距离；`|dir.y|` 小于 1e-6 时按水平射线处理，云层内从相机位置开始积分，层外跳过。
 4. 有效追踪距离 `D = max(max_trace_distance, 4 × (相机高度 − 云顶高度))`。高空俯视时，俯角至少 30° 的射线在渐隐开始前就能抵达云顶。云层下方和内部沿用配置值。积分从入云处开始，到 `min(层离开距离, 场景距离, D)` 结束，空程不消耗采样步数。
 5. 固定 `ViewSteps` 步，分段边界在均匀分布和三次分布之间插值。相机在云内且射线较长时优先采样近处，短射线或远处云层趋于均匀采样。消光和细节过滤均使用每段实际长度。短步长从段中点采样，随步长增加逐渐采用固定的
@@ -141,11 +148,21 @@ single = exp(-Extinction * opticalDepth) * HenyeyGreenstein(cos(视向, 日光),
   → Tone mapping
 ```
 
-合成 pass 与步进 pass 分开：`cloud.result` 保存真正的辐亮度与透射率，调试视图和后续
-低分辨率路径都直接读它；合成先为未被几何覆盖的像素计算天空与太阳，再做
-`radiance + transmittance * background`，读写同分辨率
-像素，不需要采样器。合成节点从本帧的 `hdr.color` 读取场景颜色，并将结果写入 `hdr.cloud`。
+合成 pass 以场景分辨率读取 `hdr.color` 和深度，为未被几何覆盖的像素计算天空与太阳，
+再将 `radiance + transmittance * background` 写入 `hdr.cloud`。
 Renderer 在注册 Bloom 和 Tone mapping 时把 `hdr.cloud` 选作它们的 HDR 输入。
+
+当相机到云顶的垂直距离至少等于云层厚度，且相机在云顶上方时，普通视图的 `cloud.result` 宽高各减半并向上取整。
+步进 pass 积分完整云层，避免把某个地形像素的深度带到相邻射线。
+双线性插值时，一个云层 texel 最多影响 4×4 个场景像素。若这些像素的射线都在到达云底前遇到几何，
+就跳过该 texel 的积分。合成 pass 逐像素处理遮挡。
+
+- 云底以下的地面和天空使用双线性插值后的辐亮度与透射率，采样位置限制在边缘 texel 中心以内。
+- 云顶以上的几何直接显示原场景颜色。
+- 云层内部的几何使用原始像素的射线和深度，重新积分到表面为止。
+
+其余视角和所有调试视图都以场景分辨率步进，直接按像素读取 `cloud.result`。
+两种路径都沿用当前 GraphicsSettings 的视线与光照步数。
 
 `CloudSettings::enabled` 默认为 false：引擎不为关闭云层的场景生成形态体、中间图和 pass。
 游戏在 `GameSession` 构造时显式启用，GPU 测试与工具保持单张 HDR 图。
@@ -184,12 +201,11 @@ Renderer 在注册 Bloom 和 Tone mapping 时把 `hdr.cloud` 选作它们的 HDR
 GPU 测试使用固定地面视点、1244×1516、无风场景，在三十对预热帧后交错测量十五对无云/有云帧，
 报告整帧 GPU 时间的中位数及有云范围。计时循环不读回图像，避免 CPU 逐像素检查之间的空闲期
 影响显卡频率；截图和数值检查仍单独读回。Debug shader 为 `-O0` 且验证开启，结果不能当作
-Release 性能预算。每个有密度的视线点仍做 6 次太阳方向采样，每次密度求值使用三次纹理读取；
+Release 性能预算。每个有密度的视线点按 `light_steps` 沿太阳方向采样，
 更长的光照路径不增加步数，实际成本仍取决于云覆盖、提前终止和 GPU 状态。
 
 后续阶段与已知限制：
 
-- 半分辨率计算与深度感知上采样。
 - 固定步数在接近地平线的长路径上仍有走样与斑驳；当前的采样偏移和细节振幅滤波只能缓解，
   自适应步进与时间重投影尚未实现。
 - 只做单次散射加近似多散射，不含完整多次散射能量守恒。
@@ -210,6 +226,9 @@ cd build/linux-x86_64/Debug && . ./generators/conanrun.sh && ./lc1_cloud_tests
 保持不变、覆盖率增大时光学厚度上升、零密度不改变前景几何、各调试视图有内容、
 关闭 pass 后恢复无云画面，以及非法参数在注册期被拒绝。测试另外输出
 `artifacts/clouds.ppm`、`artifacts/clouds-clear.ppm`、`artifacts/clouds-density.ppm` 供人工查看。
+高空用例检查 6 km 俯视仍有云和空隙，在奇数尺寸下比较云底以下、云层内部和云顶以上的地面遮挡，
+并确认山峰轮廓外的云层保持不变。
+完整场景性能对照使用 [Release benchmark](../../BUILD.zh-cn.md) 的 `--view aerial`。
 另有固定无风、960×540 的 `artifacts/clouds-ground.ppm` 与 `artifacts/clouds-underside.ppm`，
 分别从地面和云下仰视，检查底部轮廓；`artifacts/clouds-sunlit.ppm` 从反方向观察受光面。
 这些画面使用与游戏相同的曝光 2，并给 UNORM 输出显式编码 sRGB；HDR 数值检查不受影响。

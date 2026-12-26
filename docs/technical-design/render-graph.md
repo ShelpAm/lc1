@@ -40,8 +40,9 @@
 Renderer 注册 Frame uniforms、Skinned geometry 和 Ray-query scene，`RayQueryShadows::add_passes()` 注册随后的四个 shadow pass。
 Renderer 还注册 Material preparation、HDR lighting、Bloom、Tone mapping 和 UI text，并调用 DDGI 和 Cloud 模块注册各自的 pass。
 应用将 ImGui overlay 注册为 `output.ui_text` 的最后一个 consumer，渲染层无需依赖 ImGui。
-Cloud ray marching 读取 `scene.depth` 来确定射线终点，
-Cloud composite 也读取它来识别天空像素。Renderer 在注册 Bloom 和 Tone mapping 时为它们选定同一张 HDR 输入图。
+两个 Cloud pass 共享 `scene.depth`。常规视角在 Cloud ray marching 中按深度截断射线，
+高空半分辨率路径在 Cloud composite 中按场景像素处理遮挡。合成也用深度区分天空和地面。
+Renderer 在注册 Bloom 和 Tone mapping 时为它们选定同一张 HDR 输入图。
 关闭 Cloud 时，这张图就是 `hdr.color`。其他 pass 仍可声明读取 `scene.depth`。
 体积纹理与合成算法见[体积云](volumetric-clouds.md)。
 `frame.uniforms` 表示已经上传到当前 frame slot 的 camera（含 fog）、lights 和 object transforms。

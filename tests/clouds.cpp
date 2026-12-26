@@ -391,7 +391,6 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
               "disabling the cloud pass must restore the cloudless frame");
 
     {
-        std::filesystem::create_directories("artifacts");
         // Fixed wind and ground-facing views make the lower silhouette comparable
         // across density changes, for both single-sample and multisampled depth.
         auto const original_settings = clouds;
@@ -449,13 +448,54 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
              "artifacts/clouds-high.ppm");
         clouds.debug = lc1::CloudSettings::Debug::ViewTransmittance;
         auto const deck = capture(device, renderer, frame, high, scene, true, {160, 90});
-        plane->state.world_transform = ground_transform;
         auto const visible =
             std::ranges::count_if(deck.hdr, [](auto pixel) { return pixel.r > .1F; });
         std::cout << "high cloud pixels " << visible << "/" << deck.hdr.size() << std::endl;
         check(visible > 0 && visible < std::ssize(deck.hdr),
               "high map view sees both clouds and gaps over terrain");
         clouds.debug = lc1::CloudSettings::Debug::Off;
+
+        // An absorbing layer over a lit plane isolates transmittance in the normal
+        // composite, including the last row and column of an odd-sized target.
+        auto const high_settings = clouds;
+        clouds.coverage = 1.F;
+        clouds.scattering_albedo = 0.F;
+        clouds.density = .08F;
+        constexpr vk::Extent2D map_extent{161, 91};
+        auto const through_layer = capture(device, renderer, frame, high, scene, true, map_extent);
+        plane->state.world_transform[3].y = std::midpoint(clouds.bottom, clouds.top);
+        auto const through_top = capture(device, renderer, frame, high, scene, true, map_extent);
+        plane->state.world_transform[3].y = clouds.top + 20.F;
+        auto const foreground = capture(device, renderer, frame, high, scene, true, map_extent);
+        auto const unobscured = capture(device, renderer, frame, high, scene, false, map_extent);
+        check(foreground.hdr == unobscured.hdr, "clouds must not cover peaks above the layer");
+        std::vector<bool> const map_pixels(foreground.hdr.size(), true);
+        auto const partial = mean_radiance(through_top, map_pixels);
+        check(mean_radiance(through_layer, map_pixels) < partial &&
+                  partial < mean_radiance(foreground, map_pixels),
+              "terrain inside the layer must be obscured by only the cloud above it");
+
+        // A small peak must not remove clouds from the sky immediately next to it.
+        plane->state.world_transform = ground_transform;
+        plane->state.world_transform[3].y = clouds.top + 20.F;
+        auto const peak_surface = capture(device, renderer, frame, high, scene, false, map_extent);
+        auto const peak_view = capture(device, renderer, frame, high, scene, true, map_extent);
+        plane->state.visible = false;
+        auto const open_view = capture(device, renderer, frame, high, scene, true, map_extent);
+        plane->state.visible = true;
+        std::size_t peak_pixels = 0;
+        for (std::size_t i = 0; i < peak_view.hdr.size(); ++i) {
+            if (peak_view.hdr[i] == open_view.hdr[i])
+                continue;
+            ++peak_pixels;
+            check(peak_view.hdr[i] == peak_surface.hdr[i],
+                  "a peak must only occlude clouds within its silhouette");
+        }
+        check(peak_pixels > 0 && peak_pixels < peak_view.hdr.size(),
+              "the peak must cover part of the sky");
+        plane->state.world_transform = ground_transform;
+        clouds = high_settings;
+
         save(capture(device, renderer, frame, underside_camera, scene, true, {960, 540}, nullptr,
                      {}, display_output),
              "artifacts/clouds-ground.ppm");
@@ -755,6 +795,7 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
 int main()
 {
     try {
+        std::filesystem::create_directories("artifacts");
         lc1::VulkanLoader loader;
         lc1::Window window{64, 64, "volumetric cloud GPU tests"};
         glfwHideWindow(window.handle());
