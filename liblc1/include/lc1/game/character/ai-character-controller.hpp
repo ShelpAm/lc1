@@ -31,6 +31,7 @@ class AiCharacterController : public CharacterController {
   protected:
     virtual CharacterIntent decide_behavior(float delta_seconds) = 0;
     bool autonomous() const;
+    void steer_around(CharacterIntent &intent, float distance, bool in_formation = false);
 
   private:
     struct CombatPlan {
@@ -45,13 +46,11 @@ class AiCharacterController : public CharacterController {
                                            bool lob) const;
     CharacterIntent companion_update(float delta_seconds, Character const &character,
                                      FormationDirective const *directive);
-    void steer_follow(CharacterIntent &intent, WorldCollision const &collision, bool in_formation);
     AiContext const *context_;
     // No order runs the subclass behavior. Explicit None discards it and stays idle.
     std::optional<CompanionOrder> order_;
     double focus_until_{};
     CharacterId focus_{};
     float passing_side_ = 0;
-    float follow_gap_ = 0;
 };
 } // namespace lc1

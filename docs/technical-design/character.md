@@ -175,7 +175,7 @@ XZ 坐标上重叠。[实体 Box 的顶面](physics.md#碰撞与重力)都能落
 `AiCharacterController::decide()` 在军令约束下选择战斗行为，未交战时依次处理活动对话、队员命令或自主行为。强制归队和 Strict 限制个人追击，授权射击仍需有可用弹道。具体 subclass 通过 `decide_behavior()` 产生自主行为的 `CharacterIntent`：
 
 - `IdleAiCharacterController` 默认待机，可接受对话和队员命令。
-- `PatrolAiCharacterController` 保存 route、waypoint 和等待时间，负责普通巡逻。
+- `PatrolAiCharacterController` 保存 route、waypoint 和等待时间，负责普通巡逻。行人或随行护卫挡路时，巡逻者和行商复用跟随者的短距离绕行。水平探测遇到静态台阶时仍沿原路点前进，由角色物理处理上下楼。绕行不跳过停靠点，也不替代全程寻路。
 - `DemoAiCharacterController` 位于 `game/debug/`，在巡逻期间向显式 `action_targets` 请求近距离挥砍。
   世界装配时为 example 传入玩家角色；目标距离不超过 3 米时持续请求，等待或抵达路点也执行该判断。
   移除角色前须清除目标借用，清除最后一个目标后停止请求。普通 NPC 与巡逻 NPC 没有自动攻击队长的规则。

@@ -449,6 +449,35 @@ void caravan_events()
           "selling on return conserves the total stock and money");
 }
 
+void blocked_waypoint_approach()
+{
+    using namespace lc1;
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    auto &walker = *std::ranges::find(data.characters, 100024U, &SerializedCharacter::keyid);
+    auto &bystander = *std::ranges::find(data.characters, 100025U, &SerializedCharacter::keyid);
+    walker.x = bystander.x = 0;
+    walker.y = bystander.y = 0;
+    walker.z = 48;
+    bystander.z = 52;
+    walker.patrol = true;
+    walker.journey =
+        Journey{1, 0, .4F, {{0, 0, 48, 0, false, 0, false}, {0, 0, 56, 2, false, 0, false}}};
+    Save::write(slot.directory(), data);
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    auto const &person = world.character({walker.keyid});
+    auto const &other = world.character({bystander.keyid});
+    for (int i = 0; i < 240; ++i) {
+        world.update(.05F, {});
+        check(glm::distance(person.position(), other.position()) + .001F >=
+                  person.half_width() + other.half_width(),
+              "the traveller cannot pass through a bystander");
+        if (glm::distance(person.position(), glm::vec3{0, 0, 56}) <= .4F)
+            return;
+    }
+    check(false, "a traveller must walk around a bystander to reach the next waypoint");
+}
+
 void dynamic_npc_roster()
 {
     using namespace lc1;

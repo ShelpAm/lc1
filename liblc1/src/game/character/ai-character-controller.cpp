@@ -39,9 +39,8 @@ CharacterIntent AiCharacterController::decide(float delta_seconds)
         intent = decide_behavior(delta_seconds);
     else if (*order_ == CompanionOrder::Follow || *order_ == CompanionOrder::Wait) {
         intent = companion_update(delta_seconds, actor, directive);
-        if (context_->steering() && *order_ == CompanionOrder::Follow && !actor.debug_flying() &&
-            intent.move != glm::vec2{})
-            steer_follow(intent, *context_->steering(), plan.in_formation);
+        if (*order_ == CompanionOrder::Follow && intent.remaining_distance)
+            steer_around(intent, *intent.remaining_distance, plan.in_formation);
     }
     intent.engaged = plan.action.has_value();
     intent.in_formation = plan.in_formation;
@@ -66,23 +65,26 @@ std::optional<CompanionOrder> AiCharacterController::companion_order() const
     return order_ == CompanionOrder::None ? std::nullopt : order_;
 }
 
-void AiCharacterController::steer_follow(CharacterIntent &intent, WorldCollision const &collision,
-                                         bool in_formation)
+void AiCharacterController::steer_around(CharacterIntent &intent, float distance, bool in_formation)
 {
+    auto const *collision = context_->steering();
     auto const &actor = character();
+    if (!collision || actor.debug_flying() || intent.move == glm::vec2{})
+        return;
     auto const start = actor.position();
     auto const body = actor.collision_body();
     auto const forward = glm::normalize(intent.move);
     auto const lateral = glm::vec2{-forward.y, forward.x};
     // Close ranks must not treat the next marching soldier as a stationary obstacle.
-    auto const lookahead = std::min(
-        follow_gap_, in_formation ? body.half_width * 1.5F : std::max(1.2F, body.half_width * 4));
-    auto clear = [&](glm::vec2 direction) {
+    auto const lookahead = std::min(distance, in_formation ? body.half_width * 1.5F
+                                                           : std::max(1.2F, body.half_width * 4));
+    auto clear = [&](WorldCollision const &scene, glm::vec2 direction) {
         auto const step = direction * lookahead;
-        auto const end = collision.move(start, step, body.half_width, body.height);
+        auto const end = scene.move(start, step, body.half_width, body.height);
         return glm::distance(glm::vec2{end.x - start.x, end.z - start.z}, step) < .005F;
     };
-    if (clear(forward)) {
+    // Waypoints can lead up stairs. Only detour from their line when a body blocks it.
+    if (clear(*collision, forward) || (autonomous() && !clear(*context_->collision(), forward))) {
         passing_side_ = 0;
         return;
     }
@@ -92,7 +94,7 @@ void AiCharacterController::steer_follow(CharacterIntent &intent, WorldCollision
         for (glm::vec2 turn :
              {glm::vec2{.8660254F, .5F}, glm::vec2{.5F, .8660254F}, glm::vec2{0, 1}}) {
             auto const direction = forward * turn.x + lateral * (side * turn.y);
-            if (!clear(direction))
+            if (!clear(*collision, direction))
                 continue;
             passing_side_ = side;
             intent.move = direction * glm::length(intent.move);
@@ -130,10 +132,10 @@ CharacterIntent AiCharacterController::companion_update(float delta_seconds,
         // Keep the lane open until the leader's body has passed the slot.
         if (ahead > -clearance && ahead < clearance + leader->walk_speed() * .8F &&
             std::abs(lateral) < clearance + .2F) {
-            follow_gap_ = std::max(0.F, clearance - std::abs(lateral));
-            if (ahead >= 0 && follow_gap_ > 0) {
+            float const gap = std::max(0.F, clearance - std::abs(lateral));
+            if (ahead >= 0 && gap > 0) {
                 intent.move = lateral < 0 ? -side : side;
-                intent.remaining_distance = follow_gap_;
+                intent.remaining_distance = gap;
             }
             return intent;
         }
@@ -188,15 +190,15 @@ CharacterIntent AiCharacterController::companion_update(float delta_seconds,
     if (delta_seconds <= 0.0F)
         return intent;
 
-    follow_gap_ = distance - stop_distance;
-    intent.remaining_distance = follow_gap_;
+    float const gap = distance - stop_distance;
+    intent.remaining_distance = gap;
     // Separate the run and walk thresholds to avoid changing gait every tick.
-    if (follow_gap_ > (character.running() ? 1.F : 3.F))
+    if (gap > (character.running() ? 1.F : 3.F))
         intent.gait = goal ? goal->gait : Gait::Run;
     float const speed = intent.gait == Gait::Sprint ? character.sprint_speed()
                         : intent.gait == Gait::Run  ? character.run_speed()
                                                     : character.walk_speed();
-    float const scale = std::min(1.F, follow_gap_ / speed / delta_seconds);
+    float const scale = std::min(1.F, gap / speed / delta_seconds);
     intent.move = glm::vec2{heading.x, heading.z} * scale;
     intent.face_movement = true;
     return intent;

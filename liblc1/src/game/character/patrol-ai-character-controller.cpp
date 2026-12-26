@@ -82,6 +82,7 @@ CharacterIntent PatrolAiCharacterController::decide_behavior(float delta_seconds
             scale = std::min(scale, glm::length(to_target) / stride);
         intent.move = glm::vec2{direction.x, direction.z} * scale;
         intent.face_movement = true;
+        steer_around(intent, glm::length(to_target));
         intent.gait = target.sprint ? Gait::Sprint : Gait::Walk;
     }
 

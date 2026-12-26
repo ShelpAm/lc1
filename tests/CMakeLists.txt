@@ -282,7 +282,7 @@ lc1_add_suite(game_world lc1_game_world_tests lc1_game
         discard_and_pick_up shovel_terrain iron_production authored_tree_placements
         forest_logging prototype_logging tree_felling_and_processing crouch_checkpoint proportions_checkpoint
         debug_flight_input melee_damage_and_save control_physics_camera_order simultaneous_decisions deferred_weapon_change sidearm_checkpoint
-        independent_interactions player_party_membership snapshot_lifetime remote_population dormant_roster caravan_events marching_contact distant_battle crossing_columns
+        independent_interactions player_party_membership snapshot_lifetime remote_population dormant_roster caravan_events blocked_waypoint_approach marching_contact distant_battle crossing_columns
         combat_focus personal_targeting staggered_reservation remote_morale battle_scheduling counter_checkpoint bandit_archery
         campaign_market campaign_loot campaign_horse campaign_horse_wall campaign_horse_collision
         campaign_horse_melee campaign_horse_arrow campaign_horse_fall campaign_moving_fall campaign_horse_replacement campaign_charge campaign_escape campaign_capture
