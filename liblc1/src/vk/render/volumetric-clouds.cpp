@@ -35,7 +35,7 @@ static_assert(sizeof(CloudInputs) == 20);
 CloudInputs cloud_inputs(FrameResources const &resources)
 {
     return {.data = resources.cloud_index,
-            .depth = *resources.cloud_depth_index,
+            .depth = *resources.depth_index,
             .shape_noise = *resources.cloud_noise_index,
             .noise_sampler = *resources.cloud_noise_sampler,
             .detail_noise = *resources.cloud_detail_index};
@@ -261,9 +261,7 @@ void VolumetricCloudRenderer::record_march(CommandBuffer &cmd, FrameResources &r
                       vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled,
                       vk::ImageAspectFlagBits::eColor);
     }
-    auto &scene_depth = *resources.depth_image;
     auto &heap = *resources.descriptor_heap;
-    resources.image_index(resources.cloud_depth_index, scene_depth);
     if (!resources.cloud_noise_index)
         resources.cloud_noise_index =
             heap.allocate_image(*shape_noise_, vk::ImageLayout::eShaderReadOnlyOptimal);

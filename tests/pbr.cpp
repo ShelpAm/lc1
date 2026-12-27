@@ -9,7 +9,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <string_view>
+#include <vector>
 
 namespace tests::pbr {
 namespace {
@@ -64,7 +66,9 @@ struct Group {
 constexpr Group groups[]{
     {"--clusters", cluster_test},
     {"--materials", materials},
+    {"--campfire", campfire_test},
     {"--construction", construction_test},
+    {"--city-wall", city_wall_test},
     {"--shovel", shovel_test},
     {"--trees", tree_test},
     {"--model-animation", model_animation_test},
@@ -102,12 +106,22 @@ int main(int argc, char **argv)
         glfwHideWindow(window.handle());
         auto extensions = window.required_instance_extensions();
         extensions.push_back(vk::EXTDebugUtilsExtensionName);
-        lc1::Instance instance{loader, std::move(extensions), {"VK_LAYER_KHRONOS_validation"}};
+        auto const *timing = std::getenv("LC1_FIRE_BENCHMARK");
+        bool const benchmark = option == "--campfire" && timing && std::string_view{timing} == "1";
+        auto const *validation = std::getenv("LC1_VALIDATION");
+        std::vector<char const *> layers{"VK_LAYER_KHRONOS_validation"};
+        if (benchmark && validation && std::string_view{validation} == "0") {
+            layers.clear();
+            std::cout << "Campfire benchmark: Vulkan validation disabled\n";
+        }
+        lc1::Instance instance{loader, std::move(extensions), std::move(layers)};
         instance.setup_debug_messenger();
         lc1::Surface surface{instance, window};
         auto device = lc1::test::make_render_device(instance, *surface.raii());
         if (argc == 1)
             default_suite(device);
+        else if (benchmark)
+            campfire_benchmark(device);
         else if (option == "--inventory")
             inventory_preview_test(device, loader, instance, window);
         else

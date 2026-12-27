@@ -438,6 +438,13 @@ WorldCollision::WorldCollision(Continent const &continent, std::span<Tree const>
     : continent_(&continent), characters_(characters), grid_(grid), distant_(distant),
       terrain_(terrain ? *terrain : Terrain{}), ores_(ores), trees_(trees)
 {
+    // Map-only queries have no session snapshot and use the initial defenses.
+    if (!terrain && (!continent.city_walls().empty() || !continent.defenses().empty())) {
+        Construction initial;
+        initial.seed_walls(continent, ConstructionSettings{}.stone_wall);
+        initial.seed_defenses(continent, {});
+        terrain_.set_structures(initial.collision_boxes());
+    }
 }
 
 std::optional<GroundSample> WorldCollision::terrain_below(glm::vec3 feet, float distance,

@@ -24,7 +24,8 @@ inline lc1::CharacterInit copy_character_init(lc1::Character const &character)
             .control_style = character.control_style(),
             .health_lost = character.health().lost(),
             .base_walk_speed = character.base_walk_speed(),
-            .run_speed_bonus = character.run_speed_bonus()};
+            .run_speed_bonus = character.run_speed_bonus(),
+            .stride_scale = character.stride_scale()};
 }
 
 struct TestInteraction {

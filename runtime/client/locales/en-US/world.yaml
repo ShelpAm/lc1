@@ -1,3 +1,8 @@
+greetings:
+  Merchant: Care to take a look?
+  Host: Long day on the road?
+  Traveller: Passing through too?
+  Farmer: Mind the grain sacks.
 signs:
   grain_shop: 'Grain'
   arms_shop: 'Armoury'
@@ -78,7 +83,7 @@ roles:
   blackpine_raider: Blackpine Raider
   caravan_guard: Caravan Guard
 names:
-  '3': Winterblessed Hwei
+  '3': Mira
   '400': Arlo
   '401': Sarah
   '402': Lina

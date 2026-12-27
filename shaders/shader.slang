@@ -20,8 +20,8 @@ static const bool dry_opaque = false;
 struct PushData {
     uint frame_buffer_index;
     uint padding;
-    uint *skin_groups;
-    float *skin_transforms;
+    VertexInfluences *skin_influences;
+    float *skin_palette;
 };
 
 [[vk::push_constant]]
@@ -41,7 +41,7 @@ struct FrameBufferObject {
     uint64_t geometry;
     WaterSample *water_field;
     float4 water_optics; // absorption, scattering, wave strength, foam
-    float4 water_detail; // caustic strength, water column depth at camera, wave time
+    float4 water_detail; // caustic strength, water column depth at camera, wave time, ray length
     uint4 water_budget; // interfaces, volume samples, table mask, wet banks
 };
 
@@ -74,8 +74,8 @@ struct VSOutput {
 VSOutput vertMain(VSInput input, uint vertex : SV_VertexID)
 {
 #ifndef LC1_WATER
-    if (uint64_t(push_data.skin_groups) != 0)
-        input = skin_vertex(input, push_data.skin_transforms + 12u * push_data.skin_groups[vertex]);
+    if (uint64_t(push_data.skin_influences) != 0)
+        input = skin_vertex(input, push_data.skin_influences[vertex], push_data.skin_palette);
 #endif
     ConstantBuffer<FrameBufferObject> frame_buffer =
         ResourceDescriptorHeap[push_data.frame_buffer_index];
@@ -158,24 +158,29 @@ float4 fragMain(VSOutput input, uint sample_index: SV_SampleIndex) : SV_TARGET
     float4 mr = material.metallic_roughness_texture.Sample(
         material.metallic_roughness_texture_sampler, primary);
     float3 w = projection_weights(surface_normal);
+    float paving = has_masks ? saturate(input.uv.x) : 0;
+    float2 paving_slope = 0;
     if (projected) {
         albedo = projected_texture(material.base_color_texture, material.base_color_texture_sampler,
                                    albedo, p, w);
         mr = projected_texture(material.metallic_roughness_texture,
                                material.metallic_roughness_texture_sampler, mr, p, w);
         if (has_masks)
-            ground_finish(masks, input.color, surface_normal, albedo, mr);
+            paving_slope = ground_finish(masks, input.color, surface_normal, input.world_position.xz,
+                                         fwidth(input.world_position.xz), paving, albedo, mr);
     }
     if (!dry_opaque && projected && frame_buffer.water_budget.w != 0 && frame_buffer.water_budget.z != 0) {
         float wet = wet_bank(frame_buffer.water_field, frame_buffer.water_budget.z, input.world_position);
         albedo.rgb *= 1 - 0.44 * wet;
-        mr.g = lerp(mr.g, 0.31, wet);
+        // Damp paving retains its coarse finish beneath the waterline sheen.
+        float wet_roughness = lerp(0.31, 0.55, paving);
+        mr.g = lerp(mr.g, wet_roughness, wet);
     }
     if ((material.flags & 1u) != 0 && material.normal_scale > 0.0) {
         float3 texel = material.normal_texture.Sample(material.normal_texture_sampler, primary).rgb;
         if (projected)
             normal = projected_normal(material.normal_texture, material.normal_texture_sampler,
-                                      texel, p, w, surface_normal, material.normal_scale);
+                                      texel, p, w, surface_normal, material.normal_scale, paving, paving_slope);
         else
             normal = mapped_normal(surface_normal, input.world_tangent, texel, material.normal_scale);
     }
@@ -322,7 +327,6 @@ float4 fragMain(VSOutput input, uint sample_index: SV_SampleIndex) : SV_TARGET
     }
 
 #ifdef LC1_WATER
-    const float limit = 1024;
     bool underwater = dot(view_direction, surface_normal) < 0;
     float3 n = underwater ? -normal : normal;
     if (dot(n, view_direction) <= 0)

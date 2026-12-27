@@ -67,6 +67,8 @@ Save 负责 YAML 与 binary 记录、文件读写及引用校验；GameWorld 负
 
 `guest` 指向住客，`checkout` 是到期小时，空床时两者为零。`courier` 可指定往返市场和旅店的信使，行程由角色的 `journey` 保存。`quotes` 保存每个人获知的库存、报酬和报价时刻。`robberies` 保存案发位置与时间、商人、匪徒、损失、战果和付款状态。每案的 `accounts` 分别记录知情人、直接来源、获知的损失和是否得知战果。只有店主拥有记录时，`arrival` 才表示当面获知消息的时间。旧存档缺少知情人时不会靠预计时间生成消息。读档不会重新触发抢劫或重复支付。存档不保存服务提示和休息操作。规则见[南田村第一版](../game-design/settlement-life.md#南田村第一版)。
 
+击败劫匪时，`victor` 记录胜方 Party，`npc_victory` 记录当时是否全队都由 NPC 控制。此后换角、断线或 Server 重启不改变已挣赏金的保留期限。旧档缺少 `npc_victory` 时按 false 处理，保留未领取的赏金。
+
 ### 关系与执法
 
 `session.yaml` 的 `relations` 可整体省略，默认没有任何记录。下面是一个独立示例，
@@ -93,7 +95,7 @@ relations:
 
 ### 弓箭状态
 
-角色的可选 `archery` 为 0–100 的射术值，缺省为 0。编队的 `lob` 与 `focus` 分别保存抛射和集火开关，缺省关闭。箭矢消耗和补给通过背包数量保存。落地物品可含 `impact`，记录箭矢方向、附着角色、局部偏移、朝向和命中序号，读档后仍可拾取。体力、当前箭种偏好、拉弓和飞行过程属于临时状态。
+角色的可选 `archery` 为 0–100 的射术值，缺省为 0。编队的 `lob` 与 `focus` 分别保存抛射和集火开关，缺省关闭。箭矢消耗和补给通过背包数量保存。落地物品可含 `impact`，记录箭矢方向、附着目标、偏移、朝向、命中序号和盾牌拦截标志 `shield`。旧记录缺省为 `false`。骨骼索引和动画姿态不写入存档。箭脱离目标后仍可拾取。体力、当前箭种偏好、拉弓和飞行过程属于临时状态。
 
 ### 装备 `equipments.yaml`
 
@@ -203,7 +205,7 @@ NPC 的 `attack_recovery` 保存剩余攻击冷却。受击中的 `hit_reaction`
 | `first_person_hidden_nodes` | 第一人称隐藏的头部节点/骨骼及后代，默认 `[Head]`；空列表不隐藏模型部分，独立头盔仍隐藏 |
 | `eyes_offset` | 相对 `eyes` 节点的局部变换，格式同 `transform`，默认单位变换；`eyes` 为空时忽略 |
 | `weapon_mount` | 角色模型的主手挂点名称，默认 `RightHandGrip` |
-| `motion_profile` | 默认 `Standard`。使用 Remiel 骨架及其专属动作的角色设置为 `Remiel`，只影响表现。旧存档需另设角色的 `control_style: Gestures` 才能使用指向与趴下输入。 |
+| `motion_profile` | 只影响[角色表现](character.md#动画与蒙皮边界)。`Knight`、`Bandit` 和 `Villager` 各自标定走跑步幅并支持屈膝下蹲，`Villager` 另有劳作姿态，`Remiel` 启用专属骨骼动作。`Clips` 使用通用动画规则。`DirectionalClips` 保留相同的走跑速率，在共用人形骨架上启用方向修正。默认 `Standard` 兼容旧存档。 |
 | `animation_bindings` | 可选的角色动作到模型片段名映射，键使用 `CharacterAnimation` 的名称，例如 `{Idle: Stand, Attack: Slash}` |
 | `idle_animation` | 角色待机循环动画名称，默认不播放 |
 | `move_animation` | 位置移动时的循环动画名称，默认沿用待机 |
@@ -212,6 +214,8 @@ NPC 的 `attack_recovery` 保存剩余攻击冷却。受击中的 `hit_reaction`
 | `death_animation` | 死亡时单次播放并停留末帧；未配置时保留程序倒地表现 |
 | `crouch_animation` | 站立到蹲姿的片段；按模拟下蹲进度采样，站起时反向采样 |
 | `action_animation` | 玩家 N / 武器左键单次动画名称，默认不播放 |
+
+旧版存档可能省略 `motion_profile` 或将默认值写为 `Standard`。读档时，这两种记录中位于 `models/characters/runtime/` 的 `knight.glb`、`bandit.glb`、`villager.glb` 分别迁移为 `Knight`、`Bandit`、`Villager`，下次保存写出迁移结果。显式选择其他值时保留原配置。使用 Remiel 的指向与趴下输入还需要角色设置 `control_style: Gestures`。
 
 角色模型可以只绑定实际支持的动作。新绑定优先，其余槽位兼容旧字段：`Idle` 对应 `idle_animation`，
 `Walk` 对应 `move_animation`，`Sprint` 对应 `run_animation`，`Attack` 对应 `attack_animation`，
@@ -255,7 +259,9 @@ Save 在入口校验配置数值、显式节点和动画，不加载外部素材
 （奔跑额外速度），单位米/秒，默认均为 `1.4`；须为有限且非负数。
 例如与 `level` 同级写入 `base_walk_speed: 8`、`run_speed_bonus: 6`。
 只有 Run 和 Sprint 受敏捷影响，公式见[角色](character.md#构造和移动)。
-装配时由 `Character` 校验，save 保留这两项；省略字段时使用当前默认值。
+可选的 `stride_scale` 表示角色在原始尺寸下相对基准角色的步幅倍率，须为有限正数。
+配置后，地面移速乘以总步幅倍率的 `2/3` 次方。总步幅倍率包含整体和腿高倍率。省略时，移速独立于体型。
+装配时由 `Character` 校验，save 保留原始参数，不重复写入体型倍率的效果。
 
 ### 角色跳跃高度
 
@@ -382,7 +388,7 @@ example: 2
 
 ## 玩家建筑
 
-`session.yaml` 中的 `construction` 保存下一可用 ID 和工地列表。旧档缺少这个字段时从空列表开始。记录内容与恢复顺序见[动态建筑](construction.md#存档与恢复)。预置建筑继续使用下节的 `ruins`。
+`session.yaml` 中的 `construction` 保存下一可用 ID 和工地列表。缺少 `walls_initialized` 的旧档保留全部已有工地，首次装配时追加长风城的墙段。`defenses_initialized` 独立标记城防设施的首次装配，`defenses` 按城镇或队伍保存警情。存档中的岗位引用现有角色，恢复时不会添加默认存档才有的守军。损毁、修复、库存和警情恢复见[动态建筑](construction.md#存档与恢复)。其他带地基的预置建筑继续使用下节的 `ruins`。
 
 ## 地形编辑
 
@@ -426,7 +432,7 @@ version: 4
 ## 角色体型与动作配置
 
 角色记录中的 `body` 保存原始站立尺寸，`proportions` 保存整体与腿高的倍率，
-`base_walk_speed`、`run_speed_bonus` 和 `jump_height` 保存移动参数。
+`base_walk_speed`、`run_speed_bonus`、`stride_scale` 和 `jump_height` 保存移动参数。
 `crouch_amount` 保存 0～1 的下蹲进度，缺省为 0；装配先恢复碰撞高度，再检查出生空间。
 保存不会把已缩放或下蹲后的尺寸写回 `body`。比例调整规则见[角色](character.md#角色比例调整)。
 
@@ -440,7 +446,7 @@ version: 4
 
 ## 主动丢弃物品
 
-`session.yaml` 的可选字段 `dropped_items` 保存尚未拾取的物品。每条记录包含资源编号 `resource` 和世界坐标 `position`，代表一件独立物品。铁盔条目可用 `fit_half_width` 保存丢弃者的半身宽，字段缺失时使用默认体型。旧存档缺少 `dropped_items` 时按空列表读取。
+`session.yaml` 的可选字段 `dropped_items` 保存尚未拾取的物品。每条记录包含资源编号 `resource` 和世界坐标 `position`，代表一件独立物品。铁盔条目可用 `fit_half_width` 保存丢弃者按体型倍率缩放后的半身宽，骑乘时仍按骑手自身尺寸计算。字段缺失时使用默认体型。旧存档缺少 `dropped_items` 时按空列表读取。
 
 ## 征途
 
@@ -454,7 +460,9 @@ version: 4
 
 `camps` 引用带 raid_zone 的 Party，保存控制方、接单者、赏金和补员计时。`reports` 记录见证人、当事人、最近获知的据点事件、时间和好感。`wounded` 保存伤者、俘获者和剩余恢复时间。
 
-可选的 `campaign.journal` 按[任务笔记](../game-design/campaign.md#任务笔记)保存每次委托。每条记录包含角色 `actor`、类别 `kind`、目标 `target`、约定报酬 `reward`、据点悬赏发单商人 `issuer` 和按发生顺序排列的 `notes`。目标为据点 Party 或市场商人。笔记只存阶段和连续世界小时，界面根据当前语言和角色姓名生成正文。最后一条笔记决定是否结案。
+可选的 `campaign.journal` 按[任务笔记](../game-design/campaign.md#任务笔记)保存角色听到的线索和亲历的委托。每条记录包含角色 `actor`、类别 `kind`、目标 `target`、报酬 `reward`、据点悬赏发单商人 `issuer` 和按发生顺序排列的 `notes`。目标为据点 Party 或市场商人。笔记只存阶段和连续世界小时，界面根据当前语言和角色姓名生成正文。最后一条笔记决定是否结案。
+
+`Heard` 表示线索。悬赏线索的商人和报酬来自听到的报价，不设置据点的 `contractor`。接单时用成交条件替换报价。商人当面委托补粮或角色买下农田时，也会替换对应的线索。
 
 旧档没有笔记时，装配世界按当前时刻补记已有田产和未结悬赏的现状，不推测此前的交易。旧悬赏没有发单人，首次加载时指定距据点中心最近的存活 NPC 商人（排除接单人），保存后沿用。没有合适商人时暂不能领赏。
 

@@ -78,14 +78,21 @@ void TextPass::draw_screen(CommandBuffer &commands, FrameResources &resources, v
         // Screen positions use a top-left origin; append_text lays out from a
         // top-left corner in the bottom-left pixel space this pass transforms.
         auto const origin_y = static_cast<float>(extent.height) - item.position.y;
-        text::append_text(vertices_, atlas, item.text,
-                          {
-                              .origin = {item.position.x, origin_y, 0.0F},
-                              .line_height = item.line_height,
-                              .color = item.color,
-                              .center_x = item.center_x,
-                              .max_width = item.max_width,
-                          });
+        text::TextPlacement const placement{
+            .origin = {item.position.x, origin_y, 0.0F},
+            .line_height = item.line_height,
+            .color = item.color,
+            .center_x = item.center_x,
+            .max_width = item.max_width,
+            .visible_codepoints = item.visible_codepoints,
+        };
+        if (item.shadow_offset > 0) {
+            auto shadow = placement;
+            shadow.origin += glm::vec3{item.shadow_offset, -item.shadow_offset, 0};
+            shadow.color = glm::vec3{0};
+            text::append_text(vertices_, atlas, item.text, shadow);
+        }
+        text::append_text(vertices_, atlas, item.text, placement);
     }
     // Pixels with the origin at the bottom-left corner to clip space. The negative
     // height is what keeps `up` pointing up under this pass's positive viewport,

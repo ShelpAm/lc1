@@ -1,4 +1,4 @@
-"""Transfer the shared humanoid rig's combat and movement clips to the bandit."""
+"""Transfer the shared humanoid rig's combat, movement and gesture clips to the bandit."""
 import json
 import struct
 from pathlib import Path
@@ -56,8 +56,12 @@ def transfer(index, translation):
 
 
 for clip in source["animations"]:
-    if clip["name"] not in {"Walk", "Sprint", "Slash", "HitReact", "Death"}:
+    if clip["name"] not in {"Idle", "Walk", "Sprint", "Slash", "HitReact", "Death", "Nod"}:
         continue
+    # Keep the original unarmed Idle available for existing residents.
+    if clip["name"] == "Idle":
+        clip["name"] = "ArmedIdle"
+        clip["extras"]["clip"] = clip["name"]
     for channel in clip["channels"]:
         target = channel["target"]
         target["node"] = names[source["nodes"][target["node"]]["name"]]

@@ -6,14 +6,26 @@ struct VSInput {
     float4 tangent;
 };
 
-VSInput skin_vertex(VSInput input, float *m)
+struct VertexInfluences {
+    uint4 joints;
+    float4 weights;
+};
+
+VSInput skin_vertex(VSInput input, VertexInfluences influences, float *palette)
 {
-    // One column-major affine transform for each group of identical skin weights.
-    // Scalar addressing matches GLM's 12-float mat4x3 without vec3 padding.
-    float3 x = float3(m[0], m[1], m[2]);
-    float3 y = float3(m[3], m[4], m[5]);
-    float3 z = float3(m[6], m[7], m[8]);
-    float3 t = float3(m[9], m[10], m[11]);
+    // Scalar addressing matches GLM's 12-float column-major mat4x3 without vec3 padding.
+    float3 x = 0, y = 0, z = 0, t = 0;
+    [unroll]
+    for (uint i = 0; i < 4; ++i) {
+        float weight = influences.weights[i];
+        if (weight == 0)
+            continue;
+        float *m = palette + 12u * influences.joints[i];
+        x += weight * float3(m[0], m[1], m[2]);
+        y += weight * float3(m[3], m[4], m[5]);
+        z += weight * float3(m[6], m[7], m[8]);
+        t += weight * float3(m[9], m[10], m[11]);
+    }
     input.position = x * input.position.x + y * input.position.y + z * input.position.z + t;
 
     float3 cofactor = cross(y, z);

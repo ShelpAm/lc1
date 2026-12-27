@@ -2,6 +2,7 @@
 #include "lc1/game/continent/continent.hpp"
 #include "lc1/game/world/particle-system.hpp"
 #include "lc1/game/world/soundscape.hpp"
+#include <glm/gtc/matrix_transform.hpp>
 
 namespace tests {
 lc1::EnvironmentDefinition load_environment(std::filesystem::path const &path)
@@ -25,20 +26,19 @@ void daylight_and_fog(std::filesystem::path const &path)
     lc1::Environment environment{config};
     lc1::scene::Scene scene;
     lc1::scene::SceneLight sun{};
-    environment.update(12, 0, {3, 0, 5}, sun, scene);
-    check(sun.enabled && sun.parameters.intensity == 2 &&
-              scene.diffuse_gi()->sky_radiance == glm::vec3{0, 1, 0},
-          "zone daylight and sky radiance at noon");
+    for (float x : {3.F, 5.F, 7.F}) {
+        environment.update(12, 0, {x, 0, 5}, sun, scene);
+        check(sun.enabled && sun.parameters.color == glm::vec3{1, 0.75F, 0.5F} &&
+                  sun.parameters.intensity == 8 &&
+                  scene.diffuse_gi()->sky_radiance == glm::vec3{0.25F, 0.5F, 1},
+              "crossing a sound zone preserves the map's noon sunlight and sky radiance");
+        check(scene.diffuse_gi()->center == glm::vec3{x, 6, 5}, "DDGI follows the player");
+    }
     check(scene.sky()->color == glm::vec3{0.5F, 0.25F, 0.125F} && scene.fog()->start == 4 &&
               scene.fog()->end == 20,
           "configured sky and fog work without village landmarks");
     check(config.lights.at(0).range == 15.F, "local light range is loaded in metres");
     check(config.lights.at(0).position == glm::vec3{2, 2, 4}, "light offset resolves from spawn");
-    environment.update(12, 0, {5, 0, 5}, sun, scene);
-    check(sun.parameters.intensity == 5,
-          "midway between the two radii blends both daylight values");
-    environment.update(12, 0, {7, 0, 5}, sun, scene);
-    check(sun.parameters.intensity == 8, "outside the zone uses the base daylight");
 }
 
 void clock_and_overrides(std::filesystem::path const &path)
@@ -97,6 +97,37 @@ void stationary_particles(std::filesystem::path const &path)
     particles.begin_frame(0);
     particles.submit(scene, {});
     check(scene.particles().empty(), "removing the emitters clears the last frame");
+}
+
+void torch_trail(std::filesystem::path const &)
+{
+    lc1::ParticleEffects effects{};
+    effects.torch.tip = {0, .5F, 0};
+    effects.torch.scale = {.25F, .4F, .25F};
+    effects.torch.light = {
+        .color = {1, .5F, .1F}, .intensity = 2, .wall_intensity = 1, .radius = .1F, .height = .15F};
+    lc1::ParticleSystem particles{effects};
+    lc1::scene::Scene scene;
+    lc1::TorchEmitter torch{};
+    auto update = [&](float dt, float x) {
+        particles.begin_frame(dt);
+        particles.emit_torch(torch, 1, glm::translate(glm::mat4{1}, glm::vec3{x, 0, 0}));
+        particles.submit(scene, {});
+    };
+    update(0, 0);
+    check(scene.fires().empty(), "equipping waits for game time before ignition");
+    update(.02F, 0);
+    check(!scene.fires().empty() && scene.fires().front().scale == effects.torch.scale,
+          "torch ignition uses the configured volume");
+    update(.02F, .1F);
+    auto const moved = scene.fires().front();
+    check(moved.position == glm::vec3{.1F, .5F, 0} && moved.trail.x < 0,
+          "the flame root follows its tip while the plume trails the motion");
+    update(0, .1F);
+    check(scene.fires().front().trail == moved.trail, "pause preserves the moving plume");
+    update(.1F, .1F);
+    check(glm::length(scene.fires().front().trail) < glm::length(moved.trail),
+          "the plume straightens when the torch stops");
 }
 } // namespace tests
 

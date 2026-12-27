@@ -5,7 +5,7 @@ import mesh_vertex;
 struct SkinJob {
     float *bind;
     float *output;
-    uint *groups;
+    VertexInfluences *influences;
     float *palette;
     uint count;
     uint padding;
@@ -27,7 +27,7 @@ void skinMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     input.uv = float2(src[9], src[10]);
     input.tangent = float4(src[11], src[12], src[13], src[14]);
 
-    VSInput result = skin_vertex(input, job.palette + 12u * job.groups[lane]);
+    VSInput result = skin_vertex(input, job.influences[lane], job.palette);
     float *dst = job.output + 15u * lane;
     for (uint i = 0; i < 3; ++i) {
         dst[i] = result.position[i];

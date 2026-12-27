@@ -45,7 +45,7 @@
 | [势力与执法](../technical-design/character.md#势力关系与战斗-ai) | 已实现 | 通缉及敌对关系会影响交易 |
 | [伐木](../game-design/resources/wood.md#斧头砍伐与倒木) | 已实现 | 野外和预置橡树可砍倒、去枝、分段，拾取三份 Wood，读档保留进度 |
 | [近战](../technical-design/character.md) | 已实现 | 挥砍能命中、扣血并导致死亡 |
-| [玩家建造](../game-design/construction.md#第一版试玩) | 部分实现 | 蓝图放置、交料、木槌施工、队员协作、储物、木墙碰撞、拆除和存读档。村庄经营与城防见[分阶段验收](construction.md#分阶段验收) |
+| [玩家建造](../game-design/construction.md#第一版试玩) | 部分实现 | 蓝图放置、交料、木槌施工、队员协作、储物、木墙与石墙、长风城破墙和修复、拆除和存读档。[城防](../game-design/construction.md#守城与驻防)支持驻军、警报、关门、登墙射击、物资补充、抢修与退守。领地和聚落经营见[分阶段验收](construction.md#分阶段验收) |
 | [城池经营与攻占](../game-design/content.md) | 目标 | 已有城池空间，城内生产、攻占、政权更替和驻军规则待细化 |
 
 ## 聚落生活分批验收

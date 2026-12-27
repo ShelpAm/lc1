@@ -15,8 +15,6 @@ GameInputLayers active_input_contexts(InputModes m)
         add(Unfocused, InputPolicy::Exclusive);
     else if (m.text)
         add(TextInput, InputPolicy::Exclusive);
-    else if (m.modal)
-        add(Modal, InputPolicy::Exclusive);
     else if (m.menu)
         add(Menu, InputPolicy::Exclusive);
     else if (m.inventory)
@@ -122,13 +120,13 @@ std::vector<GameBinding> default_game_bindings()
         {Gameplay, GameAction::Jump, Key::Space},
         {Gameplay, GameAction::ToggleDebugFlight, Key::P},
         {Gameplay, GameAction::Nod, Key::N},
+        {Gameplay, GameAction::ToggleOutfit, Key::U},
         {Gameplay, GameAction::SecondaryAction, Key::MouseRight},
         {Gameplay, GameAction::SwingWeapon, Key::MouseLeft},
         {Gameplay, GameAction::Interact, Key::F},
         {Gameplay, GameAction::Ride, Key::E},
-        {Global, GameAction::QuickSave, Key::F12},
-        {Gameplay, GameAction::ToggleMap, Key::O},
-        {Map, GameAction::ToggleMap, Key::O},
+        {Gameplay, GameAction::ToggleMap, Key::M},
+        {Map, GameAction::ToggleMap, Key::M},
         {Map, GameAction::ToggleMap, Key::Escape},
         {Map, GameAction::SwitchMapView, Key::Tab},
         {Map, GameAction::RecenterMap, Key::Space},
@@ -140,7 +138,7 @@ std::vector<GameBinding> default_game_bindings()
         {Inventory, GameAction::ToggleRelations, Key::R},
         {Global, GameAction::TogglePlayerInfo, Key::B},
         {Global, GameAction::ToggleMenu, Key::Escape},
-        {Gameplay, GameAction::ToggleCameraView, Key::M},
+        {Gameplay, GameAction::ToggleCameraView, Key::O},
         {Gameplay, GameAction::ToggleCameraLock, Key::Y},
         {Oblique, GameAction::RecenterCamera, Key::Space, true},
         {Gameplay, GameAction::CycleLighting, Key::F10},
@@ -153,7 +151,6 @@ std::vector<GameBinding> default_game_bindings()
     bindings.push_back({FormationOrders, GameAction::CancelCommand, Key::Escape, true});
     bindings.push_back({Global, GameAction::ToggleInputDebug, Key::F11});
     bindings.push_back({Menu, GameAction::ToggleMenu, Key::Escape});
-    bindings.push_back({Modal, GameAction::ToggleMenu, Key::Escape});
     bindings.push_back({Inventory, GameAction::TogglePlayerInfo, Key::B});
     bindings.push_back({Inventory, GameAction::ClosePlayerInfo, Key::Escape});
     bindings.push_back({Command, GameAction::CancelCommand, Key::Escape, true});
@@ -161,7 +158,8 @@ std::vector<GameBinding> default_game_bindings()
     bindings.push_back({Command, GameAction::DeploySoldiers, Key::MouseRight, true});
     bindings.push_back({Command, GameAction::Block, Key::F, true});
     bindings.push_back({Dialog, GameAction::Interact, Key::Escape, true});
-    for (auto key : {Key::MouseLeft, Key::MouseRight, Key::G, Key::Tab})
+    bindings.push_back({Dialog, GameAction::AdvanceDialog, Key::Space, true});
+    for (auto key : {Key::MouseLeft, Key::MouseRight, Key::G, Key::Tab, Key::U})
         bindings.push_back({Dialog, GameAction::Block, key, true});
     for (int i = 0; i < 10; ++i) {
         auto key = static_cast<Key>(int(Key::Digit0) + i);

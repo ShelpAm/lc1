@@ -69,7 +69,7 @@ void Renderer::record_particles(CommandBuffer &commands, FrameResources &resourc
         Instance const instance{
             {particle.position, particle.size.x},
             {radiance, particle.mist ? std::min(1.F, mist * particle.opacity) : particle.opacity},
-            {particle.spark ? -particle.size.y : particle.size.y, particle.rotation, 0, 0}};
+            {particle.size.y, particle.rotation, 0, 0}};
         std::memcpy(dst, &instance, sizeof(instance));
         dst += sizeof(instance);
     }

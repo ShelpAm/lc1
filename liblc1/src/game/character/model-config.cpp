@@ -119,8 +119,22 @@ bool ModelMaterialConfig::operator==(ModelMaterialConfig const &other) const
 
 ModelAssetConfig ModelConfig::asset() const
 {
-    return {path.value(),  transform.value(),  material.value(),
-            nodes.value(), animations.value(), first_person_hidden_nodes.value()};
+    ModelAssetConfig result{path.value(),  transform.value(),  material.value(),
+                            nodes.value(), animations.value(), first_person_hidden_nodes.value()};
+    if (result.path.starts_with(resident_prefix) && result.path != "builtin:resident/horse") {
+        auto &m = result.material;
+        if (m.base_color_texture.value().empty())
+            m.base_color_texture = "models/characters/residents/color.jpg";
+        if (m.normal_texture.value().empty())
+            m.normal_texture = "models/characters/residents/normal.jpg";
+        if (m.metallic_roughness_texture.value().empty())
+            m.metallic_roughness_texture = "models/characters/residents/surface.jpg";
+        if (!m.metallic.value())
+            m.metallic = 1.F;
+        if (!m.roughness.value())
+            m.roughness = 1.F;
+    }
+    return result;
 }
 
 bool ModelConfig::operator==(ModelConfig const &other) const

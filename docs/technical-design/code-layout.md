@@ -32,7 +32,7 @@
 | `world/` | `GameWorld` 通过 [marches.cpp](../../liblc1/src/game/world/marches.cpp) 调度远行队伍，管理[首次砍伐后的地图树](../game-design/resources/wood.md#斧头砍伐与倒木)、装配与更新、从运行对象生成存档记录、`WorldPresentation`、可交互对象 |
 | `session/` | `GameSession` 主线程协调、`GameSimulation` 固定步长线程、`Save` 的 YAML 读写、版本迁移和记录校验 |
 | `ui/` | 会话内 ImGui 界面与音乐浏览器 |
-| `debug/` | GPU 测试用 PBR 展示及 demo AI |
+| `debug/` | GPU 测试用 PBR 展示、demo AI 和[十万人试玩](simulation/simulation-lod.md#十万人试玩)的人口生成 |
 | `actions.hpp/.cpp` | 游戏自己的动作、context 和默认绑定；设备层是 `lc1/platform/input.hpp` |
 
 `actions.hpp` 没有单独建目录：它只有一组小接口，但必须和引擎的 `lc1/platform/input.hpp` 明确区分。
@@ -74,9 +74,9 @@
 | `GameClient` | 通过 TCP 提交输入和控制权请求，持有本地大陆、对话目录和收到的快照，按渲染时间采样 |
 | `WorldPresentation` | 读取主线程的 `WorldSnapshot` 和只读大陆和对话目录，拥有地形/角色/武器 GPU 资源、字体、持久 Scene，并拥有 AudioPresentation；更新场景实例、灯光并生成世界文字 |
 | `PlayerView` | 管理视角切换和输入交接，持有相机并分派给当前视角的控制器 |
-| `GameUi` | 菜单、调试面板、保存反馈及屏幕文字；返回命名保存、读档请求和音量变化，由会话执行 |
+| `GameUi` | 菜单、调试面板、角色面板和 HUD。向会话返回玩家命令、退出请求和本地表现设置 |
 | `Soundscape` | 纯 CPU 的环境声音描述与混音规则，给出 clip、位置、gain 和 reference distance；不持有 OpenAL 对象 |
-| `AudioPresentation` | 由 WorldPresentation 持有，拥有 Soundscape、audio context/listener 和循环音源，将逻辑声音状态提交给 OpenAL |
+| `AudioPresentation` | 由 WorldPresentation 持有，拥有 Soundscape、audio context/listener、环境音源和警钟音源，将逻辑声音状态提交给 OpenAL |
 | `MusicBrowser` | 音乐目录、文件浏览 UI、播放状态与音源；借用 `AudioPresentation` 的音频 context |
 | `GameSession` | 读取输入、按焦点/context/ImGui capture 门控、协调各阶段、直接设置窗口标题和光标捕获，并向 Application 提供退出状态和表现数据 |
 
@@ -88,7 +88,7 @@
 | 配置 | 用途 |
 |---|---|
 | [maps.yaml](../../runtime/client/presentation/maps.yaml) | `EnvironmentDefinition` 根据大陆 ID 选择[环境、区域、光源和特效位置](lighting.md#地图环境)，解析地标并保存音源定义 |
-| [effects.yaml](../../runtime/client/presentation/effects.yaml) | `ParticleSystem` 持有火把、炉火和烟雾参数，合并角色与地图粒子后一次提交给 Scene |
+| [effects.yaml](../../runtime/client/presentation/effects.yaml) | `ParticleSystem` 持有火把、炉火和烟雾参数，汇集角色、建筑和地图效果后，分别调用 `Scene::set_fires` 和 `Scene::set_particles` |
 | [items.yaml](../../runtime/client/presentation/items.yaml) | `ItemPresentation` 按资源编号装配[物品模型](resources.md#物品模型)，维护掉落物实例并生成预览 |
 | [buildings.yaml](../../runtime/client/presentation/buildings.yaml) | `BuildingModels` 按地基放置[建筑模型](resources.md#建筑模型)，并装配水车 |
 | [trees.yaml](../../runtime/client/presentation/trees.yaml) | [野外树木](resources.md#野外树木)与砍伐共用站立模型。`TreePresentation` 分别解析倒树、树桩和各段的动画与挂点 |
@@ -99,28 +99,31 @@
 `CharacterPresentation` 选择动画，Scene 统一推进一次，再由角色表现层应用姿态修正、更新装备挂点和手持光源。
 `Environment` 根据 Snapshot 的时间计算日照，不维护时钟。它持有的只读 `EnvironmentDefinition` 比借用音源和区域的 `Soundscape` 长寿。
 
-WorldPresentation 作为世界表现的协调者持有 AudioPresentation，只转交最终相机和音量请求，不实现 OpenAL 操作或混音规则。
-声音的逻辑描述与播放资源分开：Soundscape 根据音源定义和 listener 位置生成 ambience，
-AudioPresentation 负责文件解码、OpenAL source/listener、总音量和资源生命周期。当前声音为会话期固定的循环 emitter，
+WorldPresentation 向 AudioPresentation 转交最终相机、音量和城防警情。
+Soundscape 根据音源定义和 listener 位置生成 ambience，AudioPresentation 负责文件解码、OpenAL source/listener、总音量和资源生命周期。
+循环环境音使用会话期固定的 emitter，
 数量和顺序在 Soundscape 构造后不变；AudioPresentation 按对应顺序持有 source，每帧只更新位置与 gain，不重新加载或开始播放。
 wind 跟随 listener，hammer 与 bell 固定在地图地标；离开村庄时整体淡出。原有音量曲线和混音参数保持不变。
+
+独立的单次警钟由 [maps.yaml](../../runtime/client/presentation/maps.yaml) 的 `alarm` 配置，音效由[村庄音效脚本](../../scripts/generate-village-audio.py)生成。Soundscape 与[城防 HUD](input.md#建造与城防)共用最近警情。该防区有已完工且正在报警的警钟时，在钟架位置播放一次。调查时保持安静；同一警报升级为破墙、退守，或玩家离开再返回，均不重复播放。
+
 source 保持 buffer 存活，并先于 context 销毁；MusicBrowser 也必须先于 AudioPresentation 销毁。
 逻辑描述不进入存档，也不包含尚未实现的脚步或战斗 sound event。
 `tests/soundscape.cpp` 分别验证纯 CPU 混音行为和 OpenAL null backend 的加载、共享 context、播放、停止与重新构造；后者不代表实际听感验证。
 
 `WorldPresentation::update()` 将快照中的角色变换提交给持久 Scene 的渲染实例，玩家是角色集合的一员，不重复追加。返回值沿用 `ContinentView::stream()` 的语义，表示当前焦点的 LOD 和上传是否已完成。游戏正常逐帧推进，固定场景的测试可等待加载完成后再比较视角。
 Application 通过 `GameSession::world()`、`world_presentation()`、`player_view()` 和 `ui()` 的只读引用
-查询各自的数据；`world()` 返回本帧的 `WorldSnapshot`，不暴露模拟线程的世界。快照内容在下一次会话更新时替换。会话负责更新协调、保存及反馈，并提供宽高比设置入口，
+查询各自的数据；`world()` 返回本帧的 `WorldSnapshot`，不暴露模拟线程的世界。快照内容在下一次会话更新时替换。会话协调每帧更新并提供宽高比设置入口，
 不为每个子对象查询重复提供转发方法。
 
 角色与武器的模型、节点和材质由对应 YAML 记录指定，相同配置共享 GPU 资源；
-种子中的 NPC 使用占位模型，玩家使用木桶，玩家和 NPC 的已装备近战武器跟随各自模型的持握挂点，
+玩家和 NPC 的已装备近战武器跟随各自模型的持握挂点，
 素材路径及动画行为见[角色文档](character.md#本地模型试用)。CPU 几何在上传后释放；Scene 为每个角色拥有独立的 `ModelState`；
 `CharacterPresentation` 保存角色 ID 到角色/武器场景实例的关联；`Character` 处理挥砍 intent 并发布攻击序号；
 `CharacterPresentation` 装配模型、设置初始待机动画并提交角色世界变换，Scene 推进动画、查询挂点并展开 DrawItem；角色仍是玩法变换的唯一权威。
 模型与实例的索引及借用约定见[资源文档](resources.md#模型资源与实例)。`scene::Object` 仍可用于其他渲染场景，不再是角色世界姿态的所有者。
 
-CPU 侧的 `game/debug/world-setup.*` 装配示例内容。`game/world/world-setup.hpp` 定义 scenario 的输入数据，供 `GameWorld` 和展示代码引用。
+CPU 侧的 `game/debug/world-setup.*` 装配示例内容。[试玩人口生成](../../liblc1/src/game/debug/population-demo.cpp)仅由带标记的存档启用，使用地图出生点，选角前即可完成。
 `GameWorld` 同时持有可编辑的 `Terrain`。只有 simulation 线程写入，`WorldSnapshot` 共享不可变的地形数据，主线程的相机与 `ContinentView` 使用同一版。
 
 `GameWorld` 直接拥有 `Continent`，按存档标识加载地图，接受可选的出生点相对碰撞体。示例及 ambient controller 由具体 factory 装配 route、arrival radius 和 resume position；不经过 `WorldSetup` / `PatrolSetup` 中间对象。角色与 ambient route 的绑定见[存档格式](save-data.md#会话-sessionyaml)。
@@ -146,7 +149,8 @@ CPU 侧的 `game/debug/world-setup.*` 装配示例内容。`game/world/world-set
 
 ### 玩家建筑
 
-`GameWorld` 持有[动态建筑](construction.md)和施工状态。每个 tick 处理完角色交互后推进施工，通过 `WorldSnapshot` 发布工地、建筑和木槌动作。`WorldPresentation` 按可见范围增减 Scene 实例。
+`GameWorld` 持有[动态建筑](construction.md)和施工状态。每个 tick 在角色调度前更新[警情与值守](construction.md#驻防与警情)，让岗位上的 AI 参与本地移动与战斗。角色交互后推进施工和抢修。
+`WorldSnapshot` 发布工地、建筑、木槌动作和城防状态。`WorldPresentation` 按可见范围增减 Scene 实例。
 
 ## 每帧时序
 
@@ -167,7 +171,7 @@ Application 轮询事件、开始 ImGui 帧，然后调用一次 `GameSession::u
    都读取这一份状态，不访问模拟线程的角色、控制器、队伍或对话对象。
 6. `PlayerView::update_pointer()` 在鼠标门控允许时处理滚轮与边缘平移。斜俯视和第三人称先更新相机，按镜头位置选择树木 LOD。
    `WorldPresentation::update()` 按本帧表现快照与上一帧的模拟时间差推进 Scene 动画，用快照更新角色和武器实例。
-   第一人称用角色快照的眼睛位置选择树木 LOD，等动画完成后再由 `PlayerView::update_camera()` 读取最终 `Eyes` 挂点。
+   第一人称用角色快照的眼睛位置选择树木 LOD，等动画完成后再由 `PlayerView::update_camera()` 读取[稳定后的眼位与朝向](character.md#动画与蒙皮边界)。
    `AudioPresentation` 随后读取最终相机的位置与朝向，更新 listener 和 Soundscape。
 7. `GameUi::update()` 构建 UI 并返回开始、退出及音量请求。主菜单和设置屏蔽玩法输入，世界继续模拟。返回主菜单会释放光标。
    菜单切换后的玩法门控在下一帧生效。
@@ -185,17 +189,18 @@ ImGuiLayer 不启用 ImGui 键盘导航，并显式保留 `io.ConfigNavCaptureKe
 每帧为真，使所有 `GameAction` 都解析为未按下。菜单与面板都由鼠标操作。
 
 所有 ImGui 模块共用 `GameUi` 的界面缩放，默认 130%，可在设置中调整到 100%–200%。
-该系数同时驱动调试面板、音乐浏览器、主菜单、设置、存读档以及人物/背包窗口的字体、
+该系数同时驱动调试面板、音乐浏览器、主菜单、设置以及人物/背包窗口的字体、
 按钮内边距、控件间距、圆角和窗口最小尺寸；样式每次从默认值重建，因此反复调整不会累积舍入误差。
 人物/背包中的固定行高、物品图标和装备槽尺寸随当前字号计算，放大后的标签仍完整落在控件内。
 缩放值在滑块编辑结束或点击重置后写入 `runtime/client/user-settings.yaml`，启动时读取一次；
 它独立于窗口布局和世界存档，缺失时创建并写入默认值，非法值回退到有效范围。
 
+Settings 中的“显示攻击方向”和“显示防御方向”分别保存为同一文件中的 `show_attack_direction` 和 `show_guard_direction`。两项默认开启，旧配置缺少某项时沿用该项默认值，勾选或取消后立即保存。
+
 `GameUi` 在同一文件保存 `language`。旧配置和未知语言默认使用 `en-US`。在 Settings 中切换
 English 或简体中文时立即加载 [locales](../../runtime/client/locales) 下对应语言的 `ui.yaml`，并保留当前缩放。
 `zh-CN` 缺失或结构不完整时回退到 `en-US`，英文文件是必需资源。
-主菜单、设置、存读档、角色与背包、HUD、调试面板和音乐浏览器使用同一份 `Translations`。存读档反馈保留状态和原始详情，
-显示时用 `{0}` 插入存档名或错误详情。ImGui 控件用固定的 `###` 后缀保持 ID。
+主菜单、设置、角色与背包、征途、HUD、调试面板和音乐浏览器使用同一份 `Translations`。ImGui 控件用固定的 `###` 后缀保持 ID。
 
 HUD 与窗口标题按 `大陆 ID.类别.编号` 查找区域、地点和道路的译名，例如 `present.location.2`。未翻译的地名和势力名保留原名。
 角色面板、交互提示、对话和头顶文字共用 `WorldNames`。角色按 ID 和存档原名匹配[默认角色](../../runtime/client/locales/residents.yaml)，匹配后按当前语言的 `world.yaml` 组合职业与姓名。未登记或改过名字的角色保留存档原文，切换控制权不改变角色身份。
@@ -240,10 +245,10 @@ Client 持有模型、音频、字体、表现配置、画质和本地偏好。S
 倍率不变时，工作线程延误按原有截止时间补步，主线程卡顿不会暂停世界；
 若持续算不过来，模拟会落后于现实时间，不承诺跨机器浮点确定性。
 
-每位玩家的输入单独计序，Server 收到后在下一次尚未开始的 tick 消费。`GameClient::send` 返回序号。Server 内的 `Connection::submit` 返回包含最早消费 tick 的 `InputStamp`，用于核对调度。
+每位玩家的输入单独计序，Server 收到后在下一次尚未开始的 tick 消费。输入绑定和换角期间的处理见[玩家与多人模拟](players.md#输入与绑定)。`GameClient::send` 返回序号。Server 内的 `Connection::submit` 返回包含最早消费 tick 的 `InputStamp`，用于核对调度。
 快照包含完成的 `tick`；每个 `PlayerSnapshot` 包含该玩家已消费的最新 `input_sequence` 及对应的 `input_tick`；tick 从会话零开始，
 用于描述本次模拟进度，随快照发送，不写入存档。
-多个渲染帧落在同一 tick 前时，保留最新移动/冲刺/门控状态，累加鼠标位移，
+同一角色的多个渲染帧合并到同一 tick 时，保留最新移动、冲刺和门控状态，累加镜头位移，按[输入约定](input.md)单独保留攻防方向，
 以奇偶合并飞行和趴下切换，合并跳跃、攻击、点头、交互的按下请求及攻击松开请求并保留最后一个对话选项。同一 tick 内同类请求合并成一次；
 一次性输入消费后清空，持续状态保持到新消息到达。装备和卸下是独立的命令。Connection 随输入一起提交命令，simulation 按每位玩家的提交顺序交给 GameWorld 执行一次。空输入保留待执行的装备命令。视角切换清除旧视角累计的观察位移。
 窗口没有可绘制的交换链图像时，Application 只释放当前本地玩家的持续控制输入，其他玩家和世界仍继续模拟。
@@ -270,7 +275,7 @@ Client 保留最近收到的两个不同 tick，从新快照解码完成时开�
 模型、武器挂点、世界文字、光照和相机读取同一份表现姿态；背包、对话、攻击序号及输入确认取最新 tick，
 插值和预测结果不写回模拟或存档。
 
-存档请求在模拟线程完成一步后生成 `SerializedWorld`，主线程等待结果再写盘。
+Server 端调用 `GameSimulation::save_data()` 时，模拟线程在完成一步后生成 `SerializedWorld`。调用方决定是否写盘。当前 [TCP 协议](simulation/network-sync.md)没有存读档请求。
 工作线程异常通过快照查询、输入提交或存档 future 重新抛给主线程，沿既有错误处理路径退出/反馈。
 销毁时请求停止、唤醒并 join，之后才释放世界。`GameSession` 在入口校验渲染帧时间；
 渲染和相机继续使用完整渲染帧时间，模拟时间始终由固定步长产生。
@@ -352,12 +357,13 @@ GPU 渲染和窗口交互需要单独验证。动作枚举、context、默认绑
 队伍区域从世界快照筛选当前玩家带领或加入的队伍，显示队长、普通成员及俘虏；队长用 ★ 标识，
 当前玩家有本地化的身份标识。选择成员后，其余区域读取该角色的数据。
 UI 仅保存队伍、角色及资源的 keyid，不跨帧保存借用指针；选择失效时回退到当前玩家或队伍首位成员。
-`GameUi::update()` 接收一个 `GameUiContext`，在本次调用内借用世界快照、玩家视角、世界表现、窗口、音乐浏览器及存档数据。
+`GameUi::update()` 接收一个 `GameUiContext`，在本次调用内借用世界快照、玩家视角、世界表现、窗口和音乐浏览器。
 UI 按 `PlayerId` 从快照查询玩家状态，并直接读取视角和表现对象的公开接口。
-玩家信息面板依赖 UI 成员状态，保留成员函数；队伍绘制放在 `.cpp` 匿名命名空间。
+`GameUi` 管理菜单和分页状态。[角色与背包](../../liblc1/src/game/ui/inventory-ui.cpp)、[征途](../../liblc1/src/game/ui/campaign-ui.cpp)、[任务笔记](../../liblc1/src/game/ui/journal.cpp)和 [HUD](../../liblc1/src/game/ui/hud.cpp)分别实现。队伍绘制是背包页面内部逻辑。
 
 背包提供全部、装备、道具（货币和材料）三类页签，默认按种类、单件重量、资源 keyid 排序。
 列表显示按物品种类绘制的矢量图标、名称、数量和堆叠总重量，支持滚动、拖动排序；切换分类或角色后恢复默认排序，排序不写入存档。
+列表、悬停提示和详情共用物品图标。三种箭矢按箭头轮廓和尾羽颜色区分。缺少图标时统一显示问号。
 搜索框按物品名称忽略大小写过滤，不修改背包；悬停和右键详情显示放大图标、数量及重量，选中防具或武器时定位对应槽位并显示属性。容量条显示背包重量，单位为 kg。
 装备当前详情默认收起，点击循环部位列表后打开；部位以平滑滑动移到中间，首尾循环保持同一方向，连续点击从当前动画位置继续。
 角色背包显式配置 10 kg 上限，目前不支持拖拽。
@@ -368,7 +374,7 @@ Equip / Unequip 通过会话向模拟线程提交值请求，规则与失败语�
 角色只有主手一个武器槽。UI 从自己的背包发出 `DropRequest`，Connection 将命令交给 simulation 消费，`GameWorld` 以当前角色绑定和背包状态结算。规则见[丢弃与拾取](../game-design/drop-and-pick-up-resource.md#当前实现)。转移和预设操作保持禁用。UI 只读取快照，不直接修改角色配置或背包。
 
 面板打开时 `gameplay_enabled()` 返回 false，暂停玩法输入并释放第一人称鼠标捕获。
-B 的关闭操作不受 ImGui 普通键盘捕获影响，但文本输入、保存／读档窗口期间不会切换面板。
+B 的关闭操作不受 ImGui 普通键盘捕获影响，但编辑文本时不会切换面板。
 
 `GameWorld` 从 Server 目录读取角色动作配置，从武器定义取得攻击时长。
 `Character` 推进攻击进度并控制移动锁与命中窗口；快照携带归一化攻击进度，表现层按该进度采样身体和武器动画。

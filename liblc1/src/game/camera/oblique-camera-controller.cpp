@@ -55,6 +55,18 @@ void ObliqueCameraController::zoom(float scroll)
         std::clamp(view_height_ * std::exp(-scroll * 0.12F), min_view_height_, max_view_height_);
 }
 
+void ObliqueCameraController::frame_player(glm::vec3 position, float height)
+{
+    // The camera aims near the feet. Allow for the head being closer to the lens.
+    auto const span = std::max(default_span, 2.4F * height);
+    if (span == player_span_)
+        return;
+    player_span_ = span;
+    smoothed_view_height_ = view_height_ = std::clamp(span, min_view_height_, max_view_height_);
+    recenter(position);
+    smoothed_center_ = center_;
+}
+
 void ObliqueCameraController::recenter(glm::vec3 player_position)
 {
     center_ = player_position + aim_height;

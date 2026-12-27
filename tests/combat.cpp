@@ -342,12 +342,13 @@ void frontal_guard()
                 resolve_melee(attacker, targets, world);
             };
             auto const health = defender.health().current();
-            defender.execute({.body_yaw = facing ? 180.F : 0.F, .guard = true}, 0, world);
-            check(!defender.blocks_attack(attacker.position(), IncomingAttack::Arrow),
+            defender.execute({.body_yaw = facing ? 180.F : 0.F, .guard = GuardDirection::High}, 0,
+                             world);
+            check(!defender.blocks_arrow(attacker.position()),
                   "a guard without a shield cannot stop an arrow");
             strike();
             if (!facing) {
-                check(defender.health().current() == health - 10 && !defender.guarding(),
+                check(defender.health().current() == health - 10 && !defender.guard(),
                       "a hit from behind bypasses and interrupts the guard");
                 continue;
             }
@@ -362,6 +363,32 @@ void frontal_guard()
     }
 }
 
+void directional_guard()
+{
+    using namespace lc1;
+    Continent world{terrain({})};
+    MeleeWeapon sword{game::sword.keyid, {.attack = 10, .range = 1.5F}};
+    std::array const counters{std::pair{AttackDirection::Left, GuardDirection::Right},
+                              std::pair{AttackDirection::Right, GuardDirection::Left},
+                              std::pair{AttackDirection::Overhead, GuardDirection::High},
+                              std::pair{AttackDirection::Thrust, GuardDirection::Low}};
+    for (auto [attack, required] : counters) {
+        for (auto [other, guard] : counters) {
+            Character attacker{world, {}, config(1, &sword)};
+            Character defender{
+                world, {.position = {0, 0, -1}, .rotation = {0, 180, 0}}, config(2, &sword)};
+            auto const hp = defender.health().current();
+            defender.execute({.guard = guard}, 0, world);
+            attacker.execute({.swing_weapon = true, .attack_direction = attack},
+                             combat::swing_duration, world);
+            std::array targets{&defender};
+            resolve_melee(attacker, targets, world);
+            check(defender.health().current() == (guard == required ? hp : hp - 10),
+                  "only the guard facing the incoming cut or thrust blocks its damage");
+        }
+    }
+}
+
 void shield_guard()
 {
     using namespace lc1;
@@ -369,14 +396,17 @@ void shield_guard()
     Equipment shield{9, EquipmentType::Shield, {}};
     Character defender{world, {}, {.keyid = 1, .equipment = {{EquipmentType::Shield, &shield}}}};
     glm::vec3 const front{0, 0, -1}, flank{1, 0, -1};
-    for (auto attack : {IncomingAttack::Melee, IncomingAttack::Arrow}) {
-        defender.execute({}, 0, world);
-        check(defender.blocks_attack(front, attack) && !defender.blocks_attack(flank, attack),
-              "the resting shield still protects the front");
-        defender.execute({.guard = true}, 0, world);
-        check(defender.blocks_attack(flank, attack) && !defender.blocks_attack(-front, attack),
-              "raising the shield covers an oblique attack but leaves the back exposed");
-    }
+    check(defender.blocks_melee(front, AttackDirection::Thrust) && defender.blocks_arrow(front) &&
+              !defender.blocks_melee(flank, AttackDirection::Thrust) &&
+              !defender.blocks_arrow(flank),
+          "the resting shield still protects the front");
+    defender.execute({.guard = GuardDirection::Low}, 0, world);
+    check(defender.blocks_melee(flank, AttackDirection::Thrust) && defender.blocks_arrow(flank) &&
+              !defender.blocks_melee(-front, AttackDirection::Thrust) &&
+              !defender.blocks_arrow(-front),
+          "raising the shield covers an oblique attack but leaves the back exposed");
+    check(!defender.blocks_melee(front, AttackDirection::Overhead) && defender.blocks_arrow(front),
+          "a low shield guard misses an overhead cut but still catches arrows");
 }
 
 void polymorphic_weapon_use()

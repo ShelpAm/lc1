@@ -7,8 +7,14 @@
 #include <cmath>
 
 namespace lc1::ai {
+Gait charge_gait(Character const &actor, float distance)
+{
+    // Leave part of a full sprint for acceleration and manoeuvring at contact.
+    return distance <= .75F * actor.sprint_range() ? Gait::Sprint : Gait::Run;
+}
+
 CharacterIntent melee(Character const &actor, Character const &target, Weapon const *weapon,
-                      WorldCollision const &collision, CombatResponse response, Gait pursuit,
+                      WorldCollision const &collision, CombatResponse response,
                       MeleeContext context, Character const *leader)
 {
     CharacterIntent intent;
@@ -64,7 +70,8 @@ CharacterIntent melee(Character const &actor, Character const &target, Weapon co
         }
     }
     auto const *held = target.loadout().main_hand();
-    float const enemy_range = held && held->definition().action() == WeaponAction::MeleeAttack
+    float const enemy_range = target.melee().active() ? target.melee().property().range
+                              : held && held->definition().action() == WeaponAction::MeleeAttack
                                   ? held->definition().property().range
                                   : target.unarmed_reach();
     if (!flee && heading == direction && (gap < 2.F || distance < enemy_range + width + .5F)) {
@@ -77,7 +84,7 @@ CharacterIntent melee(Character const &actor, Character const &target, Weapon co
                 best = utility;
             }
         };
-        float const skill = std::min(1.F, context.training + .04F * actor.level().value());
+        float const skill = std::min(1.F, context.training + .2F * actor.level().value());
         float const aggression =
             .4F * actor.morale().courage() +
             (actor.combat_behavior() == CombatBehavior::Aggressive ? .3F : 0.F);
@@ -88,23 +95,44 @@ CharacterIntent melee(Character const &actor, Character const &target, Weapon co
         bool const opening = target.reacting_to_hit() || (phase >= 1 && phase < 2) ||
                              (phase >= 2 && target.attack_recovery() > 0) || facing < 0;
         bool const ready = actor.attack_recovery() <= 0;
-        bool const covered = target.blocks_attack(actor.position(), IncomingAttack::Melee);
         bool const crowded = context.attackers && glm::dot(direction, context.approach) > -.15F;
         bool const mobile = !context.hold_position;
         bool const spear = weapon && weapon->definition().keyid() == game::spear.keyid;
+        auto const right = glm::vec3{-direction.z, 0, direction.x};
+        auto strike = AttackDirection::Thrust;
+        if (!spear && !context.nearby_ally && !context.attackers && mobile) {
+            float const crossing = glm::dot(target.velocity(), right);
+            if (std::abs(crossing) > .5F)
+                strike = crossing > 0 ? AttackDirection::Left : AttackDirection::Right;
+            else if (opening && facing > 0 && distance < range)
+                strike = AttackDirection::Overhead;
+        }
+        bool const covered = target.blocks_melee(actor.position(), strike);
+        bool const shield = actor.loadout().slots().contains(EquipmentType::Shield);
+        bool const guard = shield || !weapon || can_guard(weapon->definition().action());
+        bool const sweep = target.melee().direction() == AttackDirection::Left ||
+                           target.melee().direction() == AttackDirection::Right;
         if (gap > 0 && mobile)
             offer(Action::Close, 1.F + std::min(gap, 1.F));
         // Character resolves the exact cooldown boundary. Queue a strike at low priority
         // while recovering so footwork and defense can still win.
-        if (gap <= 0)
-            offer(Action::Strike,
-                  ready ? 2.F + aggression + (opening ? 1.F + skill : 0.F) - (covered ? 1.F : 0.F)
-                        : .1F);
+        if (gap <= 0) {
+            // Inexperienced fighters are more likely to race an incoming windup.
+            float const rush =
+                threat && (phase < 0 || target.melee().preparing()) ? .3F * (1 - skill) : 0;
+            offer(Action::Strike, ready ? 2.F + aggression + rush + (opening ? 1.F + skill : 0.F) -
+                                              (covered ? 1.F : 0.F)
+                                        : .1F);
+        }
         if (threat) {
-            if (actor.loadout().slots().contains(EquipmentType::Shield))
-                offer(Action::Guard, 4.F + skill);
-            else if (mobile)
-                offer(Action::Dodge, 2.55F + skill + (1.F - actor.morale().value()));
+            if (guard)
+                offer(Action::Guard, 2.1F + skill + (shield ? 1.5F : 0.F));
+            // Stepping off the line is especially valuable against a longer weapon.
+            if (mobile) {
+                float const reach_disadvantage = std::clamp(enemy_range - range, 0.F, 1.F);
+                offer(Action::Dodge, 1.8F + 1.5F * skill + reach_disadvantage +
+                                         (1.F - actor.morale().value()) - (sweep ? .5F : 0.F));
+            }
         }
         if (mobile && !ready && gap < 0 && range > enemy_range &&
             distance < enemy_range + width + .1F)
@@ -114,15 +142,12 @@ CharacterIntent melee(Character const &actor, Character const &target, Weapon co
             !threat)
             offer(Action::Flank, (crowded ? 2.8F : 1.5F) + skill - .5F * std::max(0.F, gap));
 
-        auto const right = glm::vec3{-direction.z, 0, direction.x};
         if (action == Action::Dodge || action == Action::Space || action == Action::Flank) {
             // Alternate successive attackers around the first approach. Keep facing the threat.
             float sign =
                 (context.attackers ? context.attackers : actor.id().value) % 2 ? 1.F : -1.F;
             if (crowded && std::abs(glm::dot(right, context.approach)) > .1F)
                 sign = glm::dot(right, context.approach) > 0 ? 1.F : -1.F;
-            bool const sweep = target.melee().direction() == AttackDirection::Left ||
-                               target.melee().direction() == AttackDirection::Right;
             float advance = gap > 0 ? std::clamp(gap, .5F, 1.F) : std::max(gap, -.3F);
             float lateral = 1.F;
             if (action == Action::Space) {
@@ -137,7 +162,7 @@ CharacterIntent melee(Character const &actor, Character const &target, Weapon co
                 auto const step = glm::normalize(direction * advance + right * (side * lateral));
                 if (!collision.segment_blocked(center, center + step * .8F, width)) {
                     intent.move = {step.x, step.z};
-                    intent.gait = Gait::Run;
+                    intent.gait = action == Action::Dodge ? Gait::Run : Gait::Walk;
                     if (action == Action::Space)
                         intent.remaining_distance = -gap;
                     return intent;
@@ -145,9 +170,16 @@ CharacterIntent melee(Character const &actor, Character const &target, Weapon co
                 if (lateral == 0)
                     break;
             }
-            action = gap > 0 ? Action::Close : ready ? Action::Strike : Action::Wait;
+            action = threat && guard ? Action::Guard
+                     : gap > 0       ? Action::Close
+                     : ready         ? Action::Strike
+                                     : Action::Wait;
         }
-        if (action == Action::Wait || action == Action::Guard)
+        if (action == Action::Guard) {
+            intent.guard = combat::guard_against(target.melee().direction());
+            return intent;
+        }
+        if (action == Action::Wait)
             return intent;
         if (action == Action::Strike) {
             if (glm::dot(direction, actor.body_heading()) <= .95F)
@@ -155,16 +187,7 @@ CharacterIntent melee(Character const &actor, Character const &target, Weapon co
             if (!collision.segment_blocked(center, center + offset, width)) {
                 intent.swing_weapon = true;
                 intent.unarmed = non_melee;
-                intent.attack_direction = AttackDirection::Thrust;
-                if (!spear && !context.nearby_ally && !context.attackers &&
-                    !context.hold_position) {
-                    float const crossing = glm::dot(target.velocity(), right);
-                    if (std::abs(crossing) > .5F)
-                        intent.attack_direction =
-                            crossing > 0 ? AttackDirection::Left : AttackDirection::Right;
-                    else if (opening && facing > 0 && distance < range)
-                        intent.attack_direction = AttackDirection::Overhead;
-                }
+                intent.attack_direction = strike;
                 return intent;
             }
         }
@@ -192,8 +215,17 @@ CharacterIntent melee(Character const &actor, Character const &target, Weapon co
     }
     intent.body_direction = heading;
     intent.move = {heading.x, heading.z};
-    intent.gait = flee ? Gait::Run : pursuit;
-    if (!flee && !blocked && heading == direction)
+    bool const direct = !blocked && heading == direction;
+    float const receding = glm::dot(target.velocity(), direction);
+    // Equal runners never cross a fixed distance threshold. Burst when it buys ground,
+    // leaving a margin for measured velocity near the pursuer's own top speed.
+    bool const chase = direct && target.running() && receding > target.walk_speed() &&
+                       receding < actor.sprint_speed() - .25F;
+    intent.gait = flee             ? Gait::Sprint
+                  : context.charge ? charge_gait(actor, distance)
+                  : chase          ? Gait::Sprint
+                                   : Gait::Run;
+    if (!flee && direct)
         intent.remaining_distance = gap;
     return intent;
 }

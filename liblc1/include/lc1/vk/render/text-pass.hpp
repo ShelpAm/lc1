@@ -46,6 +46,8 @@ struct ScreenTextItem {
     float max_width = 0;
     bool center_x = false;
     glm::vec3 color{1.0F};
+    std::size_t visible_codepoints = std::string_view::npos;
+    float shadow_offset = 0; // Down and right in framebuffer pixels.
 };
 
 // Everything the frame draws as text. One font only: the frame's descriptor heap

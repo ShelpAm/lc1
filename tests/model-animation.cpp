@@ -1,5 +1,6 @@
 #include "lc1/game/character/character-model.hpp"
 #include "lc1/game/character/character.hpp"
+#include "lc1/game/world/character-presentation.hpp"
 #include "lc1/scene/model-state.hpp"
 #include "support/check.hpp"
 #include "support/fixtures.hpp"
@@ -8,6 +9,7 @@
 #include <rfl/yaml.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -134,6 +136,66 @@ void linear_and_independent_playback()
           "stopped instances keep their pose");
 }
 
+void alternate_motion()
+{
+    auto secondary = translation();
+    secondary.node = 1;
+    ModelDefinition const model{0,
+                                {ModelNode{}, {.parent_index = 0}},
+                                {{.name = "Walk", .channels = {translation()}},
+                                 {.name = "AlternateMotion", .channels = {secondary}}}};
+    lc1::CharacterSnapshot actor{};
+    actor.moving = true;
+    lc1::AlternateMotion motion{model};
+    ModelState pose{model};
+    pose.play_animation(0, true, .25F);
+    auto const offset = [&] { return pose.local_transforms()[1].translation.x; };
+    motion.update(pose, actor, 1);
+    check(offset() == 0, "the default layer ignores movement");
+    pose.use_alternate_layer = true;
+    motion.update(pose, actor, 1, true);
+    check(offset() == 0, "mounted travel does not count as walking");
+    motion.update(pose, actor, 1);
+    check(offset() == 2 && pose.playback()->animation == 0 && pose.playback()->time == .25 &&
+              near(pose.local_transforms()[0].translation, {.5F, 0, 0}),
+          "motion samples its own channels and clock without replacing the gait");
+
+    ModelState other{model};
+    other.use_alternate_layer = true;
+    lc1::AlternateMotion other_motion{model};
+    other_motion.update(other, actor, .25F);
+    check(other.local_transforms()[1].translation.x == .5F && offset() == 2,
+          "characters sharing a model respond independently");
+    ModelDefinition const original{
+        0, {ModelNode{}}, {{.name = "Walk", .channels = {translation()}}}};
+    ModelState unmodified{original};
+    unmodified.use_alternate_layer = true;
+    lc1::AlternateMotion{original}.update(unmodified, actor, 1);
+    check(!unmodified.playback() && near(unmodified.local_transforms()[0].translation, {}),
+          "models without the optional clip keep their pose");
+
+    actor.moving = false;
+    motion.update(pose, actor, 1);
+    check(offset() > 0 && offset() < 2, "standing still relaxes the motion more slowly");
+    motion.update(pose, actor, 10);
+    check(offset() == 0, "resting returns to the first key");
+    actor.crouch_amount = .75F;
+    pose.play_animation(0, false, 1.5F);
+    motion.update(pose, actor, 0);
+    check(offset() == 3, "an existing crouch immediately establishes the minimum pose");
+    motion.update(pose, actor, 1);
+    check(offset() == 4, "holding a crouch advances to the last key");
+    pose.use_alternate_layer = false;
+    motion.update(pose, actor, 0);
+    pose.use_alternate_layer = true;
+    actor.crouch_amount = 0;
+    motion.update(pose, actor, 0);
+    check(offset() == 0, "switching back starts at rest");
+    actor.moving = actor.dead = true;
+    motion.update(pose, actor, 1);
+    check(offset() == 0, "dead characters cannot trigger motion");
+}
+
 void steps_and_rotations()
 {
     auto channel = translation();
@@ -234,6 +296,9 @@ void invalid_data_and_atomic_updates()
     rejects([&] { instance.play_animation(0, true, std::numeric_limits<float>::infinity()); });
     rejects([&] { instance.update_animation(-1); });
     rejects([&] { instance.update_animation(std::numeric_limits<float>::quiet_NaN()); });
+    rejects([&] { instance.overlay_animation(1, 0); });
+    rejects([&] { instance.overlay_animation(0, -1); });
+    rejects([&] { instance.overlay_animation(0, std::numeric_limits<float>::quiet_NaN()); });
     check(instance.playback()->time == 0.5 &&
               near(instance.local_transforms()[0].translation, {1, 0, 0}),
           "invalid commands preserve playback and pose");
@@ -246,6 +311,7 @@ void invalid_data_and_atomic_updates()
     scale.play_animation(0, true);
     rejects([&] { scale.play_animation(0, false, 0.5F); });
     rejects([&] { scale.update_animation(0.5F); });
+    rejects([&] { scale.overlay_animation(0, 0.5F); });
     check(scale.playback()->time == 0 && near(scale.local_transforms()[0].scale, {1, 1, 1}),
           "an interpolated singular scale cannot partially commit the pose or time");
 }
@@ -258,17 +324,52 @@ void definition_outlives_geometry()
     }();
     ModelState first{definition};
     ModelState second{definition};
-    first.play_animation(0, true);
-    first.update_animation(1);
+    auto const rest = second.model_matrices();
+    auto const idle = definition.find_animation("Idle").value();
+    first.play_animation(idle, true);
+    first.update_animation(definition.animations()[idle].duration() * .5F);
     check(first.mesh_placements().size() == 2,
           "runtime definition expands meshes after the CPU model has been destroyed");
-    check(!near(first.local_transforms()[1].rotation * glm::vec3{0, 0, -1},
-                second.local_transforms()[1].rotation * glm::vec3{0, 0, -1}),
+    check(first.model_matrices() != rest && second.model_matrices() == rest,
           "animation remains independent after CPU geometry is released");
     first.reset_pose();
-    check(near(first.local_transforms()[1].rotation * glm::vec3{0, 0, -1},
-               second.local_transforms()[1].rotation * glm::vec3{0, 0, -1}),
+    check(first.model_matrices() == rest && second.model_matrices() == rest,
           "reset uses the retained default pose after CPU geometry is released");
+}
+
+void alternate_meshes()
+{
+    ModelDefinition const definition{2,
+                                     {{.mesh_index = 0, .alternate_mesh_index = 1},
+                                      {.parent_index = 0, .transform = {.translation = {0, 1, 0}}},
+                                      {.parent_index = 1, .mesh_index = 0}},
+                                     {{.channels = {translation()}}}};
+    ModelState holding{definition};
+    ModelState const empty{definition};
+    holding.play_animation(0, true, 1);
+    auto const rest = holding.mesh_placements();
+    auto const grip = holding.node_world_matrix(1);
+    holding.use_alternate_meshes = true;
+    auto const drawn = holding.mesh_placements();
+    check(drawn.size() == definition.draw_count() && drawn.size() == 2 && drawn[0].mesh == 1 &&
+              drawn[1].mesh == 0 && empty.mesh_placements()[0].mesh == 0,
+          "only this instance's switchable node changes its mesh and keeps its draw slot");
+    check(drawn[0].model_matrix == rest[0].model_matrix && holding.node_world_matrix(1) == grip,
+          "switching meshes preserves the animated pose and attachment");
+    holding.use_alternate_meshes = false;
+    check(holding.mesh_placements()[0].mesh == 0, "releasing a grip restores the default mesh");
+    rejects([] { ModelDefinition{1, {{.mesh_index = 0, .alternate_mesh_index = 1}}}; });
+    rejects([] { ModelDefinition{1, {{.alternate_mesh_index = 0}}}; });
+    rejects([] {
+        ModelDefinition::Source{std::vector<Mesh>{Mesh{{}, {}}, Mesh{{}, {}}},
+                                {{.mesh_index = 0, .alternate_mesh_index = 1}},
+                                {},
+                                {{.node = 0,
+                                  .skin = {{0}, {glm::mat4{1}}},
+                                  .vertices = {},
+                                  .indices = {},
+                                  .influences = {}}}};
+    });
 }
 
 void mesh_expansion_and_character_content()
@@ -318,34 +419,72 @@ void mesh_expansion_and_character_content()
         }
     check(std::abs(bottom) < 1e-5F && std::abs(top - body.height) < 1e-5F,
           "articulated default pose retains the collision body's dimensions and foot origin");
-    character_instance.play_animation(0, true);
-    character_instance.update_animation(1);
-    check(
-        !near(character_instance.local_transforms()[1].rotation * glm::vec3{0, 0, -1}, {0, 0, -1}),
-        "the shared idle clip changes the head pose");
+}
+
+void idle_breathing()
+{
+    auto const check_idle = [](ModelDefinition const &rig) {
+        ModelState pose{rig};
+        auto const idle = rig.find_animation("Idle").value();
+        auto const eyes = rig.find_node("Eyes").value();
+        auto const duration = rig.animations()[idle].duration();
+        auto const rest = pose.node_world_matrix(eyes);
+        bool breathing = false;
+        for (int i = 0; i <= 32; ++i) {
+            pose.play_animation(idle, false, duration * i / 32);
+            auto const eye = pose.node_world_matrix(eyes);
+            check(near(glm::normalize(glm::vec3{eye[2]}), glm::normalize(glm::vec3{rest[2]})),
+                  "idle breathing keeps the head facing forward");
+            breathing |= !near(glm::vec3{eye[3]}, glm::vec3{rest[3]});
+        }
+        check(breathing && near(glm::vec3{pose.node_world_matrix(eyes)[3]}, glm::vec3{rest[3]}),
+              "the upper body breathes and returns to its resting position");
+    };
+    auto const placeholder = lc1::make_character_model({});
+    auto const resident = lc1::make_resident_model("porter", fixtures);
+    check_idle(placeholder.definition());
+    check_idle(resident.definition());
+}
+
+void check_builtin_surfaces(std::string_view path,
+                            std::filesystem::path const &root = "/nonexistent")
+{
+    lc1::ModelConfig config;
+    config.path = std::string{path};
+    auto const model = lc1::load_configured_model(config, root, lc1::CharacterBody{});
+    check(model.mesh_count() > 0, "builtin geometry must load and have a mesh");
+    for (std::size_t mesh = 0; mesh < model.mesh_count(); ++mesh) {
+        auto const vertices = model.vertices(mesh);
+        auto const indices = model.indices(mesh);
+        check(!vertices.empty() && !indices.empty(), "builtin mesh has drawable geometry");
+        for (auto const &vertex : vertices)
+            check(std::isfinite(vertex.position.x) && std::isfinite(vertex.position.y) &&
+                      std::isfinite(vertex.position.z) &&
+                      std::abs(glm::length(vertex.normal) - 1.0F) < 0.001F,
+                  "builtin vertices have finite positions and unit normals");
+        for (std::size_t i = 0; i < indices.size(); i += 3) {
+            auto const &a = vertices[indices[i]];
+            auto const &b = vertices[indices[i + 1]];
+            auto const &c = vertices[indices[i + 2]];
+            check(glm::dot(glm::cross(b.position - a.position, c.position - a.position),
+                           a.normal + b.normal + c.normal) > 0,
+                  "builtin triangles have area and face outward");
+        }
+    }
 }
 
 void flashlight_content()
 {
-    lc1::ModelConfig config;
-    config.path = "builtin:flashlight";
-    auto const model = lc1::load_configured_model(config, "/nonexistent", lc1::CharacterBody{});
-    check(!model.vertices(0).empty(), "flashlight geometry needs no external asset");
-    for (auto const &vertex : model.vertices(0))
-        check(std::isfinite(vertex.position.x) && std::isfinite(vertex.position.y) &&
-                  std::isfinite(vertex.position.z) &&
-                  std::abs(glm::length(vertex.normal) - 1.0F) < 0.001F,
-              "flashlight vertices have finite positions and unit normals");
-    auto const vertices = model.vertices(0);
-    auto const indices = model.indices(0);
-    for (std::size_t i = 0; i < indices.size(); i += 3) {
-        auto const &a = vertices[indices[i]];
-        auto const &b = vertices[indices[i + 1]];
-        auto const &c = vertices[indices[i + 2]];
-        check(glm::dot(glm::cross(b.position - a.position, c.position - a.position),
-                       a.normal + b.normal + c.normal) > 0,
-              "flashlight triangles face outward");
-    }
+    check_builtin_surfaces("builtin:flashlight");
+}
+
+void builtin_surfaces()
+{
+    for (auto path : {"builtin:resident/horse", "builtin:torch", "builtin:axe", "builtin:pickaxe",
+                      "builtin:shovel", "builtin:shield", "builtin:spear", "builtin:recurve",
+                      "builtin:crossbow", "builtin:broadhead", "builtin:body-armor", "builtin:lamb",
+                      "builtin:grain"})
+        check_builtin_surfaces(path);
 }
 
 void boxing_pose()
@@ -353,13 +492,13 @@ void boxing_pose()
     using lc1::AttackDirection;
     ModelDefinition::Source const rig{
         std::vector<Mesh>{},
-        {{.name = "Spine1"},
-         {.name = "R_Shoulder", .parent_index = 0, .transform = {.translation = {.2F, 1, 0}}},
-         {.name = "R_Elbow", .parent_index = 1, .transform = {.translation = {0, -.3F, 0}}},
-         {.name = "R_Hand", .parent_index = 2, .transform = {.translation = {0, -.3F, 0}}},
-         {.name = "L_Shoulder", .parent_index = 0, .transform = {.translation = {-.2F, 1, 0}}},
-         {.name = "L_Elbow", .parent_index = 4, .transform = {.translation = {0, -.3F, 0}}},
-         {.name = "L_Hand", .parent_index = 5, .transform = {.translation = {0, -.3F, 0}}}}};
+        {{.name = "spine_02"},
+         {.name = "upperarm_r", .parent_index = 0, .transform = {.translation = {.2F, 1, 0}}},
+         {.name = "lowerarm_r", .parent_index = 1, .transform = {.translation = {0, -.3F, 0}}},
+         {.name = "hand_r", .parent_index = 2, .transform = {.translation = {0, -.3F, 0}}},
+         {.name = "upperarm_l", .parent_index = 0, .transform = {.translation = {-.2F, 1, 0}}},
+         {.name = "lowerarm_l", .parent_index = 4, .transform = {.translation = {0, -.3F, 0}}},
+         {.name = "hand_l", .parent_index = 5, .transform = {.translation = {0, -.3F, 0}}}}};
     ModelState pose{rig.definition()};
     auto sample = [&](AttackDirection direction, float phase) {
         std::vector<std::pair<std::size_t, NodeTransform>> saved;
@@ -382,14 +521,214 @@ void boxing_pose()
           "overhand strike descends through the hit window");
     check(near(sample(AttackDirection::Thrust, 2).first, {.2F, .4F, 0}),
           "recovery leaves the sampled base pose intact");
-    auto const resident = lc1::make_resident_model("porter");
+}
+
+void resident_content()
+{
+    for (auto path : {"builtin:resident/merchant/0", "builtin:resident/hunter",
+                      "builtin:resident/baker", "builtin:resident/farmer"})
+        check_builtin_surfaces(path, fixtures);
+    auto const resident = lc1::make_resident_model("porter", fixtures);
     ModelState simple{resident.definition()};
     auto const grip = *resident.definition().find_node("RightHandGrip");
+    auto const right_hand = resident.definition().find_node("hand_r").value();
+    auto const left_hand = resident.definition().find_node("hand_l").value();
+    auto const relaxed = simple.mesh_index(right_hand);
+    auto const left_mesh = simple.mesh_index(left_hand);
+    auto const mount = simple.node_world_matrix(grip);
+    simple.use_alternate_meshes = true;
+    check(relaxed && left_mesh && simple.mesh_index(right_hand) != relaxed &&
+              simple.mesh_index(left_hand) == left_mesh && simple.node_world_matrix(grip) == mount,
+          "a resident closes only the tool hand without moving the mount");
+    simple.use_alternate_meshes = false;
     float const rest = simple.model_matrices()[grip][3].z;
     std::vector<std::pair<std::size_t, NodeTransform>> saved;
-    lc1::apply_punch(simple, AttackDirection::Thrust, 1, saved);
-    check(simple.model_matrices()[grip][3].z < rest,
-          "a single-joint resident arm also punches forward");
+    lc1::apply_punch(simple, lc1::AttackDirection::Thrust, 1, saved);
+    check(simple.model_matrices()[grip][3].z < rest, "a resident punches forward with the grip");
+
+    auto const walk = resident.definition().find_animation("Walk").value();
+    auto const duration = resident.definition().animations()[walk].duration();
+    bool left = false, right = false;
+    for (int i = 0; i < 64; ++i) {
+        simple.play_animation(walk, true, duration * i / 64);
+        glm::vec3 lowest{std::numeric_limits<float>::max()};
+        for (auto const &mesh : simple.mesh_placements())
+            for (auto const &vertex : resident.vertices(mesh.mesh)) {
+                auto const point = mesh.model_matrix * glm::vec4{vertex.position, 1};
+                if (point.y < lowest.y)
+                    lowest = glm::vec3{point};
+            }
+        check(std::abs(lowest.y) < .01F,
+              "a walking resident keeps a sole within 1 cm of the ground");
+        left |= lowest.x < 0;
+        right |= lowest.x > 0;
+    }
+    check(left && right, "each foot supports the resident during a stride");
+}
+
+void directional_gait()
+{
+    auto const resident = lc1::make_resident_model("porter", fixtures);
+    auto const &rig = resident.definition();
+    auto const walk = rig.find_animation("Walk").value();
+    auto const duration = rig.animations()[walk].duration();
+    auto const hips = rig.find_node("Hips").value();
+    auto const torso = rig.find_node("Torso").value();
+    auto const eyes = rig.find_node("Eyes").value();
+    auto const left_ankle = rig.find_node("foot_l").value();
+    auto const right_ankle = rig.find_node("foot_r").value();
+    auto const left_knee = rig.find_node("calf_l").value();
+    auto const right_knee = rig.find_node("calf_r").value();
+    ModelState pose{rig};
+    // A short backward step fits within the clearance already provided by the clip.
+    auto const rest = pose.model_matrices();
+    auto lowered = pose.local_transforms()[hips];
+    lowered.translation.y -= .06F;
+    pose.set_local_transform(hips, lowered);
+    std::vector<std::pair<std::size_t, NodeTransform>> adjustments;
+    lc1::apply_gait_pose(pose, {0, 1}, .8F, 0, adjustments);
+    auto const step = pose.model_matrices();
+    check(near(pose.local_transforms()[hips].translation, lowered.translation),
+          "a reachable backward step does not lower the hips a second time");
+    auto const spacing = step[right_ankle][3].x - step[left_ankle][3].x;
+    check(spacing > 0 && spacing <= rest[right_ankle][3].x - rest[left_ankle][3].x,
+          "backpedalling keeps the feet inside the neutral stance");
+    for (auto ankle : {left_ankle, right_ankle})
+        check(std::abs(step[ankle][3].y - rest[ankle][3].y) < .0001F,
+              "both feet stay grounded at the transfer of weight");
+
+    for (auto input : {glm::vec2{0, -1}, glm::vec2{-1, -1}, glm::vec2{-1, 0}, glm::vec2{-1, 1},
+                       glm::vec2{0, 1}, glm::vec2{1, 1}, glm::vec2{1, 0}, glm::vec2{1, -1}}) {
+        auto const direction = glm::normalize(input);
+        std::array travel{glm::vec2{0}, glm::vec2{0}};
+        glm::vec2 previous{};
+        int support = -1;
+        for (int i = 0; i <= 64; ++i) {
+            pose.play_animation(walk, true, duration * i / 64);
+            std::vector<std::pair<std::size_t, NodeTransform>> saved;
+            auto const look = pose.node_rotation(eyes);
+            auto const chest = pose.node_rotation(torso);
+            lc1::apply_gait_pose(pose, direction, 1.75F * duration, 0.F, saved);
+            auto const across = pose.node_rotation(hips) * glm::vec3{1, 0, 0};
+            if (input.x != 0 && input.y != 0) {
+                float const sign = -input.x * input.y;
+                auto const turn = pose.node_rotation(torso) * glm::inverse(chest);
+                auto const shoulder = turn * glm::vec3{1, 0, 0};
+                check(sign * across.z > .5F && sign * shoulder.z > .25F &&
+                          std::abs(shoulder.z) < std::abs(across.z),
+                      "diagonals turn the pelvis and chest together, with less turn at the "
+                      "shoulders");
+            }
+            check(std::abs(glm::dot(look, pose.node_rotation(eyes))) > .99999F,
+                  "steering keeps the original gaze");
+            auto const matrices = pose.model_matrices();
+            auto const &left = matrices[left_ankle][3];
+            auto const &right = matrices[right_ankle][3];
+            check(glm::dot(across, glm::vec3{right - left}) > 0 &&
+                      glm::dot(across,
+                               glm::vec3{matrices[right_knee][3] - matrices[left_knee][3]}) > 0,
+                  "side steps keep the feet and knees from crossing");
+            // Follow the lower ankle, excluding the instant when weight transfers.
+            int const planted = left.y < right.y ? 0 : 1;
+            auto const &foot = planted == 0 ? left : right;
+            glm::vec2 const position{foot.x, foot.z};
+            if (planted == support)
+                travel[planted] += position - previous;
+            previous = position;
+            support = planted;
+        }
+        // A planted foot moves opposite the body, within its 45-degree direction sector.
+        for (auto const delta : travel)
+            check(glm::dot(-direction, delta) > glm::length(delta) * std::cos(glm::radians(22.5F)),
+                  "both supporting feet track the requested travel direction");
+    }
+}
+
+void gait_foot_placement()
+{
+    ModelDefinition::Source const rig{
+        std::vector<Mesh>{},
+        {{.name = "pelvis", .transform = {.translation = {0, 1.08F, 0}}},
+         {.name = "thigh_l", .parent_index = 0, .transform = {.translation = {-.1F, 0, 0}}},
+         {.name = "calf_l", .parent_index = 1, .transform = {.translation = {0, -.5F, 0}}},
+         {.name = "foot_l", .parent_index = 2, .transform = {.translation = {0, -.5F, 0}}},
+         {.name = "thigh_r", .parent_index = 0, .transform = {.translation = {.1F, 0, 0}}},
+         {.name = "calf_r", .parent_index = 4, .transform = {.translation = {0, -.5F, 0}}},
+         {.name = "foot_r", .parent_index = 5, .transform = {.translation = {0, -.5F, 0}}},
+         {.name = "ball_l", .parent_index = 3, .transform = {.translation = {0, -.05F, -.17F}}}}};
+    ModelState pose{rig.definition()};
+    auto const idle = pose.model_matrices();
+    std::vector<std::pair<std::size_t, NodeTransform>> saved;
+    std::vector<NodeTransform> previous(std::from_range, pose.local_transforms());
+    // The body travelled forward 12 cm. The original planted foot should
+    // be at the same point in the world throughout the transition.
+    previous[0].translation.z = -.12F;
+    lc1::blend_gait(pose, previous, .5F, glm::vec2{0, -.12F}, saved);
+    check(near(pose.model_matrices()[3][3], idle[3][3]),
+          "start preserves the planted foot in world space");
+
+    // Both poses put the ball of the foot at the same height, one with the heel raised.
+    pose.reset_pose();
+    saved.clear();
+    previous.assign_range(pose.local_transforms());
+    auto const tilt = glm::angleAxis(-.45F, glm::vec3{1, 0, 0});
+    auto const pivot = previous[7].translation;
+    previous[0].translation += pivot - tilt * pivot;
+    previous[3].rotation = tilt;
+    lc1::blend_gait(pose, previous, .5F, glm::vec2{}, saved);
+    check(std::abs(pose.model_matrices()[7][3].y - idle[7][3].y) < 1.e-5F,
+          "a heel roll preserves the height of the planted forefoot");
+
+    for (bool left : {true, false}) {
+        pose.reset_pose();
+        saved.clear();
+        previous.assign_range(pose.local_transforms());
+        previous[0].translation.z = .12F;
+        previous[left ? 1 : 4].rotation = glm::angleAxis(.34F, glm::vec3{1, 0, 0});
+        auto const rear = left ? 6 : 3;
+        auto const front = left ? 3 : 6;
+        for (std::size_t i = 0; i < previous.size(); ++i)
+            pose.set_local_transform(i, previous[i]);
+        auto const before = pose.model_matrices();
+        auto const stop = lc1::plan_gait_stop(pose, {0, -1});
+        auto const reverse = lc1::plan_gait_stop(pose, {0, 1});
+        check(stop && stop->left == left && reverse && reverse->left != left,
+              "the leading foot is determined along the direction of travel");
+        auto const settle = [&](float progress) {
+            pose.reset_pose();
+            saved.clear();
+            lc1::blend_gait(pose, previous, progress, glm::vec2{}, saved, stop);
+            return pose.model_matrices();
+        };
+        auto const first = settle(.25F);
+        check(near(first[rear][3], before[rear][3]) && first[front][3].y > idle[front][3].y,
+              "the planted leg supports the body until the leading foot lands");
+        auto const loaded = settle(.55F);
+        auto const &hips = loaded[0][3];
+        auto const &support = loaded[front][3];
+        check(loaded[rear][3].y > idle[rear][3].y &&
+                  std::abs(hips.x - support.x) < std::abs(hips.x - loaded[rear][3].x) &&
+                  std::abs(hips.z - support.z) < std::abs(hips.z - loaded[rear][3].z),
+              "the hips follow the loaded foot both sideways and along the stride");
+        auto const second = settle(.75F);
+        auto const end = settle(1.F);
+        check(near(second[front][3], end[front][3]) && second[rear][3].y > idle[rear][3].y,
+              "only the trailing foot steps in after the weight transfer");
+        check(std::abs(end[front][3].z - before[front][3].z) < 1.e-5F &&
+                  end[rear][3].z < before[rear][3].z && end[rear][3].z > end[front][3].z &&
+                  std::abs(end[rear][3].y - idle[rear][3].y) < 1.e-5F,
+              "the leading foot holds its landing instead of taking a step back");
+        auto const &rest = end[0][3];
+        check((rest.x - end[front][3].x) * (rest.x - end[rear][3].x) < 0 &&
+                  rest.z > end[front][3].z && rest.z < end[rear][3].z,
+              "the hips settle between the two feet after the closing step");
+        pose.reset_pose();
+        saved.clear();
+        lc1::blend_gait(pose, pose.local_transforms(), 1.F, glm::vec2{}, saved, stop);
+        auto const standing = pose.model_matrices();
+        check(near(standing[front][3], end[front][3]) && near(standing[rear][3], end[rear][3]),
+              "idle keeps both footprints after the previous walk pose is discarded");
+    }
 }
 
 void guard_pose()
@@ -397,20 +736,27 @@ void guard_pose()
     // A long forearm and a shoulder set behind the eyes can put a raised grip in the camera.
     ModelDefinition::Source const rig{
         std::vector<Mesh>{},
-        {{.name = "Spine1"},
+        {{.name = "spine_02"},
          {.name = "Eyes", .parent_index = 0, .transform = {.translation = {0, 1.3F, 0}}},
-         {.name = "R_Shoulder", .parent_index = 0, .transform = {.translation = {.45F, 1.1F, .3F}}},
-         {.name = "R_Elbow", .parent_index = 2, .transform = {.translation = {0, -.4F, 0}}},
-         {.name = "R_Hand", .parent_index = 3, .transform = {.translation = {0, -.55F, 0}}}}};
-    ModelState pose{rig.definition()};
-    auto const eyes = pose.model_matrices()[1];
-    std::vector<std::pair<std::size_t, NodeTransform>> saved;
-    lc1::apply_guard(pose, 1, saved);
-    auto const matrices = pose.model_matrices();
-    auto const hand = matrices[4][3];
-    check(matrices[1] == eyes && hand.z < eyes[3].z && hand.y < eyes[3].y &&
-              hand.y > matrices[3][3].y,
-          "the guard raises the grip in front of and below the eyes without turning the camera");
+         {.name = "upperarm_r", .parent_index = 0, .transform = {.translation = {.45F, 1.1F, .3F}}},
+         {.name = "lowerarm_r", .parent_index = 2, .transform = {.translation = {0, -.4F, 0}}},
+         {.name = "hand_r", .parent_index = 3, .transform = {.translation = {0, -.55F, 0}}}}};
+    auto grip = [&](lc1::GuardDirection direction) {
+        ModelState pose{rig.definition()};
+        auto const eyes = pose.model_matrices()[1];
+        std::vector<std::pair<std::size_t, NodeTransform>> saved;
+        lc1::apply_guard(pose, lc1::combat::guard_axis(direction), 1, saved);
+        auto const matrices = pose.model_matrices();
+        auto const hand = matrices[4][3];
+        check(
+            matrices[1] == eyes && hand.z < eyes[3].z && hand.y < eyes[3].y &&
+                hand.y > matrices[3][3].y,
+            "the guard raises the grip in front of and below the eyes without turning the camera");
+        return hand;
+    };
+    using enum lc1::GuardDirection;
+    check(grip(Left).x < grip(Right).x && grip(High).y > grip(Low).y,
+          "the hand moves toward the chosen defense");
 }
 
 void player_nod_clip()

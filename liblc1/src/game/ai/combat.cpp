@@ -203,7 +203,8 @@ AiCharacterController::CombatPlan AiCharacterController::combat(float dt,
     if (!plan.action && chosen.actor) {
         MeleeContext melee{.training = training,
                            .hold_position = hold,
-                           .nearby_ally = view.nearby_ally || (group && group->members.size() > 1)};
+                           .nearby_ally = view.nearby_ally || (group && group->members.size() > 1),
+                           .charge = charge};
         if (auto *slots = chosen.attackers; slots && chosen.response != CombatResponse::Flee) {
             melee.approach = slots->approach;
             melee.attackers = slots->count++;
@@ -213,8 +214,7 @@ AiCharacterController::CombatPlan AiCharacterController::combat(float dt,
         }
         auto const leader =
             chosen.response == CombatResponse::Support ? actor.party()->leader() : std::nullopt;
-        plan.action = ai::melee(actor, *chosen.actor, weapon, collision, chosen.response,
-                                charge ? Gait::Sprint : Gait::Run, melee,
+        plan.action = ai::melee(actor, *chosen.actor, weapon, collision, chosen.response, melee,
                                 leader ? &context_->character(*leader) : nullptr);
     }
     if (hold && plan.action) {

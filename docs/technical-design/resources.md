@@ -7,13 +7,15 @@
   只有渲染线程向 graphics queue 提交。提交后即可替换 Scene 实例，同一队列上的 copy barrier 保证后续绘制能读到新数据。
   每次最多一批上传在途。旧地面、建筑、植被、staging 和 command pool 保留到该批 fence 完成，帧内只轮询，析构时等待未完成的上传和后台任务。
   固定实例由 WorldPresentation 注册。动态地形和建筑由 ContinentView 在同一个 Scene 内增删，切换时借用的 GPU 资产随上传批次退役。见[地形区块](continent.md#地形区块)。
-- 会话装配时，`ModelResources` 按 `ModelAssetConfig` 去重，最多并行导入四份外部角色模型。
-  后台任务持有配置、路径和体型副本。渲染线程按角色装配顺序接收 CPU 数据、加载外部材质贴图并上传 GPU。
-  `[model] imported` 记录后台导入时间，`[model] ready` 记录渲染线程等待和装配耗时，两者可能重叠。
+- `ModelResources` 进场时只同步准备当前玩家的角色模型和共用的临时模型。其他角色由 [CharacterPresentation](#持久渲染场景) 根据距离请求。场景物品和地形仍按各自的规则装配。
+  每批选择距离最近的至多四种未加载资产，同一 `ModelAssetConfig` 合并请求。没有路径的程序模型还需匹配原始体型。
+  Worker 持有配置和体型副本，借用 Device 和已就绪的纹理，读取 GLB 及外部贴图，在独立 command pool 内录制网格、蒙皮、纹理和 mipmap 上传。它不操作 Scene、graphics queue 或主线程的资源缓存。
+  渲染线程用零超时轮询任务，提交整批命令，等后续帧确认 fence 完成才将资源转入会话缓存。任务和上传共用一个批次额度，下一批按最新位置重新选择。
+  `[model] prepared` 记录资产准备时间，不包含批次提交后的 GPU 执行。退出会话时等待在途上传及 Worker 结束，随后释放资源。
 - `TreePresentation` 根据当前砍伐阶段选择站立、倒下或树桩模型，只在去枝后加载尚未分离的树段。
   首次使用时同步加载和解析动画与挂点，已加载的 GPU 资产由会话共享，切换阶段只替换对应的 Scene 实例。
 - CPU 资源按类型加载，GPU 资源接收对应的 CPU 数据并完成上传，例如 `GpuTexture` 接收 `Image`、
-  `GpuFont` 接收 `GlyphAtlas`。GPU 资源由表现对象持有，除上述地形 streaming 外均在渲染线程构造。
+  `GpuFont` 接收 `GlyphAtlas`。GPU 资源由表现对象持有，地形和角色 streaming 在 Worker 构造待提交资源，其余由渲染线程构造。
 - 存档与材质配置中的路径按 UTF-8 保存；进入 `std::filesystem` 前统一经 `path_from_utf8()`
   转换，避免 Windows 使用 ANSI 代码页解释中文资源名。
 - 销毁资源前，必须停止使用相关借用，并等待使用它的 GPU 工作完成。RAII 销毁本身不等待 GPU。
@@ -47,8 +49,26 @@ AVIF、BMP、TIFF、ICO 和 SVG 图片交给 Git LFS（扩展名不区分大小�
 更换机器前安装 Git LFS，已有工作区使用 `git lfs install` 和 `git lfs pull` 补齐资源。
 
 本次接入不重写历史：既有文档图片从新提交开始使用 LFS，旧提交中的普通 Git blob 保留。
-原始资源与运行时派生资源一并跟踪；修改兰博原始 GLB 后需执行 `scripts/prepare-rumble.py`，
-将原文件、派生 GLB 和贴图在同一提交中更新。CI 在检出后下载测试所需的 LFS 文件。
+原始资源与运行时派生资源一并跟踪。修改角色 GLB 时，一并更新对应的 [`.glb.clips` 清单](#模型资源与实例)。
+CI 在检出后下载测试所需的 LFS 文件。
+
+[`knight.glb`](../../runtime/client/assets/models/characters/runtime/knight.glb) 是 Knight 和 Bandit 共用动作的源文件。编辑 Sprint 时同时检查骨盆轨迹、脚掌着地和起停片段的衔接。更新后在仓库根目录运行 `python3 tools/assets/bandit_motion.py`，按骨架比例将共用片段同步到 Bandit 并更新其清单。Bandit 自己的 Idle 保留。
+
+## 居民模型
+
+[`builtin:resident/<职业>/<编号>`](character.md#聚落居民) 把 [residents](../../runtime/client/assets/models/characters/residents/) 中的静态 GLB 接到 `Head` 节点。动作由职业模型生成，头模没有独立的动画片段。
+`ModelConfig::asset()` 为居民补齐未指定的 base color、normal 和 metallic-roughness 贴图。所有职业复用同一套 4 × 4 atlas，前三行按编号放置头部，最后一行依次放置亚麻、皮革、金属和手部贴图。手部格按三列四行排列，依照头模编号匹配脸颊肤色。马匹保留独立材质。
+
+[生成脚本](../../tools/assets/residents.py) 从 [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) 的 [GLB 转换版](https://huggingface.co/datasets/rxr1/rocketbox-avatars-glb) 提取头模、手部和贴图，随资源保留 [MIT 许可](../../runtime/client/assets/models/characters/licenses/Rocketbox-MIT.txt)。
+亚麻和皮革来自 Poly Haven 的 [Rough Linen](https://polyhaven.com/a/rough_linen) 和 [Fabric Leather 01](https://polyhaven.com/a/fabric_leather_01)（CC0）。金属取自 `runtime/villager.glb` 的 `Darkened_iron`。
+
+`hands.glb` 存放由同一只右手生成的放松和握持两个静态 mesh。生成时将手指弯向直径 38 mm 的参考握柄，运行时镜像放松姿态得到左手。右手节点通过[实例的备用网格](#模型资源与实例)切换姿态。
+
+在仓库根目录运行以下命令可重新生成资源。首次运行下载缺少的源文件，之后可以复用本地缓存。游戏运行时只读取生成结果。
+
+```sh
+uv run --python 3.12 --with numpy --with pillow --with meshoptimizer==0.2.30a0 tools/assets/residents.py ~/.cache/lc1/residents
+```
 
 ## 建筑模型
 
@@ -56,6 +76,10 @@ AVIF、BMP、TIFF、ICO 和 SVG 图片交给 Git LFS（扩展名不区分大小�
 `BuildingModels` 按地基边界、朝向和檐高放置实例。模型正面为局部 +Z，墙体在 XZ 平面覆盖单位方形，底部为 Y=0。
 `Roof` 从 Y=1 的檐口起算，按屋脊高度独立缩放。`Door` 的原点随正立面移动，门框、门扇和店铺门廊以米建模，
 节点抵消整栋楼的缩放。水车使用 `MillWheel` 锚点。建筑碰撞与坍塌见[建筑支撑](continent.md#建筑支撑)。
+
+`BuildingLibrary` 为静态建筑与[石墙工地](construction.md#显示与验证)共享一份模型目录。城防模型以米为单位，原点在底面中心。墙身沿局部 X 缩放到工地长度，垛口位置取自同一段墙的碰撞盒。[layout.cpp](../../liblc1/src/game/continent/layout.cpp) 中的 `GateArch` 标记固定石拱，附属 Block 标记为 `Part`。箭塔、闸门、登城梯和其他军事设施由 `BuildSite` 实例化，按开闭与警情更新闸板、钟体和火光。模型由 [village.py](../../tools/assets/village.py) 生成。
+
+墙顶、箭塔平台和登城梯最后一级共用 8 m 的行走高度。水平铺面在各自的占地边界对接，石檐只在铺面下方外挑，避免相邻模型的共面三角形产生 Z-fighting。修改城防模型后用 `runtime_data.wall_walk_joints` 检查铺面与碰撞边界。
 
 在安装 NumPy 的 Python 环境下运行 `python tools/assets/village.py` 可从仓库内的 Modular Village ZIP 重建模型和 YAML。重建贴图另需 Pillow，运行 `python tools/assets/village_materials.py <缓存目录>` 从 Poly Haven 获取原始贴图。正常构建直接读取 Git LFS 中的生成资源。
 
@@ -108,11 +132,16 @@ Scene 不拥有 GPU 资产，也不认识角色等玩法类型。
 `Character` 和 `Weapon` 不保存模型实例借用，模拟线程不访问 Scene。
 `CharacterPresentation` 按角色 ID 保存角色/武器实例关联，从主线程快照单向提交姿态，
 并在攻击序号变化时播放武器动作。Scene 继续独占实例，GPU 资源与材质仍由表现层拥有。
-角色在观察者周围 500 m 内显示，520 m 内预取，超过 550 m 时移除场景中的角色、装备和灯光。每帧按 ID 对齐活动实例与完整名册。远处角色的面板预览在独立场景中按需装配，不改变世界可见集合。
+角色的显示距离取 500 m 和该角色站立身高三倍中的较大值。模型实例在显示距离外 20 m 内装配，超过显示距离 50 m 后移除。
+预取在装配距离上加上观察者朝该角色方向两秒的水平行程，上限为额外 500 m。只预取资源，不提前创建远处角色实例。
+
+角色进入显示范围时若资源尚未就绪，Scene 用共用的临时模型跟随当前身高、位置与朝向。正式模型就绪后按最新快照接入动画、挂点和装备。角色在加载中离开显示范围会立即移除临时实例。
+远处角色的面板预览共用同一加载队列，在独立场景中按需装配，不改变世界可见集合。
+`WorldPresentation::update` 在地形和本帧请求的角色模型都就绪后返回 true。交互帧始终继续绘制，离屏采集可据此等待。
 GPU 资产保留至会话结束，以供尚在执行的帧读取。物品定义在会话内固定，主手关联可随快照切换。
 Scene 的 `Model` 从同一资产初始化姿态并取得 GPU 网格，表现层将世界矩阵与显示标记写入 `Model::state`。
 `visible` 控制整个实例是否提交；`view_visible`、`use_view_indices` 与节点掩码只控制相机光栅绘制，仍提交完整投影几何。
-大陆静态网格另带局部包围盒。视锥外区块跳过主视图与阴影接收面光栅绘制，保留稳定绘制编号与完整 TLAS／DDGI 几何。
+大陆静态网格另带局部包围盒。视锥外区块跳过主视图与阴影接收面光栅绘制，保留稳定绘制编号与完整的阴影和 DDGI 几何。只有水面使用 TLAS 时按[水面射线范围](lighting.md#透明水面)筛选。
 蒙皮的可选 `view_index_count` 表示身体索引前缀；DrawItem 的同名字段为空时绘制全部，为零时只保留阴影/GI。
 索引范围在资产构造与渲染输入入口校验；颜色和阴影接收面光栅通道读取相同前缀，TLAS/BLAS 和 DDGI 使用完整索引。
 切换相机可见性会使阴影时间历史失效，帧容量不变。上述借用在条目删除前必须存活且不移动。
@@ -179,22 +208,26 @@ OBJ、程序化顶点/索引构造生成一个引用网格 0 的单位根节点�
 `ModelDefinition` 拥有只读 `AnimationClip` 和通道。通道按节点索引驱动平移、四元数旋转或缩放，
 当前支持 STEP 和 LINEAR；旋转 LINEAR 使用归一化四元数的最短弧球面插值。
 构造模型时校验目标、严格递增的非负有限时间、值类型、关键帧数量和数值；
-同一片段不能重复写同一节点的同一属性。CUBICSPLINE 和动画混合尚未实现；骨骼蒙皮见下文。
+同一片段不能重复写同一节点的同一属性。尚不支持 CUBICSPLINE，骨骼蒙皮见下文。
 
 `ModelState::play_animation()` 必须显式指定是否循环，从默认姿态开始播放指定片段；播放索引、秒数和循环标记
 保存在独立的 `AnimationPlayback` 中。片段时长为所有通道最后关键帧时间的最大值，通道范围外保持首/末值；
 循环按整个片段时长取模，单次播放在末尾保持，零时长片段保持唯一关键帧。
 可选的 `start_seconds` 按同一规则确定首帧。受模拟时间驱动的动作只采样一次，后续更新仍使用实例播放速率。
 更新要求有限且非负的时间，零时间仍可重新采样；`reset_pose()` 停止播放并恢复默认姿态。
+`ModelState::overlay_animation()` 按指定秒数覆盖当前姿态中该 clip 写入的通道，保留其他通道和主动画的播放进度。
+角色备用层的触发规则见[动画与蒙皮边界](character.md#动画与蒙皮边界)。
 采样在候选姿态上完成，验证后才提交姿态与播放时间；无效输入或插值产生奇异变换时保留旧状态。
 
 `ModelState::mesh_placements()` 为每个带网格的节点生成网格索引及最终世界矩阵，
 跳过纯挂点，重复网格引用分别输出。输出的 `MeshPlacement` 是本次计算的值，不持有 GPU 资源。
-共享定义 `draw_count()` 统计带网格节点数，而不是唯一网格数。
+带默认网格的静态节点可指定 `alternate_mesh_index`。实例启用 `use_alternate_meshes` 时，
+`ModelState::mesh_index(node)` 为这些节点选择备用网格。其余节点保留原状，蒙皮节点不支持切换。
+同一节点的两套网格共用节点姿态和挂点，切换时共享定义的 `draw_count()` 仍按带网格节点数计算。
 `find_node(name)` 返回首个同名节点索引，找不到时返回空；挂点使用稳定索引查询。
 `node_world_matrix(index)` 同样支持无网格节点，显式拒绝越界索引或非法最终矩阵。
-占位角色的 `Eyes` 节点挂在头部下；表现层保存挂点索引，在动画更新后向 Scene 查询，
-把眼睛世界变换（位置与旋转）交给第一人称相机。
+占位角色的 `Eyes` 节点挂在头部下。表现层保存挂点索引和静止姿势下的变换，在动画更新后向 Scene 查询挂点，
+按[第一人称规则](character.md#动画与蒙皮边界)计算相机眼位与朝向。
 
 GLB 导入按 primitive 保留 PBR 材质和对应的内嵌贴图，从 `bufferView` 解码 RGBA8，使用 `TEXCOORD_0`。
 `GpuModel` 按图片索引和色彩空间共享 GPU 纹理，`Scene` 按网格选材质。程序装配仍可通过
@@ -213,24 +246,28 @@ Simulation 不读取 GLB 或 `.glb.clips`。Client 用实际模型的 clip 时�
 ```sh
 cmake --build build/linux-x86_64/Release --target lc1_export_animation
 . build/linux-x86_64/Release/generators/conanrun.sh
-build/linux-x86_64/Release/lc1_export_animation runtime/client/assets/models/rumble/rumble.glb
-build/linux-x86_64/Release/lc1_export_animation --check runtime/client/assets/models/rumble/rumble.glb
+build/linux-x86_64/Release/lc1_export_animation runtime/client/assets/models/characters/runtime/villager.glb
+build/linux-x86_64/Release/lc1_export_animation --check runtime/client/assets/models/characters/runtime/villager.glb
 ```
 
-同一路径与相同 `animation_bindings` 复用解析后的 motion profile，角色各自保存播放进度。
+角色各自保存播放进度，按 [`model.motion_profile`](save-data.md#角色与武器的-model) 选择骨架动作。
 显式 nodes 替换了文件中的层级，使用记录自身的 clips，不按文件路径共享。
 
-占位几何另外按身体尺寸区分，YAML 外部贴图按规范路径和色彩空间共享，并逐槽覆盖 GLB 贴图。
+占位几何另外按[原始站立尺寸](character.md#角色比例调整)区分，YAML 外部贴图按规范路径和色彩空间共享，并逐槽覆盖 GLB 贴图。
 刚性模型的 CPU 几何在 GpuModel 构造返回前释放；蒙皮资产保留绑定姿态几何和权重；
 在 Scene 中为每个角色创建独立 `ModelState`，游戏层只保存借用指针。
-占位内容由 `make_character_model()` 构造，身体和头部是两个网格节点，共享定义中有头部左右转动的 `Idle` 和双次点头的 `Nod`；
+占位内容由 `make_character_model()` 构造，身体和头部是两个网格节点，共享定义中有[待机呼吸和主动点头](character.md#动画与蒙皮边界)；
 角色与武器的模型路径、节点、局部变换、材质及动画字段见[模型配置](save-data.md#角色与武器的-model)，
 占位角色保留 `Nod`，配置了待机片段的角色使用独立相位的循环动画。角色世界位置从 `WorldSnapshot` 读取，更新末尾将角色世界矩阵提交给 Scene。
 帧容量按每个角色实际展开的绘制项数量计算并检查 uint32 上限。
 角色可配置待机、移动、身体攻击、死亡与点头动作片段；移动根据表现位置变化切换，单次动作结束后回到移动或待机。动画不驱动 gameplay 位移（无 root motion）；表现时间与渲染帧一致；固定模拟与线程交换见[代码边界](code-layout.md#固定步长模拟与线程交换)。
 
 `ModelDefinition::load_from_file()` 支持 OBJ、glTF 和 GLB。glTF 导入默认场景（未指定时选第一个场景）；
-没有 scene 时推导所有根节点。只导入选中场景的节点及其动画通道，按父先子后重排并重映射动画目标。
+没有 scene 时推导所有根节点。默认只导入选中场景的节点及其动画通道，按父先子后重排并重映射动画目标。
+若默认 scene 的 `extras.lc1_alternate_scene` 指向另一个 scene 的整数索引，导入器合并两者的根节点。
+同一个根节点只导入一次，共用骨架、挂点和动画。独有根节点的子树（含各 primitive）随实例的
+`ModelState::use_alternate_layer` 切换，初始显示默认层。未选中的网格不参与 skinning、绘制和光线查询。
+两层都计入帧容量，切换时保留动画播放进度。
 共享网格不重复存储；每个 primitive 形成独立网格，多 primitive 节点通过单位子节点展开。
 相邻的平面着色 primitive 可复用同一组 accessor 的解码结果。带法线的索引网格在校验后只保留引用到的顶点，
 同步重排权重和索引，保留三角形顺序。配置角色层级时转移导入数据的所有权，避免复制整份几何和动画。
@@ -254,7 +291,7 @@ CUBICSPLINE、morph 和额外权重组（如 JOINTS_1）明确报错，不产生
 刚性 mesh 使用上传时的边界，蒙皮 mesh 在 GPU 路径使用按关节变换后的保守包围盒，在 CPU 路径使用实际顶点边界。水面的顶点由 shader 移动，仍使用水面页边界。
 这些检查只设置 `outside_view`，阴影、DDGI 和水面反射所需的离屏 caster 仍保留完整几何。
 
-Scene 按 model entry 缓存最近一次 skinning 的模型空间矩阵与不可变结果（GPU 用的分组变换表或 CPU 的顶点）。模式、GPU asset identity
+Scene 按 model entry 缓存最近一次 skinning 的模型空间矩阵与不可变结果（GPU 用的 joint palette 或 CPU 的顶点）。模式、所选层、GPU asset identity
 及矩阵完全一致时复用结果；世界平移/旋转不属于 skinning cache key，仍在 draw 的 model matrix 中处理。
 姿态或 asset 改变时生成新结果，旧 DrawItem 的 shared ownership 保证已提交 snapshot 不受修改。
 缓存随 scene entry 删除而释放；frame snapshot 可继续持有 CPU 顶点，GPU borrow 生命周期规则不变。
@@ -276,18 +313,18 @@ GLB/glTF 支持一个顶点最多四个关节的线性混合蒙皮。加载器�
 `ModelDefinition::Source` 保存经过校验的 `SkinnedMesh`：网格节点、关节调色板、逆绑定矩阵、绑定顶点、索引和权重。
 `GpuModel` 对蒙皮资产额外保留这些 CPU 数据；刚性资产继续在上传后释放 CPU 几何。
 `ModelState` 使用独立的节点动画姿态，在 CPU 计算
-`inverse(mesh_node) × joint_node × inverse_bind`，每组不同的关节索引和权重只混合、校验一次。
+`inverse(mesh_node) × joint_node × inverse_bind`，GPU 路径在提交前对每种不同的关节索引与权重组合检查一次混合矩阵的可逆性。
 每次 Scene 绘制展开只计算一次实例的模型空间累计矩阵，网格实例与所有蒙皮网格共用这份局部快照，
 `ModelState` 不缓存模型空间矩阵；Scene 按上述规则复用相同姿态的蒙皮结果。蒙皮调色板仅保留参与顶点变换的前三行，混合时跳过零权重。
 法线方向由混合线性变换的余因子矩阵与行列式符号计算，归一化后等价于逆转置，复用余因子避免再次求逆。
 切线重新正交化并保留镜像手性。零缩放和奇异变换继续明确失败，不降低现有可逆变换约束。
 
 `Scene::draws()` 默认生成 CPU 顶点快照，用于数值参考和显式 CPU 查询。`Renderer` 请求 `Skinning::Compute`。
-`GpuModel` 为每个绑定顶点上传一个 32 位变换组索引，复制屏障覆盖顶点和计算着色器。
+`GpuModel` 为每个绑定顶点一次性上传四个 32 位关节索引和四个 float 权重，复制屏障覆盖顶点和计算着色器。
 绑定几何与源网格一致时复用已上传的网格。手工构造的绑定如果使用不同顶点或拓扑，则单独上传。
 按关节收集有非零权重的 bind-space AABB；每帧用当前 palette 变换这些 AABB 并取并集，
-利用非负归一化权重覆盖混合位置。按绑定去重的权重组合仍在 CPU 检查奇异变换。
-`DrawItem` 共享不可变的分组变换表，借用的静态 GPU 数据由资产持有直至 GPU 完成。
+利用非负归一化权重覆盖混合位置。
+`DrawItem` 共享不可变的 joint palette，借用的静态 GPU 数据由资产持有直至 GPU 完成。
 
 单关节刚性部件可直接使用原网格。要求绑定顶点和索引与源网格一致，全部顶点以相同的单位权重跟随同一关节，
 且局部变换保持朝向、没有剪切或非均匀缩放。此时 mesh 节点矩阵与 palette 中的逆矩阵抵消，
@@ -300,9 +337,10 @@ Renderer 在每个 FrameResources 内独立拥有参数缓冲、动态顶点缓�
 地形加载或实例增减改变 draw 顺序时，当前帧槽按相同 skin binding 重新分配已有资源，保留对应的索引拓扑。
 同一帧内，同一个 SkinnedMesh 绑定、mesh 节点及参与非零权重的关节的模型空间矩阵逐位相同时，共用一次变形和一个 BLAS。
 实例的 world transform、材质、draw ID 和 TLAS instance 保持独立。姿态分离后各自更新，原有快照保持有效。
-`Skinned geometry` 集中上传分组变换。纯光栅帧由顶点着色器直接变形，跳过视锥外及相机隐藏的绘制。
-阴影、DDGI 或可见水面需要射线查询时，Compute 通过同一变换函数写入帧槽顶点缓冲，
+`Skinned geometry` 集中上传本帧需要更新的 joint palette。每个关节占 48 字节，shader 按顶点权重混合关节矩阵。纯光栅帧由顶点着色器直接变形，跳过视锥外及相机隐藏的绘制。
+启用阴影、使用 DDGI 或水面射线可能命中蒙皮网格时，Compute 通过同一变换函数写入帧槽顶点缓冲，
 再批量构建或更新 BLAS，随后更新 TLAS。详见 [Shader objects](shader-objects.md)。
+水面只需查询静态几何时，角色沿用 vertex shader 蒙皮，当前帧槽释放动态几何和对应的 BLAS。
 每个动态 mesh 在各帧槽首次需要 ray query 时以 `ALLOW_UPDATE | PreferFastBuild` 构建 BLAS，之后用 in-place `UPDATE`；
 vertex/index format、顶点数、triangle 数和 index buffer 保持不变，rasterization 与 ray query 使用完整原始几何。
 任务表与 palette 的参数缓冲请求 VMA 的顺序 host write 和持久映射。可映射时在 frame slot fence 完成后直接写入，
@@ -312,23 +350,12 @@ vertex/index format、顶点数、triangle 数和 index buffer 保持不变，ra
 光栅、ray-query 阴影和 DDGI 读取相同的变形几何，不使用绑定姿态阴影，也不逐帧等待队列空闲。
 阴影历史使用原始资产身份，避免不同帧槽缓冲导致全场景拓扑失效；变形接收面本身拒绝历史。
 角色 BLAS 更新沿用初次构建时的 flags，静态几何仍以追踪性能优先。
-尚无动画混合或 root motion。
 
-兰博接入资源由 `python scripts/prepare-rumble.py` 从原始 `models/rumble/source.glb` 生成；
-保留内嵌材质、骨架、权重与所选的待机、跑步、攻击、死亡和玩笑动画。
-透明护盾和使用零缩放切换可见性的其他片段属于尚未实现的特效路径，不纳入人物变体；原文件不修改。
-`runtime/server/saves/01` 和 `blacksmith` 中 lc 使用该变体；已有存档保留自己的外观配置，不自动迁移。
-
-基础永恩和北极星使者彗直接使用各自目录下的 `source.glb`，保留原始 UV 和内嵌贴图。
-铁匠使用 `models/western-yone/western-yone.glb`。`python scripts/prepare-yone.py western-yone`
-从同目录的 `source.glb` 生成，保留原始 UV、内嵌贴图与兼容可逆变换约束的动画。
-旧图集版 GLB 和 PNG 保留原路径，供已有 checkpoint 引用。永恩的旧图集可用 `prepare-yone.py` 的
-`--legacy-atlas` 重建，彗的旧图集可用 `prepare-winterblessed-hwei.py` 重建。
-
-集市摊贩（6 号）与村民（12 号）共用 `models/characters/runtime/villager.glb`。
+角色的步态混合、动作绑定与挂点见[动画与蒙皮边界](character.md#动画与蒙皮边界)。
+已有存档保留各自的 [`model` 配置](save-data.md#角色与武器的-model)。删除旧资源前，需同步更新这些存档中的路径、挂点和动作绑定。
 
 CPU 导入测试覆盖权重混合、逆绑定矩阵、网格局部空间、独立实例和非法绑定；
-可额外执行 `lc1_model_loading_tests <rumble.glb>` 逐段采样真实资源。
+在构建目录可执行 `./lc1_model_loading_tests runtime/client/assets/models/characters/runtime/villager.glb` 逐段采样真实资源。
 GPU `lc1_pbr_tests --player-models` 覆盖真实模型的变形绘制、帧槽一致性及生产装配路径。
 
 `lc1_model_tests` 在无窗口、无 Vulkan 设备的情况下验证父子变换、实例隔离、非法拓扑和导入校正。
@@ -357,7 +384,8 @@ GPU 目标 `lc1_pbr_tests` 增加共享网格的多节点动画回读，检查�
 `GpuMesh` 上传静态顶点、更新帧槽蒙皮顶点时同时保留局部空间包围盒，不保留整份静态 CPU 顶点。
 人物面板用各网格包围盒与当前节点变换计算人物及装备的整体范围，自动取景；预览资产仍借用原有 GPU 模型。
 
-静态 mesh 的 BLAS 延迟到首个 ray-query consumer 录制时构建。阴影和 DDGI 都关闭且没有可见水面时，
+静态 mesh 的 BLAS 延迟到首个 ray-query consumer 录制时构建。共享 mesh 只加入一次，分批并行构建，
+批间用 barrier 复用 scratch，全部完成后再构建 TLAS。阴影和 DDGI 都关闭且没有可见水面时，
 当前帧槽释放动态蒙皮网格及其 BLAS、TLAS 和 scratch，静态 BLAS 仍随资产存活。设置与 pass 依赖见
 [RenderGraph](render-graph.md#graphics-settings)。
 

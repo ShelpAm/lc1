@@ -23,6 +23,7 @@ void MeleeAttack::restore(MeleeProgress const &saved, WeaponProperty property)
     duration_ = std::max(property.attack_duration, clip_duration_);
     elapsed_ = saved.elapsed;
     contacts_.mounts = saved.mount_victims.value();
+    contacts_.struck_wall = saved.struck_wall.value();
     for (auto id : saved.victims)
         contacts_.characters.push_back({id});
 }
@@ -33,6 +34,7 @@ std::optional<MeleeProgress> MeleeAttack::checkpoint() const
         return {};
     MeleeProgress state{elapsed_, unarmed_, {}, direction_};
     state.mount_victims = contacts_.mounts;
+    state.struck_wall = contacts_.struck_wall;
     for (auto id : contacts_.characters)
         state.victims.push_back(id.value);
     return state;
@@ -48,6 +50,7 @@ void MeleeAttack::begin(WeaponProperty property)
     contacts_.mounts.clear();
     contacts_.trees.clear();
     contacts_.ores.clear();
+    contacts_.struck_wall = false;
     shovel_fill_.reset();
 }
 

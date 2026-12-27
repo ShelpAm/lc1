@@ -409,11 +409,11 @@ void world_applies_control()
     update_world(
         world, 0.5F,
         {.player_intent = {
-             .move = {1, 0}, .body_yaw = 45, .look = glm::vec2{0, 10}, .face_movement = false}});
+             .move = {1, 0}, .body_yaw = -90, .look = glm::vec2{0, 10}, .face_movement = false}});
     check(std::abs(world.player(lc1::PlayerId{1}).position().x - before.x -
                    world.player(lc1::PlayerId{1}).walk_speed() * 0.5F) < 0.001F,
           "world applies movement with the full elapsed time");
-    check(world.player(lc1::PlayerId{1}).body_yaw() == 45 &&
+    check(world.player(lc1::PlayerId{1}).body_yaw() == -90 &&
               world.player(lc1::PlayerId{1}).look_pitch() == 10,
           "world applies orientation without a view or controller update");
     auto const pose = world.player(lc1::PlayerId{1}).position();

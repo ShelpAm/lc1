@@ -356,3 +356,4 @@
 - {keyid: 703, faction: 8, leader: 14030, members: [14031, 14032, 14033, 14034], captives: [], raid_zone: {x: -5056.0, z: -2425.6, radius: 52}}
 - {keyid: 704, faction: 8, leader: 14040, members: [14041, 14042, 14043, 14044], captives: [], raid_zone: {x: 3552.0, z: -5952.0, radius: 52}}
 - {keyid: 705, faction: 8, leader: 14050, members: [14051, 14052, 14053, 14054], captives: [], raid_zone: {x: 7305.6, z: -790.4, radius: 52}}
+- {keyid: 870, faction: 3, leader: 1614, members: [1600, 1601, 1602, 1603, 1604, 1605, 1606, 1607, 1608, 1609, 1610, 1611, 1612, 1613, 1615, 1616, 1617], captives: []}

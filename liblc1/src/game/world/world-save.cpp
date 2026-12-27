@@ -37,6 +37,7 @@ SerializedCharacter serialize_character(Character const &character)
                                .proportions = character.proportions(),
                                .base_walk_speed = character.base_walk_speed(),
                                .run_speed_bonus = character.run_speed_bonus(),
+                               .stride_scale = character.stride_scale(),
                                .jump_height = character.jump_height(),
                                .x = position.x,
                                .y = position.y,

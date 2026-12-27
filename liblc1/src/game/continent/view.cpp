@@ -30,6 +30,17 @@ namespace {
 
 constexpr float ground_texture_metres = 4.0F;
 
+struct GroundFinish {
+    glm::vec3 color;
+    float paving = 0.F;
+
+    void overlay(GroundFinish layer, float coverage)
+    {
+        color = glm::mix(color, layer.color, coverage);
+        paving = glm::mix(paving, layer.paving, coverage);
+    }
+};
+
 struct Geometry {
     glm::vec3 origin;
     std::vector<Vertex> vertices;
@@ -102,10 +113,13 @@ struct Geometry {
             }
     }
 
-    void terrain_vertex(glm::vec3 point, glm::vec3 normal, glm::vec3 color)
+    void terrain_vertex(glm::vec3 point, glm::vec3 normal, GroundFinish finish)
     {
-        vertices.push_back(
-            {.position = point - origin, .normal = normal, .color = color, .uv = {}});
+        // Triplanar terrain samples world coordinates, leaving UV.x for stone coverage.
+        vertices.push_back({.position = point - origin,
+                            .normal = normal,
+                            .color = finish.color,
+                            .uv = {finish.paving, 0.F}});
     }
 };
 
@@ -234,12 +248,13 @@ struct GroundPaint {
                 patches.push_back(patch);
     }
 
-    glm::vec3 operator()(glm::vec2 point, float height, glm::vec3 normal, RegionType region) const
+    GroundFinish operator()(glm::vec2 point, float height, glm::vec3 normal,
+                            RegionType region) const
     {
         float const up = normal.y;
         auto color = terrain_color(region);
         if (region == RegionType::Sea)
-            return color;
+            return {color};
         float const meadow = ground_noise(point / 36.F, 4096);
         float const flecks = ground_noise(point / 7.F, 4096);
         float const dry = glm::smoothstep(0.24F, 0.78F, meadow * 0.7F + flecks * 0.3F);
@@ -251,8 +266,9 @@ struct GroundPaint {
         if (region == RegionType::Archipelago)
             color = glm::mix(glm::vec3{0.92F, 0.75F, 0.41F}, glm::vec3{0.08F, 0.35F, 0.16F},
                              glm::smoothstep(0.F, 9.F, height + 4.F * (meadow - 0.5F)));
-        float const rock = std::max(1.F - glm::smoothstep(0.64F, 0.96F, up),
-                                    glm::smoothstep(23.F, 84.F, height + 10.F * (meadow - 0.5F)));
+        float const flat = glm::smoothstep(0.64F, 0.96F, up);
+        float const rock =
+            std::max(1.F - flat, glm::smoothstep(23.F, 84.F, height + 10.F * (meadow - 0.5F)));
         auto const stone =
             arid
                 ? glm::mix(glm::vec3{0.43F, 0.10F, 0.025F}, glm::vec3{0.86F, 0.36F, 0.09F},
@@ -298,7 +314,7 @@ struct GroundPaint {
         }
         float const noise = (ground_noise(point / 2.7F, 4096) - 0.5F) * 0.8F +
                             (ground_noise(point / 0.65F, 4096) - 0.5F) * 0.25F;
-        auto paving_color = color;
+        GroundFinish finish{color};
         float const wander = ground_noise(point / 6.F, 4096) - .5F;
         for (auto const &patch : patches) {
             float const coverage =
@@ -317,7 +333,8 @@ struct GroundPaint {
                 float const rut = (1 - glm::smoothstep(.06F, .47F, track)) * (1 - rock);
                 patch_color *= 1 - rut * (.5F - .3F * flecks);
             }
-            paving_color = glm::mix(paving_color, patch_color, coverage);
+            finish.overlay({patch_color, patch.surface == ContinentSurface::Stone ? flat : 0.F},
+                           coverage);
         }
         float coverage = 0.0F;
         float rut = 0.F;
@@ -338,10 +355,11 @@ struct GroundPaint {
         if (trail.w < 2.F) {
             auto const pavers =
                 glm::mix(glm::vec3{.29F, .215F, .14F}, glm::vec3{.56F, .45F, .3F}, flecks);
-            paving_color = glm::mix(paving_color, pavers,
-                                    1 - glm::smoothstep(.9F, 1.7F, trail.w + noise * .55F));
+            finish.overlay({pavers}, 1 - glm::smoothstep(.9F, 1.7F, trail.w + noise * .55F));
         }
-        return glm::mix(paving_color, dirt, coverage) * (0.88F + 0.24F * flecks);
+        finish.overlay({dirt}, coverage);
+        finish.color *= 0.88F + 0.24F * flecks;
+        return finish;
     }
 };
 
@@ -877,7 +895,7 @@ void ground_understory(std::vector<GroundPlant> &plants, Continent const &contin
                      });
 }
 
-constexpr float forest_range = 3000, settlement_range = 5000, landmark_range = 12000;
+constexpr float forest_range = 3000, settlement_range = 5000;
 
 void gable(Geometry &buildings, ContinentBlock const &block, bool detail)
 {
@@ -985,6 +1003,13 @@ bool landmark(Foundation const &f)
     return f.appearance.eaves - f.bottom >= 15.F || f.appearance.model == "watchtower";
 }
 
+bool has_model(Continent const &continent, ContinentBlock const &block)
+{
+    return block.model != BlockModel::None ||
+           (block.building &&
+            !continent.foundations()[block.building - 1].appearance.model.empty());
+}
+
 std::map<std::uint32_t, Geometry> scenery(Continent const &continent, GroundBounds chunk,
                                           bool distant, std::vector<ForestTree> &trees,
                                           bool use_models)
@@ -996,8 +1021,7 @@ std::map<std::uint32_t, Geometry> scenery(Continent const &continent, GroundBoun
         auto const &block = continent.blocks()[index];
         if (distant && block.shape != BlockShape::TreeTrunk && block.max.y - block.min.y < .6F)
             continue;
-        if (use_models && block.building &&
-            !continent.foundations()[block.building - 1].appearance.model.empty())
+        if (use_models && has_model(continent, block))
             continue;
         glm::vec3 const min{std::max(block.min.x, chunk.min.x), block.min.y,
                             std::max(block.min.z, chunk.min.y)};
@@ -1084,10 +1108,10 @@ std::map<std::uint32_t, Geometry> scenery(Continent const &continent, GroundBoun
     return groups;
 }
 
-// Only merge geometry without an authored model. City walls are clipped at the
-// same seams as scenery() and keep their own landmark range.
+// Only merge geometry without an authored model, clipped at the same seams as scenery().
 std::pair<Geometry, Geometry> settlement_meshes(Continent const &continent, Terrain const &terrain,
-                                                GroundBounds bounds, bool include_houses)
+                                                GroundBounds bounds, bool include_houses,
+                                                bool use_models)
 {
     Geometry houses{.origin = {bounds.min.x, 0, bounds.min.y}, .vertices = {}, .indices = {}};
     Geometry landmarks = houses;
@@ -1097,9 +1121,8 @@ std::pair<Geometry, Geometry> settlement_meshes(Continent const &continent, Terr
             auto const &cell = continent.chunk_at({x, z});
             for (auto index : cell.blocks) {
                 auto const &b = continent.blocks()[index];
-                if (b.building &&
-                    (!continent.foundations()[b.building - 1].appearance.model.empty() ||
-                     terrain.collapsed(b.building)))
+                if ((use_models && has_model(continent, b)) ||
+                    (b.building && terrain.collapsed(b.building)))
                     continue;
                 auto const size = b.max - b.min;
                 if (size.y < 2 || std::min(size.x, size.z) < .2F ||
@@ -1283,10 +1306,11 @@ Geometry detailed_ground(Continent const &continent, Terrain const &terrain, Gro
                     auto const smooth = terrain.surface_normal(continent, p);
                     auto const point = glm::vec2(p.x, p.z);
                     float const depth = Terrain::relief(continent, point) - p.y;
-                    auto const shade =
-                        glm::mix(paint(point, p.y, smooth, region->type),
-                                 glm::vec3(0.33F, 0.29F, 0.23F), glm::smoothstep(0.F, 0.5F, depth));
-                    geometry.terrain_vertex(stitch(p), smooth, shade);
+                    auto finish = paint(point, p.y, smooth, region->type);
+                    finish.color = glm::mix(finish.color, glm::vec3(0.33F, 0.29F, 0.23F),
+                                            glm::smoothstep(0.F, 0.5F, depth));
+                    finish.paving *= 1.F - glm::smoothstep(0.F, 0.5F, std::abs(depth));
+                    geometry.terrain_vertex(stitch(p), smooth, finish);
                 }
             }
         }
@@ -1345,30 +1369,20 @@ struct PageChange {
 // The worker owns the recording pool. Only the render thread submits to the queue.
 // Once submitted, the batch retains staging and the assets replaced in the scene.
 struct PageUpload {
-    vk::raii::CommandPool pool;
-    vk::raii::CommandBuffers commands;
-    vk::raii::Fence fence;
-    std::vector<GpuBuffer> staging;
+    UploadCommands transfer;
     std::optional<glm::ivec2> focus;
     std::map<TerrainNode, StreamChunk> chunks;
     std::vector<TerrainNode> remove;
     std::vector<PageChange> changes;
 
-    explicit PageUpload(Device const &device)
-        : pool(device.raii(), {.flags = vk::CommandPoolCreateFlagBits::eTransient,
-                               .queueFamilyIndex = device.queue_family()}),
-          commands(device.raii(), {.commandPool = *pool,
-                                   .level = vk::CommandBufferLevel::ePrimary,
-                                   .commandBufferCount = 1}),
-          fence(device.raii(), vk::FenceCreateInfo{})
-    {
-    }
+    explicit PageUpload(Device const &device) : transfer(device) {}
 };
 
 } // namespace
 
 struct ContinentView::Stream {
     bool use_models = false;
+    std::size_t first_fortification = 0;
     ForestModels forest;
     std::optional<glm::vec3> forest_eye;
     glm::vec3 forest_center{};
@@ -1475,7 +1489,7 @@ struct ContinentView::Stream {
 ContinentView::~ContinentView()
 {
     if (stream_ && stream_->submitted)
-        (void)device_->raii().waitForFences(*stream_->submitted->fence, vk::True,
+        (void)device_->raii().waitForFences(*stream_->submitted->transfer.fence, vk::True,
                                             std::numeric_limits<std::uint64_t>::max());
 }
 
@@ -1486,10 +1500,11 @@ ContinentView::ContinentView(Device const &device, GpuTexture const &texture,
       material_(MaterialInfo{.parameters = {.metallic_factor = 0.0F, .roughness_factor = 0.8F},
                              .base_color = {.texture = &texture}})
 {
+    bool const use_models = !models.buildings.empty() || !models.fortifications.empty();
     if (observer) {
         stream_ = std::make_unique<Stream>();
         stream_->forest = std::move(forest);
-        stream_->use_models = !models.buildings.empty();
+        stream_->use_models = use_models;
     }
     // Store two independent erosion masks in unused MR channels. The shader
     // samples them at larger world scales than the gravel and soil relief.
@@ -1638,7 +1653,7 @@ ContinentView::ContinentView(Device const &device, GpuTexture const &texture,
                     append_geometry(terrain, ground_material_);
                 }
                 for (auto &[id, geometry] :
-                     scenery(continent, chunk, false, offline_trees, !models.buildings.empty())) {
+                     scenery(continent, chunk, false, offline_trees, use_models)) {
                     if (geometry.vertices.empty())
                         continue;
                     if (id)
@@ -1766,7 +1781,7 @@ ContinentView::ContinentView(Device const &device, GpuTexture const &texture,
     std::vector<GpuBuffer> staging;
     staging.reserve(pending.size() * 2);
     one_time_submit(device, [&](vk::raii::CommandBuffer const &commands) {
-        MeshUploadBatch batch{commands, staging};
+        UploadBatch batch{commands, staging};
         water_model_ = std::make_unique<scene::GpuModel>(
             GpuMesh{device, grid.vertices, std::span<std::uint32_t const>{grid.indices}, &batch});
         for (auto const &entry : pending)
@@ -1826,6 +1841,10 @@ ContinentView::ContinentView(Device const &device, GpuTexture const &texture,
             }
         draws_.push_back(std::move(*models.wheel));
     }
+    if (stream_)
+        stream_->first_fortification = draws_.size();
+    for (auto &model : models.fortifications)
+        draws_.push_back(std::move(model));
 }
 
 } // namespace lc1
@@ -1992,7 +2011,7 @@ bool ContinentView::stream(scene::Scene &scene, Terrain const &terrain,
     if (first || terrain != displayed_)
         sync_terrain(scene, terrain, placements);
     if (state.submitted) {
-        if (state.submitted->fence.getStatus() == vk::Result::eNotReady)
+        if (state.submitted->transfer.fence.getStatus() == vk::Result::eNotReady)
             return false;
         state.submitted.reset();
     }
@@ -2000,6 +2019,10 @@ bool ContinentView::stream(scene::Scene &scene, Terrain const &terrain,
     if (state.settled && glm::distance(*state.settled, eye) < 8.F)
         return true;
     state.settled.reset();
+    for (auto *model : placements.subspan(state.first_fortification)) {
+        auto const &center = model->state.world_transform[3];
+        model->state.visible = glm::distance(eye, glm::vec2{center.x, center.z}) <= landmark_range;
+    }
     for (auto [index, id] : buildings_) {
         auto const &f = continent_->foundations()[id - 1];
         auto const range = landmark(f) ? landmark_range : settlement_range;
@@ -2079,9 +2102,8 @@ bool ContinentView::stream(scene::Scene &scene, Terrain const &terrain,
                         focus, size, add = std::move(add), remove = std::move(remove),
                         requests = std::move(requests)]() mutable {
             auto upload = std::make_unique<PageUpload>(*device);
-            auto const &commands = upload->commands.front();
-            commands.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
-            MeshUploadBatch batch{commands, upload->staging};
+            auto batch = upload->transfer.begin();
+            auto const &commands = batch.commands;
             auto mesh = [&](Geometry const &g) {
                 return std::make_unique<scene::GpuModel>(GpuMesh{
                     *device, g.vertices, std::span<std::uint32_t const>{g.indices}, &batch});
@@ -2148,8 +2170,9 @@ bool ContinentView::stream(scene::Scene &scene, Terrain const &terrain,
                 }
                 else {
                     if (node.span * size <= landmark_range) {
-                        auto [houses, landmarks] = settlement_meshes(
-                            *continent, terrain, bounds, node.span * size <= settlement_range);
+                        auto [houses, landmarks] =
+                            settlement_meshes(*continent, terrain, bounds,
+                                              node.span * size <= settlement_range, use_models);
                         if (!houses.vertices.empty())
                             chunk.houses.asset = mesh(houses);
                         if (!landmarks.vertices.empty())
@@ -2205,8 +2228,7 @@ bool ContinentView::stream(scene::Scene &scene, Terrain const &terrain,
 
     // Submit the complete cover change at once. Keep the old models with the upload
     // until its fence covers all earlier frames on the same graphics queue.
-    vk::CommandBufferSubmitInfo command{.commandBuffer = *ready->commands.front()};
-    device_->raii_queue().submit2(vk::SubmitInfo2{}.setCommandBufferInfos(command), *ready->fence);
+    ready->transfer.submit(*device_);
     state.submitted = std::move(ready);
     auto &upload = *state.submitted;
     auto attach = [&](StreamMesh &mesh, glm::vec2 origin, MaterialInfo const &material,
@@ -2618,8 +2640,12 @@ void ContinentView::sync_water(scene::Scene &scene,
                 model->water.layer = layer;
                 model->state.world_transform =
                     glm::translate(glm::mat4{1}, glm::vec3{key.first * g, 0, key.second * g});
-                model->state.local_bounds = std::array{glm::vec3{-g, page.low, -g},
-                                                       glm::vec3{side * g, page.high, side * g}};
+                // water_vertex rounds shoreline corners by up to one cell from the
+                // half-cell offset grid. Include the displaced origin of every water ray.
+                constexpr float low = -1.5F * g;
+                constexpr float high = (side + .5F) * g;
+                model->state.local_bounds =
+                    std::array{glm::vec3{low, page.low, low}, glm::vec3{high, page.high, high}};
             }
         }
         while (water_draws_.size() > draw) {
@@ -2725,7 +2751,7 @@ void ContinentView::sync_terrain(scene::Scene &scene, Terrain const &terrain,
         // Submit the whole edit together. Keep old scene assets alive until the
         // upload fence on the graphics queue has covered the preceding draws.
         one_time_submit(*device_, [&](vk::raii::CommandBuffer const &commands) {
-            MeshUploadBatch upload{commands, staging};
+            UploadBatch upload{commands, staging};
             for (auto const &[index, mesh, g] : replacements)
                 uploads.push_back(std::make_unique<scene::GpuModel>(GpuMesh{
                     *device_, g.vertices, std::span<std::uint32_t const>{g.indices}, &upload}));

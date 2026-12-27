@@ -32,7 +32,7 @@ flowchart TB
     class T,W,N sim
 ```
 
-图中的 15 Hz 来自 [simulation.yaml](../../runtime/server/simulation.yaml) 的 `world.tick_rate`，对应 1× 倍速下的目标频率。玩家挖掘和建造走 `ClientInput`，图中 Host 处理的地形编辑专指调试操作。
+图中的 15 Hz 来自 [simulation.yaml](../../runtime/server/simulation.yaml) 的 `world.tick_rate`，对应 1× 倍速下的目标频率。玩家挖掘和建造走 `ClientInput`。调速和地形调试接口仅供 Server 端调用。
 
 - **会话**　[对象归属](#本地会话) · [输入与快照](#输入与快照) · [存读档](#存读档)
 - **模拟**　[世界更新](#世界更新) · [角色与战斗](#角色与战斗) · [市场与商队](#市场与商队) · [玩家建造](#玩家建造)

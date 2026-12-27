@@ -9,6 +9,7 @@
 #include <cmath>
 #include <format>
 #include <ranges>
+#include <span>
 #include <utility>
 
 namespace lc1 {
@@ -18,9 +19,15 @@ std::string note_text(JournalText const &text, WorldSnapshot const &world, Quest
 {
     using enum QuestStage;
     switch (stage) {
+    case Heard:
     case Accepted: {
+        if (quest.kind == QuestKind::Farm)
+            return text.farm_lead;
+        if (quest.kind == QuestKind::Delivery)
+            return text.delivery_lead;
         auto const &zone = *world.party(quest.target).raid_zone();
-        return format_text(text.accepted, quest.reward, zone.x, zone.z, issuer);
+        return format_text(stage == Heard ? text.bounty_lead : text.accepted, quest.reward, zone.x,
+                           zone.z, issuer);
     }
     case Cleared:
         return text.cleared;
@@ -54,46 +61,35 @@ void GameUi::journal(GameUiContext const &info)
     auto const &names = info.presentation.dialogs(language_).names();
     auto const actor = world.players.at(info.player_id).character_id.value;
 
-    // Leads are undated and local to the book. The first real entry replaces its lead.
-    struct Lead {
-        std::string const &title, &body;
-        bool available;
-    };
-
-    bool const markets = world.campaign && !world.campaign->markets.empty();
-    std::array leads{Lead{text.bounty, text.bounty_lead, markets && !world.campaign->camps.empty()},
-                     Lead{text.delivery, text.delivery_lead, markets},
-                     Lead{text.farm, text.farm_lead, markets}};
     enum class Section { Active, Leads, Completed, Lapsed };
 
     struct Entry {
         std::size_t id;
         Section section;
         std::string title;
-        Quest const *quest;
+        double hour;
     };
 
+    std::span<Quest const> journal;
+    if (world.campaign)
+        journal = world.campaign->journal.value();
+    std::array titles{&text.bounty, &text.delivery, &text.farm};
     std::vector<Entry> entries;
-    if (world.campaign) {
-        for (auto const &[i, quest] : std::views::enumerate(world.campaign->journal.value())) {
-            if (quest.actor != actor)
-                continue;
-            auto &lead = leads[std::to_underlying(quest.kind)];
-            lead.available = false;
-            auto const section = !quest.closed() ? Section::Active
-                                 : quest.notes.back().stage == QuestStage::Restocked
-                                     ? Section::Lapsed
-                                     : Section::Completed;
-            auto target = quest.kind == QuestKind::Bounty
-                              ? std::format("#{}", quest.target)
-                              : names.character(world.character({quest.target}));
-            entries.push_back({leads.size() + static_cast<std::size_t>(i), section,
-                               std::format("{} · {}", lead.title, target), &quest});
-        }
+    for (auto const &[i, quest] : std::views::enumerate(journal)) {
+        if (quest.actor != actor)
+            continue;
+        auto const &last = quest.notes.back();
+        auto const section = last.stage == QuestStage::Heard       ? Section::Leads
+                             : last.stage == QuestStage::Restocked ? Section::Lapsed
+                             : quest.closed()                      ? Section::Completed
+                                                                   : Section::Active;
+        auto const &title = *titles[std::to_underlying(quest.kind)];
+        auto target = quest.kind == QuestKind::Bounty
+                          ? std::format("#{}", quest.target)
+                          : names.character(world.character({quest.target}));
+        entries.push_back({static_cast<std::size_t>(i), section,
+                           std::format("{} · {}", title, target), last.hour});
     }
-    for (std::size_t i = 0; i < leads.size(); ++i)
-        if (leads[i].available)
-            entries.push_back({i, Section::Leads, leads[i].title, nullptr});
     if (entries.empty()) {
         ImGui::TextWrapped("%s", text.empty.c_str());
         return;
@@ -102,7 +98,7 @@ void GameUi::journal(GameUiContext const &info)
     std::ranges::stable_sort(entries, [](Entry const &a, Entry const &b) {
         if (a.section != b.section)
             return a.section < b.section;
-        return a.quest && a.quest->notes.back().hour > b.quest->notes.back().hour;
+        return a.hour > b.hour;
     });
     auto selected =
         std::ranges::find(entries, selected_quest_.value_or(entries.front().id), &Entry::id);
@@ -178,23 +174,19 @@ void GameUi::journal(GameUiContext const &info)
         ImGui::Separator();
         ImGui::Spacing();
         ImGui::PushFont(nullptr, 16.F);
-        if (auto const *quest = selected->quest) {
-            auto const &issuer = quest->issuer ? names.character(world.character({quest->issuer}))
-                                               : text_.character.unavailable;
-            for (auto const &note : quest->notes | std::views::reverse) {
-                auto const day = std::floor(note.hour / 24) + 1;
-                auto const minutes = static_cast<int>(std::fmod(note.hour, 24.) * 60);
-                auto const date = format_text(text.date, day, minutes / 60, minutes % 60);
-                ImGui::PushFont(nullptr, 13.F);
-                ImGui::TextColored({.50F, .21F, .12F, 1}, "%s", date.c_str());
-                ImGui::PopFont();
-                ImGui::TextWrapped("%s",
-                                   note_text(text, world, *quest, note.stage, issuer).c_str());
-                ImGui::Spacing();
-            }
+        auto const &quest = journal[selected->id];
+        auto const &issuer = quest.issuer ? names.character(world.character({quest.issuer}))
+                                          : text_.character.unavailable;
+        for (auto const &note : quest.notes | std::views::reverse) {
+            auto const day = std::floor(note.hour / 24) + 1;
+            auto const minutes = static_cast<int>(std::fmod(note.hour, 24.) * 60);
+            auto const date = format_text(text.date, day, minutes / 60, minutes % 60);
+            ImGui::PushFont(nullptr, 13.F);
+            ImGui::TextColored({.50F, .21F, .12F, 1}, "%s", date.c_str());
+            ImGui::PopFont();
+            ImGui::TextWrapped("%s", note_text(text, world, quest, note.stage, issuer).c_str());
+            ImGui::Spacing();
         }
-        else
-            ImGui::TextWrapped("%s", leads[selected->id].body.c_str());
         ImGui::PopFont();
     }
     ImGui::EndChild();

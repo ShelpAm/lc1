@@ -119,6 +119,8 @@ struct FormationGoal {
     Gait gait;
     bool guard;
     float discipline;
+    // Motion of this slot under translation and rotation of the marching ranks (m/s).
+    glm::vec2 velocity{};
 
     float stop_distance() const { return std::lerp(.24F, .09F, discipline); }
 };

@@ -2,6 +2,7 @@
 #include "lc1/error.hpp"
 #include <cmath>
 #include <fstream>
+#include <rfl/enums.hpp>
 #include <rfl/yaml.hpp>
 
 namespace lc1 {
@@ -110,8 +111,9 @@ SimulationSettings SimulationSettings::load(std::filesystem::path const &server_
     auto fraction = [](double x) { return x >= 0 && x <= 1; };
     for (auto kind : build_kinds) {
         auto cost = construction.cost(kind);
-        if (!cost.wood || !positive(cost.seconds))
-            throw Error("{}: construction requires positive wood and seconds", path.string());
+        if (!cost.valid(kind))
+            throw Error("{}: invalid construction material or duration for {}", path.string(),
+                        rfl::enum_to_string(kind));
     }
     if (!(world.initial_hour >= 0 && world.initial_hour < 24))
         throw Error("{}: world.initial_hour must be in [0,24)", path.string());

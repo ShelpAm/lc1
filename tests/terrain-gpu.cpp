@@ -50,6 +50,64 @@ int main(int argc, char **argv)
         tests::terrain_benchmark(device, white, vegetation);
         return 0;
     }
+    {
+        Continent const paving{ContinentData{
+            .origin = {-16, -16},
+            .tile_size = 16,
+            .tiles = std::vector(2, std::vector<TileData>(2)),
+            .spawn = {},
+            .patches = {{{{-8, -8}, {8, 8}}, ContinentSurface::Stone}},
+            .blocks = {},
+            .locations = {},
+            .roads = {},
+        }};
+        ContinentView view{device, white, paving};
+        // Aim at the specular peak. A black base and flat normal isolate roughness.
+        GpuTexture smooth{
+            device, {1, 1}, std::array<std::uint8_t, 4>{128, 0, 0, 128}, TextureColorSpace::Linear};
+        GpuTexture rough{device,
+                         {1, 1},
+                         std::array<std::uint8_t, 4>{128, 255, 0, 128},
+                         TextureColorSpace::Linear};
+        MaterialInfo ground;
+        scene::Scene plaza;
+        for (auto draw : view.draw_items()) {
+            if (!draw.material || !draw.material->triplanar_scale)
+                continue;
+            ground = *draw.material;
+            draw.material = &ground;
+            plaza.add_model(draw);
+        }
+        ground.parameters.base_color_factor = {0, 0, 0, 1};
+        ground.parameters.normal_scale = 0;
+        plaza.add_light(scene::Light{.direction = glm::normalize(glm::vec3{0, -1, 3})});
+        Renderer renderer{device, {vk::Format::eR8G8B8A8Unorm}, vk::SampleCountFlagBits::e1};
+        auto frame = renderer.make_frame_resources(plaza.draws().size());
+        scene::FpsCamera camera;
+        camera.set_position({.25F, 1, 3.25F});
+        camera.look_at({.25F, 0, .25F});
+        auto highlight = [&] {
+            return tests::pbr::capture(device, renderer, frame, camera, plaza).center().r;
+        };
+        ground.metallic_roughness.texture = &rough;
+        float const dry = highlight();
+        ground.metallic_roughness.texture = &smooth;
+        tests::pbr::near(highlight(), dry, "stone paving ignores the soil roughness map");
+        auto damp = std::make_shared<WaterSurface>();
+        damp->damp.push_back({.25F, 0, .25F, 1});
+        view.sync_water(plaza, damp);
+        tests::check(highlight() > dry,
+                     "a receding waterline brightens the specular peak on stone");
+        view.sync_water(plaza, {});
+        tests::pbr::near(highlight(), dry, "drying restores the original stone finish");
+
+        camera.set_position({-12, 1, 3.25F});
+        camera.look_at({-12, 0, .25F});
+        float const smooth_soil = highlight();
+        ground.metallic_roughness.texture = &rough;
+        tests::check(smooth_soil > highlight() && smooth_soil > dry,
+                     "outside the paving the soil roughness map still controls the highlight");
+    }
     Continent const world{ContinentData{
         .origin = {-32, -32},
         .tile_size = 16,
@@ -202,6 +260,20 @@ int main(int argc, char **argv)
         };
         tests::check(glm::length(center()) < .001F,
                      "primary sight line misses both optical targets");
+        // The bind pose is at the lake, but the animated card is 3 km away.
+        scene::SkinnedMesh skin{
+            .node = 0,
+            .skin = {.joints = {1, 2}, .inverse_bind_matrices = {glm::mat4{1}, glm::mat4{1}}},
+            .vertices = {vertices.begin(), vertices.end()},
+            .indices = {indices.begin(), indices.end()},
+            .influences = std::vector<scene::VertexInfluences>(
+                vertices.size(), {.joints = {0, 1, 0, 0}, .weights = {.5F, .5F, 0, 0}})};
+        scene::GpuModel animated{
+            device, scene::ModelDefinition::Source{
+                        {{skin.vertices, skin.indices}}, {{.mesh_index = 0}, {}, {}}, {}, {skin}}};
+        auto *distant = optics.add_model({.asset = &animated, .material = &red});
+        distant->state.set_local_transform(1, {.translation = {0, 0, 2999}});
+        distant->state.set_local_transform(2, {.translation = {0, 0, 3001}});
         auto lake = std::make_shared<WaterSurface>();
         for (int z = -3; z <= 3; ++z)
             for (int x = -3; x <= 3; ++x) {
@@ -212,6 +284,16 @@ int main(int argc, char **argv)
         auto const both = center();
         tests::check(both.r > .05F && both.g > .05F && both.b < .001F,
                      "water reflects the red target and refracts the green one");
+        tests::check(frame.ray_scene.draw_indices().size() == 2 && frame.skinned_geometry.empty(),
+                     "only the reflection and refraction targets are within reach of the lake");
+        settings.shadows = true;
+        renderer.apply_settings(settings);
+        center();
+        tests::check(frame.ray_scene.draw_indices().size() == 3,
+                     "shadow rays still include the distant caster");
+        settings.shadows = false;
+        renderer.apply_settings(settings);
+        optics.remove_model(distant);
         above->state.visible = false;
         auto const only_bed = center();
         tests::check(only_bed.r < .001F && only_bed.g > .05F,

@@ -20,7 +20,6 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
-#include <random>
 #include <utility>
 
 namespace lc1 {
@@ -95,6 +94,18 @@ void GameWorld::load(Save const &save)
     terrain_ = save.terrain();
     terrain_.restore_ruins(continent_, save.ruins());
     construction_ = save.construction();
+    guard_orders_.clear();
+    guard_routes_.clear();
+    repairers_.clear();
+    for (auto const &state : construction_.defenses.value())
+        if (state.town && !continent_.location(LocationId{state.town}))
+            throw Error("unknown defense town {}", state.town);
+    bool const install_defenses = !construction_.defenses_initialized.value();
+    for (auto const &site : construction_.sites)
+        if (auto town = site.town.value(); town && !continent_.location(LocationId{town}))
+            throw Error("unknown construction town {}", town);
+    construction_.seed_walls(continent_, settings_.construction.stone_wall);
+    construction_.seed_defenses(continent_, settings_.construction);
     hammer_phases_.clear();
     if (!construction_.sites.empty())
         sync_structures();
@@ -225,118 +236,18 @@ void GameWorld::load(Save const &save)
     }
     for (auto const &[id, record] : save.parties())
         parties_.at(id).formations_ = record.formations.value();
-    // Local population preview. Only the small seed slot carries this marker.
-    if (std::filesystem::is_regular_file(save.directory() / "population-demo") &&
-        continent_.identity().id == "present" && !players_.empty() && parties_.contains(4)) {
-        auto const origin = players_.begin()->second.character->position();
-        std::vector<Character const *> residents;
-        for (auto const *person : character_roster_)
-            if (person->model_config().path.value().starts_with("builtin:resident/"))
-                residents.push_back(person);
-        if (residents.empty())
-            throw Error("population preview requires resident models");
-        std::mt19937 rng{417};
-        auto const bounds = continent_.bounds();
-        std::uniform_real_distribution<float> x(bounds.min.x, bounds.max.x),
-            z(bounds.min.y, bounds.max.y), offset(-1, 1);
-        WorldCollision collision{continent_, trees_, ore_nodes_, &terrain_};
-        std::uint32_t id = 500000;
-        auto const initial = characters_.size();
-        for (unsigned attempt = 0; characters_.size() < 100000 && attempt < 2000000; ++attempt) {
-            auto const n = characters_.size() - initial;
-            bool const nearby = n < 96;
-            glm::vec2 const point =
-                nearby ? glm::vec2{origin.x + offset(rng) * 23, origin.z + offset(rng) * 22 - 5}
-                       : glm::vec2{x(rng), z(rng)};
-            auto y = continent_.ground_height(point);
-            if (!y || continent_.geography(point).y > .1F)
-                continue;
-            glm::vec3 const at{point.x, *y, point.y};
-            if (!collision.can_stand(at, .3F, 1.8F))
-                continue;
-            if (nearby && (glm::distance(origin, at) < 4 ||
-                           std::ranges::any_of(character_roster_, [&](auto const *p) {
-                               return glm::distance(at, p->position()) < 1.6F;
-                           })))
-                continue;
-            auto const &sample = *residents[rng() % residents.size()];
-            while (characters_.contains(id))
-                ++id;
-            // A small sample travels between two real inventories. Keep
-            // the seed population, party IDs and saved games independent.
-            if (!nearby && n % 1000 == 0 && characters_.size() + 4 <= 100000) {
-                auto stand = [&](float dx, float dz) -> std::optional<glm::vec3> {
-                    auto const p = point + glm::vec2{dx, dz};
-                    auto const h = continent_.ground_height(p);
-                    if (!h || std::abs(*h - *y) > .25F ||
-                        !collision.can_stand({p.x, *h, p.y}, .3F, 1.8F))
-                        return {};
-                    return glm::vec3{p.x, *h, p.y};
-                };
-                auto const end = stand(12, 0), escort = stand(0, -2), source = stand(12, 2),
-                           sink = stand(0, 2);
-                if (end && escort && source && sink) {
-                    auto key = id;
-                    while (parties_.contains(key))
-                        ++key;
-                    auto &party =
-                        parties_.try_emplace(key, key, parties_.at(4).faction()).first->second;
-                    auto spawn = [&](glm::vec3 position, std::string name) -> Character & {
-                        while (characters_.contains(id))
-                            ++id;
-                        return spawn_npc(key,
-                                         {.keyid = id++,
-                                          .name = std::move(name),
-                                          .gender = sample.gender(),
-                                          .age = sample.age(),
-                                          .level = 1,
-                                          .model = sample.model_config(),
-                                          .base_walk_speed = 1.5F},
-                                         {.position = position});
-                    };
-                    auto &seller = spawn(*source, "Grain seller");
-                    auto &buyer = spawn(*sink, "Grain buyer");
-                    auto &guard = spawn(*escort, "Caravan guard");
-                    auto &trader = spawn(at, "Grain trader");
-                    party.restore_roster(&trader, {&guard, &seller, &buyer}, {});
-                    seller.bag().add(game::grain, 20);
-                    trader.bag().add(game::moneta, 10);
-                    buyer.bag().add(game::moneta, 80);
-                    std::vector<Waypoint> route{{at, 2, false, buyer.id().value, true},
-                                                {*end, 2, false, seller.id().value, false}};
-                    auto patrol =
-                        std::make_unique<PatrolAiCharacterController>(ai_, std::move(route), .5F);
-                    trader.set_controller(patrol.get());
-                    controllers_.back() = std::move(patrol);
-                    traders_.push_back(trader.id());
-                    party.command(trader, guard, CompanionOrder::Follow);
-                    continue;
-                }
-            }
-            auto &npc = spawn_npc(4,
-                                  {.keyid = id++,
-                                   .name = std::format("Resident {}", n + 1),
-                                   .gender = sample.gender(),
-                                   .age = sample.age(),
-                                   .level = 1,
-                                   .model = sample.model_config(),
-                                   .base_walk_speed = 1.45F + .25F * offset(rng)},
-                                  {.position = at, .rotation = {0, 180.F * offset(rng), 0}});
-            if (nearby || n % 10 == 0) {
-                auto const end =
-                    point + glm::vec2{offset(rng), offset(rng)} * (nearby ? 8.F : 14.F);
-                auto const h = continent_.ground_height(end);
-                if (!h || !collision.can_stand({end.x, *h, end.y}, .3F, 1.8F))
-                    continue;
-                std::vector<Waypoint> route{{.position = at, .wait_seconds = 1},
-                                            {.position = {end.x, *h, end.y}, .wait_seconds = 2}};
-                auto patrol =
-                    std::make_unique<PatrolAiCharacterController>(ai_, std::move(route), .5F);
-                npc.set_controller(patrol.get());
-                controllers_.back() = std::move(patrol);
-            }
-        }
+    if (install_defenses) {
+        seed_garrison();
+        std::vector<BuildSite> ditches;
+        for (auto const &site : construction_.sites)
+            if (site.town.value() && site.kind == BuildKind::Ditch && site.complete())
+                ditches.push_back(site);
+        for (auto const &ditch : ditches)
+            if (!dig_ditch(ditch))
+                throw Error("cannot excavate initial town ditch {}", ditch.id);
     }
+    if (std::filesystem::is_regular_file(save.directory() / "population-demo"))
+        populate_demo();
     std::ranges::sort(traders_);
     if (campaign_) {
         update_journal();
@@ -446,6 +357,7 @@ void GameWorld::build_world(Save const &save)
         };
         config.base_walk_speed = record.base_walk_speed.value();
         config.run_speed_bonus = record.run_speed_bonus.value();
+        config.stride_scale = record.stride_scale.value();
         config.settings = settings_.character;
         config.control_style = record.control_style.value();
         if (!record.movement_profile.value().empty())
@@ -619,8 +531,15 @@ bool GameWorld::remove_npc(CharacterId id)
                 camp.contractor = camp.reward = 0;
     }
     std::erase_if(arrows_, [&](auto const &a) { return a.shooter == id; });
-    for (auto &site : construction_.sites)
+    for (auto &site : construction_.sites) {
         std::erase(site.helpers, id.value);
+        std::erase(site.guards.value(), id.value);
+    }
+    for (auto &state : construction_.defenses.value())
+        if (state.suspect == id.value)
+            state.suspect = 0;
+    guard_orders_.erase(id.value);
+    guard_routes_.erase(id.value);
     retired_character_ids_.insert(id.value);
     std::erase_if(relations_.grudges,
                   [&](auto g) { return g.holder == id.value || g.target == id.value; });
@@ -1018,12 +937,12 @@ void GameWorld::schedule_characters(float dt, bool initial)
             (!initial && dt <= 0) || dt > .1F ||
             (terrain_changed && (terrain_.overlaps(p - glm::vec3{2}, p + glm::vec3{3}) ||
                                  motion_terrain_.overlaps(p - glm::vec3{2}, p + glm::vec3{3}))) ||
-            (entry.guide == i && !independent) || entry.party->raid_zone() || has_orders ||
-            entry.half_width > 1.F || !actor.can_act() || actor.reacting_to_hit() ||
-            !actor.on_ground() || actor.debug_flying() || actor.preparing_attack() ||
-            actor.melee().active() || actor.walk_speed() > 2 || actor.running() ||
-            actor.jump_pending() || actor.animation_motion() || dialogs_.find(actor) ||
-            std::ranges::any_of(players_, [&](auto const &player) {
+            guard_orders_.contains(entry.id) || (entry.guide == i && !independent) ||
+            entry.party->raid_zone() || has_orders || entry.half_width > 1.F || !actor.can_act() ||
+            actor.reacting_to_hit() || !actor.on_ground() || actor.debug_flying() ||
+            actor.preparing_attack() || actor.melee().active() || actor.walk_speed() > 2 ||
+            actor.running() || actor.jump_pending() || actor.animation_motion() ||
+            dialogs_.find(actor) || std::ranges::any_of(players_, [&](auto const &player) {
                 auto const d = player.second.character->position() - p;
                 return d.x * d.x + d.z * d.z <= range * range;
             });
@@ -1416,6 +1335,47 @@ std::vector<DroppedItem>::iterator GameWorld::select_pickup(WorldPlayer &player,
     return pickup;
 }
 
+void GameWorld::update_greeting(WorldPlayer &player, WorldCollision const &collision)
+{
+    auto const &actor = *player.character;
+    auto const &settings = dialogs_.catalog().settings();
+    // Turning away or opening the dialogue ends the line, not the visit.
+    std::erase_if(player.greeted, [&](CharacterId speaker) {
+        return glm::distance(actor.position(), character(speaker).position()) >
+               settings.end_distance;
+    });
+    auto const *npc = player.interaction_target;
+    if (!npc || !player.controls.view.keyboard_enabled || player.tree_target || player.ore_target ||
+        npc->moving() || npc->companion_order() != CompanionOrder::None) {
+        player.greeting = Greeting::None;
+        return;
+    }
+    if (schedule_time_ >= player.greeting_until || player.controls.interact)
+        player.greeting = Greeting::None;
+    auto const id = npc->id();
+    if (player.greeted.contains(id))
+        return;
+    auto line = Greeting::None;
+    if ((campaign_ && campaign_->market(id.value)) ||
+        (southfield_ && id.value == southfield_->merchant))
+        line = Greeting::Merchant;
+    else if (southfield_) {
+        if (id.value == southfield_->host)
+            line = Greeting::Host;
+        else if (id.value == southfield_->traveller)
+            line = Greeting::Traveller;
+        else if (id.value == southfield_->farmer)
+            line = Greeting::Farmer;
+    }
+    if (line == Greeting::None || market_access(actor, *npc, collision) != ActionResult::Done)
+        return;
+    player.greeted.insert(id);
+    if (!player.controls.interact) {
+        player.greeting = line;
+        player.greeting_until = schedule_time_ + settings.line_seconds;
+    }
+}
+
 std::vector<DialogPlayer>
 GameWorld::process_interactions(float delta_seconds, std::span<Character *const> by_x,
                                 std::multimap<PlayerId, EquipmentRequest> const &equipment_requests,
@@ -1439,6 +1399,7 @@ GameWorld::process_interactions(float delta_seconds, std::span<Character *const>
         for (auto request = first; request != last; ++request)
             player.feedback.show(apply_equipment(actor, request->second));
         auto const range = dialogs_.catalog().settings().start_distance;
+        auto const *previous_target = player.interaction_target;
         player.interaction_target = find_interaction_target(
             actor, nearby_x(by_x, actor.position().x - range, actor.position().x + range));
         player.tree_target.reset();
@@ -1458,14 +1419,18 @@ GameWorld::process_interactions(float delta_seconds, std::span<Character *const>
             if (!ground)
                 continue;
             // Allocation can fail before the already-checked removal from the bag.
-            auto const fit = stack.keyid == game::iron_helmet.keyid
-                                 ? std::optional{actor.half_width()}
-                                 : std::nullopt;
+            auto const fit =
+                stack.keyid == game::iron_helmet.keyid
+                    ? std::optional{actor.body().scaled(actor.proportions()).half_width}
+                    : std::nullopt;
             dropped_items_.insert(dropped_items_.end(), stack.quantity,
                                   DroppedItem{stack.keyid, {feet.x, ground->height, feet.z}, fit});
             actor.bag().remove(*resource, stack.quantity);
         }
         auto pickup = select_pickup(player, collision);
+        if (player.interaction_target != previous_target)
+            player.greeting = Greeting::None;
+        update_greeting(player, collision);
         bool const pruning_blocked =
             input.movement != glm::vec2{} || input.jump || actor.moving() || input.swing_weapon ||
             input.hold_attack || input.release_attack || actor.preparing_attack() ||
@@ -1520,6 +1485,8 @@ GameWorld::process_interactions(float delta_seconds, std::span<Character *const>
         else if (auto *dialog = dialogs_.find(actor)) {
             if (input.interact)
                 dialogs_.interrupt(actor);
+            else if (input.advance_dialog)
+                dialog->advance(actor);
             else if (auto const *offer = dialog->bounty_request(actor, input.response_index)) {
                 auto const result = apply_bounty(actor, *dialog->target(), *offer, collision);
                 dialog->resolve_bounty(result == ActionResult::Done);
@@ -1533,7 +1500,7 @@ GameWorld::process_interactions(float delta_seconds, std::span<Character *const>
             auto &target = *player.interaction_target;
             target.interactable()->interact(actor);
             if (auto *conversation = dialogs_.find(actor); campaign_ && conversation)
-                discuss_bounties(*conversation, collision);
+                discuss_market(*conversation, collision);
         }
         dialog_players.push_back(
             {&actor, input.view.keyboard_enabled && actor.accepts_ambient_requests()});
@@ -1545,7 +1512,9 @@ GameWorld::process_interactions(float delta_seconds, std::span<Character *const>
         input.release_attack = false;
         input.nod = false;
         input.interact = false;
+        input.advance_dialog = false;
         input.response_index = -1;
+        input.action_delta.reset();
         input.view.look_delta = {};
         input.view.view_changed = false;
     }
@@ -1613,6 +1582,7 @@ void GameWorld::update(float delta_seconds, std::map<PlayerId, PlayerControls> c
             player.feedback.show(issue_formation(*player.character, request));
         player.controls.formation_orders.clear();
     }
+    update_defenses(delta_seconds);
     schedule_characters(delta_seconds);
     std::vector<CharacterObstacle> bodies;
     bodies.reserve(active_.size());

@@ -283,11 +283,11 @@ Continent::Continent(ContinentData data, std::span<ContinentBlock const> spawn_b
         insert(&Chunk::roads, index, low - margin, high + margin);
     }
     // Collision visits procedural trees, which need all settlement and road exclusions.
+    WorldCollision const initial{*this};
     for (auto const &place : data_.locations) {
         auto const entrance_height = ground_height(place.entrance);
         if (!entrance_height ||
-            !WorldCollision{*this}.can_stand({place.entrance.x, *entrance_height, place.entrance.y},
-                                             0.3F, 1.8F))
+            !initial.can_stand({place.entrance.x, *entrance_height, place.entrance.y}, 0.3F, 1.8F))
             throw Error("invalid location layout or obstructed entrance: {}", place.name);
     }
     for (auto const &path : data_.roads) {
@@ -296,7 +296,7 @@ Continent::Continent(ContinentData data, std::span<ContinentBlock const> spawn_b
         float const half_width = path.width * 0.5F;
         for (std::size_t i = 0; i < path.points.size(); ++i) {
             auto const point = path.points[i];
-            if (!WorldCollision{*this}.can_stand({point.x, 0, point.y}, half_width, 1.8F))
+            if (!initial.can_stand({point.x, 0, point.y}, half_width, 1.8F))
                 throw Error("road leaves passable ground: {} at ({}, {})", path.name, point.x,
                             point.y);
             if (i == 0)
@@ -305,8 +305,7 @@ Continent::Continent(ContinentData data, std::span<ContinentBlock const> spawn_b
             if (!finite(delta) || glm::length(delta) < 0.001F)
                 throw Error("road has a degenerate segment: {}", path.name);
             auto const previous = path.points[i - 1];
-            auto const reached =
-                WorldCollision{*this}.move({previous.x, 0, previous.y}, delta, half_width, 1.8F);
+            auto const reached = initial.move({previous.x, 0, previous.y}, delta, half_width, 1.8F);
             if (glm::distance(glm::vec2{reached.x, reached.z}, point) > 0.001F)
                 throw Error("road crosses an obstacle: {} at ({}, {})", path.name, reached.x,
                             reached.z);

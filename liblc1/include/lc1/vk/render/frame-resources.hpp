@@ -80,6 +80,7 @@ struct FrameResources {
     std::optional<HeapIndex> ddgi_sampler;
     // Main material pass attachments; created lazily from the output extent.
     std::optional<GpuImage> depth_image;
+    std::optional<HeapIndex> depth_index;
     std::optional<GpuImage> color_image;
     // Single-sampled linear HDR resolve, kept for tone mapping and debug readback.
     std::optional<GpuImage> hdr_image;
@@ -93,7 +94,6 @@ struct FrameResources {
     std::optional<GpuImage> hdr_cloud_image;
     std::optional<HeapIndex> cloud_image_index;
     std::optional<HeapIndex> hdr_cloud_index;
-    std::optional<HeapIndex> cloud_depth_index;
     std::optional<HeapIndex> cloud_noise_index;
     std::optional<HeapIndex> cloud_detail_index;
     std::optional<HeapIndex> cloud_noise_sampler;
@@ -101,8 +101,8 @@ struct FrameResources {
     struct PushData {
         HeapIndex frame_buffer_index;
         std::uint32_t padding = 0;
-        vk::DeviceAddress skin_groups{};
-        vk::DeviceAddress skin_transforms{};
+        vk::DeviceAddress skin_influences{};
+        vk::DeviceAddress skin_palette{};
     };
 
     struct FrameBufferObject {

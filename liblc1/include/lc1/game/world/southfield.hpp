@@ -30,6 +30,8 @@ struct Robbery {
 
     rfl::DefaultVal<std::vector<RobberyAccount>> accounts{};
     rfl::DefaultVal<unsigned> finisher{0};
+    // Older saves do not distinguish winners. Keep their unpaid bounties claimable.
+    rfl::DefaultVal<bool> npc_victory{false};
 
     RobberyAccount const *heard_by(unsigned id) const
     {
@@ -57,6 +59,13 @@ struct Southfield {
     rfl::DefaultVal<unsigned> courier{0};
     rfl::DefaultVal<std::vector<MarketQuote>> quotes{};
 
+    MarketQuote const *quote(unsigned person) const
+    {
+        auto const &all = quotes.value();
+        auto it = std::ranges::find(all, person, &MarketQuote::person);
+        return it == all.end() ? nullptr : &*it;
+    }
+
     static bool market_open(double hour)
     {
         auto const time = std::fmod(hour, 24.);
@@ -66,6 +75,7 @@ struct Southfield {
 
 inline constexpr unsigned bed_price = 2;
 inline constexpr unsigned meal_price = 3;
+enum class Greeting : std::uint8_t { None, Merchant, Host, Traveller, Farmer };
 enum class ServicePoint { Market, Counter, Bed };
 enum class ServiceResult {
     None,

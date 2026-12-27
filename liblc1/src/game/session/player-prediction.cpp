@@ -30,6 +30,8 @@ void PlayerPrediction::apply(Continent const &continent, PlayerId player,
 
     auto &actor = frame.local_player(player);
     auto const &authoritative = server.player(player);
+    bool const mounted = server.campaign &&
+                         std::ranges::contains(server.campaign->horses, actor.keyid, &Horse::rider);
     std::vector<CharacterObstacle> bodies;
     bodies.reserve(server.characters.size());
     for (auto const &other : server.characters) {
@@ -50,14 +52,14 @@ void PlayerPrediction::apply(Continent const &continent, PlayerId player,
 
     struct Sample {
         CharacterPose pose;
-        float horizontal_speed;
+        glm::vec2 horizontal_velocity;
         bool moving;
         bool running;
         std::optional<TimedCharacterAnimation> animation{};
     };
 
     auto sample = [&](Base const &base) {
-        Sample result{base.pose, authoritative.horizontal_speed, authoritative.moving,
+        Sample result{base.pose, authoritative.horizontal_velocity, authoritative.moving,
                       authoritative.running};
         auto &pose = result.pose;
         auto const &limits = base.motion;
@@ -84,36 +86,39 @@ void PlayerPrediction::apply(Continent const &continent, PlayerId player,
                 physics.request_jump();
             if (dt <= 0)
                 return;
+            auto const from = position;
+            intent.gait = input.gait;
+            if (!mounted && !pose.debug_flying)
+                intent.limit_directional_movement();
             if (animated) {
-                intent.gait = input.gait;
                 auto const step =
                     animation.advance(dt, *profile, animated->limits, intent, collision, pose.body,
                                       physics, pose.world_transform);
                 result.moving = step.moving;
                 result.running = step.running;
-                return;
             }
-            auto const direction = walking_direction({intent.move.x, 0, intent.move.y});
-            float const speed = input.gait == Gait::Sprint ? limits.sprint
-                                : input.gait == Gait::Run  ? limits.run
-                                                           : limits.walk;
-            if (intent.face_movement && speed > 0)
-                yaw = std::remainder(turn_yaw(yaw, direction, limits.turn_degrees_per_second * dt),
-                                     360.F);
-            auto velocity = direction * speed;
-            if (pose.debug_flying) {
-                velocity.y = input.vertical * speed;
-                velocity *= input.flight_speed;
+            else {
+                auto const direction = walking_direction({intent.move.x, 0, intent.move.y});
+                float const speed = intent.gait == Gait::Sprint ? limits.sprint
+                                    : intent.gait == Gait::Run  ? limits.run
+                                                                : limits.walk;
+                if (intent.face_movement && speed > 0)
+                    yaw = std::remainder(
+                        turn_yaw(yaw, direction, limits.turn_degrees_per_second * dt), 360.F);
+                auto velocity = direction * speed;
+                if (pose.debug_flying) {
+                    velocity.y = input.vertical * speed;
+                    velocity *= input.flight_speed;
+                }
+                if (velocity != glm::vec3{} || !physics.on_ground() || physics.jump_pending())
+                    physics.update(dt, collision, pose.body, position, velocity);
+                if (!input.sequence)
+                    return;
+                result.moving = position.x != from.x || position.z != from.z;
+                result.running = result.moving && intent.gait != Gait::Walk && speed > limits.walk;
             }
-            auto const from = position;
-            if (velocity != glm::vec3{} || !physics.on_ground() || physics.jump_pending())
-                physics.update(dt, collision, pose.body, position, velocity);
-            if (input.sequence) {
-                auto const delta = position - from;
-                result.horizontal_speed = std::hypot(delta.x, delta.z) / dt;
-                result.moving = result.horizontal_speed > 0;
-                result.running = result.moving && input.gait != Gait::Walk && speed > limits.walk;
-            }
+            auto const delta = position - from;
+            result.horizontal_velocity = glm::vec2{delta.x, delta.z} / dt;
         };
         // A render input is a change of held state, not a whole simulation tick.
         // Merge only when rebasing on a snapshot. Advancing the render clock alone
@@ -177,7 +182,7 @@ void PlayerPrediction::apply(Continent const &continent, PlayerId player,
     if (predicted.animation)
         actor.timed_animation = predicted.animation;
     if (predicted.animation || !actor.timed_animation) {
-        actor.horizontal_speed = predicted.horizontal_speed;
+        actor.horizontal_velocity = predicted.horizontal_velocity;
         actor.moving = predicted.moving;
         actor.running = predicted.running;
     }

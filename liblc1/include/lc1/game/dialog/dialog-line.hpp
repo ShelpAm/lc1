@@ -57,7 +57,11 @@ struct DialogBounty {
     bool pending() const { return status == Status::Offered || status == Status::Payable; }
 };
 
-enum class Bulletin { None, News, Jobs };
+struct DialogDelivery {
+    unsigned quantity, fee; // Zero fee means the merchant withdrew the offer.
+};
+
+enum class Bulletin { None, News, Jobs, Land };
 
 struct DialogBulletin {
     Bulletin topic;
@@ -77,8 +81,8 @@ struct DialogBulletin {
     std::optional<Incident> incident{};
 };
 
-using DialogDetail =
-    std::variant<DialogWages, DialogRecruitment, DialogSalvage, DialogCraft, DialogBulletin>;
+using DialogDetail = std::variant<DialogWages, DialogRecruitment, DialogSalvage, DialogCraft,
+                                  DialogBulletin, DialogDelivery>;
 
 // Own all values so a snapshot can outlive the participants and the script.
 struct DialogLine {
@@ -88,5 +92,7 @@ struct DialogLine {
     std::uint32_t salvage_reward{};
     std::vector<DialogDetail> details;
     std::optional<DialogBounty> bounty{};
+    bool shortage = false;
+    bool instant = false;
 };
 } // namespace lc1

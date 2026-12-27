@@ -8,6 +8,7 @@ nodes:
       - {id: stitches, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: stitches}
       - {id: road, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: road}
       - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}
+      - {id: land, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: land}
   - id: morning
     speaker: Target
     respondent: Talker
@@ -35,4 +36,10 @@ nodes:
     bulletin: News
     choices:
       - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: hello}
+      - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}
+  - id: land
+    speaker: Target
+    respondent: Talker
+    bulletin: Land
+    choices:
       - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}

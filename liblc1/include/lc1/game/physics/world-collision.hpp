@@ -60,6 +60,8 @@ class WorldCollision {
 
     std::uint64_t geometry_revision() const { return grid_ ? grid_->geometry_revision() : 0; }
 
+    float minimum_support() const { return continent_->minimum_support(); }
+
     bool distant() const { return distant_; }
 
     bool travel(TravelCorridor &corridor, glm::vec3 &feet, glm::vec2 displacement, float half_width,

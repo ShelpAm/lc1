@@ -12,9 +12,13 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace lc1 {
+
+inline constexpr std::string_view resident_prefix = "builtin:resident/";
+inline constexpr unsigned portraits_per_gender = 6;
 
 struct CharacterBody;
 
@@ -82,7 +86,7 @@ struct ModelAssetConfig {
     bool operator==(ModelAssetConfig const &) const = default;
 };
 
-enum class MotionProfile { Standard, Remiel };
+enum class MotionProfile { Standard, Remiel, Knight, Bandit, Villager, Clips, DirectionalClips };
 
 // Stored directly in each character/weapon record, not a separate content definition registry.
 struct ModelConfig {

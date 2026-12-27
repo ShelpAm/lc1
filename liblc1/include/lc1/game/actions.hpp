@@ -36,6 +36,7 @@ enum class GameAction : std::uint8_t {
     Jump,
     ToggleDebugFlight,
     Nod,
+    ToggleOutfit,
     SwingWeapon,
     SecondaryAction,
     SelectSoldiers,
@@ -51,12 +52,12 @@ enum class GameAction : std::uint8_t {
     DecreaseExposure,
     ToggleCameraLock,
     RecenterCamera,
+    AdvanceDialog,
     DialogResponse0,
     DialogResponse1,
     DialogResponse2,
     DialogResponse3,
     DialogResponse4,
-    QuickSave,
     ToggleMap,
     SwitchMapView,
     RecenterMap,
@@ -124,7 +125,6 @@ enum class GameInputContext : std::uint8_t {
     Map,
     Inventory,
     Menu,
-    Modal,
     TextInput,
     Unfocused,
     Count
@@ -132,7 +132,7 @@ enum class GameInputContext : std::uint8_t {
 using GameInputLayer = InputLayer<GameInputContext>;
 
 struct InputModes {
-    bool focused = true, text = false, modal = false, menu = false, inventory = false, map = false;
+    bool focused = true, text = false, menu = false, inventory = false, map = false;
     bool dialog = false, service = false, orders = false, command = false, oblique = false,
          building = false;
 };

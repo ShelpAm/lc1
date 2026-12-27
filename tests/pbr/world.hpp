@@ -5,6 +5,8 @@
 #include "lc1/game/world/game-world.hpp"
 #include "lc1/game/world/world-presentation.hpp"
 #include "lc1/game/world/world-snapshot.hpp"
+#include <chrono>
+#include <thread>
 
 namespace tests::pbr {
 
@@ -29,6 +31,15 @@ inline lc1::WorldPresentation make_presentation(lc1::Device const &device,
                                   output,
                                   observer,
                                   world.dialogs().catalog()};
+}
+
+inline void settle_world(lc1::WorldPresentation &presentation)
+{
+    auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!presentation.update(0, {})) {
+        check(std::chrono::steady_clock::now() < deadline, "world streaming did not settle");
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
 }
 
 inline void check_weapon_mount(lc1::scene::Model const &weapon, lc1::scene::Model const &character,

@@ -72,6 +72,7 @@ add_library(lc1_world STATIC
     src/game/world/world-snapshot.cpp
     src/game/world/tree.cpp
     src/game/world/construction.cpp
+    src/game/world/defense.cpp
     src/game/world/game-world.cpp
     src/game/world/marches.cpp
     src/game/world/relations.cpp
@@ -84,6 +85,7 @@ add_library(lc1_world STATIC
     src/game/session/protocol.cpp
     src/game/session/simulation-settings.cpp
     src/game/session/save.cpp
+    src/game/debug/population-demo.cpp
     src/game/debug/world-setup.cpp
 )
 target_link_libraries(lc1_world PUBLIC lc1_core Threads::Threads PRIVATE asio::asio zstd::libzstd)
@@ -170,6 +172,7 @@ add_library(lc1_engine STATIC
     src/vk/render/ray-query-scene.cpp
     src/vk/render/ray-query-shadows.cpp
     src/vk/render/particles.cpp
+    src/vk/render/volumetric-fire.cpp
     src/vk/render/bloom.cpp
     src/vk/render/descriptor-heap-capacity.cpp
     src/vk/render/renderer.cpp
@@ -256,6 +259,9 @@ add_library(lc1_game STATIC
     src/game/session/game-session.cpp
     src/game/ui/dialog-presentation.cpp
     src/game/ui/game-ui.cpp
+    src/game/ui/hud.cpp
+    src/game/ui/inventory-ui.cpp
+    src/game/ui/campaign-ui.cpp
     src/game/ui/journal.cpp
     src/game/ui/travel-map.cpp
     src/game/ui/music-browser.cpp

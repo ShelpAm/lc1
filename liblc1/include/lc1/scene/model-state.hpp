@@ -35,6 +35,9 @@ class ModelState {
     bool casts_shadow = true;
     bool depth_bias = false;
     bool visible = true;
+    bool use_alternate_meshes = false;
+    // Selects a set of whole nodes, independently of rigid mesh substitutions.
+    bool use_alternate_layer = false;
     // View-only controls; retained draws still participate in shadows and GI.
     bool view_visible = true;
     bool use_view_indices = false;
@@ -50,6 +53,8 @@ class ModelState {
     void play_animation(std::size_t animation, bool looping, float start_seconds = 0);
     void set_playback_rate(float rate);
     void update_animation(float delta_seconds);
+    // Sample only the clip's channels on the current pose, preserving playback.
+    void overlay_animation(std::size_t animation, float time_seconds);
     // Blend a second clip into the sampled pose at the same normalized phase.
     void blend_animation(std::size_t animation, float weight);
     std::optional<AnimationPlayback> playback() const;
@@ -73,6 +78,7 @@ class ModelState {
     glm::mat4 node_world_matrix(std::size_t node) const;
     // Animated orientation in model space, independent of scale along the node hierarchy.
     glm::quat node_rotation(std::size_t node) const;
+    std::optional<std::size_t> mesh_index(std::size_t node) const;
     // One entry per mesh-bearing node, including repeated uses of a shared mesh.
     std::vector<MeshPlacement> mesh_placements() const;
     std::vector<MeshPlacement> mesh_placements(std::span<glm::mat4 const> matrices) const;

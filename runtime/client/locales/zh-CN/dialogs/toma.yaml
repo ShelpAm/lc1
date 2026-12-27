@@ -4,12 +4,14 @@ hello:
     stitches: 谁给你补的？
     road: 你常来送粮，路上还好吗？
     bye: 不漏就好。
+    land: 我想买块田，该找谁？
 morning:
   text: 我每天八点来卖粮，总有人比我还早。
   choices:
     stitches: 谁这么早？
     road: 今天摊上什么行情？
     bye: 明早我也来瞧瞧。
+    land: 这附近还有田卖吗？
 stitches:
   text: 不知道。空袋子一夜就补好了，每个破口上都绣了条小鱼。
   choices:
@@ -29,3 +31,7 @@ road:
   choices:
     back: 再看看那只袋子。
     bye: 不耽误你了。
+land:
+  text: 前几天听罗莎说，她手里还有张地契。去粮摊问问她吧。想再开块田，记得备些木材。
+  choices:
+    bye: 谢了，我去问问。

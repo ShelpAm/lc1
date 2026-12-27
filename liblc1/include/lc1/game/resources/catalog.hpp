@@ -19,6 +19,7 @@ inline ResourceDefinition const wood{.keyid=2, .name="Wood", .category=ResourceC
 inline ResourceDefinition const pig_iron{.keyid=3, .name="Pig iron", .category=ResourceCategory::Material, .weight=2000};
 inline ResourceDefinition const iron{.keyid=7, .name="Iron", .category=ResourceCategory::Material, .weight=3000};
 inline ResourceDefinition const soil{.keyid=8, .name="Soil", .category=ResourceCategory::Material, .weight=500};
+inline ResourceDefinition const stone{.keyid=18, .name="Stone", .category=ResourceCategory::Material, .weight=2000};
 inline ResourceDefinition const shovel{.keyid=1009, .name="Shovel", .category=ResourceCategory::Equipment, .weight=1500};
 inline ResourceDefinition const pickaxe{.keyid=1008, .name="Pickaxe", .category=ResourceCategory::Equipment, .weight=1800};
 inline ResourceDefinition const iron_helmet{.keyid=4, .name="Iron helmet", .category=ResourceCategory::Equipment, .weight=2500, .salvage_moneta=2};
@@ -49,7 +50,7 @@ inline constexpr bool ammunition(std::uint32_t id){return id==12||id==13||id==14
 
 // Pointers, so the named definitions above stay the only instances: a lookup returns the same
 // object a recipe or a caller holds.
-inline std::array const resources{&moneta, &wood, &pig_iron, &iron_helmet, &body_armor, &boots, &sword, &sword_2, &sword_3, &bow, &flashlight, &torch, &axe, &iron, &pickaxe, &soil, &shovel, &shield, &spear, &grain, &meal, &arrow, &bodkin, &broadhead, &sheep, &wool, &cloth, &shortbow, &longbow, &recurve, &crossbow};
+inline std::array const resources{&moneta, &wood, &pig_iron, &iron_helmet, &body_armor, &boots, &sword, &sword_2, &sword_3, &bow, &flashlight, &torch, &axe, &iron, &pickaxe, &soil, &shovel, &shield, &spear, &grain, &meal, &arrow, &bodkin, &broadhead, &sheep, &wool, &cloth, &shortbow, &longbow, &recurve, &crossbow, &stone};
 // clang-format on
 // NOLINTEND
 

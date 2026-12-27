@@ -1,3 +1,4 @@
+#include "lc1/game/ai/melee.hpp"
 #include "lc1/game/character/ai-character-controller.hpp"
 #include "lc1/game/physics/world-collision.hpp"
 #include "lc1/game/resources/catalog.hpp"
@@ -396,8 +397,21 @@ void GameWorld::update_formations(float dt)
             auto const follow = g.order == Follow || g.order == Regroup;
             auto const attacking = g.order == Charge || g.order == Advance || g.order == Engage;
             glm::vec2 anchor{g.x, g.z};
-            if (free_follow)
+            glm::vec2 march_velocity{};
+            float turn_rate = 0;
+            if (free_follow) {
                 anchor = leader_pos;
+                // Without ranks, remember the point where the leader set off.
+                // A sustained retreat must also move soldiers already inside their spacing radius.
+                if (leader.moving()) {
+                    if (glm::distance(leader_pos, glm::vec2{g.leader_x, g.leader_z}) > 1.F)
+                        march_velocity = ground(leader.velocity());
+                }
+                else {
+                    g.leader_x = leader_pos.x;
+                    g.leader_z = leader_pos.y;
+                }
+            }
             else if (follow) {
                 // Only travel outside the slack moves the ranks and pays for a turn.
                 constexpr float slack = 1.F;
@@ -408,9 +422,18 @@ void GameWorld::update_formations(float dt)
                 if (distance > slack) {
                     auto const step = distance - slack;
                     auto const limit = step * degrees_per_meter;
-                    auto const turn = std::remainder(bearing(travel) - g.yaw, 360.F);
-                    g.yaw = std::remainder(g.yaw + std::clamp(turn, -limit, limit), 360.F);
-                    march += travel * (step / distance);
+                    // A walking leader can strafe or back up without changing the front.
+                    // Scripted displacements without a walking pose still follow the path.
+                    auto const facing = leader.moving() ? leader.body_yaw() : bearing(travel);
+                    auto const turn = std::remainder(facing - g.yaw, 360.F);
+                    auto const rotation = std::clamp(turn, -limit, limit);
+                    g.yaw = std::remainder(g.yaw + rotation, 360.F);
+                    auto const displacement = travel * (step / distance);
+                    march += displacement;
+                    if (dt > 0) {
+                        march_velocity = displacement / dt;
+                        turn_rate = glm::radians(rotation) / dt;
+                    }
                     g.leader_x = march.x;
                     g.leader_z = march.y;
                 }
@@ -557,13 +580,18 @@ void GameWorld::update_formations(float dt)
                 if (error > .5F)
                     arrived = false;
                 FormationGoal goal{slot, g.kneel && slot.front && !g.routing,
-                                   g.routing           ? Gait::Run
-                                   : g.order == Charge ? Gait::Sprint
+                                   g.routing           ? Gait::Sprint
+                                   : g.order == Charge ? ai::charge_gait(soldier, error)
                                    : !wall && (follow || g.order == Move || g.order == Hold ||
                                                g.order == Retreat || g.order == Engage)
                                        ? Gait::Run
                                        : Gait::Walk,
                                    wall && slot.front && !g.routing, discipline};
+                if (follow && !routing) {
+                    // A turn moves each file along a different arc around the march reference.
+                    auto const arm = slot.position - glm::vec2{g.leader_x, g.leader_z};
+                    goal.velocity = march_velocity + turn_rate * glm::vec2{arm.y, -arm.x};
+                }
                 directive.goal = goal;
                 directive.error = error;
                 directive.recall = g.returning() || g.order == Drill ||

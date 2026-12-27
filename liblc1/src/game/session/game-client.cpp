@@ -26,6 +26,8 @@ struct GameClient::Impl {
     tcp::socket socket{io};
     PlayerId player{};
     std::uint64_t sequence{};
+    // Only the main thread knows which binding was shown when it sampled input.
+    std::optional<CharacterId> displayed;
     PlayerPrediction prediction;
     std::uint32_t tick_rate{};
     std::optional<Continent> continent;
@@ -201,10 +203,13 @@ std::uint64_t GameClient::received_bytes() const
 
 std::uint64_t GameClient::send(ClientInput input)
 {
+    if (!impl_->displayed)
+        throw Error("select a character before sending input");
     auto const sent = Clock::now();
-    net::Command const command{std::move(input)};
+    net::Command const command{net::BoundInput{*impl_->displayed, std::move(input)}};
     impl_->queue(command);
-    impl_->prediction.submit(++impl_->sequence, std::get<ClientInput>(command).controls, sent);
+    impl_->prediction.submit(++impl_->sequence, std::get<net::BoundInput>(command).input.controls,
+                             sent);
     return impl_->sequence;
 }
 
@@ -229,6 +234,8 @@ WorldSnapshot GameClient::presentation_snapshot() const
     auto const alpha =
         std::clamp(elapsed.count() * impl_->tick_rate * current->time_rate, 0.F, 1.F);
     auto frame = interpolate_world(*previous, *current, alpha);
+    if (auto it = frame.players.find(impl_->player); it != frame.players.end())
+        impl_->displayed = it->second.character_id;
     impl_->prediction.apply(*impl_->continent, impl_->player, *current, frame, impl_->tick_rate,
                             received, now);
     return frame;

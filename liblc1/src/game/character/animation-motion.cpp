@@ -94,7 +94,7 @@ std::optional<TimedCharacterAnimation> Character::timed_animation() const
             action, reaction_time_,
             duration > 0 ? duration : (dead() ? combat::death_duration : combat::hit_duration)};
     }
-    if (!timed_motion_ || debug_flying())
+    if (!uses_animation_motion())
         return std::nullopt;
     if (melee_.active() && !loadout_.main_hand())
         return std::nullopt; // Punches use the attack phase directly.

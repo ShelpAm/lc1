@@ -13,6 +13,7 @@
 #include "lc1/game/ui/dialog-presentation.hpp"
 #include "lc1/game/ui/translations.hpp"
 #include "lc1/game/world/interactable.hpp"
+#include "lc1/game/world/southfield.hpp"
 #include "support/check.hpp"
 #include "support/fixtures.hpp"
 
@@ -656,6 +657,7 @@ void unicode_catalog(std::filesystem::path const &)
   - {id: 42, original: Porter Ron, role: porter}
 )";
     std::ofstream{root / "world.yaml"} << R"(signs: {tower: 钟楼}
+greetings: {Merchant: 瞧瞧, Host: 进来坐, Traveller: 赶路吗, Farmer: 当心}
 resident: '{role}·{name}'
 roles: {smith: 铁匠, porter: 脚夫}
 names: {'42': 罗恩}
@@ -670,7 +672,9 @@ names: {'42': 罗恩}
     std::filesystem::copy_file(fixtures / "dialogs/unicode/greeting-text.yaml", file);
     lc1::DialogPresentation const messages{catalog, root};
     auto const &codepoints = messages.codepoints();
-    for (auto const codepoint : std::u32string_view{U"你好，。继续牛逼再见"})
+    check(messages.names().greeting(lc1::Greeting::Merchant) == "瞧瞧",
+          "the overhead greeting uses the selected language");
+    for (auto const codepoint : std::u32string_view{U"你好，。继续牛逼再见瞧"})
         check(std::ranges::find(codepoints, codepoint) != codepoints.end(),
               "catalog includes Unicode from all nodes and choices");
     lc1::DialogLine line{};

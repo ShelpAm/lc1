@@ -6,12 +6,13 @@ ImGui 官方 Vulkan 后端仍管理自己的 pipeline、pipeline layout 和 desc
 
 ## 资源与状态
 
-`mesh_vertex.slang` 为顶点和计算着色器提供同一个蒙皮函数。每个变换按列保存 12 个 float。
-纯光栅帧的材质 pass 通过 24 字节 push data 传入帧描述符索引和两个 64 位地址，分别指向顶点分组和变换表。
+`mesh_vertex.slang` 为顶点和计算着色器提供同一个蒙皮函数。每个顶点从静态 `VertexInfluences` 读取 `uint4 joints` 和 `float4 weights`（步长 32 字节）。
+每个关节矩阵按列保存 12 个 float，shader 按非零权重混合后再变换位置、法线和切线。
+使用 vertex shader 蒙皮时，材质 pass 通过 24 字节 push data 传入帧描述符索引和两个 64 位地址，分别指向顶点的关节索引与权重、当前 joint palette。
 刚性或已变形的网格将两个地址置零。
 
-有射线查询时，`skinning.spv` 的 `skinMain` 通过 push data 取得当前批次的 64 位任务表地址。
-每组 128 个线程处理同一 mesh 的连续顶点，从 40 字节的任务记录读取绑定顶点、输出、分组和变换表地址以及有效顶点数。
+使用 compute skinning 时，`skinning.spv` 的 `skinMain` 通过 push data 取得当前批次的 64 位任务表地址。
+每组 128 个线程处理同一 mesh 的连续顶点，从 40 字节的任务记录读取绑定顶点、输出、顶点关节索引与权重、joint palette 的地址以及有效顶点数。
 每次 dispatch 最多 65535 组。输出沿用 Vertex 的 60 字节步长，供光栅、BLAS 和 ray hit 共用。
 输入与帧槽生命周期见[骨骼蒙皮](resources.md#骨骼蒙皮)。
 
@@ -53,7 +54,8 @@ viewport/scissor 由调用方用 `setViewportWithCount` / `setScissorWithCount` 
 |---|---|---|---|---|
 | PBR | 完整 Vertex | 1×/2×/4×，不透明物体可选逐采样着色 | RGBA16F | 测试并写入 |
 | 世界文字（并入 PBR 通道） | 完整 Vertex | 同 PBR | RGBA16F，alpha 混合 | 测试并写入 |
-| 火焰/火星粒子（并入 HDR 通道） | 无，程序六顶点贴片 | 同 PBR | RGBA16F，alpha 混合 | 测试，不写入 |
+| [透明粒子](lighting.md#透明粒子)（并入 HDR 通道） | 无，程序六顶点贴片 | 同 PBR | RGBA16F，alpha 混合 | 测试，不写入 |
+| [体积火焰与火星](lighting.md#体积火焰) | 无，局部投影矩形和火星实例 | 1× | RGBA16F，alpha 混合 | 读取最近场景深度，不写入 |
 | Bloom 提取/模糊 | 无，全屏三角形 | 1× | 半分辨率 RGBA16F | 关闭 |
 | Ray-query 可见度 | Vertex 的 position 和 normal | 1× | RGBA32Uint + RGBA32Sfloat | 测试并写入 |
 | 时间累积 | 无，全屏三角形 | 1× | RGBA32Uint + RGBA32Sfloat | 关闭 |

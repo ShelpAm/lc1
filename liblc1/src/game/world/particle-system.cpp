@@ -3,14 +3,13 @@
 #include "lc1/game/terrain/terrain.hpp"
 #include "lc1/scene/lights/sphere-light.hpp"
 #include "presentation-yaml.hpp"
-#include <algorithm>
 #include <cmath>
 #include <glm/gtc/constants.hpp>
-#include <limits>
+#include <utility>
 
 namespace lc1 {
 namespace {
-// Independent uniform samples keep position, speed and lifetime uncorrelated.
+// Stable variation for each effect, independent of render order.
 glm::vec4 samples(std::uint32_t sequence, std::uint32_t seed)
 {
     glm::vec4 result;
@@ -23,34 +22,18 @@ glm::vec4 samples(std::uint32_t sequence, std::uint32_t seed)
     }
     return result;
 }
-
-float sample_range(ParticleEffects::Range const &range, float fraction)
-{
-    return range[0] + fraction * (range[1] - range[0]);
-}
 } // namespace
 
 ParticleEffects ParticleEffects::load(std::filesystem::path const &path)
 {
     auto effects = read_presentation_yaml<ParticleEffects>(path);
-    auto const &torch = effects.torch;
-    auto const &furnace = effects.furnace;
-    auto const valid_range = [](Range const &range) {
-        return range[0] > 0 && range[1] >= range[0] && std::isfinite(range[1]);
-    };
-    if (!valid_range(torch.lifetime) || !valid_range(torch.spark_lifetime) ||
-        !valid_range(furnace.lifetime) || !valid_range(torch.width) ||
-        !valid_range(furnace.width) || !valid_range(effects.smoke.width) ||
-        !(torch.spark_probability >= 0 && torch.spark_probability <= 1) ||
-        !(torch.emission_rate > 0 &&
-          static_cast<double>(torch.emission_rate) *
-                  std::max({1.F, torch.lifetime[1], torch.spark_lifetime[1]}) <
-              std::numeric_limits<unsigned>::max()) ||
-        !(furnace.emission_rate > 0 &&
-          static_cast<double>(furnace.emission_rate) * furnace.lifetime[1] <
-              std::numeric_limits<unsigned>::max()))
-        throw Error("{}: invalid particle lifetime, width, probability or emission rate",
-                    path.string());
+    for (auto const scale : {effects.torch.scale, effects.furnace.scale})
+        for (int i = 0; i < 3; ++i)
+            if (!std::isfinite(scale[i]) || scale[i] <= 0)
+                throw Error("{}: fire scale must be finite and positive", path.string());
+    auto const &width = effects.smoke.width;
+    if (!(width[0] > 0 && width[1] >= width[0] && std::isfinite(width[1])))
+        throw Error("{}: invalid smoke width", path.string());
     return effects;
 }
 
@@ -61,7 +44,7 @@ void ParticleSystem::rapids(std::span<glm::vec3 const> points, glm::vec3 observe
             continue;
         auto const random =
             samples(static_cast<unsigned>(int(p.x * 8)), static_cast<unsigned>(int(p.z * 8)));
-        float const t = glm::fract(flame_time_ * 2.4F + random.x);
+        float const t = glm::fract(elapsed_ * 2.4F + random.x);
         float const size = 0.11F + random.y * 0.23F;
         visible_.push_back(
             {.position = p + glm::vec3{(random.z - .5F) * t * .35F, 0.8F * t - 0.85F * t * t,
@@ -80,9 +63,9 @@ void ParticleSystem::mist(std::span<glm::vec3 const> impacts, glm::vec3 observer
         for (unsigned i = 0; i < 3; ++i) {
             auto const seed = samples(static_cast<unsigned>(int(p.x * 8)) + i,
                                       static_cast<unsigned>(int(p.z * 8)));
-            float const t = glm::fract(flame_time_ * (.37F + .17F * seed.x) + seed.y);
+            float const t = glm::fract(elapsed_ * (.37F + .17F * seed.x) + seed.y);
             // A short ballistic splash travels through the longer-lived mist.
-            float const phase = glm::fract(flame_time_ * (1.7F + seed.z) + seed.w);
+            float const phase = glm::fract(elapsed_ * (1.7F + seed.z) + seed.w);
             float const angle = seed.y * glm::two_pi<float>();
             float const radius = phase * (.25F + .65F * seed.x);
             float const height = 4.F * phase * (1.F - phase) * (.22F + .48F * seed.w);
@@ -109,7 +92,7 @@ void ParticleSystem::spring(glm::vec3 position)
 {
     for (unsigned i = 0; i < 70; ++i) {
         auto const random = samples(i, 417);
-        float const phase = glm::fract(random.x + flame_time_ * (1.2F + random.y));
+        float const phase = glm::fract(random.x + elapsed_ * (1.2F + random.y));
         float const angle = random.z * glm::two_pi<float>();
         float const radius = (0.07F + phase * 0.45F) * random.w;
         float const rise = 4 * phase * (1 - phase) * (0.08F + random.y * 0.24F);
@@ -125,7 +108,7 @@ void ParticleSystem::spring(glm::vec3 position)
 void ParticleSystem::precipitation(glm::vec3 position, Continent const &continent, bool snow)
 {
     // Stable world-space cells avoid moving the shower with the camera.
-    float const fall = flame_time_ * (snow ? .09F : 1.F);
+    float const fall = elapsed_ * (snow ? .09F : 1.F);
     auto const center = glm::ivec2(glm::floor(glm::vec2(position.x, position.z)));
     for (int x = center.x - 12; x <= center.x + 12; ++x)
         for (int z = center.y - 12; z <= center.y + 12; ++z) {
@@ -136,7 +119,7 @@ void ParticleSystem::precipitation(glm::vec3 position, Continent const &continen
             if (p.y < Terrain::relief(continent, {p.x, p.z}))
                 continue;
             if (snow) {
-                float const drift = .32F * std::sin(flame_time_ + random.z * glm::two_pi<float>());
+                float const drift = .32F * std::sin(elapsed_ + random.z * glm::two_pi<float>());
                 float const size = .04F + .05F * random.w;
                 visible_.push_back({.position = p + glm::vec3{drift, 0, 0},
                                     .size = {size, size},
@@ -154,94 +137,50 @@ void ParticleSystem::precipitation(glm::vec3 position, Continent const &continen
 
 void ParticleSystem::begin_frame(float delta_seconds)
 {
-    flame_time_ += delta_seconds;
+    elapsed_ += delta_seconds;
     delta_seconds_ = delta_seconds;
     visible_.clear();
+    fires_.clear();
 }
 
 scene::Light ParticleSystem::emit_torch(TorchEmitter &emitter, std::uint32_t keyid,
-                                        glm::mat4 const &transform, float density)
+                                        glm::mat4 const &transform, scene::FireKind kind,
+                                        float strength)
 {
     auto const &def = effects_.torch;
-    auto const emission_rate = def.emission_rate * density;
-    auto const delta_seconds = delta_seconds_;
     auto const tip = glm::vec3{transform * glm::vec4{def.tip, 1}};
-    if (!emitter.burning) {
-        emitter.previous_tip = tip;
-        emitter.emission = 0;
+    bool const wall = kind == scene::FireKind::WallTorch;
+    if (delta_seconds_ > 0) {
+        if (!wall) {
+            glm::vec2 const horizontal{tip.x, tip.z};
+            if (emitter.burning) {
+                // Advect the base with the hand and let the tip of the plume lag behind it.
+                constexpr float response = .065F;
+                auto const velocity = (horizontal - emitter.previous_tip) / delta_seconds_;
+                emitter.trail = glm::mix(emitter.trail, -velocity * response,
+                                         1.F - std::exp(-delta_seconds_ / response));
+                constexpr float max_trail = .22F;
+                if (auto const length = glm::length(emitter.trail); length > max_trail)
+                    emitter.trail *= max_trail / length;
+            }
+            emitter.previous_tip = horizontal;
+        }
+        emitter.burning = true;
     }
-    for (auto &particle : emitter.particles) {
-        auto const acceleration =
-            glm::vec3{0, particle.spark ? def.spark_acceleration : def.acceleration, 0};
-        particle.age += delta_seconds;
-        particle.position += particle.velocity * delta_seconds +
-                             acceleration * (0.5F * delta_seconds * delta_seconds);
-        particle.velocity += acceleration * delta_seconds;
-    }
-    std::erase_if(emitter.particles,
-                  [](auto const &particle) { return particle.age >= particle.lifetime; });
-    // Spawn only births still relevant after a long frame, rather than a stale backlog.
-    auto const interval =
-        std::min(delta_seconds, std::max(1.F, std::max(def.lifetime[1], def.spark_lifetime[1])));
-    emitter.emission += interval * emission_rate;
-    auto const count = static_cast<unsigned>(emitter.emission);
-    emitter.emission -= static_cast<float>(count);
-    for (unsigned birth = 0; birth < count; ++birth) {
-        auto const sequence = ++emitter.particle_sequence;
-        auto const random = samples(sequence, keyid);
-        float const variation = random.z;
-        float const angle = random.x * glm::two_pi<float>();
-        bool const spark = random.w < def.spark_probability;
-        float const lifetime = spark ? sample_range(def.spark_lifetime, variation)
-                                     : sample_range(def.lifetime, random.w);
-        float const age =
-            (static_cast<float>(count - 1 - birth) + emitter.emission) / emission_rate;
-        if (age >= lifetime)
-            continue;
-        float const radius = std::sqrt(random.y) * def.radius;
-        auto const offset = glm::vec3{std::cos(angle) * radius, 0, std::sin(angle) * radius};
-        // The broad birth disk converges toward the plume axis as particles rise.
-        auto const velocity =
-            spark ? glm::vec3{std::cos(angle) * 0.25F, sample_range(def.spark_speed, variation),
-                              std::sin(angle) * 0.25F}
-                  : -offset / lifetime + glm::vec3{0, sample_range(def.speed, variation), 0};
-        auto const fraction = delta_seconds > 0 ? age / delta_seconds : 0;
-        auto const origin = glm::mix(tip, emitter.previous_tip, fraction) + offset;
-        auto const acceleration =
-            glm::vec3{0, spark ? def.spark_acceleration : def.acceleration, 0};
-        emitter.particles.push_back({origin + velocity * age + acceleration * (0.5F * age * age),
-                                     velocity + acceleration * age, age, lifetime, variation,
-                                     spark});
-    }
-    emitter.previous_tip = tip;
-    emitter.burning = true;
-    for (auto const &particle : emitter.particles) {
-        float const life = particle.age / particle.lifetime;
-        float const fade = glm::smoothstep(0.0F, 0.0025F, particle.age) * (1 - life) * (1 - life);
-        auto const width = particle.spark
-                               ? 0.012F
-                               : sample_range(def.width, particle.variation) * (1 - life * 0.65F);
-        visible_.push_back({
-            .position = particle.position +
-                        (particle.spark
-                             ? glm::vec3{0}
-                             : glm::vec3{std::sin(particle.age * 17 + particle.variation * 23), 0,
-                                         std::cos(particle.age * 13 + particle.variation * 31)} *
-                                   (0.035F * life * (1 - life))),
-            .size = {width, particle.spark ? 0.04F : width},
-            .radiance =
-                particle.spark ? def.spark_color : glm::mix(def.start_color, def.end_color, life),
-            .opacity = particle.spark ? fade : fade * def.opacity,
-            .rotation = particle.spark ? particle.variation * 3
-                                       : std::sin(flame_time_ * 5 + particle.variation * 8) * 0.16F,
-            .spark = particle.spark,
-        });
-    }
-    auto const phase = flame_time_ + static_cast<float>(keyid) * 1.73F;
-    auto const flicker = std::sin(phase * 9.1F) * 0.07F + std::sin(phase * 15.7F) * 0.04F;
+    auto const phase = samples(keyid, static_cast<std::uint32_t>(kind)).x;
+    if (emitter.burning)
+        add_fire({.position = tip,
+                  .kind = kind,
+                  .scale = def.scale,
+                  .trail = emitter.trail,
+                  .strength = strength,
+                  .phase = phase});
 
+    double const t = elapsed_ + phase * glm::two_pi<float>();
+    float const flicker = 1.F + .07F * std::sin(t * 9.1) + .04F * std::sin(t * 15.7);
+    float const intensity = wall ? def.light.wall_intensity : def.light.intensity;
     return to_light(scene::SphereLight{
-        .base = {.color = def.light.color, .intensity = def.light.intensity * (1 + flicker)},
+        .base = {.color = def.light.color, .intensity = intensity * strength * flicker},
         .position = tip + glm::vec3{0, def.light.height, 0},
         .radius = def.light.radius,
         .shadow_sample_count = 2});
@@ -251,59 +190,29 @@ void ParticleSystem::submit(scene::Scene &scene, std::span<EffectPlacement const
 {
     for (auto const &placement : placements) {
         if (placement.effect == StationaryEffect::Furnace) {
-            auto const &def = effects_.furnace;
-            // Reconstruct live births on a fixed clock; each birth gets independent variation.
-            auto const furnace_rate = def.emission_rate;
-            auto const clock = flame_time_ * furnace_rate;
-            auto const latest = static_cast<std::uint32_t>(std::floor(clock));
-            auto const births =
-                static_cast<std::uint32_t>(std::ceil(def.lifetime[1] * furnace_rate));
-            for (std::uint32_t i = 0; i < births; ++i) {
-                auto const random = samples(latest - i, 0xfaceU);
-                float const age = (static_cast<float>(i) + glm::fract(clock)) / furnace_rate;
-                float const lifetime = sample_range(def.lifetime, random.w);
-                if (age >= lifetime)
-                    continue;
-                float const life = age / lifetime;
-                float const angle = random.x * glm::two_pi<float>();
-                float const radius = std::sqrt(random.y) * (1 - life);
-                float const sway = std::sin(age * 12 + random.z * 23) * life * (1 - life);
-                float const width = sample_range(def.width, random.z) * (1 - life * 0.7F);
-                visible_.push_back({
-                    .position = placement.position +
-                                glm::vec3{std::cos(angle) * radius * def.radii[0] + sway * 0.15F,
-                                          age * sample_range(def.speed, random.z) +
-                                              0.5F * def.acceleration * age * age,
-                                          std::sin(angle) * radius * def.radii[1] + sway * 0.12F},
-                    .size = {width, width},
-                    .radiance = glm::mix(def.start_color, def.end_color, life),
-                    .opacity =
-                        glm::smoothstep(0.0F, 0.025F, age) * (1 - life) * (1 - life) * def.opacity,
-                    .spark = false,
-                });
-            }
+            add_fire({.position = placement.position,
+                      .kind = scene::FireKind::Furnace,
+                      .scale = effects_.furnace.scale});
+            continue;
         }
-        else {
-            auto const &def = effects_.smoke;
-            // Sparse smoke shares the sorted transparent pass, with no emissive light.
-            for (unsigned i = 0; i < def.count; ++i) {
-                float const phase =
-                    glm::fract(flame_time_ * def.cycles_per_second +
-                               static_cast<float>(i) / static_cast<float>(def.count));
-                float const width = sample_range(def.width, phase);
-                visible_.push_back({
-                    .position = placement.position + glm::vec3{phase * def.drift.x,
-                                                               0.3F + phase * def.drift.y,
-                                                               std::sin(phase * 5) * def.drift.z},
-                    .size = {width, width * 1.4F},
-                    .radiance = def.radiance,
-                    .opacity = def.opacity * (1 - phase) * (1 - phase),
-                    .rotation = phase * 0.3F,
-                    .spark = false,
-                });
-            }
+        auto const &def = effects_.smoke;
+        // Sparse smoke shares the sorted transparent pass, with no emissive light.
+        for (unsigned i = 0; i < def.count; ++i) {
+            float const phase = glm::fract(elapsed_ * def.cycles_per_second +
+                                           static_cast<float>(i) / static_cast<float>(def.count));
+            float const width = std::lerp(def.width[0], def.width[1], phase);
+            visible_.push_back({
+                .position =
+                    placement.position + glm::vec3{phase * def.drift.x, 0.3F + phase * def.drift.y,
+                                                   std::sin(phase * 5) * def.drift.z},
+                .size = {width, width * 1.4F},
+                .radiance = def.radiance,
+                .opacity = def.opacity * (1 - phase) * (1 - phase),
+                .rotation = phase * 0.3F,
+            });
         }
     }
+    scene.set_fires(std::move(fires_), elapsed_);
     scene.set_particles(std::move(visible_));
 }
 } // namespace lc1

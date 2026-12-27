@@ -7,8 +7,14 @@
 
 namespace lc1::net {
 using Bytes = std::vector<std::byte>;
-using Command = std::variant<ClientInput, CharacterId>;
-inline constexpr std::uint32_t protocol_version = 9;
+
+struct BoundInput {
+    CharacterId character;
+    ClientInput input;
+};
+
+using Command = std::variant<BoundInput, CharacterId>;
+inline constexpr std::uint32_t protocol_version = 18;
 inline constexpr std::size_t max_snapshot = 128 * 1024 * 1024;
 inline constexpr std::size_t max_command = 1024 * 1024;
 

@@ -281,6 +281,9 @@ void GameWorld::resolve_hit(Character &attacker, Character &victim, float damage
             if (r.raider == y && !r.victor) {
                 r.victor = a->keyid();
                 r.finisher = x;
+                r.npc_victory = std::ranges::none_of(players_, [&](auto const &entry) {
+                    return entry.second.character->party() == a;
+                });
             }
     }
     if (a->has_captive(attacker.id()) || b->has_captive(victim.id()))

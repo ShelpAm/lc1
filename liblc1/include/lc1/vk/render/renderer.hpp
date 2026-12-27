@@ -15,6 +15,7 @@
 #include "lc1/vk/render/render-data.hpp"
 #include "lc1/vk/render/text-pass.hpp"
 #include "lc1/vk/render/volumetric-clouds.hpp"
+#include "lc1/vk/render/volumetric-fire.hpp"
 #include "lc1/vk/resources/descriptor-heap.hpp"
 #include "lc1/vk/resources/gpu-mesh.hpp"
 #include "lc1/vk/resources/gpu-texture.hpp"
@@ -109,7 +110,7 @@ class Renderer {
     // The caller has waited for the resources' previous GPU use.
     void ensure_attachments(FrameResources &resources, vk::Extent2D extent) const;
     void skin_geometry(CommandBuffer &cmd, FrameResources &resources, FrameScene const &scene,
-                       bool ray_queries) const;
+                       bool compute_skinning) const;
     void prepare_materials(FrameResources &resources, std::span<DrawItem const> draws);
     void record_hdr(CommandBuffer &commands, FrameResources &resources, vk::Extent2D extent,
                     FrameScene const &scene, TextFrameInput const &text,
@@ -146,6 +147,7 @@ class Renderer {
     RayQueryShadows ray_query_shadows_;
     Ddgi ddgi_;
     VolumetricCloudRenderer cloud_renderer_;
+    VolumetricFire fire_;
     CloudSettings cloud_settings_;
     GraphicsSettings settings_;
     vk::SamplerCreateInfo default_sampler_info_;

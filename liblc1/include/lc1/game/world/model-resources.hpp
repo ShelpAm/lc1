@@ -6,7 +6,6 @@
 #include <future>
 #include <map>
 #include <memory>
-#include <span>
 
 namespace lc1 {
 struct CharacterSnapshot;
@@ -17,26 +16,21 @@ std::array<glm::vec3, 2> model_bounds(scene::Model const &model);
 class ModelResources {
   public:
     ModelResources(Device const &device, std::filesystem::path const &asset_root,
-                   std::span<CharacterSnapshot const> characters);
+                   CharacterSnapshot const *player = nullptr);
+    ~ModelResources();
 
+    // Poll and submit on the render thread only. Visible actors retry until ready.
+    void stream();
+    bool request(CharacterSnapshot const &character, float distance);
     scene::Model instantiate(ModelAssetConfig const &config, CharacterBody const &body);
 
     auto const &asset_root() const { return asset_root_; }
 
-    std::size_t size() const { return model_resources_.size(); }
+    std::size_t size() const { return assets_.size(); }
 
   private:
     Device const *device_;
     std::filesystem::path asset_root_;
-
-    struct Import {
-        ModelAssetConfig config;
-        CharacterBody body;
-        std::future<scene::ModelDefinition::Source> source;
-    };
-
-    std::vector<Import> imports_;
-    void start_imports();
 
     struct Asset {
         ModelAssetConfig config;
@@ -44,13 +38,30 @@ class ModelResources {
         scene::GpuModel model;
         MaterialInfo material;
 
-        Asset(Device const &device, scene::ModelDefinition::Source source,
-              ModelAssetConfig const &config, CharacterBody const &body,
-              MaterialInfo const &material);
+        Asset(Device const &device, ModelAssetConfig const &config, CharacterBody const &body,
+              MaterialInfo const &material, std::filesystem::path const &root, UploadBatch *batch);
     };
 
-    std::map<std::pair<std::filesystem::path, TextureColorSpace>, std::unique_ptr<GpuTexture>>
-        model_textures_;
-    std::vector<std::unique_ptr<Asset>> model_resources_;
+    struct Textures {
+        // Pointers stay valid as ownership moves from an upload into the session.
+        std::map<std::pair<std::filesystem::path, TextureColorSpace>, GpuTexture const *> lookup;
+        std::vector<std::unique_ptr<GpuTexture>> owned;
+    };
+
+    struct Request {
+        ModelAssetConfig config;
+        CharacterBody body;
+        float distance;
+    };
+    struct Upload;
+    Textures textures_;
+    std::vector<std::unique_ptr<Asset>> assets_;
+    std::vector<Request> requests_;
+    std::future<std::unique_ptr<Upload>> job_;
+    std::unique_ptr<Upload> submitted_;
+
+    Asset const *find(ModelAssetConfig const &config, CharacterBody const &body) const;
+    std::unique_ptr<Asset> prepare(ModelAssetConfig const &config, CharacterBody const &body,
+                                   Textures &textures, UploadBatch *batch) const;
 };
 } // namespace lc1

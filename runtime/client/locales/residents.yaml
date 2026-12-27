@@ -1,5 +1,5 @@
 residents:
-  - {id: 3, original: "北极星使者_彗", role: ""}
+  - {id: 3, original: "米拉", role: ""}
   - {id: 4, original: "Blacksmith", role: blacksmith}
   - {id: 5, original: "乞丐", role: beggar}
   - {id: 6, original: "集市摊贩", role: market_vendor}

@@ -29,21 +29,26 @@
 | Temporal shadow resolve | `frame.inputs`、`shadow.raw_visibility`、`scene.surface`、`shadow.history`、`shadow.frame` | `shadow.temporal_visibility`、`shadow.temporal_surface` |
 | Spatial shadow filter | `shadow.temporal_visibility`、`scene.surface`、`frame.uniforms` | `shadow.filtered_visibility` 覆盖 `shadow.raw_visibility` |
 | DDGI probes（启用 DDGI 时） | `frame.inputs`、`ray.scene`、`frame.uniforms`、`scene.surface`、`material.frame` | `ddgi.irradiance` |
+| Fire flow（火源可见时） | `frame.inputs` | `fire.flow` |
 | HDR lighting（含世界文字与粒子） | `frame.inputs`、`frame.uniforms`、`shadow.filtered_visibility`、`material.frame`，启用分簇时另读 `light.clusters`，水面可见时另读 `ray.scene`，启用 DDGI 时另读 `scene.surface` 和 `ddgi.irradiance` | `hdr.color`、`scene.depth` |
 | Cloud ray marching（可选） | `frame.inputs`、`scene.depth` | `cloud.result` |
 | Cloud composite（可选） | `hdr.color`、`scene.depth`、`cloud.result` | `hdr.cloud` |
-| Bloom（可选） | `hdr.color` 或 `hdr.cloud` | `bloom.color` |
-| Tone mapping | `hdr.color` 或 `hdr.cloud`，启用 Bloom 时另读 `bloom.color` | `output.color` 覆盖 `output.target` |
+| Fire volume（火源可见时） | `hdr.color` 或 `hdr.cloud`、`scene.depth`、`fire.flow` | `hdr.fire` 覆盖输入的 HDR 图 |
+| Bloom（可选） | `hdr.color`、`hdr.cloud` 或 `hdr.fire` | `bloom.color` |
+| Tone mapping | `hdr.color`、`hdr.cloud` 或 `hdr.fire`，启用 Bloom 时另读 `bloom.color` | `output.color` 覆盖 `output.target` |
 | UI text | `output.color` | `output.ui_text` 覆盖 `output.color` |
 | ImGui overlay（应用添加） | `output.ui_text` | `output.ui` 覆盖 `output.ui_text` |
 
 Renderer 注册 Frame uniforms、Skinned geometry 和 Ray-query scene，`RayQueryShadows::add_passes()` 注册随后的四个 shadow pass。
 Renderer 还注册 Material preparation、HDR lighting、Bloom、Tone mapping 和 UI text，并调用 DDGI 和 Cloud 模块注册各自的 pass。
 应用将 ImGui overlay 注册为 `output.ui_text` 的最后一个 consumer，渲染层无需依赖 ImGui。
-两个 Cloud pass 共享 `scene.depth`。常规视角在 Cloud ray marching 中按深度截断射线，
+有[火源](lighting.md#体积火焰)进入视野时，Fire volume 加载 `hdr.cloud`（关闭云层时使用 `hdr.color`），
+原地混合后恢复 shader read layout 并提供 `hdr.fire`。这使没有不透明背景的火焰也能叠加在天空上。
+Fire flow 与前一帧的 vertex 和 fragment 读取以及本帧的绘制通过 graphics queue 上的 barrier 同步。
+两个 Cloud pass 和体积火焰共享当前帧槽的 `scene.depth`。常规视角在 Cloud ray marching 中按深度截断射线，
 高空半分辨率路径在 Cloud composite 中按场景像素处理遮挡。合成也用深度区分天空和地面。
 Renderer 在注册 Bloom 和 Tone mapping 时为它们选定同一张 HDR 输入图。
-关闭 Cloud 时，这张图就是 `hdr.color`。其他 pass 仍可声明读取 `scene.depth`。
+未绘制火焰时直接使用 `hdr.cloud` 或 `hdr.color`。其他 pass 仍可声明读取 `scene.depth`。
 体积纹理与合成算法见[体积云](volumetric-clouds.md)。
 `frame.uniforms` 表示已经上传到当前 frame slot 的 camera（含 fog）、lights 和 object transforms。
 Material preparation 为同一材质的 draw 分配同一个记录。Ray-query scene 等待材质索引和变形几何就绪，
@@ -182,9 +187,10 @@ Applying settings invalidates temporal histories; resizing a shared history reta
 all-submissions wait requirement. VSync changes recreate the swapchain on the next loop iteration.
 VSync off uses the existing Mailbox/FIFO fallback policy; FPS limit zero disables the CPU limiter.
 
-The render graph registers `Ray-query scene` when shadows, scene DDGI or visible water need it. Water reflection and refraction use the TLAS even with shadows and DDGI disabled. Dynamic
-vertex deformation compute dispatches still run for rasterization, but their BLAS builds/updates are skipped without ray
-consumers. Static BLASes are built lazily when a ray scene first references them. Existing BLAS/TLAS
+The render graph registers `Ray-query scene` when shadows, scene DDGI or visible water need it. Water reflection and refraction use the TLAS even with shadows and DDGI disabled.
+When only [water rays](lighting.md#透明水面) use the TLAS and no skinned caster is within reach,
+the renderer keeps vertex shader skinning as it does for raster-only frames.
+Static BLASes are built lazily when a ray scene first references them. Existing BLAS/TLAS
 allocations may remain cached when disabled. A later enable uses the current deformation and updates
 TLAS before the first query. Mesh ownership and GPU completion constraints remain unchanged.
 

@@ -66,11 +66,17 @@ struct PlayerControls {
     glm::vec3 point_direction{0, 0, -1};
     bool nod = false;
     bool interact = false;
+    bool advance_dialog = false;
     int response_index = -1;
     std::optional<ProportionsRequest> proportions{};
     std::optional<SocialRequest> social{};
     std::vector<FormationRequest> formation_orders{};
     std::optional<BuildInput> build{};
+
+    // A merged tick retains its first deliberate button motion independently of camera yaw.
+    std::optional<glm::vec2> action_delta{};
+    glm::vec2 action_motion() const;
+    void merge_previous(PlayerControls const &previous);
 };
 
 // Turns player actions into a CharacterIntent. It owns device-to-action mapping, mouse
@@ -99,6 +105,8 @@ class PlayerCharacterController : public CharacterController {
 
   private:
     PlayerControls const *input_;
+    // An unselected guard defaults to high until the first deliberate mouse movement.
+    std::optional<GuardDirection> guard_direction_;
 };
 
 } // namespace lc1

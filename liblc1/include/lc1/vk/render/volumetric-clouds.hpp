@@ -31,8 +31,8 @@ struct CloudSettings {
     // generated and the HDR chain keeps its single image.
     bool enabled = false;
 
-    float bottom = 105.0F;
-    float top = 245.0F;
+    float bottom = 1200.0F;
+    float top = 1340.0F;
     // Fraction of the sky covered by cloud; the density threshold moves with it.
     float coverage = 0.45F;
     float density = 1.0F;
@@ -52,7 +52,7 @@ struct CloudSettings {
     std::uint32_t view_steps = 48;
     std::uint32_t light_steps = 6;
     float light_march_distance = 420.0F;
-    float max_trace_distance = 2800.0F;
+    float max_trace_distance = 16000.0F;
     // Fraction of the scene's sky colour used as ambient cloud lighting. The sky and
     // the layer therefore brighten and darken together instead of disagreeing.
     float ambient_scale = 0.45F;

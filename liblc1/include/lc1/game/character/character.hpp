@@ -86,6 +86,8 @@ struct CharacterInit {
     float health_lost = 0;
     float base_walk_speed = 1.4F;
     float run_speed_bonus = 1.4F;
+    // Unscaled stride relative to the reference gait. Omit for fixed ground speeds.
+    std::optional<float> stride_scale{};
     CharacterSettings settings{};
     float attack_recovery{};
     std::optional<MeleeProgress> thrust{};
@@ -143,9 +145,10 @@ class Character {
 
     std::uint32_t renown() const { return renown_; }
 
-    bool guarding() const { return guarding_ && can_block(); }
+    std::optional<GuardDirection> guard() const { return can_block() ? guard_ : std::nullopt; }
 
-    bool blocks_attack(glm::vec3 source, IncomingAttack attack) const;
+    bool blocks_melee(glm::vec3 source, AttackDirection attack) const;
+    bool blocks_arrow(glm::vec3 source) const;
     ModelConfig const &model_config() const;
 
     std::shared_ptr<ModelConfig const> const &shared_model_config() const;
@@ -160,11 +163,17 @@ class Character {
 
     float base_walk_speed() const;
     float run_speed_bonus() const;
+
+    std::optional<float> stride_scale() const { return stride_scale_; }
+
     float strenth() const;
     float agility() const;
     float walk_speed() const;
     float run_speed() const;
     float sprint_speed() const;
+
+    float sprint_range() const { return sprint_speed() * settings_.sprint_seconds; }
+
     PlayerMotion player_motion() const;
 
     CharacterId id() const { return CharacterId{keyid_}; }
@@ -334,11 +343,13 @@ class Character {
     // Resolves the requested actions before physics. Called only by execute().
     void apply_intent(float delta_seconds, CharacterIntent const &intent);
     void turn_toward(glm::vec3 direction, float delta_seconds);
+    float stride_speed_multiplier() const;
     std::optional<float> walking_speed(float speed) const;
     glm::vec3 walking_velocity(glm::vec3 direction, float speed, bool face_movement,
                                float delta_seconds);
     float reaction_limit() const;
     bool can_block() const;
+    bool covers_front(glm::vec3 source, bool shield) const;
     void interrupt_attack();
     void set_wounded(bool value);
     void recover(float remaining_loss);
@@ -374,7 +385,7 @@ class Character {
     MountMotion *mounted_ = nullptr;
     Fall fall_{};
     bool detained_ = false;
-    bool guarding_ = false;
+    std::optional<GuardDirection> guard_{};
     bool engaged_{}, in_formation_{};
 
     glm::vec3 velocity_{};
@@ -390,6 +401,8 @@ class Character {
     std::uint32_t renown_;
     CombatBehavior combat_behavior_;
     std::shared_ptr<ModelConfig const> model_;
+    // The roster may select a portrait while saves retain the authored outfit.
+    std::shared_ptr<ModelConfig const> presentation_model_;
     std::optional<AnimationMotion> animation_motion_;
     ControlStyle control_style_;
     Health health_;
@@ -402,6 +415,7 @@ class Character {
     CharacterSettings settings_;
     float base_walk_speed_;
     float run_speed_bonus_;
+    std::optional<float> stride_scale_;
     CharacterBody body_;
     CharacterProportions proportions_;
     game::Bag bag_;

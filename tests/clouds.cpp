@@ -202,6 +202,9 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
     lc1::Renderer renderer{device, {vk::Format::eR8G8B8A8Unorm}, samples};
     auto &clouds = renderer.cloud_settings();
     check(!clouds.enabled, "volumetric clouds must be opt-in");
+    // Fixed cameras sample specific parts of this layer, including an interior occluder.
+    lc1::CloudSettings const low_layer{.bottom = 105.F, .top = 245.F, .max_trace_distance = 2800.F};
+    clouds = low_layer;
 
     // A ground plane below the horizon: rays that hit it must never march the layer.
     lc1::GpuTexture texture{
@@ -394,7 +397,7 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
         // Fixed wind and ground-facing views make the lower silhouette comparable
         // across density changes, for both single-sample and multisampled depth.
         auto const original_settings = clouds;
-        clouds = lc1::CloudSettings{};
+        clouds = low_layer;
         clouds.enabled = true;
         clouds.wind_velocity = glm::vec3{0};
         // Moving the far plane must not move the clouds when looking down from
@@ -598,7 +601,7 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
         // From above the layer: a view into the deck rather
         // than along it, where the layer's thickness and structure are visible.
         auto showcase_camera = camera;
-        showcase_camera.set_position({0.0F, 350.0F, 0.0F});
+        showcase_camera.set_position({0.0F, clouds.top + 105.F, 0.0F});
         showcase_camera.add_pitch(-65.F);
         clouds.enabled = true;
         // A character-name style world label over the layer: the outline has to keep it

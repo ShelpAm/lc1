@@ -31,8 +31,10 @@ void GameUi::construction_panel(GameUiContext const &info, Continent const &cont
     BuildSite const *picked = nullptr;
     float best = 1;
     for (auto const &site : world.sites) {
-        auto box = site.bounds();
-        auto t = segment_box_fraction(start, end, box.min, box.max);
+        // A raised gate still has an interaction target in the clear opening.
+        auto const t = site.kind == BuildKind::Gate && site.open.value()
+                           ? segment_box_fraction(start, end, site.bounds().min, site.bounds().max)
+                           : site.intersect(start, end);
         if (t && *t < best) {
             best = *t;
             picked = &site;
@@ -42,23 +44,36 @@ void GameUi::construction_panel(GameUiContext const &info, Continent const &cont
     auto const feet = actor.pose.position();
     auto const cost = world.definitions->construction.cost(kind);
     BuildSite preview{0, actor.party_id, kind, 0, 0, 0, turns, cost};
+    auto const &site = picked ? *picked : preview;
+    bool const gate = site.complete() && site.kind == BuildKind::Gate;
+    bool const guarded_gate =
+        gate && site.town.value() && std::ranges::any_of(world.defenses, [&](auto const &state) {
+            return state.town == site.town.value() && state.phase >= DefensePhase::Alarm;
+        });
+    bool const signal =
+        site.complete() && (site.kind == BuildKind::Bell || site.kind == BuildKind::Beacon);
     auto placement = Placement::OutOfReach;
     auto const point = view.ground_target(cursor, size, feet.y);
     WorldCollision collision{continent, world.trees, world.ore_nodes, &world.terrain};
     if (picked) {
-        if (picked->party == actor.party_id) {
+        if (picked->can_work(actor.party_id)) {
             input.site = picked->id;
             input.point = picked->position();
             input.hammer = controls.view.mouse_enabled && router.held(GameAction::PlaceOrHammer) &&
-                           !picked->complete();
-            if (controls.view.keyboard_enabled && router.pressed(GameAction::Dismantle))
+                           picked->needs_work();
+            if (!picked->town.value() && controls.view.keyboard_enabled &&
+                router.pressed(GameAction::Dismantle))
                 input.action = BuildAction::Remove;
             else if (controls.view.keyboard_enabled && router.pressed(GameAction::AssignBuilders))
                 input.action = BuildAction::Assign;
             else if (controls.view.mouse_enabled && router.pressed(GameAction::DeliverMaterial))
                 input.action = BuildAction::Deliver;
-            else if (controls.view.keyboard_enabled && router.pressed(GameAction::TakeStoredItem))
-                input.action = BuildAction::Take;
+            else if (controls.view.keyboard_enabled && router.pressed(GameAction::TakeStoredItem)) {
+                if ((gate && !guarded_gate) || signal)
+                    input.action = BuildAction::Operate;
+                else if (site.storage() && !site.needs_work() && !site.town.value())
+                    input.action = BuildAction::Take;
+            }
         }
     }
     else if (point) {
@@ -77,7 +92,6 @@ void GameUi::construction_panel(GameUiContext const &info, Continent const &cont
                      .point = preview.position()};
         }
     }
-    auto const &site = picked ? *picked : preview;
     if (picked || (point && placement != Placement::OutOfReach)) {
         auto box = site.bounds();
         auto const tint = picked                          ? IM_COL32(248, 195, 110, 235)
@@ -117,9 +131,22 @@ void GameUi::construction_panel(GameUiContext const &info, Continent const &cont
                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
     ImGui::TextColored({1, .81F, .48F, 1}, "%s",
                        text.names[static_cast<unsigned>(site.kind)].c_str());
-    ImGui::SameLine();
+    if (auto const id = site.town.value()) {
+        auto const &town = *continent.location(LocationId{id});
+        auto const name = text_.hud.place(continent.identity().id, "location", town);
+        ImGui::SameLine();
+        ImGui::TextUnformatted(name.data(), name.data() + name.size());
+    }
+    if (site.wall() && site.complete()) {
+        ImGui::SameLine();
+        ImGui::TextUnformatted(format_text(text.durability, site.durability.value()).c_str());
+    }
+    auto const &messages = info.presentation.dialogs(language_);
     if (!picked) {
-        ImGui::TextUnformatted(format_text(text.plan, cost.wood, cost.seconds).c_str());
+        ImGui::SameLine();
+        ImGui::TextUnformatted(format_text(text.plan, messages.item_name(site.material_id()),
+                                           cost.quantity(), cost.seconds)
+                                   .c_str());
         ImGui::TextUnformatted(text.placement[static_cast<unsigned>(placement)].c_str());
     }
     else if (!input.site)
@@ -127,31 +154,48 @@ void GameUi::construction_panel(GameUiContext const &info, Continent const &cont
     else if (!site.reachable(actor.pose.eye_position(), collision))
         ImGui::TextUnformatted(text.approach.c_str());
     else {
-        if (!site.complete()) {
-            ImGui::TextUnformatted(format_text(text.supplies, site.delivered, site.cost.wood,
-                                               site.cost.seconds - site.work, site.helpers.size())
-                                       .c_str());
-            ImGui::ProgressBar(site.work / site.cost.seconds, {-1, 0});
-            if (site.work >= site.work_limit())
-                ImGui::TextColored({1, .65F, .4F, 1}, "%s", text.missing.c_str());
-            else if (std::ranges::any_of(world.characters,
-                                         [&](auto const &person) {
-                                             return !person.dead &&
-                                                    site.covers(person.pose.position(),
-                                                                person.pose.body);
-                                         }) ||
-                     (world.campaign &&
-                      std::ranges::any_of(world.campaign->horses, [&](auto const &horse) {
-                          return !horse.dead() && site.covers(horse.position(), Horse::body);
-                      })))
+        if (site.needs_work()) {
+            auto const &material = messages.item_name(site.material_id());
+            bool const repairing = site.complete();
+            auto const supplies =
+                repairing
+                    ? format_text(text.repair, material, site.remaining_material(),
+                                  site.remaining_seconds(), site.helpers.size())
+                    : format_text(text.supplies, material, site.delivered, site.cost.quantity(),
+                                  site.remaining_seconds(), site.helpers.size());
+            ImGui::TextUnformatted(supplies.c_str());
+            ImGui::ProgressBar(repairing ? site.durability.value() / 100.F
+                                         : site.work / site.cost.seconds,
+                               {-1, 0});
+            if (!repairing && site.kind >= BuildKind::StoneWall && !site.supported(collision))
+                ImGui::TextColored({1, .65F, .4F, 1}, "%s", text.foundation.c_str());
+            else if (!site.can_progress())
+                ImGui::TextColored({1, .65F, .4F, 1}, "%s",
+                                   format_text(text.missing, material).c_str());
+            else if (!repairing &&
+                     (std::ranges::any_of(world.characters,
+                                          [&](auto const &person) {
+                                              return !person.dead &&
+                                                     site.covers(person.pose.position(),
+                                                                 person.pose.body);
+                                          }) ||
+                      (world.campaign &&
+                       std::ranges::any_of(world.campaign->horses, [&](auto const &horse) {
+                           return !horse.dead() && site.covers(horse.position(), Horse::body);
+                       }))))
                 ImGui::TextColored({1, .65F, .4F, 1}, "%s", text.clear_site.c_str());
             ImGui::TextUnformatted(text.work.c_str());
         }
-        else if (site.kind == BuildKind::Chest) {
+        else if (site.storage()) {
+            if (site.kind == BuildKind::Granary)
+                ImGui::TextUnformatted(text.granary.c_str());
+            else if (site.kind == BuildKind::Armory)
+                ImGui::TextUnformatted(text.armory.c_str());
             std::vector<unsigned> available;
             for (auto *item : game::resources)
-                if (actor.bag.quantity_of(item->keyid) ||
-                    std::ranges::contains(site.contents, item->keyid))
+                if (site.can_store(item->keyid) &&
+                    (actor.bag.quantity_of(item->keyid) ||
+                     std::ranges::contains(site.contents, item->keyid)))
                     available.push_back(item->keyid);
             if (available.empty())
                 ImGui::TextUnformatted(text.empty_chest.c_str());
@@ -162,18 +206,44 @@ void GameUi::construction_panel(GameUiContext const &info, Continent const &cont
                     ++current;
                 input.item = chest_item_ =
                     current == available.end() ? available.front() : *current;
-                auto const &name = info.presentation.dialogs(language_).item_name(input.item);
+                auto const &name = messages.item_name(input.item);
                 ImGui::TextUnformatted(format_text(text.chest, name,
                                                    actor.bag.quantity_of(input.item),
                                                    std::ranges::count(site.contents, input.item),
                                                    site.contents.size(), BuildSite::chest_capacity)
                                            .c_str());
-                ImGui::TextUnformatted(text.storage.c_str());
+                ImGui::TextUnformatted((site.town.value() ? text.donate : text.storage).c_str());
             }
         }
-        ImGui::TextUnformatted((site.contents.empty() ? text.remove : text.occupied).c_str());
+        else if (site.post()) {
+            auto const &guards = site.guards.value();
+            auto const &party = world.party(actor.party_id);
+            ImGui::TextUnformatted(format_text(text.guards, guards.size()).c_str());
+            if (party.leader() == CharacterId{actor.keyid}) {
+                bool const deployed = std::ranges::any_of(
+                    guards, [&](unsigned id) { return party.has_member(CharacterId{id}); });
+                ImGui::SameLine();
+                ImGui::TextUnformatted((deployed ? text.recall : text.station).c_str());
+            }
+        }
+        if (guarded_gate)
+            ImGui::TextUnformatted(text.guarded_gate.c_str());
+        else if (gate)
+            ImGui::TextUnformatted((site.open.value() ? text.close_gate : text.open_gate).c_str());
+        else if (signal)
+            ImGui::TextUnformatted((site.lit.value()               ? text.alarm
+                                    : site.kind == BuildKind::Bell ? text.ring_bell
+                                                                   : text.light_beacon)
+                                       .c_str());
+        if (!site.town.value())
+            ImGui::TextUnformatted((site.contents.empty() ? text.remove : text.occupied).c_str());
     }
-    ImGui::TextDisabled("%s", text.tools.c_str());
+    if (picked) {
+        ImGui::TextDisabled("%s", text.names[static_cast<unsigned>(kind)].c_str());
+        ImGui::SameLine();
+    }
+    ImGui::TextDisabled(
+        "%s", format_text(text.tools, static_cast<unsigned>(kind) + 1, build_kinds.size()).c_str());
     ImGui::End();
 }
 } // namespace lc1

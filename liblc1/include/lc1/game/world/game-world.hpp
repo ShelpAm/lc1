@@ -41,6 +41,9 @@ struct WorldPlayer {
     Character *character{}; // Non-null while bound; owned by the world.
     PlayerControls controls;
     Character *interaction_target = nullptr;
+    Greeting greeting = Greeting::None;
+    double greeting_until{};
+    std::set<CharacterId> greeted{};
     std::optional<TreeInteraction> tree_target{};
     std::optional<OrePickup> ore_target{};
     std::optional<std::uint32_t> pickup_resource{};
@@ -152,12 +155,33 @@ class GameWorld {
 
   private:
     void sync_structures();
+    void drop_contents(BuildSite &site);
+    bool dig_ditch(BuildSite const &site);
+    void operate_defense(BuildSite &site, Character &actor, BuildAction action);
+    void alert_defense(BuildSite const &site, Character const &attacker);
+    void update_defenses(float dt);
+    void seed_garrison();
+    std::map<unsigned, GuardDuty> guard_orders_;
+    std::map<unsigned, CharacterId> repairers_;
+
+    struct GuardRoute {
+        glm::vec3 goal{};
+        std::vector<glm::vec2> path;
+        std::uint64_t revision{};
+        double retry{};
+    };
+
+    std::map<unsigned, GuardRoute> guard_routes_;
+    void post_guard(Character &guard, glm::vec3 goal, bool run, WorldCollision const &collision);
+    bool set_gate(BuildSite &site, bool open);
+    DefenseState &defense_for(BuildSite const &site);
     void check_building_support();
     void construct(float dt);
     Construction construction_;
     std::map<unsigned, float> hammer_phases_;
     ActionResult apply_equipment(Character &actor, EquipmentRequest const &request);
     void build_world(Save const &save);
+    void populate_demo();
     void link_party_members(Save const &save);
     void refresh_character_roster();
     std::vector<std::uint32_t> &edit_roster_ids();
@@ -190,6 +214,7 @@ class GameWorld {
     std::vector<Character *> characters_in(GroundBounds area) const;
     Character *character_by_id(std::uint32_t keyid, std::string_view what) const;
     Character *find_interaction_target(Character &actor, std::span<Character *const> nearby) const;
+    void update_greeting(WorldPlayer &player, WorldCollision const &collision);
 
     void advance_southfield(double hour);
     void update_news();
@@ -240,7 +265,7 @@ class GameWorld {
                              SocialAction action);
     ActionResult apply_bounty(Character &actor, Character const &issuer, DialogBounty const &offer,
                               WorldCollision const &collision);
-    void discuss_bounties(Dialog &dialog, WorldCollision const &collision);
+    void discuss_market(Dialog &dialog, WorldCollision const &collision);
     ActionResult ransom(Character &actor, Character &other, Character &broker);
     ActionResult apply_nearby(Character &actor, Character &other, SocialRequest request);
     OutpostView outpost_view(Character const &actor, Outpost const &camp) const;
@@ -258,7 +283,8 @@ class GameWorld {
     bool garrison(Party const &owner, RaidZone const &zone) const;
     std::optional<glm::vec3> beside_horse(Character const &actor, bool buying) const;
     void advance_campaign(double from, double to);
-    Quest &open_quest(unsigned actor, QuestKind kind, unsigned target, unsigned reward);
+    Quest &open_quest(unsigned actor, QuestKind kind, unsigned target, QuestStage first,
+                      unsigned reward = 0, unsigned issuer = 0);
     void update_journal();
     void market_day(Character &vendor, Holding const &market, unsigned day);
     std::optional<TradePrice> local_price(Character const &vendor, Holding const &market,

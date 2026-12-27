@@ -136,15 +136,15 @@ WorldPresentation::WorldPresentation(Device const &device, std::filesystem::path
                                                                     chinese_dialogs_)}}},
       white_{device, Image::load_from_file(asset_root / "textures/prototype-white.png"),
              TextureColorSpace::Srgb},
-      resources_(device, asset_root, world.characters),
+      resources_(device, asset_root, &world.player(observer)),
       tree_models_(TreeModels::load(presentation_root / "trees.yaml")),
-      continent_view_{
-          device,
-          white_,
-          continent,
-          world.player(observer).pose.position(),
-          tree_models_.forest(resources_),
-          BuildingModels::load(presentation_root / "buildings.yaml", continent, resources_)},
+      buildings_(presentation_root / "buildings.yaml"),
+      continent_view_{device,
+                      white_,
+                      continent,
+                      world.player(observer).pose.position(),
+                      tree_models_.forest(resources_),
+                      buildings_.place(continent, resources_)},
       environment_(EnvironmentDefinition::load(presentation_root / "maps.yaml", continent)),
       particles_(ParticleEffects::load(presentation_root / "effects.yaml")),
       items_(presentation_root / "items.yaml", *world.definitions, resources_),
@@ -308,17 +308,21 @@ void WorldPresentation::update_archery(glm::vec3 position)
     drawing_ = std::move(drawing);
     for (; strings < strings_.size(); ++strings)
         strings_[strings]->state.visible = false;
-    for (auto const &drop : world_->dropped_items) {
-        if (auto const &hit = drop.impact.value()) {
-            if (hit->serial > last_impact_) {
-                play(3, drop.point());
-                last_impact_ = hit->serial;
-            }
-            if (glm::distance(position, drop.point()) < 50) {
-                glm::vec3 dir{hit->direction[0], hit->direction[1], hit->direction[2]};
-                show_arrow(drop.resource, drop.point() + dir * .07F, dir);
-            }
+    for (auto const &item : world_->dropped_items) {
+        if (!item.impact.value())
+            continue;
+        auto const drop = world_->placed_arrow(item);
+        auto const &hit = *drop.impact.value();
+        auto point = drop.point();
+        glm::vec3 dir{hit.direction[0], hit.direction[1], hit.direction[2]};
+        if (hit.attached && glm::distance(position, point) < 50)
+            characters_.attach_arrow(hit, point, dir);
+        if (hit.serial > last_impact_) {
+            play(3, point);
+            last_impact_ = hit.serial;
         }
+        if (glm::distance(position, point) < 50)
+            show_arrow(drop.resource, point + dir * .07F, dir);
     }
     for (auto &[id, pool] : arrows_)
         for (auto n = used[id]; n < pool.size(); ++n)
@@ -328,9 +332,9 @@ void WorldPresentation::update_archery(glm::vec3 position)
 bool WorldPresentation::update_scene(float delta_seconds, WorldPresentationInput const &input)
 {
     auto const position = world_->player(observer_).pose.position();
-    bool const settled =
-        continent_view_.stream(scene_, world_->terrain, terrain_models_,
-                               input.map_focus.value_or(position), input.camera_position);
+    auto const focus = input.map_focus.value_or(position);
+    bool const settled = continent_view_.stream(scene_, world_->terrain, terrain_models_, focus,
+                                                input.camera_position);
 
     continent_view_.sync_water(scene_, world_->water, delta_seconds);
     items_.update(scene_, position, world_->dropped_items);
@@ -349,11 +353,12 @@ bool WorldPresentation::update_scene(float delta_seconds, WorldPresentationInput
         audio_rate_ = world_->time_rate;
         audio_.set_time_rate(audio_rate_);
     }
+    audio_.update_alarm(*world_, position);
     environment_.update(world_->time_of_day(), world_->simulation_seconds, position, *sun_, scene_);
     continent_view_.animate_wildlife(terrain_models_, position, delta_seconds,
                                      world_->time_of_day());
     particles_.begin_frame(delta_seconds);
-    update_construction(position);
+    update_construction(position, focus);
     if (world_->water) {
         if (world_->water->raining)
             particles_.precipitation(position, *continent_, world_->water->snowing(position.y));
@@ -370,14 +375,12 @@ bool WorldPresentation::update_scene(float delta_seconds, WorldPresentationInput
         auto const distance = glm::distance(position, glm::vec3{state.world_transform[3]});
         state.visible = distance < 100.F && !world_->terrain.collapsed(torch.building);
         if (!state.visible || strength == 0) {
-            torch.emitter.particles.clear();
-            torch.emitter.burning = false;
+            torch.emitter = {};
             continue;
         }
-        // A fixed flame needs far fewer particles than a swinging hand torch.
         auto &light = torch.light->parameters;
-        light = particles_.emit_torch(torch.emitter, torch.building, state.world_transform, .035F);
-        light.intensity *= strength;
+        light = particles_.emit_torch(torch.emitter, torch.building, state.world_transform,
+                                      scene::FireKind::WallTorch, strength);
         light.range = 16.F;
         select(*torch.light);
     }
@@ -412,6 +415,23 @@ std::vector<WorldTextItem> WorldPresentation::world_labels(scene::FpsCamera cons
                                  world_->character({market.vendor}));
             }
 
+    auto const &player = world_->players.at(observer_);
+    if (!player.dialog && player.greeting != Greeting::None) {
+        auto const &npc = world_->character(*player.interaction_target);
+        auto const center = npc.pose.position() + glm::vec3{0, npc.pose.body.height + .3F, 0};
+        WorldTextItem greeting{.text = dialogs(language).names().greeting(player.greeting),
+                               .center = center,
+                               .line_height = .12F,
+                               .color = label_color,
+                               .normal = camera.position() - center};
+        // A small shadow behind the billboard keeps it legible against the sky.
+        auto const basis = text::plane_basis(greeting.normal);
+        auto shadow = greeting;
+        shadow.center += .006F * (basis.right - basis.up - basis.normal);
+        shadow.color = glm::vec3{0};
+        labels.push_back(std::move(shadow));
+        labels.push_back(std::move(greeting));
+    }
     auto const local_id = world_->player(observer_).keyid;
     for (auto const &character : world_->characters) {
         if (!character.speech || character.keyid == local_id ||
@@ -465,16 +485,19 @@ float WorldPresentation::water_depth(glm::vec3 position) const
 
 bool WorldPresentation::update(float delta_seconds, WorldPresentationInput const &input)
 {
-    characters_.sync(scene_);
+    resources_.stream();
+    bool const characters_ready = characters_.sync(scene_);
+    if (input.toggle_outfit)
+        characters_.toggle_outfit();
     if (input.cycle_lighting)
         lighting_mode_ = (lighting_mode_ + 1) % std::tuple_size_v<decltype(HudText::lighting)>;
     output_.exposure =
         std::clamp(output_.exposure * std::exp2(static_cast<float>(input.exposure_steps) * 0.5F),
                    0.03125F, 16.0F);
-    characters_.prepare_animation();
+    characters_.prepare_animation(delta_seconds);
     scene_.update_animations(delta_seconds);
     characters_.finish_animation(delta_seconds);
-    return update_scene(delta_seconds, input);
+    return update_scene(delta_seconds, input) && characters_ready;
 }
 
 void WorldPresentation::update_listener(scene::FpsCamera const &camera)
@@ -510,11 +533,6 @@ GpuFont const &WorldPresentation::font() const
 double WorldPresentation::time_of_day() const
 {
     return world_->time_of_day();
-}
-
-float WorldPresentation::time_rate() const
-{
-    return world_->time_rate;
 }
 
 int WorldPresentation::grass_density() const

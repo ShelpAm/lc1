@@ -1,5 +1,5 @@
 talk: Press F to talk to {target_name}
-end_conversation: 'F: End conversation'
+end_conversation: 'Space  Skip    F / Esc  End conversation'
 wages: '{weekly} Moneta/week • Owed {arrears}'
 mercenary: Mercenary
 volunteer: Volunteer
@@ -21,6 +21,11 @@ robbery: 'Source: {source}. About {minutes} minutes ago, {raider} and their gang
 hunt: 'Defeat {raider}, last seen near ({x}, {z}). Your party can collect {reward} Moneta here.'
 earned: 'Your party brought down {raider}. You can collect {reward} Moneta here.'
 supply: 'The merchant was looking for grain. Deliver three sacks to the merchant for {fee} Moneta through Campaign [R].'
+shortage: "I've sold my last sack of grain. Have you got any to spare?"
+delivery_ask: "How much do you need?"
+delivery: "Bring me {quantity} sacks in one load and I'll pay you {fee} Moneta."
+delivery_bye: "I'll see what I can do."
+delivery_withdrawn: "Hold on. I can't take another shipment right now."
 quiet: 'No word of trouble on the road.'
 no_jobs: 'Nobody has asked for help lately.'
 grain_left: 'Last I heard, the stall had {stock} sacks of grain.'
@@ -35,6 +40,6 @@ bounty_previous: 'Tell me about the previous camp.'
 bounty_back: "Let's talk about something else."
 bounty_accepted: "Camp #{camp} is yours to take. I'll have {reward} Moneta waiting for you."
 bounty_payable: "You've taken camp #{camp}. I've got your {reward} Moneta here."
-bounty_collect: 'Collect bounty'
+bounty_collect: "I'm here for my reward."
 bounty_paid: "Here are your {reward} Moneta for taking camp #{camp}. Safe travels."
 bounty_unavailable: "We can't settle that one right now."

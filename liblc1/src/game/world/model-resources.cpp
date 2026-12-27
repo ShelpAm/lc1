@@ -6,6 +6,7 @@
 #include <chrono>
 #include <limits>
 #include <spdlog/spdlog.h>
+#include <utility>
 
 namespace lc1 {
 std::array<glm::vec3, 2> model_bounds(scene::Model const &model)
@@ -25,67 +26,131 @@ std::array<glm::vec3, 2> model_bounds(scene::Model const &model)
     return {low, high};
 }
 
+struct ModelResources::Upload {
+    UploadCommands transfer;
+    Textures textures;
+    std::vector<std::unique_ptr<Asset>> assets;
+
+    explicit Upload(Device const &device) : transfer(device) {}
+};
+
 ModelResources::ModelResources(Device const &device, std::filesystem::path const &asset_root,
-                               std::span<CharacterSnapshot const> characters)
+                               CharacterSnapshot const *player)
     : device_(&device), asset_root_(asset_root)
 {
-    for (auto const &character : characters) {
-        auto config = character.model->asset();
-        if (config.path.empty() || config.path.starts_with("builtin:") ||
-            std::ranges::find(imports_, config, &Import::config) != imports_.end())
-            continue;
-        imports_.push_back({std::move(config), character.pose.body, {}});
+    if (player) {
+        assets_.push_back(prepare({}, {}, textures_, nullptr));
+        auto const config = player->model->asset();
+        if (!find(config, player->base_body))
+            assets_.push_back(prepare(config, player->base_body, textures_, nullptr));
     }
-    start_imports();
 }
 
-void ModelResources::start_imports()
+ModelResources::~ModelResources()
 {
-    // Bound decoded images waiting for upload as well as concurrent imports.
-    for (std::size_t i = 0; i < std::min<std::size_t>(4, imports_.size()); ++i) {
-        auto &request = imports_[i];
-        if (request.source.valid())
-            continue;
-        request.source = std::async(
-            std::launch::async, [config = request.config, root = asset_root_, body = request.body] {
-                auto const start = std::chrono::steady_clock::now();
-                auto source = load_model_asset(config, root, body);
-                spdlog::debug("[model] imported path={} cpu_ms={}", config.path,
-                              std::chrono::duration_cast<std::chrono::milliseconds>(
-                                  std::chrono::steady_clock::now() - start)
-                                  .count());
-                return source;
-            });
-    }
+    if (submitted_)
+        (void)device_->raii().waitForFences(*submitted_->transfer.fence, vk::True,
+                                            std::numeric_limits<std::uint64_t>::max());
+    // job_ joins before destruction of the device borrow, root and cached textures.
 }
 
-ModelResources::Asset::Asset(Device const &device, scene::ModelDefinition::Source source,
-                             ModelAssetConfig const &config, CharacterBody const &body,
-                             MaterialInfo const &material)
-    : config(config), body(body), model(device, std::move(source), material), material(material)
+void ModelResources::stream()
+{
+    if (submitted_) {
+        if (submitted_->transfer.fence.getStatus() == vk::Result::eNotReady)
+            return;
+        for (auto &texture : submitted_->textures.owned)
+            textures_.owned.push_back(std::move(texture));
+        textures_.lookup.merge(submitted_->textures.lookup);
+        for (auto &asset : submitted_->assets)
+            assets_.push_back(std::move(asset));
+        submitted_.reset();
+    }
+    if (job_.valid()) {
+        if (job_.wait_for(std::chrono::seconds{0}) != std::future_status::ready)
+            return;
+        auto ready = job_.get();
+        ready->transfer.submit(*device_);
+        submitted_ = std::move(ready);
+        return;
+    }
+    if (requests_.empty())
+        return;
+
+    // Workers borrow immutable textures only. Never access the live cache or queue.
+    job_ = std::async(std::launch::async, [this, requests = std::exchange(requests_, {}),
+                                           cached = textures_.lookup]() mutable {
+        auto upload = std::make_unique<Upload>(*device_);
+        upload->textures.lookup = std::move(cached);
+        auto batch = upload->transfer.begin();
+        for (auto const &request : requests)
+            upload->assets.push_back(
+                prepare(request.config, request.body, upload->textures, &batch));
+        batch.commands.end();
+        return upload;
+    });
+}
+
+bool ModelResources::request(CharacterSnapshot const &character, float distance)
+{
+    auto config = character.model->asset();
+    if (find(config, character.base_body))
+        return true;
+    if (job_.valid() || submitted_)
+        return false;
+
+    // Keep only the closest distinct requests. Reconsider the current view each batch.
+    constexpr std::size_t batch_size = 4;
+    auto const existing = std::ranges::find_if(requests_, [&](auto const &request) {
+        return request.config == config &&
+               (!config.path.empty() || request.body == character.base_body);
+    });
+    if (existing != requests_.end())
+        existing->distance = std::min(existing->distance, distance);
+    else if (requests_.size() < batch_size)
+        requests_.push_back({std::move(config), character.base_body, distance});
+    else {
+        auto farthest = std::ranges::max_element(requests_, {}, &Request::distance);
+        if (distance < farthest->distance)
+            *farthest = {std::move(config), character.base_body, distance};
+    }
+    return false;
+}
+
+ModelResources::Asset::Asset(Device const &device, ModelAssetConfig const &config,
+                             CharacterBody const &body, MaterialInfo const &material,
+                             std::filesystem::path const &root, UploadBatch *batch)
+    : config(config), body(body),
+      model(device, load_model_asset(config, root, body), material, batch), material(material)
 {
 }
 
 scene::Model ModelResources::instantiate(ModelAssetConfig const &config, CharacterBody const &body)
 {
-    auto const &asset_root = asset_root_;
-    auto const &device = *device_;
-    auto const instantiate_asset = [](Asset const &asset) {
-        return scene::Model{.asset = &asset.model,
-                            .material =
-                                asset.model.has_embedded_materials() ? nullptr : &asset.material};
-    };
-    auto const found = std::ranges::find_if(model_resources_, [&](auto const &entry) {
-        return entry->config == config &&
-               (!config.path.empty() ||
-                (entry->body.half_width == body.half_width && entry->body.height == body.height &&
-                 entry->body.eye_height == body.eye_height));
-    });
-    if (found != model_resources_.end())
-        return instantiate_asset(**found);
+    auto const *asset = find(config, body);
+    if (!asset)
+        asset = assets_.emplace_back(prepare(config, body, textures_, nullptr)).get();
+    return {.asset = &asset->model,
+            .material = asset->model.has_embedded_materials() ? nullptr : &asset->material};
+}
 
+ModelResources::Asset const *ModelResources::find(ModelAssetConfig const &config,
+                                                  CharacterBody const &body) const
+{
+    auto const found = std::ranges::find_if(assets_, [&](auto const &entry) {
+        return entry->config == config && (!config.path.empty() || entry->body == body);
+    });
+    return found == assets_.end() ? nullptr : found->get();
+}
+
+std::unique_ptr<ModelResources::Asset> ModelResources::prepare(ModelAssetConfig const &config,
+                                                               CharacterBody const &body,
+                                                               Textures &textures,
+                                                               UploadBatch *batch) const
+{
+    auto const &device = *device_;
     auto const started = std::chrono::steady_clock::now();
-    spdlog::debug("[model] loading asset_root={} path={} body_height={}", asset_root.string(),
+    spdlog::debug("[model] loading asset_root={} path={} body_height={}", asset_root_.string(),
                   config.path.empty() ? "<procedural>" : config.path, body.height);
     auto const &configured = config.material;
     MaterialInfo material{.parameters = configured.parameters()};
@@ -94,14 +159,13 @@ scene::Model ModelResources::instantiate(ModelAssetConfig const &config, Charact
         if (path.empty())
             return {};
         auto const key = std::pair{path_from_utf8(path).lexically_normal(), space};
-        auto found = model_textures_.find(key);
-        if (found == model_textures_.end())
-            found =
-                model_textures_
-                    .emplace(key, std::make_unique<GpuTexture>(
-                                      device, Image::load_from_file(asset_root / key.first), space))
-                    .first;
-        return {.texture = found->second.get()};
+        if (auto it = textures.lookup.find(key); it != textures.lookup.end())
+            return {.texture = it->second};
+        auto texture = std::make_unique<GpuTexture>(
+            device, Image::load_from_file(asset_root_ / key.first), space, batch);
+        auto const *ptr = textures.owned.emplace_back(std::move(texture)).get();
+        textures.lookup.emplace(key, ptr);
+        return {.texture = ptr};
     };
     material.base_color =
         load_texture(configured.base_color_texture.value(), TextureColorSpace::Srgb);
@@ -109,23 +173,12 @@ scene::Model ModelResources::instantiate(ModelAssetConfig const &config, Charact
         load_texture(configured.metallic_roughness_texture.value(), TextureColorSpace::Linear);
     material.normal = load_texture(configured.normal_texture.value(), TextureColorSpace::Linear);
     material.emissive = load_texture(configured.emissive_texture.value(), TextureColorSpace::Srgb);
-    auto pending = std::ranges::find(imports_, config, &Import::config);
-    std::future<scene::ModelDefinition::Source> imported;
-    if (pending != imports_.end()) {
-        imported = std::move(pending->source);
-        imports_.erase(pending);
-    }
-    auto source = imported.valid() ? imported.get() : load_model_asset(config, asset_root, body);
-    if (!imports_.empty())
-        start_imports();
-    model_resources_.push_back(
-        std::make_unique<Asset>(device, std::move(source), config, body, material));
-    spdlog::debug("[model] ready path={} meshes={} elapsed_ms={}",
-                  config.path.empty() ? "<procedural>" : config.path,
-                  model_resources_.back()->model.meshes().size(),
+    auto asset = std::make_unique<Asset>(device, config, body, material, asset_root_, batch);
+    spdlog::debug("[model] prepared path={} meshes={} elapsed_ms={}",
+                  config.path.empty() ? "<procedural>" : config.path, asset->model.meshes().size(),
                   std::chrono::duration_cast<std::chrono::milliseconds>(
                       std::chrono::steady_clock::now() - started)
                       .count());
-    return instantiate_asset(*model_resources_.back());
+    return asset;
 }
 } // namespace lc1

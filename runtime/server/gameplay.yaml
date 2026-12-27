@@ -8,6 +8,21 @@ construction:
   tent: {wood: 3, seconds: 5}
   fence: {wood: 2, seconds: 3}
   wall: {wood: 4, seconds: 8}
+  stone_wall: {wood: 0, stone: 8, seconds: 20}
+  gate: {wood: 8, seconds: 18}
+  watch_post: {wood: 5, seconds: 12}
+  beacon: {wood: 4, seconds: 10}
+  barricade: {wood: 3, seconds: 6}
+  ditch: {wood: 2, seconds: 10}
+  arrow_tower: {wood: 0, stone: 16, seconds: 40}
+  wall_stairs: {wood: 0, stone: 6, seconds: 15}
+  barracks: {wood: 10, seconds: 25}
+  stable: {wood: 6, seconds: 15}
+  training_ground: {wood: 4, seconds: 10}
+  armory: {wood: 0, stone: 8, seconds: 20}
+  granary: {wood: 0, stone: 6, seconds: 18}
+  keep: {wood: 0, stone: 24, seconds: 60}
+  bell: {wood: 3, seconds: 8}
 
 physics:
   gravity: 9.8

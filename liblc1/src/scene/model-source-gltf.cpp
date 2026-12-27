@@ -10,6 +10,7 @@
 #include <limits>
 #include <numeric>
 #include <optional>
+#include <ranges>
 #include <utility>
 
 namespace lc1::scene {
@@ -371,10 +372,34 @@ AnimatedHierarchy import_hierarchy(tinygltf::Model const &source,
     // Keep a common identity root outside authored hierarchy and animation targets.
     std::vector<ModelNode> nodes{{.name = "Import root"}};
     std::vector<std::optional<std::size_t>> mapping(source.nodes.size());
-    std::vector<int> roots;
+
+    struct PendingNode {
+        int index;
+        std::size_t parent;
+        MeshLayer layer;
+    };
+
+    std::vector<PendingNode> pending;
     if (!source.scenes.empty()) {
         auto const scene_index = source.defaultScene < 0 ? 0 : source.defaultScene;
-        roots = element(source.scenes, scene_index).nodes;
+        auto const &primary = element(source.scenes, scene_index);
+        // Only opted-in assets contribute a second set of roots. Each common
+        // root (notably the skeleton) keeps a single set of animation targets.
+        auto const *alternate = &primary;
+        if (primary.extras.Has("lc1_alternate_scene")) {
+            auto const &index = primary.extras.Get("lc1_alternate_scene");
+            if (!index.IsInt())
+                throw Error("glTF lc1_alternate_scene must be a scene index");
+            alternate = &element(source.scenes, index.GetNumberAsInt());
+            for (int root : std::views::reverse(alternate->nodes))
+                if (!std::ranges::contains(primary.nodes, root))
+                    pending.push_back({root, 0, MeshLayer::Alternate});
+        }
+        for (int root : std::views::reverse(primary.nodes)) {
+            bool const shared =
+                alternate == &primary || std::ranges::contains(alternate->nodes, root);
+            pending.push_back({root, 0, shared ? MeshLayer::Shared : MeshLayer::Primary});
+        }
     }
     else {
         std::vector<bool> children(source.nodes.size());
@@ -383,15 +408,12 @@ AnimatedHierarchy import_hierarchy(tinygltf::Model const &source,
                 element(source.nodes, child);
                 children[static_cast<std::size_t>(child)] = true;
             }
-        for (std::size_t i = 0; i < children.size(); ++i)
-            if (!children[i])
-                roots.push_back(static_cast<int>(i));
+        for (auto i = children.size(); i > 0; --i)
+            if (!children[i - 1])
+                pending.push_back({static_cast<int>(i - 1), 0, MeshLayer::Shared});
     }
-    std::vector<std::pair<int, std::size_t>> pending;
-    for (auto it = roots.rbegin(); it != roots.rend(); ++it)
-        pending.emplace_back(*it, 0);
     while (!pending.empty()) {
-        auto const [index, parent] = pending.back();
+        auto const [index, parent, layer] = pending.back();
         pending.pop_back();
         auto const &node = element(source.nodes, index);
         if (mapping[static_cast<std::size_t>(index)])
@@ -400,8 +422,10 @@ AnimatedHierarchy import_hierarchy(tinygltf::Model const &source,
             throw Error("glTF morph weights are unsupported");
         auto const imported = nodes.size();
         mapping[static_cast<std::size_t>(index)] = imported;
-        nodes.push_back(
-            {.name = node.name, .parent_index = parent, .transform = node_transform(node)});
+        nodes.push_back({.name = node.name,
+                         .parent_index = parent,
+                         .transform = node_transform(node),
+                         .layer = layer});
         if (mesh_indices && node.mesh >= 0) {
             auto const &primitives = element(*mesh_indices, node.mesh);
             if (primitives.size() == 1)
@@ -410,10 +434,11 @@ AnimatedHierarchy import_hierarchy(tinygltf::Model const &source,
                 for (auto const mesh : primitives)
                     nodes.push_back({.name = node.name + "/primitive",
                                      .parent_index = imported,
-                                     .mesh_index = mesh});
+                                     .mesh_index = mesh,
+                                     .layer = layer});
         }
         for (auto it = node.children.rbegin(); it != node.children.rend(); ++it)
-            pending.emplace_back(*it, imported);
+            pending.push_back({*it, imported, layer});
     }
     if (source.scenes.empty() && std::ranges::any_of(mapping, [](auto const &v) { return !v; }))
         throw Error("glTF hierarchy contains an unreachable cycle");

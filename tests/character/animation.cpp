@@ -12,6 +12,40 @@
 #include <utility>
 
 namespace tests {
+void resident_appearance()
+{
+    auto const world = make_world();
+    auto const position = lc1::scene::Transform{.position = world.spawn()};
+    lc1::CharacterInit init{.keyid = 19, .gender = lc1::Gender::Male, .age = 25};
+    init.model.path = "builtin:resident/hunter";
+    init.model.move_animation = "Walk";
+    lc1::Character const first{world, position, init};
+    lc1::Character const reloaded{world, position, init};
+    auto const &appearance = first.shared_model_config();
+    check(first.model_config() == init.model && appearance->move_animation.value() == "Walk",
+          "choosing a portrait preserves the save model and authored clips");
+    check(appearance == first.shared_model_config() &&
+              *appearance == *reloaded.shared_model_config(),
+          "a resident reuses the same appearance across snapshots and reloads");
+    init.gender = lc1::Gender::Female;
+    lc1::Character const other{world, position, init};
+    check(appearance->path.value() != other.shared_model_config()->path.value(),
+          "the same outfit can carry different portraits");
+    init.gender = lc1::Gender::Male;
+    init.age = 70;
+    lc1::Character const elder{world, position, init};
+    check(appearance->path.value() != elder.shared_model_config()->path.value(),
+          "an older resident uses a different portrait from a young adult");
+    init.model.path = appearance->path.value();
+    lc1::Character const assigned{world, position, init};
+    check(assigned.shared_model_config()->path.value() == init.model.path.value(),
+          "an explicit portrait takes precedence over age");
+    init.model.path = "builtin:resident/horse";
+    lc1::Character const horse{world, position, init};
+    check(horse.shared_model_config()->path.value() == init.model.path.value(),
+          "the mount has no human portrait");
+}
+
 void villager_activity()
 {
     using lc1::CharacterAnimation;

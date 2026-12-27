@@ -30,23 +30,33 @@ bool finite(glm::vec3 value)
     return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
 }
 
-CharacterBody scaled_body(CharacterBody body, CharacterProportions proportions)
-{
-    auto const leg_extension = body.height * 0.55F * (proportions.leg_height_scale - 1);
-    body.height = (body.height + leg_extension) * proportions.scale;
-    body.eye_height = (body.eye_height + leg_extension) * proportions.scale;
-    body.half_width *= proportions.scale;
-    body.step_height *= proportions.scale;
-    body.ground_snap_distance *= proportions.scale;
-    return body;
-}
-
 } // namespace
 
 glm::vec3 horizontal_direction(float degrees)
 {
     float const angle = glm::radians(degrees);
     return {-std::sin(angle), 0.0F, -std::cos(angle)};
+}
+
+void CharacterIntent::limit_directional_movement()
+{
+    if (face_movement || move == glm::vec2{} || (!body_yaw && !body_direction))
+        return;
+    auto const facing = body_yaw ? horizontal_direction(*body_yaw) : *body_direction;
+    glm::vec2 const front{facing.x, facing.z};
+    if (front == glm::vec2{})
+        return;
+    auto const length = glm::length(move);
+    float const forward = glm::dot(move / length, glm::normalize(front));
+    // Leave room for rounding when camera-relative strafing is transformed to world space.
+    if (gait == Gait::Sprint && forward <= .001F)
+        gait = Gait::Run;
+    // AI combat manoeuvres need their existing retreat speed for dodging and spacing.
+    float const backward = engaged ? .65F : .5F;
+    float const limit = std::lerp(.8F, forward < 0 ? backward : 1.F, std::abs(forward));
+    // An AI tracking a moving slot may already be requesting less than this limit.
+    if (length > limit)
+        move *= limit / length;
 }
 
 Character::Character(Continent const &continent, scene::Transform transform, CharacterInit config,
@@ -62,8 +72,8 @@ Character::Character(Continent const &continent, scene::Transform transform, Cha
       loadout_(std::move(config.equipment), config.main_hand, config.stowed_bow),
       melee_(animation_motion_), archery_(config.archery), settings_(config.settings),
       base_walk_speed_(config.base_walk_speed), run_speed_bonus_(config.run_speed_bonus),
-      body_(body), proportions_(proportions), bag_{game::default_bag_capacity},
-      transform_(transform), terrain_(terrain), motion_([&] {
+      stride_scale_(config.stride_scale), body_(body), proportions_(proportions),
+      bag_{game::default_bag_capacity}, transform_(transform), terrain_(terrain), motion_([&] {
           if (!std::isfinite(body.half_width) || body.half_width <= 0.0F ||
               !std::isfinite(body.height) || body.height <= 0.0F ||
               !std::isfinite(body.eye_height) || body.eye_height < 0.0F ||
@@ -87,11 +97,23 @@ Character::Character(Continent const &continent, scene::Transform transform, Cha
                                  transform_.position, motion_settings};
       }())
 {
+    auto const &path = model_->path.value();
+    if (path.starts_with(resident_prefix) && path != "builtin:resident/horse" &&
+        path.find('/', resident_prefix.size()) == std::string::npos) {
+        // Resolve once for the roster. Never change the save's path or allocate per tick.
+        auto const base = gender_ == Gender::Female ? portraits_per_gender : 0U;
+        unsigned const variant = age_ >= 55 ? 5 : age_ >= 40 ? 3 + keyid_ % 2 : keyid_ % 3;
+        auto appearance = std::make_shared<ModelConfig>(*model_);
+        appearance->path.value() += "/" + std::to_string(base + variant);
+        presentation_model_ = std::move(appearance);
+    }
     if (!level_.allows_health_loss(health_.lost))
         throw Error("invalid character health");
     if (!std::isfinite(base_walk_speed_) || base_walk_speed_ < 0 ||
         !std::isfinite(run_speed_bonus_) || run_speed_bonus_ < 0)
         throw Error("character movement speeds must be finite and nonnegative");
+    if (stride_scale_ && (!std::isfinite(*stride_scale_) || *stride_scale_ <= 0))
+        throw Error("character stride scale must be finite and positive");
     set_body_yaw(transform_.rotation.y);
     weapon_attack_cooldown_ = config.attack_recovery;
     if (animation_motion_) {
@@ -257,7 +279,7 @@ void Character::execute(CharacterIntent intent, float delta_seconds, Continent c
     melee_.clear_sweep();
     engaged_ = intent.engaged;
     in_formation_ = intent.in_formation;
-    guarding_ = intent.guard && can_act();
+    guard_ = can_act() ? intent.guard : std::nullopt;
     if (can_act() && !reacting_to_hit())
         morale_.update(delta_seconds, intent.pressure);
     auto const *ai = ai_controller();
@@ -324,6 +346,8 @@ void Character::execute(CharacterIntent intent, float delta_seconds, Continent c
         intent.gait = Gait::Run;
     bool const drawing = archery_.draw().has_value();
     apply_intent(delta_seconds, intent);
+    if (!mounted_ && !debug_flying())
+        intent.limit_directional_movement();
     if (!blocked && controller_ && !debug_flying()) {
         posture_.update(delta_seconds, intent.crouch, settings_, standing_body(), position(),
                         collision);
@@ -570,7 +594,7 @@ bool Character::set_proportions(Continent const &continent, CharacterProportions
     if (!std::isfinite(proportions.scale) || proportions.scale <= 0 ||
         !std::isfinite(proportions.leg_height_scale) || proportions.leg_height_scale <= 0)
         throw Error("invalid character proportions");
-    auto const body = posture_.collision_body(scaled_body(body_, proportions));
+    auto const body = posture_.collision_body(body_.scaled(proportions));
     if (!WorldCollision{continent, {}, {}, terrain_}.can_stand(position(), body.half_width,
                                                                body.height))
         return false;
@@ -580,7 +604,7 @@ bool Character::set_proportions(Continent const &continent, CharacterProportions
 
 CharacterBody Character::standing_body() const
 {
-    auto shape = scaled_body(body_, proportions_);
+    auto shape = body_.scaled(proportions_);
     if (mounted_) {
         shape.height += saddle_height;
         shape.eye_height += saddle_height;
@@ -677,7 +701,8 @@ void Character::set_controller(CharacterController *controller)
     wake();
     if (controller)
         controller->possess(*this);
-    guarding_ = engaged_ = in_formation_ = false;
+    guard_.reset();
+    engaged_ = in_formation_ = false;
     controller_ = controller;
     ai_controller_ = dynamic_cast<AiCharacterController *>(controller);
 }
@@ -739,7 +764,7 @@ void Character::set_flashlight_on(bool on)
 
 void Character::interrupt_attack()
 {
-    guarding_ = false;
+    guard_.reset();
     melee_.interrupt();
     archery_.interrupt();
 }
@@ -791,7 +816,7 @@ void Character::adjust_morale(float delta, float discipline)
 Hitbox Character::hitbox() const
 {
     auto const bottom = mounted_ ? 1.4F : 0.F;
-    auto const width = mounted_ ? body_.half_width * proportions_.scale : half_width();
+    auto const width = body_.scaled(proportions_).half_width;
     return {position() + glm::vec3{0, (height() + bottom) * .5F, 0},
             {width, (height() - bottom) * .5F, width}};
 }
@@ -894,17 +919,25 @@ bool Character::can_block() const
     return !dead() && !reacting_to_hit() && !melee_.active() && !archery_.draw();
 }
 
-bool Character::blocks_attack(glm::vec3 source, IncomingAttack attack) const
+bool Character::blocks_melee(glm::vec3 source, AttackDirection attack) const
 {
     bool const shield = loadout_.slots().contains(EquipmentType::Shield);
-    if (!shield && (attack == IncomingAttack::Arrow || !guarding_))
-        return false;
+    bool const matched = guard_ ? *guard_ == combat::guard_against(attack) : shield;
+    return matched && covers_front(source, shield);
+}
+
+bool Character::blocks_arrow(glm::vec3 source) const
+{
+    return loadout_.slots().contains(EquipmentType::Shield) && covers_front(source, true);
+}
+
+bool Character::covers_front(glm::vec3 source, bool shield) const
+{
     if (!can_block())
         return false;
     auto delta = source - position();
     delta.y = 0;
-    return glm::dot(body_heading(), delta) >
-           glm::length(delta) * (shield && guarding_ ? .42F : .78F);
+    return glm::dot(body_heading(), delta) > glm::length(delta) * (shield && guard_ ? .42F : .78F);
 }
 
 ModelConfig const &Character::model_config() const
@@ -914,7 +947,7 @@ ModelConfig const &Character::model_config() const
 
 std::shared_ptr<ModelConfig const> const &Character::shared_model_config() const
 {
-    return model_;
+    return presentation_model_ ? presentation_model_ : model_;
 }
 
 std::optional<AnimationMotion> const &Character::animation_motion() const
@@ -942,18 +975,30 @@ float Character::agility() const
     return level_.agility();
 }
 
+float Character::stride_speed_multiplier() const
+{
+    if (!stride_scale_)
+        return 1.F;
+    // An eightfold stride takes twice as long, covering four times as much ground per second.
+    auto const period =
+        std::cbrt(*stride_scale_ * proportions_.scale * proportions_.leg_height_scale);
+    return period * period;
+}
+
 float Character::walk_speed() const
 {
-    return base_walk_speed_;
+    return base_walk_speed_ * stride_speed_multiplier();
 }
 
 float Character::run_speed() const
 {
-    return (walk_speed() + run_speed_bonus_) * level_.pace_multiplier();
+    return (base_walk_speed_ + run_speed_bonus_) * level_.pace_multiplier() *
+           stride_speed_multiplier();
 }
 
 float Character::sprint_speed() const
 {
-    return (walk_speed() + run_speed_bonus_ + 2.2F) * level_.pace_multiplier();
+    return (base_walk_speed_ + run_speed_bonus_ + 2.2F) * level_.pace_multiplier() *
+           stride_speed_multiplier();
 }
 } // namespace lc1

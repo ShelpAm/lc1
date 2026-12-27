@@ -10,6 +10,36 @@ pilgrim_path: []
 ridges: []
 tunnels: []
 spawn: [0, 0, 32]
+defenses:
+  # South gate and wall access from the inner streets.
+  - {kind: WallStairs, x: -64, z: -18, turns: 2, town: 1}
+  - {kind: WallStairs, x: 64, z: -18, turns: 2, town: 1}
+  - {kind: WallStairs, x: -36, z: -12, turns: 2, town: 1}
+  - {kind: WallStairs, x: -54, z: -83, turns: 1, town: 1}
+  - {kind: WallStairs, x: 65, z: -80, turns: 0, town: 1}
+  - {kind: WallStairs, x: -65, z: -166, turns: 0, town: 1}
+  - {kind: WallStairs, x: 46, z: -166, turns: 0, town: 1}
+  - {kind: WatchPost, x: -6.75, z: -9.25, turns: 0, town: 1}
+  - {kind: WatchPost, x: -12, z: 15, turns: 0, town: 1}
+  - {kind: Bell, x: 7.5, z: -9.5, turns: 0, town: 1}
+  # Garrison beside the west market lane, stores by the north square.
+  - {kind: Barracks, x: -54, z: -72, turns: 2, town: 1}
+  - {kind: Armory, x: -63, z: -72, turns: 2, town: 1}
+  - {kind: TrainingGround, x: -43, z: -71.5, turns: 2, town: 1}
+  - {kind: Keep, x: -20, z: -128, turns: 0, town: 1}
+  - {kind: Stable, x: 20, z: -128, turns: 0, town: 1}
+  - {kind: Granary, x: 10, z: -128, turns: 0, town: 1}
+  # The causeway between the two lines of ditches stays clear for caravans.
+  - {kind: Beacon, x: -24, z: 4, turns: 0, town: 1}
+  - {kind: Beacon, x: 24, z: 4, turns: 0, town: 1}
+  - {kind: Barricade, x: -20, z: 15, turns: 0, town: 1}
+  - {kind: Barricade, x: 20, z: 15, turns: 0, town: 1}
+  - {kind: Ditch, x: -34, z: 18, turns: 0, town: 1}
+  - {kind: Ditch, x: -44, z: 18, turns: 0, town: 1}
+  - {kind: Ditch, x: -54, z: 18, turns: 0, town: 1}
+  - {kind: Ditch, x: 34, z: 18, turns: 0, town: 1}
+  - {kind: Ditch, x: 44, z: 18, turns: 0, town: 1}
+  - {kind: Ditch, x: 54, z: 18, turns: 0, town: 1}
 shop_signs:
   longwind_arms: {base: [-4.8, 0, -31.3], goods: Equipment}
   southfield_grain: {base: [12.95, 0, 122.6], goods: Grain}

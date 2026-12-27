@@ -15,7 +15,7 @@
 
 namespace lc1::net {
 namespace {
-// Protocol v9 uses little-endian scalars, 32-bit lengths and declaration order.
+// Protocol uses little-endian scalars, 32-bit lengths and declaration order.
 // Never copy aggregate memory, padding, handles or the object behind a raw pointer.
 static_assert(std::endian::native == std::endian::little && sizeof(std::size_t) == 8);
 
@@ -286,7 +286,7 @@ struct Reader {
 };
 
 // The simulation keeps actors near *any* player active out to at least 800 m.
-// A connection needs the 500 m render radius plus the 50 m residency margin.
+// A connection needs each actor's render radius plus the residency margin.
 // Its own party and interactions can require detail even outside that region.
 struct AreaOfInterest {
     using Remote = WorldSnapshot::Remote;
@@ -294,11 +294,10 @@ struct AreaOfInterest {
     std::vector<std::uint64_t> detailed;
     std::vector<std::uint64_t> changed;
 
-    bool nearby(float x, float z) const
+    bool nearby(float x, float z, float radius = CharacterSnapshot::residency_distance) const
     {
         if (!self)
             return false;
-        constexpr float radius = CharacterSnapshot::residency_distance;
         auto origin = self->pose.position();
         auto dx = origin.x - x, dz = origin.z - z;
         return dx * dx + dz * dz <= radius * radius;
@@ -330,7 +329,9 @@ struct AreaOfInterest {
         }
         for (auto const &actor : s.characters) {
             auto const p = actor.pose.position();
-            mark(nearby(p.x, p.z) ? detailed : changed, actor.keyid);
+            auto const radius = self ? std::max(actor.resident_range(), actor.prefetch_range(*self))
+                                     : actor.resident_range();
+            mark(nearby(p.x, p.z, radius) ? detailed : changed, actor.keyid);
         }
     }
 };
@@ -447,7 +448,7 @@ Bytes SnapshotStream::encode(std::shared_ptr<WorldSnapshot const> current, Playe
     }
     else
         fields(s.campaign);
-    fields(s.sites, s.trees, s.ore_nodes);
+    fields(s.sites, s.defenses, s.trees, s.ore_nodes);
     fields.filtered(s.arrows,
                     [&](Arrow const &a) { return view.nearby(a.position.x, a.position.z); });
     fields.filtered(s.dropped_items, [&](DroppedItem const &item) {
@@ -581,8 +582,8 @@ std::shared_ptr<WorldSnapshot const> SnapshotStream::decode(Bytes const &packet,
     }
     auto fields = in.delta(world);
     fields(s.tick, s.simulation_seconds, s.world_hours, s.time_rate);
-    fields(s.relations, s.campaign, s.sites, s.trees, s.ore_nodes, s.arrows, s.dropped_items,
-           s.party_markers);
+    fields(s.relations, s.campaign, s.sites, s.defenses, s.trees, s.ore_nodes, s.arrows,
+           s.dropped_items, s.party_markers);
     for (auto count = fields.count(); count; --count) {
         auto &p = s.parties.emplace_back(0, 0);
         fields(p.keyid_, p.faction_, p.raid_zone_, p.leader_, *p.members_, p.captives_,

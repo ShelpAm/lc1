@@ -53,6 +53,7 @@ CharacterPreview make_preview(std::vector<scene::Model> models, float zoom)
         (std::max(half.y, half.x / aspect) / std::tan(half_fov) + half.z) * 1.12F / zoom;
     result.camera.set_aspect_ratio(aspect);
     result.camera.set_fov_y(45.0F);
+    result.camera.set_zfar(std::max(10.F, distance + half.z + 1.F));
     result.camera.set_position(center + glm::vec3{0, 0, -distance});
     result.camera.look_at(center);
     return result;

@@ -316,10 +316,7 @@ void GameWorld::update_news()
     std::erase_if(v.robberies.value(), [&](auto const &r) {
         if (!r.heard_by(v.host))
             return v.hour >= r.hour + 24;
-        return v.hour >= r.arrival + 24 &&
-               (r.paid || !r.victor || !std::ranges::any_of(players_, [&](auto const &p) {
-                    return p.second.character->party()->keyid() == r.victor;
-                }));
+        return v.hour >= r.arrival + 24 && (r.paid || !r.victor || r.npc_victory.value());
     });
 
     WorldCollision collision{continent_, trees_, ore_nodes_, &terrain_};
@@ -339,14 +336,10 @@ void GameWorld::update_news()
     };
     auto roles = {v.merchant, v.farmer, v.traveller, v.host, v.courier.value()};
     auto &quotes = v.quotes.value();
-    unsigned stock = merchant.bag().quantity_of(grain.keyid), fee = 0;
-    if (!stock && campaign_) {
-        auto const &markets = campaign_->markets;
-        auto market = std::ranges::find(markets, v.merchant, &Holding::vendor);
-        if (market != markets.end() &&
-            merchant.bag().quantity_of(moneta.keyid) >= market->delivery_fee())
-            fee = market->delivery_fee();
-    }
+    auto const stock = merchant.bag().quantity_of(grain.keyid);
+    auto const *market = campaign_ ? campaign_->market(v.merchant) : nullptr;
+    auto const fee =
+        market ? market->delivery_offer(stock, merchant.bag().quantity_of(moneta.keyid)) : 0;
     auto own = std::ranges::find(quotes, v.merchant, &MarketQuote::person);
     if (own == quotes.end())
         quotes.push_back({v.merchant, stock, fee, v.hour});
@@ -404,9 +397,7 @@ DialogBulletin GameWorld::bulletin(Bulletin topic, Character const &speaker,
 {
     auto const &v = *southfield_;
     DialogBulletin result{topic, std::nullopt, 0};
-    auto const &quotes = v.quotes.value();
-    auto quote = std::ranges::find(quotes, speaker.id().value, &MarketQuote::person);
-    if (quote != quotes.end()) {
+    if (auto const *quote = v.quote(speaker.id().value)) {
         result.grain = quote->grain;
         result.delivery_fee = quote->fee;
     }

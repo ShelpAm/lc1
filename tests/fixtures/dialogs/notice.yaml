@@ -7,6 +7,13 @@ nodes:
     respondent: Talker
     choices:
       - {id: work, action: None, condition: Always, recruiter: Talker, npc_priority: 0, next: work}
+      - {id: land, action: None, condition: Always, recruiter: Talker, npc_priority: 0, next: land}
+  - id: land
+    bulletin: Land
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: leave, action: None, condition: Always, recruiter: Talker, npc_priority: 1, next: end}
   - id: work
     bulletin: Jobs
     speaker: Target

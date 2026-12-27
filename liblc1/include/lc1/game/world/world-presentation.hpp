@@ -20,6 +20,7 @@ class DialogCatalog;
 
 struct WorldPresentationInput {
     bool cycle_lighting = false;
+    bool toggle_outfit = false;
     int exposure_steps = 0;
     bool first_person = false;
     std::optional<glm::vec3> map_focus{};
@@ -54,7 +55,7 @@ class WorldPresentation {
 
     // Advance animation before the camera reads its mount.
     // Time is the finite, nonnegative render delta accepted by GameSession.
-    // Returns true once terrain streaming at the requested focus is settled.
+    // Returns true once terrain and character models at the requested focus are ready.
     bool update(float delta_seconds, WorldPresentationInput const &input);
     // Called after the camera has read the final animated pose.
     void update_listener(scene::FpsCamera const &camera);
@@ -88,8 +89,6 @@ class WorldPresentation {
     }
 
     double time_of_day() const;
-    float time_rate() const;
-    // Finite multiplier in [0.01, 100], validated by the UI.
 
     int grass_density() const;
     // UI-validated density level in [0, 8], where 4 is the default.
@@ -99,7 +98,7 @@ class WorldPresentation {
     std::uint32_t object_capacity() const;
 
   private:
-    void update_construction(glm::vec3 position);
+    void update_construction(glm::vec3 position, glm::vec3 focus);
     void update_archery(glm::vec3 position);
     bool update_scene(float delta_seconds, WorldPresentationInput const &input);
     // Main-thread snapshot and immutable continent borrows; both outlive this presentation.
@@ -113,6 +112,7 @@ class WorldPresentation {
     GpuTexture const white_;
     ModelResources resources_;
     TreeModels const tree_models_;
+    BuildingLibrary const buildings_;
     ContinentView continent_view_;
 
     Environment environment_;
@@ -144,7 +144,6 @@ class WorldPresentation {
         // Scene-owned placements, discarded when the site leaves the visible area.
         std::vector<scene::Model *> markers, parts, supplies;
         scene::SceneLight *light{};
-        TorchEmitter emitter{};
         bool active{};
     };
 

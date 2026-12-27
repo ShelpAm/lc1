@@ -133,23 +133,26 @@ void add_starter_buildings(ContinentData &data, bool stairs)
     patch({-36, -134}, {-31, -18}, ContinentSurface::Road);
     patch({31, -121}, {36, -21}, ContinentSurface::Road);
     patch({-53, -123}, {50, -118}, ContinentSurface::Road);
-    block({-72, 0, -4}, {-6, 8, 0}, ContinentSurface::Stone);
-    block({6, 0, -4}, {72, 8, 0}, ContinentSurface::Stone);
-    block({-6, 6, -4}, {6, 12, 0}, ContinentSurface::Stone);
-    block({-72, 0, -184}, {54, 8, -180}, ContinentSurface::Stone);
-    block({-72, 0, -180}, {-68, 8, -4}, ContinentSurface::Stone);
-    block({68, 0, -98}, {72, 8, -4}, ContinentSurface::Stone);
-    block({50, 0, -98}, {68, 8, -94}, ContinentSurface::Stone);
-    block({50, 0, -180}, {54, 8, -98}, ContinentSurface::Stone);
+    // The local +Z face carries the merlons, leaving the inner wall walk clear.
+    auto wall = [&](glm::vec2 min, glm::vec2 max, unsigned turns) {
+        data.city_walls.push_back({LocationId{1}, {min, max}, turns});
+    };
+    wall({-62, -4}, {-19, 0}, 0);
+    wall({19, -4}, {62, 0}, 0);
+    wall({-62, -184}, {44, -180}, 2);
+    wall({-72, -174}, {-68, -88}, 3);
+    wall({-72, -78}, {-68, -10}, 3);
+    wall({68, -88}, {72, -10}, 1);
+    wall({50, -98}, {62, -94}, 2);
+    wall({50, -174}, {54, -98}, 1);
+    data.defenses.push_back({BuildKind::Gate, 0, -2, 0, 1});
     for (auto const p : {glm::vec2{-67, -5}, glm::vec2{67, -5}, glm::vec2{67, -93},
-                         glm::vec2{49, -179}, glm::vec2{-67, -179}, glm::vec2{-67, -83}}) {
-        block({p.x - 5, 0, p.y - 5}, {p.x + 5, 13, p.y + 5}, ContinentSurface::Stone, true, false,
-              BlockShape::CylinderY);
-        block({p.x - 5.4F, 12, p.y - 5.4F}, {p.x + 5.4F, 13.5F, p.y + 5.4F}, ContinentSurface::Wood,
-              false, false, BlockShape::CylinderY);
-        block({p.x - 5.6F, 13.5F, p.y - 5.6F}, {p.x + 5.6F, 19, p.y + 5.6F}, ContinentSurface::Roof,
-              true, false, BlockShape::GableX);
-    }
+                         glm::vec2{49, -179}, glm::vec2{-67, -179}, glm::vec2{-67, -83}})
+        data.defenses.push_back({BuildKind::ArrowTower, p.x, p.y, 0, 1});
+    // Only the jambs, stone arch and flanking gatehouses are static.
+    for (float x : {-9.F, 6.F})
+        data.blocks.push_back({.min = {x, 0, -4}, .max = {x + 3, 8, 0}, .model = BlockModel::Part});
+    data.blocks.push_back({.min = {-6, 6, -4}, .max = {6, 12, 0}, .model = BlockModel::GateArch});
     for (float x : {-14.0F, 14.0F}) {
         first = data.blocks.size();
         block({x - 5.0F, 0.0F, -8.0F}, {x + 5.0F, 16.0F, 4.0F}, ContinentSurface::Stone);
@@ -166,14 +169,13 @@ void add_starter_buildings(ContinentData &data, bool stairs)
         block({x - 1, 5, 4.02F}, {x + 1, 9, 4.15F}, ContinentSurface::Roof, false);
         finish_building(data, first, {{{x - 5, -8}, {x + 5, 4}}, 0, {"gatehouse", 16, 6}});
     }
+    first = data.blocks.size();
     block({-9, 12, -5}, {9, 15, 1}, ContinentSurface::Roof, true, false, BlockShape::GableX);
     block({-6, 6, -4.25F}, {6, 6.6F, 0.25F}, ContinentSurface::Wood, false);
     for (float x : {-4.F, -2.F, 0.F, 2.F, 4.F})
         block({x - 0.55F, 8, -0.1F}, {x + 0.55F, 10.8F, 0.12F}, ContinentSurface::Window, false);
-    for (float x = -60.F; x <= 60.F; x += 5.F) {
-        if (std::abs(x) >= 22.0F)
-            block({x - 1.2F, 8.F, -4.F}, {x + 1.2F, 9.5F, 0.F}, ContinentSurface::Stone);
-    }
+    for (auto &part : std::span{data.blocks}.subspan(first))
+        part.model = BlockModel::Part;
 
     // Frontages follow the two lanes, with gaps for cross streets and shared courts.
     struct Lot {

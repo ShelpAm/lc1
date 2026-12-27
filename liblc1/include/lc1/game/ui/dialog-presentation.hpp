@@ -7,6 +7,7 @@
 namespace lc1 {
 class DialogCatalog;
 struct CharacterSnapshot;
+enum class Greeting : std::uint8_t;
 
 class WorldNames {
   public:
@@ -14,6 +15,8 @@ class WorldNames {
     std::string const &character(CharacterId id, std::string const &original) const;
     std::string const &character(CharacterSnapshot const &person) const;
     std::string const &sign(std::string const &id) const;
+
+    std::string const &greeting(Greeting kind) const { return greetings_.at(kind); }
 
     std::u32string const &codepoints() const { return codepoints_; }
 
@@ -24,6 +27,7 @@ class WorldNames {
 
     std::map<CharacterId, Entry> residents_;
     std::map<std::string, std::string> signs_;
+    std::map<Greeting, std::string> greetings_;
     std::u32string codepoints_;
 };
 
@@ -42,11 +46,14 @@ class DialogPresentation {
 
     std::string const &end_conversation() const { return labels_.end_conversation; }
 
+    float line_seconds() const { return line_seconds_; }
+
     std::u32string const &codepoints() const { return codepoints_; }
 
   private:
     std::string expand(std::string const &pattern, DialogLine const &line) const;
     WorldNames names_;
+    float line_seconds_;
 
     struct Node {
         std::string text;
@@ -58,8 +65,9 @@ class DialogPresentation {
     struct Labels {
         std::string talk, end_conversation, wages, mercenary, volunteer, offer, attack, renown,
             poor, empty, salvage, no_room, changed, required, receive, input, output, missing, full;
-        std::string robbery, hunt, earned, supply, quiet, no_jobs, grain_left, resolved, eyewitness,
-            unknown_source;
+        std::string robbery, hunt, earned, supply, delivery, quiet, no_jobs, grain_left, resolved,
+            eyewitness, unknown_source;
+        std::string shortage, delivery_ask, delivery_bye, delivery_withdrawn;
         std::string bounty_ask, bounty_offer, bounty_accept, bounty_next, bounty_previous,
             bounty_back, bounty_accepted, bounty_unavailable, bounty_payable, bounty_collect,
             bounty_paid;

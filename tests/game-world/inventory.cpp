@@ -67,6 +67,33 @@ void discard_and_pick_up()
           "a dropped helmet retains its wearer's fit across save and load");
 }
 
+void mounted_helmet_fit()
+{
+    using namespace lc1;
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    auto &rider = *std::ranges::find(data.characters, 1U, &SerializedCharacter::keyid);
+    rider.body.value().half_width = .25F;
+    rider.proportions.value().scale = 1.25F;
+    rider.bag = {{game::iron_helmet.keyid, 1}};
+    data.session.campaign.emplace().horses = {{1, 1, 1, 0, 0, 64, 0}};
+    Save::write(slot.directory(), data);
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    constexpr PlayerId player{1};
+    constexpr auto fit = .25F * 1.25F;
+    auto const frame = capture_world(world);
+    auto const &view = frame.player(player);
+    check(view.pose.body.half_width > fit && view.base_body == rider.body.value() &&
+              view.proportions == rider.proportions.value(),
+          "a wider mounted collision body leaves the rider's model dimensions intact");
+    world.update(0, {}, {}, {{player, {world.player(player).id(), {game::iron_helmet.keyid, 1}}}});
+    Save::write(slot.directory(), world.snapshot());
+    auto const restored = Save{slot.directory()};
+    check(restored.dropped_items().size() == 1 &&
+              restored.dropped_items().front().fit_half_width.value() == fit,
+          "a helmet dropped while riding retains the scaled rider's width after reload");
+}
+
 void iron_helmet_salvage()
 {
     using namespace lc1;

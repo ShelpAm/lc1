@@ -60,6 +60,72 @@ void shovel_terrain()
     check(world.terrain().empty(), "insufficient capacity prevents excavation");
 }
 
+void construction_wall_combat()
+{
+    using namespace lc1;
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.weapons.push_back({.keyid = game::pickaxe.keyid,
+                            .attack = 50,
+                            .range = 1.4F,
+                            .model = {},
+                            .action = WeaponAction::MineOre});
+    data.weapons.push_back({.keyid = game::axe.keyid,
+                            .attack = 50,
+                            .range = 1.4F,
+                            .model = {},
+                            .action = WeaponAction::ChopTree});
+    auto &player = *std::ranges::find(data.characters, data.session.players.front().character,
+                                      &SerializedCharacter::keyid);
+    player.x = 35;
+    player.z = 1;
+    player.body_yaw = 0;
+    player.look_yaw = 0;
+    auto strike = [](GameWorld &world) {
+        update_world(
+            world, 0,
+            {.player_intent = {.swing_weapon = true, .attack_direction = AttackDirection::Thrust}});
+        for (int frame = 0; frame < 60; ++frame)
+            update_world(world, .02F, {});
+    };
+    player.main_hand = game::axe.keyid;
+    Save::write(slot.directory(), data);
+    SimulationSettings settings;
+    settings.character.attack_cooldown_seconds = .6F;
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures, {}, settings};
+    auto at_wall = [](WorldSnapshot const &state) {
+        auto site = std::ranges::find_if(state.sites, [](auto const &s) {
+            return s.town.value() && s.intersect({35, 1, 1}, {35, 1, -5});
+        });
+        check(site != state.sites.end(), "there is a town wall in reach of the tool");
+        return *site;
+    };
+    auto const before = capture_world(world);
+    auto const intact = at_wall(before);
+    strike(world);
+    check(at_wall(capture_world(world)).durability.value() == intact.durability.value(),
+          "chopping stone with an axe does not breach it");
+    player.main_hand = game::pickaxe.keyid;
+    Save::write(slot.directory(), data);
+    world.load(Save{slot.directory()});
+    strike(world);
+    auto damaged = at_wall(capture_world(world));
+    check(damaged.complete() && damaged.durability.value() == intact.durability.value() - 50,
+          "one pickaxe swing damages the stone wall only once across all blade samples");
+    strike(world);
+    check(!at_wall(capture_world(world)).complete(), "a second strike opens a breach");
+    auto blocked = [&](Terrain const &terrain) {
+        return WorldCollision{world.continent(), {}, {}, &terrain}.segment_blocked({35, 1, 1},
+                                                                                   {35, 1, -5}, 0);
+    };
+    check(blocked(before.terrain) && !blocked(world.terrain()),
+          "wall destruction changes collision without modifying an earlier snapshot");
+    Save::write(slot.directory(), world.snapshot());
+    world.load(Save{slot.directory()});
+    check(!blocked(world.terrain()) && at_wall(capture_world(world)).id == intact.id,
+          "the destroyed segment remains an open, repairable site on reload");
+}
+
 void iron_production()
 {
     using namespace lc1;
@@ -97,6 +163,8 @@ void iron_production()
         update_world(world, 0.6F, {});
         check(world.ore_nodes()[0].instance.produced == 1,
               "every pickaxe attack direction can mine");
+        check(std::ranges::count(world.dropped_items(), stone.keyid, &DroppedItem::resource) == 1,
+              "the same hit releases one piece of building stone");
     }
     record.z = 62;
     record.body_yaw = 180;
@@ -148,11 +216,12 @@ void iron_production()
     world.load(Save{slot.directory()});
     update_world(world, 0, {.interact = true});
     check(world.ore_nodes()[0].instance.drops[0], "full bag preserves the drop");
-    world.player(PlayerId{1}).bag() = Bag{10000};
+    world.player(PlayerId{1}).bag() = Bag{pig_iron.weight + stone.weight};
     update_world(world, 0, {.interact = true});
     check(!world.ore_nodes()[0].instance.drops[0] &&
-              world.player(PlayerId{1}).bag().quantity_of(pig_iron.keyid) == 1,
-          "F collects exactly one unit");
+              world.player(PlayerId{1}).bag().quantity_of(pig_iron.keyid) == 1 &&
+              world.player(PlayerId{1}).bag().quantity_of(stone.keyid) == 0,
+          "F collects exactly one unit of pig iron and leaves the stone");
     update_world(world, 0.5F, {});
     Save::write(slot.directory(), world.snapshot());
     world.load(Save{slot.directory()});
@@ -160,6 +229,10 @@ void iron_production()
     check(world.ore_nodes()[0].instance.remaining >= 1 &&
               world.ore_nodes()[0].instance.remaining <= 3,
           "recovery resumes from saved elapsed game time");
+    update_world(world, 0, {.interact = true});
+    check(world.player(PlayerId{1}).bag().quantity_of(stone.keyid) == 1 &&
+              !std::ranges::contains(world.dropped_items(), stone.keyid, &DroppedItem::resource),
+          "unclaimed stone survives reload and ore recovery and can be picked up separately");
 }
 
 void processing_checkpoint()

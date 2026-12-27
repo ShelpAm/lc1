@@ -31,8 +31,8 @@ struct Peer {
     {
         for (;;) {
             auto command = net::read_command(co_await receive(socket, net::max_command));
-            if (auto *input = std::get_if<ClientInput>(&command))
-                connection->send(std::move(*input));
+            if (auto *input = std::get_if<net::BoundInput>(&command))
+                connection->send(input->character, std::move(input->input));
             else
                 connection->transfer_control(std::get<CharacterId>(command));
         }

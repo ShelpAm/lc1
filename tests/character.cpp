@@ -3,6 +3,7 @@
 #include "lc1/game/actions.hpp"
 #include "lc1/game/physics/world-collision.hpp"
 #include "lc1/game/player/player-character-controller.hpp"
+#include "lc1/game/player/player-motion.hpp"
 #include <algorithm>
 #include <limits>
 #include <type_traits>
@@ -207,6 +208,40 @@ void pose_and_movement()
             "visual unit correction cannot silently scale a collision body");
     rejects([&] { lc1::Character invalid{world, {}, {}, {.height = 0}}; },
             "invalid body configuration is rejected");
+}
+
+void stride_speed()
+{
+    auto const world = make_world();
+    lc1::CharacterInit init{.level = 31, .base_walk_speed = 2, .run_speed_bonus = 3};
+    lc1::Character fixed{world, {}, init};
+    auto const reference = fixed.player_motion();
+    lc1::CharacterProportions const larger{.scale = 8, .leg_height_scale = 8};
+    check(fixed.set_proportions(world, larger) && near(fixed.walk_speed(), reference.walk) &&
+              near(fixed.run_speed(), reference.run) &&
+              near(fixed.sprint_speed(), reference.sprint),
+          "characters without a stride scale keep their speeds when resized");
+
+    init.stride_scale = .125F;
+    lc1::Character walker{world, {}, init};
+    check(near(walker.walk_speed(), .25F * reference.walk) && walker.set_proportions(world, larger),
+          "one eighth of the stride gives one quarter of the ground speed");
+    auto const limits = walker.player_motion();
+    check(near(limits.walk, 4.F * reference.walk) && near(limits.run, 4.F * reference.run) &&
+              near(limits.sprint, 4.F * reference.sprint),
+          "an eightfold stride quadruples all gait speeds including sprint and agility bonuses");
+    for (auto [gait, speed] :
+         {std::pair{lc1::Gait::Walk, limits.walk}, std::pair{lc1::Gait::Run, limits.run},
+          std::pair{lc1::Gait::Sprint, limits.sprint}}) {
+        auto const start = walker.position();
+        apply_character_intent(walker, .1F, world, {.move = {0, -1}, .gait = gait});
+        check(near(walker.position(), start + glm::vec3{0, 0, -.1F * speed}),
+              "ground travel matches the speed supplied to prediction");
+    }
+    for (float invalid : {0.F, -1.F, std::numeric_limits<float>::infinity(),
+                          std::numeric_limits<float>::quiet_NaN()})
+        rejects([&] { lc1::Character bad{world, {}, {.stride_scale = invalid}}; },
+                "invalid stride scale is rejected");
 }
 
 void height_and_support()

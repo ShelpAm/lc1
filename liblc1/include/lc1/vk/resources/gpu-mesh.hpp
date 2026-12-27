@@ -6,6 +6,7 @@
 #include "lc1/vk/resources/acceleration-structure.hpp"
 #include "lc1/vk/resources/gpu-buffer.hpp"
 #include "lc1/vk/resources/one-time-submit.hpp"
+#include "lc1/vk/resources/upload-batch.hpp"
 #include <algorithm>
 #include <array>
 #include <limits>
@@ -26,16 +27,11 @@ struct MeshDeformation {
     // Borrowed from the idle frame slot, asset and draw snapshot respectively.
     GpuMesh *mesh; // No output buffer on the vertex shader path.
     GpuMesh const *bind_mesh;
-    GpuBuffer const *groups;
+    GpuBuffer const *influences;
     std::span<glm::mat4x3 const> palette;
     // Conservative pose metadata remains available without GPU readback.
     std::array<glm::vec3, 2> bounds;
     bool has_tangents;
-};
-
-struct MeshUploadBatch {
-    vk::raii::CommandBuffer const &commands;
-    std::vector<GpuBuffer> &staging;
 };
 
 // Something drawable: vertex data on the GPU plus how many vertices to draw.
@@ -48,7 +44,7 @@ class GpuMesh {
     // the GPU copies that into the device-local one.
     template <std::unsigned_integral T>
     GpuMesh(Device const &device, std::span<Vertex const> vertices, std::span<T const> indices,
-            MeshUploadBatch *batch = nullptr);
+            UploadBatch *batch = nullptr);
 
     template <std::ranges::contiguous_range Container>
         requires std::unsigned_integral<std::ranges::range_value_t<Container>>
@@ -69,14 +65,22 @@ class GpuMesh {
     static void finish_deformations(Device const &device, vk::raii::CommandBuffer const &commands,
                                     std::span<MeshDeformation const> updates,
                                     AccelerationScratch &scratch);
-    // Lazy static BLAS: record before its first ray consumer on the same queue.
-    void ensure_acceleration_structure(Device const &device,
-                                       vk::raii::CommandBuffer const &commands,
-                                       AccelerationScratch &scratch) const;
+
+    struct BlasBuild {
+        GpuMesh const *mesh; // Borrowed until the frame completes.
+        vk::AccelerationStructureGeometryKHR geometry;
+    };
+
+    // Allocate once per shared mesh. Record each nonempty batch before TLAS use.
+    void prepare_static_blas(Device const &device, std::vector<BlasBuild> &pending) const;
+    static void build_blas(vk::raii::CommandBuffer const &commands, AccelerationScratch &scratch,
+                           std::span<BlasBuild const> pending);
     bool has_tangents() const;
 
     // Local-space bounds of the uploaded vertices, retained without CPU geometry.
     std::array<glm::vec3, 2> const &bounds() const { return bounds_; }
+
+    std::uint32_t vertex_count() const { return vertex_count_; }
 
     std::uint32_t triangle_count() const { return index_count_ / 3; }
 
@@ -109,7 +113,7 @@ class GpuMesh {
 
 template <std::unsigned_integral T>
 inline GpuMesh::GpuMesh(Device const &device, std::span<Vertex const> vertices,
-                        std::span<T const> indices, MeshUploadBatch *batch)
+                        std::span<T const> indices, UploadBatch *batch)
     : vertices_{device, vertices.size_bytes(),
                 vk::BufferUsageFlagBits2::eVertexBuffer | vk::BufferUsageFlagBits2::eTransferDst |
                     vk::BufferUsageFlagBits2::eShaderDeviceAddress |
@@ -124,8 +128,6 @@ inline GpuMesh::GpuMesh(Device const &device, std::span<Vertex const> vertices,
       has_tangents_(!vertices.empty() && std::ranges::all_of(vertices, valid_tangent_frame))
 {
     update_bounds(vertices);
-    // Only needed until the copy has finished; one_time_submit waits for that,
-    // so it can die at the end of this constructor.
     GpuBuffer staging_vertices{device, vertices.size_bytes(),
                                vk::BufferUsageFlagBits2::eTransferSrc,
                                vma::AllocationCreateFlagBits::eHostAccessSequentialWrite};

@@ -10,3 +10,5 @@
 - 尚未确定的规则集中在[玩法问题](gameplay-questions.md)。
 
 具体实现和进度分别见 [Technical Design](../technical-design/README.md) 与 [Roadmap](../roadmap/README.md)。
+
+[待确认的 AI 提案](ai-generated/README.md)单独存放。

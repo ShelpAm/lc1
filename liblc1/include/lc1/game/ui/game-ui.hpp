@@ -15,6 +15,9 @@
 #include <filesystem>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace lc1 {
 class MusicBrowser;
@@ -31,8 +34,6 @@ struct GameUiContext {
     PlayerView const &player_view;
     Window const &window;
     MusicBrowser &music;
-    std::span<std::string const> saves;
-    std::string_view current_save;
     float debug_flight_speed = 1;
     // Live renderer configuration; null when the caller does not render clouds.
     CloudSettings *clouds = nullptr;
@@ -41,16 +42,11 @@ struct GameUiContext {
 };
 
 struct GameUiActions {
-    std::optional<std::string> save;
-    std::optional<std::string> load;
-    bool refresh_saves = false;
     bool start = false;
     bool quit = false;
     std::optional<float> volume;
-    std::optional<float> time_rate;
     std::optional<int> grass_density;
     std::optional<float> debug_flight_speed;
-    std::optional<TerrainEdit> terrain_edit;
     std::optional<EquipmentRequest> equipment;
     std::optional<DropRequest> drop;
     std::optional<CharacterId> control_target;
@@ -65,9 +61,40 @@ struct CharacterPreviewRequest {
     std::optional<std::uint32_t> resource;
 };
 
+// A localized line can change while it is being read (e.g. the age of a report).
+// Track the turn separately from the text so those updates never restart a line.
+class DialogReveal {
+  public:
+    bool update(CharacterId speaker, DialogLine const &line, std::string speech,
+                float delta_seconds, bool advance_pressed, float auto_advance_seconds);
+
+    std::string const &speech() const { return speech_; }
+
+    std::size_t visible_codepoints() const { return visible_; }
+
+    bool complete() const { return visible_ == std::string_view::npos; }
+
+  private:
+    struct Turn {
+        CharacterId speaker{};
+        std::string dialog, node, choice;
+        unsigned camp{};
+        DialogBounty::Status status{};
+        bool shortage{};
+
+        bool operator==(Turn const &) const = default;
+    };
+
+    Turn turn_;
+    std::string speech_;
+    std::vector<float> reveal_times_;
+    float elapsed_{};
+    std::size_t visible_{};
+};
+
 class GameUi {
   public:
-    explicit GameUi(std::filesystem::path settings_file, bool local_host = true);
+    explicit GameUi(std::filesystem::path settings_file);
     // In-memory session with supplied UI text and no persisted settings.
     GameUi(Language language, Translations text);
 
@@ -83,13 +110,6 @@ class GameUi {
 
     std::optional<CharacterPreviewRequest> character_preview() const;
 
-    static constexpr std::string_view quick_save_slot = "quicksave";
-    void open_save(std::string_view name);
-
-    void open_load();
-
-    void saved();
-
     void start_game();
 
     enum class Page { Character, Relations, Factions, Guide, Campaign, Journal };
@@ -102,8 +122,7 @@ class GameUi {
 
     InputModes input_modes() const
     {
-        return {.modal = save_open_ || load_open_,
-                .menu = state_ != State::InGame,
+        return {.menu = state_ != State::InGame,
                 .inventory = player_info_opened_,
                 .map = map_.open(),
                 .orders = orders_open_,
@@ -147,15 +166,19 @@ class GameUi {
     // mode, because gameplay_enabled() is false.
     void toggle_menu();
 
-    enum class SaveStatus { Hint, Saved, SaveFailed, LoadFailed, ListFailed };
-    void set_save_status(SaveStatus status, std::string detail = {});
-    std::string save_status() const;
-
     Language language() const { return language_; }
 
     Translations const &text() const { return text_; }
 
     void set_language(Language language);
+
+    std::optional<glm::vec2> combat_direction(CharacterSnapshot const &actor,
+                                              WorldDefinitions const &definitions) const;
+
+    // Update before drawing. A key press that reveals the line cannot also answer or advance it.
+    bool update_dialog(WorldSnapshot const &world, PlayerId observer,
+                       WorldPresentation const &presentation, float delta_seconds,
+                       bool advance_pressed);
 
     std::vector<ScreenTextItem> screen_labels(WorldSnapshot const &world, PlayerId observer,
                                               WorldPresentation const &presentation,
@@ -187,27 +210,23 @@ class GameUi {
 
     void gameplay_feedback(GameUiContext const &info);
     void player_info(GameUiContext const &info, GameUiActions &actions);
+    void inventory(GameUiContext const &info, GameUiActions &actions);
+    void campaign_panel(GameUiContext const &info, GameUiActions &actions) const;
     void journal(GameUiContext const &info);
     void load_language(Language language);
     void persist_settings() const;
 
     enum class State { MainMenu, InSettings, InGame };
     std::filesystem::path settings_file_;
-    bool local_host_ = true;
     State state_ = State::MainMenu;
-    float ui_scale_ = 1.3F;
+    static constexpr float default_ui_scale = 1.3F;
+    float ui_scale_ = default_ui_scale;
+    bool show_attack_direction_ = true;
+    bool show_guard_direction_ = true;
     float volume_ = 50.0F;
-    float brush_radius_ = 0.75F;
-    float brush_distance_ = 1.5F;
-    float brush_height_ = 0;
-    float brush_power_ = 5;
     Language language_ = Language::English;
+    DialogReveal dialog_reveal_;
     Translations text_;
-    SaveStatus save_status_ = SaveStatus::Hint;
-    std::string save_detail_;
-    std::array<char, 129> save_name_{};
-    bool save_open_ = false;
-    bool load_open_ = false;
     TravelMap map_;
     bool player_info_opened_ = false;
     Page page_ = Page::Character;

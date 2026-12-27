@@ -13,6 +13,130 @@
 #include <stdexcept>
 
 namespace tests {
+void dialog_reveal()
+{
+    using namespace lc1;
+    DialogReveal reveal;
+    DialogLine line{};
+    line.dialog_id = "test";
+    line.node_id = "news";
+    auto const npc = CharacterId{2};
+    auto spoken = std::string{"路上，出了点事。\n约 1 分钟前。"};
+    check(!reveal.update(npc, line, spoken, 0, false, 0) && !reveal.complete() &&
+              reveal.visible_codepoints() == 1,
+          "the first Chinese character appears while answers remain unavailable");
+    auto const delay_to_next = [&] {
+        auto const before = reveal.visible_codepoints();
+        int steps = 0;
+        while (reveal.visible_codepoints() == before && steps < 1000) {
+            reveal.update(npc, line, spoken, .005F, false, 0);
+            ++steps;
+        }
+        check(reveal.visible_codepoints() > before, "reading progresses without input");
+        return steps;
+    };
+    auto const ordinary = delay_to_next();
+    delay_to_next();
+    check(delay_to_next() > ordinary, "a comma pauses longer than a character");
+    auto const before = reveal.visible_codepoints();
+    spoken = "路上，出了点事。\n约 2 分钟前。";
+    check(!reveal.update(npc, line, spoken, 0, false, 0) && reveal.visible_codepoints() == before,
+          "a changing report updates the text without restarting the line");
+    check(!reveal.update(npc, line, spoken, 0, true, 0) && reveal.complete() &&
+              reveal.speech() == spoken,
+          "skip finishes the line without also choosing an answer");
+    check(reveal.update(npc, line, spoken, 0, false, 0), "a later input can select a response");
+
+    line.choice_id = "ask";
+    auto const reply = "Who did this, and where can I find them?";
+    constexpr float interval = .5F;
+    check(!reveal.update({1}, line, reply, 0, false, interval) && !reveal.complete(),
+          "the player's selected reply starts a new turn");
+    reveal.update({1}, line, reply, interval * .9F, false, interval);
+    check(reveal.complete(), "even a long reply finishes before its automatic transition");
+
+    line.choice_id.clear();
+    line.bounty = DialogBounty{1, 2, 9, 0, 0};
+    check(!reveal.update(npc, line, "First camp", 0, false, 0), "the merchant answers in turn");
+    line.bounty->camp = 2;
+    line.instant = true;
+    check(reveal.update(npc, line, "Second camp", 0, false, 0) && reveal.complete(),
+          "browsing a different offer never waits for another reading");
+}
+
+void combat_indicators()
+{
+    using namespace lc1;
+    GameUi ui{Language::English, {}};
+    ui.start_game();
+    WorldDefinitions definitions;
+    CharacterSnapshot actor{};
+    auto direction = [&] { return ui.combat_direction(actor, definitions); };
+    check(!direction(), "an idle character has no combat indicator");
+    actor.attack_progress = .1F;
+    actor.preparing_attack = true;
+    for (auto [attack, axis] : {std::pair{AttackDirection::Left, glm::vec2{-1, 0}},
+                                std::pair{AttackDirection::Right, glm::vec2{1, 0}},
+                                std::pair{AttackDirection::Overhead, glm::vec2{0, 1}},
+                                std::pair{AttackDirection::Thrust, glm::vec2{0, -1}}}) {
+        actor.attack_direction = attack;
+        check(direction() == axis, "windup shows the attacker's own starting direction");
+    }
+    actor.preparing_attack = false;
+    actor.attack_progress = .5F;
+    check(direction() == glm::vec2{0, -1}, "the attack indicator follows the committed strike");
+    definitions.weapons.try_emplace(1, 1, WeaponProperty{0, 2}, ModelConfig{},
+                                    WeaponAction::DigTerrain);
+    actor.main_hand = 1;
+    check(!direction(), "shovel strokes do not display a melee direction");
+    actor.main_hand.reset();
+    actor.attack_progress = 1;
+    check(!direction(), "the last attack direction disappears after recovery");
+    actor.guard = GuardDirection::Left;
+    check(direction() == glm::vec2{-1, 0}, "guarding shows the defender's chosen side");
+    ui.set_commanding(true);
+    check(!direction(), "command mode hides combat directions");
+    ui.set_commanding(false);
+    ui.toggle_player_info();
+    check(!direction(), "an open inventory hides combat directions");
+}
+
+void combat_indicator_settings()
+{
+    using namespace lc1;
+    auto const file = std::filesystem::temp_directory_path() /
+                      std::format("lc1-directions-{}.yaml",
+                                  std::chrono::steady_clock::now().time_since_epoch().count());
+    WorldDefinitions definitions;
+    auto check_settings = [&](GameUi &ui, bool attack, bool guard) {
+        ui.start_game();
+        CharacterSnapshot actor{};
+        actor.attack_progress = .25F;
+        check(ui.combat_direction(actor, definitions).has_value() == attack,
+              "attack direction preference");
+        actor.attack_progress = 1;
+        actor.guard = GuardDirection::Right;
+        check(ui.combat_direction(actor, definitions).has_value() == guard,
+              "guard direction preference");
+    };
+    std::ofstream{file} << "ui_scale: 1.75\n";
+    GameUi legacy{file};
+    check_settings(legacy, true, true);
+    for (bool attack : {false, true}) {
+        for (bool guard : {false, true}) {
+            std::ofstream{file} << std::format(
+                "ui_scale: 1.75\nshow_attack_direction: {}\nshow_guard_direction: {}\n", attack,
+                guard);
+            GameUi ui{file};
+            check_settings(ui, attack, guard);
+            ui.set_language(Language::SimplifiedChinese);
+            GameUi restored{file};
+            check_settings(restored, attack, guard);
+        }
+    }
+    std::filesystem::remove(file);
+}
+
 void language_settings()
 {
     using namespace lc1;
@@ -34,15 +158,51 @@ void language_settings()
     auto const menu = ui.text().menu.start;
     auto const graphics = ui.text().graphics.apply;
     auto const inventory = ui.text().inventory.title;
+    auto const cancel = ui.text().inventory.cancel;
+    auto const campaign = ui.text().campaign.title;
+    auto const offer = format_text(ui.text().campaign.delivery, 13, 27);
     auto const character = ui.text().character.title;
     auto const recovery = format_text(ui.text().hud.recovery, 37.0);
     auto const location = ui.text().hud.wilderness;
-    ui.set_save_status(GameUi::SaveStatus::Saved, "村庄");
-    auto const status = ui.save_status();
+    auto const check_construction = [](ConstructionText const &text) {
+        auto const plan = format_text(text.plan, "Granite", 18, 44.F);
+        auto const supplies = format_text(text.supplies, "Granite", 13, 18, 27.F, 2);
+        auto const repair = format_text(text.repair, "Granite", 5, 12.F, 2);
+        check(plan.contains("Granite") && plan.contains("18") && supplies.contains("Granite") &&
+                  supplies.contains("13") && supplies.contains("18") &&
+                  format_text(text.missing, "Granite").contains("Granite"),
+              "construction displays the requested material and delivery progress");
+        check(repair.contains("Granite") && repair.contains("5") && repair.contains("12") &&
+                  format_text(text.durability, 63.F).contains("63"),
+              "wall repairs display the missing material, work time and durability");
+        check(format_text(text.guards, 27).contains("27") &&
+                  format_text(text.tools, 3, build_kinds.size()).contains("3"),
+              "posts show their guard count and builders see the selected blueprint number");
+    };
+    auto const construction = ui.text().construction;
+    check_construction(construction);
+    auto const phases = ui.text().hud.defense_phase;
     ui.set_language(Language::SimplifiedChinese);
     check(ui.text().menu.start != menu && ui.text().graphics.apply != graphics,
           "switch menu and graphics together");
     auto const &t = ui.text();
+    check_construction(t.construction);
+    for (auto kind : build_kinds) {
+        auto const i = std::to_underlying(kind);
+        check(!construction.names[i].empty() && !t.construction.names[i].empty() &&
+                  construction.names[i] != t.construction.names[i],
+              "every blueprint has a localized name");
+    }
+    for (std::size_t i = 0; i < phases.size(); ++i)
+        check(!phases[i].empty() && !t.hud.defense_phase[i].empty() &&
+                  phases[i] != t.hud.defense_phase[i],
+              "the alarm and fallback notices follow the UI language");
+    check(t.construction.open_gate != construction.open_gate &&
+              t.construction.close_gate != construction.close_gate &&
+              t.construction.open_gate != t.construction.close_gate &&
+              t.construction.donate != t.construction.storage &&
+              t.construction.station != t.construction.recall,
+          "gate, donation and guard prompts distinguish the available actions");
     check(t.map.world != map.world && t.map.region != map.region && t.map.pin != map.pin,
           "map tabs and pins follow the UI language");
     for (auto const &[type, entry] : map.places) {
@@ -55,6 +215,14 @@ void language_settings()
     check(inventory != t.inventory.title && character != t.character.title &&
               location != t.hud.wilderness,
           "inventory, character and HUD switch together");
+    auto const translated_offer = format_text(t.campaign.delivery, 13, 27);
+    check(
+        t.inventory.cancel != cancel && t.campaign.title != campaign && offer != translated_offer &&
+            offer.contains("13") && offer.contains("27") && translated_offer.contains("13") &&
+            translated_offer.contains("27"),
+        "switching language translates inventory and campaign actions without changing the quote");
+    check(format_text(t.campaign.give, "item {1}").contains("item {1}"),
+          "translated actions preserve literal braces in item names");
     check(t.guide.title != guide && format_text(t.guide.custody, "Test", 3.5F).contains("3.5"),
           "localized guide and remaining detention time");
     auto const countdown = format_text(t.hud.recovery, 37.0);
@@ -65,17 +233,6 @@ void language_settings()
           "localized details preserve level and weight");
     check(t.character.faction_name("Custom faction") == "Custom faction",
           "unknown factions keep their names");
-    check(ui.save_status() != status && ui.save_status().contains("村庄"),
-          "retranslate feedback and preserve slot name");
-    for (auto failure : {GameUi::SaveStatus::SaveFailed, GameUi::SaveStatus::LoadFailed}) {
-        ui.set_save_status(failure, "slot {1}");
-        auto const chinese = ui.save_status();
-        ui.set_language(Language::English);
-        check(chinese.contains("slot {1}") && ui.save_status().contains("slot {1}") &&
-                  ui.save_status() != chinese,
-              "localize failure messages without interpreting diagnostic text");
-        ui.set_language(Language::SimplifiedChinese);
-    }
     GameUi restored{file};
     check(restored.language() == Language::SimplifiedChinese, "restore language on restart");
     auto stream = std::ifstream{file};
@@ -125,12 +282,6 @@ void panel_input_gate()
     check(!ui.gameplay_enabled(), "character panel suspends gameplay input");
     ui.toggle_player_info();
     check(ui.gameplay_enabled(), "closing the character panel restores gameplay input");
-    ui.open_save("test");
-    ui.toggle_player_info();
-    ui.saved();
-    check(ui.gameplay_enabled(), "save dialog prevents hidden character panel toggles");
-    ui.open_load();
-    check(!ui.gameplay_enabled(), "load dialog still blocks gameplay input");
 }
 
 void escape_closes_player_info()
@@ -157,10 +308,6 @@ void menu_overlay()
     lc1::GameUi ui{lc1::Language::English, {}};
     // The game starts on the menu; Esc there closes the overlay instead of quitting.
     check(!ui.gameplay_enabled(), "the main menu suspends gameplay input");
-    ui.open_load();
-    ui.toggle_menu();
-    check(!ui.input_modes().modal && ui.input_modes().menu,
-          "Esc only dismisses the top save/load window");
     ui.toggle_menu();
     check(ui.gameplay_enabled(), "Esc over the main menu resumes the game");
     ui.toggle_menu();
@@ -215,11 +362,11 @@ void map_navigation()
         ui.panel_keys(router);
     };
 
-    tap(Key::O);
+    tap(Key::M);
     check(!ui.map().open(), "the map cannot open over the main menu");
     ui.start_game();
-    tap(Key::O);
-    check(ui.map().open() && !ui.gameplay_enabled(), "O opens the map and releases gameplay input");
+    tap(Key::M);
+    check(ui.map().open() && !ui.gameplay_enabled(), "M opens the map and releases gameplay input");
     bool const regional = ui.map().regional();
     tap(Key::Tab);
     check(ui.map().regional() != regional && !router.pressed(GameAction::ToggleCommandPanel),
@@ -233,9 +380,9 @@ void map_navigation()
           "Space returns to the player's region without jumping");
     tap(Key::Escape);
     check(ui.gameplay_enabled() && !ui.map().open(), "Escape exits the map directly to play");
-    tap(Key::O);
-    tap(Key::O);
-    check(ui.gameplay_enabled() && !ui.map().open(), "O also closes the map");
+    tap(Key::M);
+    tap(Key::M);
+    check(ui.gameplay_enabled() && !ui.map().open(), "M also closes the map");
 }
 
 void map_input_capture()
@@ -255,16 +402,16 @@ void map_input_capture()
     frame();
     check(router.held(GameAction::SwingWeapon),
           "the player starts an attack before opening the map");
-    input.on_key(Key::O, true);
+    input.on_key(Key::M, true);
     frame();
     input.on_key(Key::W, true);
     input.on_key(Key::B, true);
-    input.on_key(Key::M, true);
+    input.on_key(Key::O, true);
     frame();
     check(ui.map().open() && router.cancelled(GameAction::SwingWeapon) &&
               !router.pressed(GameAction::MoveForward) &&
               !router.pressed(GameAction::ToggleCameraView) && !ui.input_modes().inventory,
-          "holding O keeps the map open and suppresses attacks, movement, camera and inventory");
+          "holding M keeps the map open and suppresses attacks, movement, camera and inventory");
     input.on_key(Key::Escape, true);
     frame();
     frame();
@@ -367,9 +514,9 @@ void construction_input()
     router.update_game(input, {.building = true}, false, false);
     check(router.pressed(PlaceOrHammer) && router.held(PlaceOrHammer) &&
               router.pressed(DeliverMaterial) && router.pressed(TakeStoredItem),
-          "construction consumes placement, supply and retrieval");
+          "construction consumes placement, supply and the contextual F action");
     check(router.pressed(AssignBuilders) && !router.pressed(ToggleJournal),
-          "J assigns builders without opening the journal during construction");
+          "J assigns workers or guards without opening the journal during construction");
     check(!router.pressed(SwingWeapon) && !router.pressed(SecondaryAction) &&
               !router.pressed(Interact),
           "building never attacks, edits terrain or enters dialog");
@@ -405,6 +552,9 @@ void input_contexts()
     check(r.pressed(DialogResponse1) && !r.pressed(Group2), "service keeps choice keys");
     key(Key::Digit2, {.service = true, .command = true});
     check(!r.pressed(DialogResponse1) && r.pressed(Group2), "explicit command overrides trade");
+    key(Key::Space, {.dialog = true, .oblique = true});
+    check(r.pressed(AdvanceDialog) && !r.pressed(Jump) && !r.pressed(RecenterCamera),
+          "advancing dialog neither jumps nor moves the camera");
     key(Key::Space, {.oblique = true});
     check(!r.pressed(Jump) && r.pressed(RecenterCamera), "oblique recenter does not jump");
     key(Key::Space, {});
@@ -427,7 +577,20 @@ void input_contexts()
     check(r.pressed(CycleLighting), "F10 switches lighting");
     key(Key::F11, {});
     check(r.pressed(ToggleInputDebug), "F11 toggles routing debug");
+    for (auto modes :
+         {InputModes{.dialog = true}, InputModes{.inventory = true}, InputModes{.menu = true},
+          InputModes{.map = true}, InputModes{.text = true}, InputModes{.focused = false}}) {
+        key(Key::U, modes);
+        check(!r.pressed(ToggleOutfit), "dialog, panels and focus loss block outfit changes");
+    }
     auto const gameplay = active_input_contexts({});
+    InputState outfit;
+    outfit.on_key(Key::U, true);
+    r.update(outfit, gameplay.view());
+    check(r.pressed(ToggleOutfit), "U toggles the current character's outfit");
+    outfit.begin_frame();
+    r.update(outfit, gameplay.view());
+    check(!r.pressed(ToggleOutfit), "holding U does not repeat the toggle");
     InputState click;
     click.on_key(Key::MouseLeft, true);
     r.update(click, gameplay.view());
@@ -674,30 +837,6 @@ void keyboard_orders()
     tap(Key::Escape);
     check(!ui.commanding() && !r.pressed(GameAction::ToggleMenu),
           "escape consumes one command exit");
-}
-
-void quick_save_binding()
-{
-    using namespace lc1;
-    GameInputRouter router{default_game_bindings(), GameInputContext::Gameplay};
-    InputState input;
-    input.on_key(Key::F6, true);
-    input.on_key(Key::F9, true);
-    router.update(input, lc1::active_input_contexts({}).view());
-    check(!router.pressed(GameAction::QuickSave),
-          "old save and load keys cannot overwrite a quick save");
-    input.begin_frame();
-    input.on_key(Key::F12, true);
-    router.update(input, lc1::active_input_contexts({}).view());
-    check(router.pressed(GameAction::QuickSave), "F12 triggers quick save");
-    input.begin_frame();
-    router.update(input, lc1::active_input_contexts({}).view());
-    check(!router.pressed(GameAction::QuickSave), "holding F12 cannot repeat a save");
-
-    input.on_key(Key::F12, false);
-    input.on_key(Key::F12, true);
-    router.update(input, lc1::active_input_contexts({.menu = true}).view());
-    check(!router.pressed(GameAction::QuickSave), "menus suppress quick saves");
 }
 
 void panel_binding()

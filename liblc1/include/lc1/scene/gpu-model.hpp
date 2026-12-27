@@ -16,7 +16,7 @@ namespace lc1::scene {
 class GpuModel {
   public:
     GpuModel(Device const &device, ModelDefinition::Source model,
-             MaterialInfo const &texture_overrides = {});
+             MaterialInfo const &texture_overrides = {}, UploadBatch *batch = nullptr);
     // Adopt an uploaded mesh as a model with one identity root node.
     explicit GpuModel(GpuMesh mesh);
     // Adopt runtime resources together; every mesh-bearing node must resolve.
@@ -40,7 +40,7 @@ class GpuModel {
     std::span<JointBounds const> joint_bounds() const { return joint_bounds_; }
 
     struct SkinBinding {
-        GpuBuffer groups; // One transform index per bind vertex.
+        GpuBuffer influences; // Static joint indices and weights per bind vertex.
         GpuBuffer indices;
         std::unique_ptr<GpuMesh> alternate_mesh;
         // Bind-space boxes indexed by palette entry. Only influenced joints contribute.

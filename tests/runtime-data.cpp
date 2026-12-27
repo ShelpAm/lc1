@@ -65,6 +65,30 @@ void dialog_glyphs()
     }
     line.bounty.reset();
     line.details.clear();
+    line.shortage = true;
+    auto const shortage = chinese.speech(line);
+    check(!shortage.empty() && shortage != english.speech(line),
+          "the shortage has its own localized opening");
+    line.shortage = false;
+    for (auto const &id : {"delivery_ask", "delivery_back", "delivery_bye", "bounty_ask",
+                           "bounty_accept", "bounty_collect", "bounty_back"}) {
+        line.choice_id = id;
+        check(chinese.speech(line) == chinese.response(line, id) &&
+                  english.speech(line) == english.response(line, id) &&
+                  english.speech(line) != chinese.speech(line),
+              "the chosen market reply is spoken in the listener's language without a quote");
+    }
+    line.choice_id.clear();
+    line.details.emplace_back(DialogDelivery{17, 49});
+    for (auto const *messages : {&english, &chinese}) {
+        auto const quote = messages->speech(line);
+        auto opening = line;
+        opening.details.clear();
+        check(quote.contains("17") && quote.contains("49") &&
+                  !quote.contains(messages->speech(opening)),
+              "the merchant replies with the terms without repeating the scripted opening");
+    }
+    line.details.clear();
     line.details.emplace_back(DialogWages{11, 22});
     line.details.emplace_back(
         DialogRecruitment{{ServiceType::Mercenary, 33, 44, 55},
@@ -186,6 +210,94 @@ void regional_travel()
     }
 }
 
+void wall_walk_joints()
+{
+    using namespace lc1;
+    // A stair, a wall end and either face of a tower may share a boundary.
+    // The level paving must end exactly there, including on rotated instances.
+    auto const height = BuildSite{1, 1, BuildKind::StoneWall, 0, 0, 0, 0, {0, 1, 1}}.bounds().max.y;
+    for (auto [kind, name] : {std::pair{BuildKind::StoneWall, "curtain_wall"},
+                              std::pair{BuildKind::ArrowTower, "wall_tower"},
+                              std::pair{BuildKind::WallStairs, "wall_stairs"}}) {
+        auto const bounds = BuildSite{1, 1, kind, 0, 0, 0, 0, {0, 1, 1}}.bounds();
+        ModelAssetConfig asset;
+        asset.path = std::format("models/buildings/village/{}.glb", name);
+        auto const model = load_model_asset(asset, "runtime/client/assets", {});
+        float paved = 0;
+        for (std::size_t mesh = 0; mesh < model.mesh_count(); ++mesh) {
+            auto const vertices = model.vertices(mesh);
+            auto const indices = model.indices(mesh);
+            for (std::size_t i = 0; i < indices.size(); i += 3) {
+                auto const a = vertices[indices[i]].position, b = vertices[indices[i + 1]].position,
+                           c = vertices[indices[i + 2]].position;
+                if (a.y != height || b.y != height || c.y != height)
+                    continue;
+                auto const area = glm::cross(b - a, c - a).y * .5F;
+                if (area <= 0)
+                    continue;
+                for (auto v : {a, b, c})
+                    check(v.x >= bounds.min.x && v.x <= bounds.max.x && v.z >= bounds.min.z &&
+                              v.z <= bounds.max.z,
+                          std::format("{} paving overlaps the adjacent wall walk", name));
+                paved += area;
+            }
+        }
+        auto const size = bounds.max - bounds.min;
+        check(paved > 0 &&
+                  (kind == BuildKind::WallStairs || std::abs(paved - size.x * size.z) < 1e-4F),
+              std::format("{} has a continuous deck at wall height", name));
+    }
+}
+
+void town_garrison()
+{
+    using namespace lc1;
+    Save const save{"runtime/server/saves/01"};
+    auto const settings = SimulationSettings::load("runtime/server");
+    GameWorld world{save, "runtime/server/dialogs/catalog.yaml", "runtime/server", {}, settings};
+    world.update(1.F / settings.world.tick_rate, {});
+    auto const scene = world.snapshot();
+    auto const &build = scene.session.construction.value();
+    auto const collision =
+        WorldCollision{world.continent(), save.trees(), save.ore_nodes(), &world.terrain()};
+    bool has_gate = false, has_tower = false;
+    for (auto const &site : build.sites) {
+        if (!site.town.value())
+            continue;
+        if (site.kind == BuildKind::Gate)
+            has_gate |= site.complete() && site.open.value() && !site.guards.value().empty();
+        if (site.kind == BuildKind::ArrowTower) {
+            auto const bounds = site.bounds();
+            check(std::ranges::any_of(site.guards.value(),
+                                      [&](unsigned id) {
+                                          auto const &guard = world.character({id});
+                                          auto const p = guard.position();
+                                          return guard.can_act() && guard.loadout().ranged() &&
+                                                 guard.ammunition() && p.x >= bounds.min.x &&
+                                                 p.x <= bounds.max.x && p.z >= bounds.min.z &&
+                                                 p.z <= bounds.max.z && p.y > site.y &&
+                                                 guard.on_ground();
+                                      }),
+                  std::format("town tower at ({},{}) has a live archer on its firing platform",
+                              site.x, site.z));
+            has_tower = true;
+        }
+        for (auto id : site.guards.value()) {
+            auto const &guard = world.character({id});
+            auto const body = guard.collision_body();
+            check(collision.can_stand(guard.position(), body.half_width, body.height),
+                  std::format("guard {} starts in a usable position", id));
+        }
+    }
+    check(has_gate && has_tower, "the city has a staffed entrance and firing platforms");
+    check(std::ranges::any_of(build.defenses.value(),
+                              [](auto const &state) {
+                                  return state.town && state.phase == DefensePhase::Quiet &&
+                                         state.grain && state.arrows && state.stone;
+                              }),
+          "the initial garrison is supplied and the city opens in peacetime");
+}
+
 void caravan_dispatch()
 {
     using namespace lc1;
@@ -224,6 +336,27 @@ void caravan_dispatch()
         hauling = true;
     }
     check(hauling, "regional merchants can find trade at the start of the campaign");
+}
+
+void farm_lead()
+{
+    using namespace lc1;
+    Save const save{"runtime/server/saves/01"};
+    auto const &village = *save.southfield();
+    check(save.campaign()->market(village.merchant), "the grain merchant handles deeds");
+    auto const continent = Continent::make_prototype();
+    Character visitor{
+        continent, {.position = continent.spawn()}, {.keyid = 101, .name = "Visitor"}};
+    Character farmer{
+        continent, {.position = continent.spawn()}, {.keyid = village.farmer, .name = "Farmer"}};
+    DialogSystem chats{"runtime/server/dialogs/catalog.yaml"};
+    check(chats.start(visitor, farmer), "the farmer can be asked about land");
+    auto &dialog = *chats.find(visitor);
+    dialog.respond(visitor, response_index(dialog, "land"));
+    auto const seconds = chats.catalog().settings().line_seconds;
+    dialog.update(seconds, false, seconds);
+    check(dialog.speaker() == &farmer && dialog.bulletin() == Bulletin::Land,
+          "the farmer's reply shares a lead about the merchant's deed");
 }
 
 void blacksmith_services()

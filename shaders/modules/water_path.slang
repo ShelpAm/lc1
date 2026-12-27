@@ -8,7 +8,7 @@ float3 water_path(float3 origin, float3 direction, bool submerged,
     bool shadows = frame.shadow_visibility_index != 0xffffffffu;
     float3 accumulated = 0;
     float3 weight = 1;
-    const float limit = 1024;
+    float limit = frame.water_detail.w;
     [loop]
     for (uint bounce = 1; bounce <= frame.water_budget.x; ++bounce) {
         float4 hit = trace_scene(frame.scene, meshes, frame.lights_index, origin, direction,

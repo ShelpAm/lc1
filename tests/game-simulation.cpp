@@ -67,6 +67,72 @@ void interpolation_identity()
           "horse and tree interpolation follows identity and mount transitions");
 }
 
+void embedded_arrow_pose()
+{
+    using namespace lc1;
+    using namespace std::chrono_literals;
+    GameWorld world{Save{fixtures / "saves/01"}, dialog_catalog, fixtures};
+    constexpr PlayerId id{1};
+    auto server = capture_world(world);
+    auto &actor = server.local_player(id);
+    auto const origin = actor.pose.position();
+    actor.pose.world_transform.rotation.y = 0;
+    auto previous = server;
+    auto &prior = previous.local_player(id).pose;
+    prior.world_transform.position.x -= 2;
+    prior.world_transform.rotation.y = -180;
+    prior.body.height *= .8F;
+    // The arrow appears for the first time in the newer tick.
+    server.dropped_items = {
+        {game::arrow.keyid,
+         {origin.x + .2F, origin.y + actor.pose.body.height * .5F, origin.z},
+         {},
+         std::optional{ArrowImpact{1, actor.keyid, {.2F, .5F, 0}, {0, 0, -1}, 0}}}};
+    auto frame = interpolate_world(previous, server, .5F);
+    auto const &item = frame.dropped_items.front();
+    auto const remote = frame.placed_arrow(item);
+    auto const &direction = remote.impact.value()->direction;
+    check(glm::distance(remote.point(),
+                        origin + glm::vec3{-1, actor.pose.body.height * .45F, .2F}) < .0001F &&
+              std::abs(direction[0] - 1) < .0001F,
+          "a new hit follows the interpolated position, yaw and crouch");
+
+    PlayerPrediction prediction;
+    PlayerControls controls;
+    controls.view.mode = ViewMode::ThirdPerson;
+    controls.view.keyboard_enabled = controls.view.mouse_enabled = true;
+    controls.movement = {1, 0};
+    auto const now = PlayerPrediction::Clock::time_point{};
+    prediction.submit(1, controls, now);
+    prediction.apply(world.continent(), id, server, frame, 10, now, now + 100ms);
+    auto &pose = frame.local_player(id).pose;
+    controls.view.look_delta.x = -90 / PlayerCharacterController::look_sensitivity;
+    controls.view.preview(pose, controls.movement);
+    auto const local = frame.placed_arrow(item);
+    check(pose.position().x > origin.x &&
+              glm::distance(local.point(), pose.position() + glm::vec3{0, pose.body.height * .5F,
+                                                                       -.2F}) < .0001F &&
+              std::abs(local.impact.value()->direction[0] + 1) < .0001F,
+          "an embedded arrow follows unacknowledged movement and this frame's turn");
+    check(item.position == server.dropped_items.front().position && item.impact.value()->yaw == 0,
+          "drawing an impact leaves the received coordinates untouched");
+
+    frame.campaign.emplace().horses = {{7, 0, actor.keyid, 20, 0, 30, 0}};
+    auto mounted = item;
+    mounted.impact.value()->attached = 0;
+    mounted.impact.value()->horse = 7;
+    check(glm::distance(frame.placed_arrow(mounted).point(),
+                        pose.position() + glm::vec3{0, Horse::body.height * .5F, -.2F}) < .0001F,
+          "a ridden horse follows its rider while retaining its own hit height");
+    frame.campaign->horses.front().rider = 0;
+    check(glm::distance(frame.placed_arrow(mounted).point(),
+                        glm::vec3{20.2F, Horse::body.height * .5F, 30}) < .0001F,
+          "an unmounted horse uses its own pose");
+    frame.characters.clear();
+    check(frame.placed_arrow(item).position == item.position,
+          "an impact outside the detailed roster keeps the server position");
+}
+
 void presentation_interpolation()
 {
     lc1::GameWorld world{lc1::Save{fixtures / "saves/01"}, dialog_catalog, fixtures};
@@ -87,6 +153,8 @@ void presentation_interpolation()
         character.pose.world_transform.rotation.y = -179;
         character.pose.relative_look_yaw = 20;
         character.pose.relative_look_pitch = 10;
+        character.moving = true;
+        character.horizontal_velocity = {-2, 1};
         character.attack_sequence = 3;
     }
     // Multiple render frames between the same ticks must keep advancing smoothly.
@@ -100,6 +168,8 @@ void presentation_interpolation()
             auto const &pose = character.pose;
             check(glm::distance(pose.position(), glm::vec3{10, 2, -4} * alpha) < 0.0001F,
                   "all characters interpolate translation at render cadence");
+            check(character.moving && character.horizontal_velocity == glm::vec2{-2, 1},
+                  "starting to move uses the new velocity even while position interpolates");
             check(std::abs(pose.body_yaw() - (179 + 2 * alpha)) < 0.0001F,
                   "body yaw crosses the seam along the shortest arc");
             check(std::abs(pose.look_yaw() - (-20 + 40 * alpha)) < 0.0001F &&
@@ -115,6 +185,22 @@ void presentation_interpolation()
 
     auto &previous_attacker = previous.characters.front();
     auto &current_attacker = current.characters.front();
+    previous_attacker.moving = true;
+    previous_attacker.pose.world_transform.rotation.y = 0;
+    current_attacker.pose.world_transform.rotation.y = 60;
+    previous_attacker.horizontal_velocity = {0, -1};
+    current_attacker.horizontal_velocity = {-std::sqrt(3.F), -1};
+    auto const turning = lc1::interpolate_world(previous, current, .5F).characters.front();
+    auto const local = glm::transpose(glm::mat3{turning.pose.transform().rigid_matrix()}) *
+                       glm::vec3{turning.horizontal_velocity.x, 0, turning.horizontal_velocity.y};
+    check(glm::distance(local, glm::vec3{0, 0, -1.5F}) < .0001F,
+          "a forward stride stays aligned with a turning body while its speed interpolates");
+
+    current_attacker.horizontal_velocity = {0, .25F};
+    auto const reversing = lc1::interpolate_world(previous, current, .5F).characters.front();
+    check(glm::distance(reversing.horizontal_velocity, glm::vec2{0, .625F}) < .0001F,
+          "a reversal changes step direction without snapping the speed or inventing a side step");
+
     previous_attacker.attack_sequence = current_attacker.attack_sequence;
     previous_attacker.attack_progress = .25F;
     current_attacker.attack_progress = .75F;
@@ -338,13 +424,17 @@ void predicted_motion()
     auto const position = frame.player(id).pose.position();
     check(position.y > start.y && position.x > start.x && position.z < start.z &&
               frame.player(id).running && frame.player(id).moving &&
-              std::abs(frame.player(id).horizontal_speed - world.player(id).horizontal_speed()) <
-                  .001F &&
               glm::distance(position, world.player(id).position()) < .0001F &&
               server.player(id).pose.position() == start,
           "ten render inputs predict one sprint step with the server's gravity, not ten steps");
 
     auto airborne = capture_world(world);
+    auto const displacement = world.player(id).position() - start;
+    auto const velocity = glm::vec2{displacement.x, displacement.z} / .1F;
+    check(glm::distance(frame.player(id).horizontal_velocity, velocity) < .001F &&
+              glm::distance(airborne.player(id).horizontal_velocity, velocity) < .001F &&
+              std::abs(glm::length(velocity) - world.player(id).horizontal_speed()) < .001F,
+          "prediction and server snapshots preserve both horizontal components during a jump");
     airborne.tick = 1;
     airborne.players.at(id).input_sequence = 10;
     prediction.apply(world.continent(), id, airborne, frame, 10, time + 100ms, time + 100ms);
@@ -352,6 +442,27 @@ void predicted_motion()
     world.update(.1F, {});
     check(glm::distance(frame.player(id).pose.position(), world.player(id).position()) < .0001F,
           "the acknowledged jump resumes with its vertical velocity and sprint remains held");
+
+    auto acknowledged = capture_world(world);
+    acknowledged.tick = 2;
+    acknowledged.players.at(id).input_sequence = 10;
+    PlayerControls retreat{.view = {.look_delta = {1800, 0},
+                                    .keyboard_enabled = true,
+                                    .mouse_enabled = true,
+                                    .mode = ViewMode::ThirdPerson},
+                           .movement = {-1, -1},
+                           .gait = Gait::Sprint};
+    prediction.submit(11, retreat, time + 200ms);
+    prediction.apply(world.continent(), id, acknowledged, frame, 10, time + 200ms, time + 300ms);
+    world.update(.1F, {{id, retreat}});
+    auto const &actor = world.player(id);
+    auto const &local = frame.player(id);
+    check(actor.horizontal_speed() > 0 && actor.horizontal_speed() < actor.run_speed() &&
+              glm::distance(local.pose.position(), actor.position()) < .0001F &&
+              glm::distance(local.horizontal_velocity,
+                            glm::vec2{actor.velocity().x, actor.velocity().z}) < .001F &&
+              local.pose.body_yaw() == actor.body_yaw(),
+          "unacknowledged turning and diagonal retreat replay at the server's reduced speed");
 
     PlayerPrediction blocked;
     auto &other = *std::ranges::find(server.characters, 100025u, &CharacterSnapshot::keyid);
@@ -364,8 +475,10 @@ void predicted_motion()
     blocked.apply(world.continent(), id, server, frame, 10, time, time + 200ms);
     auto const distance = start.z - frame.player(id).pose.position().z;
     check(distance > 0 && distance < .101F &&
+              glm::distance(frame.player(id).horizontal_velocity, glm::vec2{0, -distance / .2F}) <
+                  .001F &&
               frame.character({100025}).pose.position() == other.pose.position(),
-          "prediction respects the other character's collision cylinder without moving it");
+          "predicted velocity follows collision-limited travel without moving the obstacle");
 }
 
 void set_turning_profile(TestSaveSlot const &slot)
@@ -486,9 +599,12 @@ void prediction_animated_look()
     world.update(.125F, {{id, input}});
     auto const &preview = frame.player(id);
     auto const &actor = world.player(id);
+    auto const displacement = actor.position() - state.player(id).pose.position();
+    auto const velocity = glm::vec2{displacement.x, displacement.z} / .125F;
     check(preview.pose.body_yaw() == expected.body_yaw() &&
               actor.body_yaw() == expected.body_yaw() &&
               glm::distance(preview.pose.position(), actor.position()) < .0001F &&
+              glm::distance(preview.horizontal_velocity, velocity) < .001F &&
               preview.timed_animation && actor.timed_animation() &&
               preview.timed_animation->clip == actor.timed_animation()->clip &&
               preview.timed_animation->seconds == actor.timed_animation()->seconds,
@@ -511,7 +627,7 @@ void prediction_walk_cadence()
     auto state = capture_world(world);
     auto received = PlayerPrediction::Clock::time_point{};
     auto last = state.player(id).pose.position().x;
-    auto const step = state.players.at(id).motion.walk / frame_rate;
+    float step{};
     // The press follows the last input accepted for tick one. Tick four keeps the
     // previously held input and tick six runs without a published snapshot.
     constexpr unsigned press = 5;
@@ -538,12 +654,18 @@ void prediction_walk_cadence()
         auto frame = state;
         prediction.apply(world.continent(), id, state, frame, tick_rate, received, now);
         auto const x = frame.player(id).pose.position().x;
+        if (i == press + 1)
+            step = last - x;
         if (i > press)
             check(std::abs(last - x - step) < .0001F,
                   "steady walking keeps its speed across uneven deliveries and acknowledgements");
         last = x;
         prediction.submit(i + 1, i >= press ? input : PlayerControls{}, now);
     }
+    auto const speed = world.player(id).horizontal_speed();
+    check(speed > 0 && speed < world.player(id).walk_speed() &&
+              std::abs(step * frame_rate - speed) < .001F,
+          "each first-person strafe step matches the server's reduced walking speed");
 }
 
 void prediction_stall()
@@ -618,8 +740,9 @@ void prediction_reconciliation()
           "partial acknowledgement replays only the remaining turn and avoids a position snap");
     prediction.apply(world.continent(), id, server, frame, 10, time + 120ms, time + 170ms);
     auto const midway = glm::distance(frame.player(id).pose.position(), target);
-    check(midway > 0 && midway < glm::distance(first.position(), target),
-          "a rejected step converges gradually toward the server");
+    check(midway > 0 && midway < glm::distance(first.position(), target) &&
+              frame.player(id).horizontal_velocity == glm::vec2{},
+          "correcting a rejected step moves the pose without animating a reverse step");
     prediction.apply(world.continent(), id, server, frame, 10, time + 120ms, time + 230ms);
     check(frame.player(id).pose.position() == target,
           "a held stop leaves no prediction drift after correction");
@@ -630,6 +753,101 @@ void prediction_reconciliation()
     check(frame.player(id).pose.position() == server.player(id).pose.position() &&
               frame.player(id).pose.body_yaw() == server.player(id).pose.body_yaw(),
           "a new character never inherits the previous character's unacknowledged turn");
+}
+
+void construction_wall_network()
+{
+    using namespace lc1;
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    auto &builder = *std::ranges::find(data.characters, data.session.players.front().character,
+                                       &SerializedCharacter::keyid);
+    // Leave the wall footprint clear of the fixture's nearby recruit.
+    builder.x = 35;
+    builder.z = 1;
+    builder.bag = {{game::stone.keyid, 2}};
+    auto &guard = *std::ranges::find(data.characters, 2U, &SerializedCharacter::keyid);
+    guard.x = builder.x + 3;
+    guard.z = builder.z;
+    guard.companion_order = CompanionOrder::Follow;
+    BuildSite gap{.id = 13,
+                  .party = 0,
+                  .kind = BuildKind::StoneWall,
+                  .x = builder.x,
+                  .y = 0,
+                  .z = builder.z - 3,
+                  .turns = 0,
+                  .cost = {0, .25F, 2},
+                  .town = 1,
+                  .durability = 0};
+    // The builder can reach the gap, the gate behind them and the bell to the left.
+    BuildSite gate{14, 0, BuildKind::Gate, builder.x, 0, builder.z + 2, 0, {1, 1}, 1, 1};
+    BuildSite bell{15, 0, BuildKind::Bell, builder.x - 2.5F, 0, builder.z, 0, {1, 1}, 1, 1};
+    BuildSite armory{16, 0, BuildKind::Armory, 46, 0, 6, 0, {0, 1, 1}, 1, 1};
+    for (auto *site : {&gate, &bell, &armory})
+        site->town = gap.town;
+    armory.contents = {game::arrow.keyid, game::stone.keyid};
+    data.session.construction = Construction{17, {gap, gate, bell, armory}, true, true};
+    Save::write(slot.directory(), data);
+    GameServer server{slot.directory(), dialog_catalog, fixtures};
+    GameClient client{server.endpoint(), fixtures, dialog_catalog};
+    GameClient viewer{server.endpoint(), fixtures, dialog_catalog};
+    auto initial = select_character(client, {builder.keyid});
+    auto site = [](WorldSnapshot const &s, unsigned id) -> BuildSite const & {
+        auto const it = std::ranges::find(s.sites, id, &BuildSite::id);
+        check(it != s.sites.end(), "the snapshot retains the defense site ID");
+        return *it;
+    };
+    auto blocked = [](GameClient const &receiver, WorldSnapshot const &s, BuildSite const &target) {
+        return WorldCollision{receiver.continent(), {}, {}, &s.terrain}.segment_blocked(
+            target.position() + glm::vec3{0, 1, 2.5F}, target.position() + glm::vec3{0, 1, -2.5F},
+            0);
+    };
+    check(site(initial, gap.id).town.value() == 1 &&
+              site(initial, gap.id).durability.value() == 0 && !blocked(client, initial, gap) &&
+              !site(initial, gate.id).open.value() && blocked(client, initial, gate),
+          "the initial packet leaves the breach open but blocks the closed gate");
+    PlayerControls controls;
+    controls.build = BuildInput{.action = BuildAction::Deliver, .site = gap.id, .hammer = true};
+    client.send({.controls = controls});
+    auto rebuilt = wait_frame(viewer, [&](auto const &s) { return site(s, gap.id).complete(); });
+    check(site(rebuilt, gap.id).town.value() == 1 &&
+              site(rebuilt, gap.id).durability.value() == 100 && blocked(viewer, rebuilt, gap),
+          "a second TCP client receives the same rebuilt wall and solid collision");
+    auto done = wait_frame(client, [&](auto const &s) { return site(s, gap.id).complete(); });
+    check(!done.player(client.player_id()).bag.quantity_of(game::stone.keyid),
+          "the server consumes only the rebuilding party's stone");
+
+    controls.build = BuildInput{.action = BuildAction::Operate, .site = gate.id};
+    client.send({.controls = controls});
+    auto opened = wait_frame(viewer, [&](auto const &s) { return site(s, gate.id).open.value(); });
+    check(!blocked(viewer, opened, gate), "opening a gate also opens the remote collision");
+    controls.build = BuildInput{.action = BuildAction::Assign, .site = gate.id};
+    client.send({.controls = controls});
+    wait_frame(viewer, [&](auto const &s) {
+        return std::ranges::contains(site(s, gate.id).guards.value(), guard.keyid);
+    });
+    controls.build = BuildInput{.action = BuildAction::Operate, .site = bell.id};
+    client.send({.controls = controls});
+    auto alarmed = [&](WorldSnapshot const &s) {
+        auto const *alert = s.nearest_defense(bell.position());
+        return alert && alert->town == bell.town.value() && alert->phase == DefensePhase::Alarm &&
+               alert->guards == 1 && alert->arrows == 1 && alert->stone == 1 &&
+               site(s, bell.id).lit.value() && !site(s, gate.id).open.value() &&
+               std::ranges::contains(site(s, gate.id).guards.value(), guard.keyid);
+    };
+    auto alarm = wait_frame(viewer, alarmed);
+    check(blocked(viewer, alarm, gate) && !blocked(viewer, opened, gate),
+          "the alarm closes the gate on the viewer without changing the earlier snapshot");
+
+    Save::write(slot.directory(), server.simulation().save_data().get());
+    GameServer restored{slot.directory(), dialog_catalog, fixtures};
+    GameClient reconnected{restored.endpoint(), fixtures, dialog_catalog};
+    auto const resumed = reconnected.presentation_snapshot();
+    check(alarmed(resumed) && blocked(reconnected, resumed, gate) &&
+              blocked(reconnected, resumed, gap) &&
+              site(resumed, armory.id).contents == armory.contents,
+          "a fresh TCP snapshot restores the saved alarm, garrison, stores and both obstacles");
 }
 
 void construction_messages()
@@ -653,15 +871,20 @@ void construction_messages()
     };
     send({.action = BuildAction::Place, .point = {1.55F, 0, 64}});
     send({});
-    auto plan = wait_for(simulation, [](auto const &s) { return !s.sites.empty(); });
-    auto id = plan->sites.front().id;
+    auto chest = [](BuildSite const &site) { return site.kind == BuildKind::Chest; };
+    auto plan =
+        wait_for(simulation, [&](auto const &s) { return std::ranges::any_of(s.sites, chest); });
+    auto id = std::ranges::find_if(plan->sites, chest)->id;
     send({.action = BuildAction::Deliver, .site = id, .hammer = true});
-    wait_for(simulation, [](auto const &s) { return s.sites.front().complete(); });
+    wait_for(simulation, [&](auto const &s) {
+        return std::ranges::find(s.sites, id, &BuildSite::id)->complete();
+    });
     auto const deposit =
         send({.action = BuildAction::Deliver, .site = id, .item = game::wood.keyid});
     auto state = wait_for(simulation, [&](auto const &s) { return s.tick > deposit.tick + 3; });
-    check(state->sites.size() == 1 &&
-              state->sites.front().contents == std::vector<unsigned>{game::wood.keyid} &&
+    check(std::ranges::count_if(state->sites, chest) == 1 &&
+              std::ranges::find_if(state->sites, chest)->contents ==
+                  std::vector<unsigned>{game::wood.keyid} &&
               state->player(player).bag.quantity_of(game::wood.keyid) == 1,
           "the simulation holds hammering across ticks but consumes each placement and transfer "
           "once");
@@ -871,9 +1094,10 @@ void journal_snapshot()
     data.parties.back().raid_zone = RaidZone{0, 64, 5};
     data.parties.push_back({5, 1, 0, {}, {}});
     data.parties.back().raid_zone = RaidZone{40, 64, 5};
+    std::ranges::find(data.parties, 3U, &SerializedParty::keyid)->raid_zone = RaidZone{70, 64, 5};
     data.session.campaign = Campaign{.hour = 9,
                                      .markets = {{2, 0, 0, 0, 0}},
-                                     .camps = {{4, 1, 1, 19, 0}, {5, 1, 1, 11, 0}},
+                                     .camps = {{4, 1, 1, 19, 0}, {5, 1, 1, 11, 0}, {3, 0, 0, 0, 0}},
                                      .reports = {},
                                      .wounded = {},
                                      .horses = {}};
@@ -901,7 +1125,26 @@ void journal_snapshot()
         auto const &options = dialog->responses;
         auto const it = std::ranges::find(options, choice);
         check(it != options.end(), "the requested bounty reply reaches the client");
-        return submit({.response_index = static_cast<int>(it - options.begin())});
+        auto const index = static_cast<int>(it - options.begin());
+        auto turn = submit({.response_index = index});
+        if (choice == "bounty_next")
+            return turn;
+        auto const &player = turn.players.at(id);
+        auto const &line = turn.player(id).speech;
+        check(player.dialog && player.dialog->speaker == player.character_id &&
+                  player.dialog->responses.empty() && line && line->choice_id == choice &&
+                  !turn.character({2}).speech,
+              "the client sees its own reply before the merchant's answer");
+        if (choice == "bounty_collect") {
+            check(turn.player(id).bag.quantity_of(game::moneta.keyid) == coins + 19 &&
+                      turn.campaign->journal.value().front().closed(),
+                  "choosing to collect pays the player before the receipt is spoken");
+            auto const repeated = submit({.response_index = index});
+            check(repeated.player(id).speech && repeated.player(id).speech->choice_id == choice &&
+                      repeated.player(id).bag.quantity_of(game::moneta.keyid) == coins + 19,
+                  "repeating the reply during the player's line cannot pay twice");
+        }
+        return submit({.advance_dialog = true});
     };
     auto const greeting = submit({.interact = true});
     auto const terms = reply(greeting, "bounty_ask");
@@ -918,10 +1161,19 @@ void journal_snapshot()
               journal.size() == 2 && journal.front().issuer == 2 &&
               !journal.front().notes.empty() && journal.front().notes.front().hour == 7 &&
               journal.front().notes.back().stage == QuestStage::Paid,
-          "payment, receipt and dated quest history arrive together over TCP");
-    check(!journal.back().closed() && paid.campaign->camps.back().contractor == 1 &&
-              paid.campaign->camps.back().reward == 11,
+          "advancing to the receipt preserves the payment and dated quest history over TCP");
+    check(!journal.back().closed() && paid.campaign->camps[1].contractor == 1 &&
+              paid.campaign->camps[1].reward == 11,
           "another payable contract with the same merchant remains outstanding");
+    auto const next = reply(reply(paid, "bounty_back"), "bounty_ask");
+    auto const offered = reply(next, "bounty_next");
+    auto const &lead = offered.campaign->journal.value().back();
+    auto const &quote = offered.character({2}).speech;
+    check(quote && quote->instant && quote->bounty && quote->bounty->camp == 3 &&
+              lead.kind == QuestKind::Bounty && lead.target == 3 && lead.issuer == 2 &&
+              lead.notes.back().stage == QuestStage::Heard &&
+              !offered.campaign->camps.back().contractor,
+          "a newly spoken quote reaches the client as a lead, without taking the contract");
     submit({.interact = true});
     auto const other = select_character(client, {100024});
     check(other.campaign->journal.value().empty() &&
@@ -1082,6 +1334,44 @@ void camp_reinforcement()
           "the following delta keeps the reinforcement and its model");
 }
 
+void interest_prefetch()
+{
+    using namespace lc1;
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    auto &viewer = *std::ranges::find(data.characters, 1U, &SerializedCharacter::keyid);
+    viewer.x = 0;
+    viewer.z = 64;
+    viewer.base_walk_speed = 80;
+    for (auto &actor : data.characters) {
+        if (actor.keyid == 100024 || actor.keyid == 100025) {
+            actor.x = actor.keyid == 100024 ? 620 : -620;
+            actor.z = viewer.z;
+            actor.patrol = false;
+        }
+    }
+    Save::write(slot.directory(), data);
+    GameServer server{slot.directory(), dialog_catalog, fixtures};
+    GameClient client{server.endpoint(), fixtures, dialog_catalog};
+    auto detailed = [](WorldSnapshot const &frame, std::uint32_t id) {
+        return std::ranges::contains(frame.characters, id, &CharacterSnapshot::keyid);
+    };
+    auto const initial = select_character(client, {1});
+    check(!detailed(initial, 100024) && !detailed(initial, 100025),
+          "idle observers do not stream distant actors");
+    auto const seq = client.send(
+        {.controls = {.view = {.keyboard_enabled = true}, .movement = {1, 0}, .gait = Gait::Walk}});
+    auto const approaching = wait_frame(client, [&](auto const &frame) {
+        return frame.players.at(client.player_id()).input_sequence == seq;
+    });
+    client.send({});
+    check(detailed(approaching, 100024) && !detailed(approaching, 100025) &&
+              glm::distance(approaching.player(client.player_id()).pose.position(),
+                            approaching.character({100024}).pose.position()) >
+                  CharacterSnapshot::residency_distance,
+          "fast travel streams actors ahead before residency without widening the rear radius");
+}
+
 void interest_crossing()
 {
     using namespace lc1;
@@ -1112,6 +1402,8 @@ void interest_crossing()
     auto reentered = wait_frame(viewer, visible);
     mover.send({});
     auto const &actor = reentered.character(runner);
+    check(actor.moving && actor.horizontal_velocity.x < 0 && actor.horizontal_velocity.y == 0,
+          "the observer receives the returning runner's westward velocity on re-entry");
     check(actor.nod_sequence == 1 && actor.bag.quantity_of(game::wood.keyid) == 2 &&
               actor.pose.position().x > CharacterSnapshot::visibility_distance &&
               actor.pose.position().x <= CharacterSnapshot::residency_distance,
@@ -1270,6 +1562,50 @@ void control_transfer_requests_are_consumed_once()
     });
 }
 
+void transfer_discards_old_input()
+{
+    using namespace lc1;
+    TestSaveSlot slot;
+    auto seed = Save{slot.directory()}.data();
+    CharacterId const target{2};
+    auto &other = *std::ranges::find(seed.characters, target.value, &SerializedCharacter::keyid);
+    other.main_hand = 0;
+    other.bag = {{game::flashlight.keyid, 1}, {game::wood.keyid, 1}};
+    Save::write(slot.directory(), seed);
+    GameServer server{slot.directory(), dialog_catalog, fixtures};
+    GameClient client{server.endpoint(), fixtures, dialog_catalog};
+    auto const id = client.player_id();
+    select_character(client, {1});
+    client.transfer_control(target);
+    // The server can change the binding before the client presents its next frame.
+    auto const changed = wait_for(server.simulation(), [&](auto const &state) {
+        return state.players.at(id).character_id == target;
+    });
+    auto const stale =
+        client.send({.controls = {.crouch = true, .nod = true},
+                     .equipment = EquipmentRequest{target, game::flashlight.keyid, true},
+                     .drop = DropRequest{target, {game::wood.keyid, 1}}});
+    auto const ack = wait_frame(client, [&](auto const &state) {
+        auto const &p = state.players.at(id);
+        return p.input_sequence == stale && state.tick > p.input_tick;
+    });
+    auto const &actor = ack.player(id);
+    check(
+        actor.keyid == target.value && actor.crouch_amount == 0 &&
+            actor.nod_sequence == changed->player(id).nod_sequence &&
+            actor.bag.quantity_of(game::flashlight.keyid) == 1 &&
+            actor.bag.quantity_of(game::wood.keyid) == 1,
+        "old controls and inventory commands are acknowledged without acting on the new character");
+
+    client.transfer_control({0}); // An unknown target leaves the current binding intact.
+    auto const fresh = client.send({.controls = {.nod = true}});
+    auto const kept = wait_frame(
+        client, [&](auto const &state) { return state.players.at(id).input_sequence == fresh; });
+    check(fresh == stale + 1 && kept.player(id).keyid == target.value &&
+              kept.player(id).nod_sequence == actor.nod_sequence + 1,
+          "a rejected transfer preserves input and sequence numbers on the displayed character");
+}
+
 void equipment_and_tool_messages()
 {
     using namespace lc1;
@@ -1380,6 +1716,44 @@ void prepared_attack_input()
           "release survives subsequent frames and completes the prepared attack once");
 }
 
+void merged_combat_direction()
+{
+    using namespace lc1;
+    TestSaveSlot slot{game::sword.keyid};
+    for (bool guard : {false, true}) {
+        SimulationSettings settings;
+        settings.world.tick_rate = 15;
+        settings.world.time_scale = .01F;
+        GameSimulation simulation{Save{slot.directory()}, dialog_catalog, fixtures, settings};
+        PlayerId const id{1};
+        auto connection = simulation.connect(id);
+        PlayerControls input{
+            .view = {.look_delta = {20, 0}, .mouse_enabled = true, .mode = ViewMode::FirstPerson}};
+        auto const before = connection.submit(input);
+        input.secondary_pressed = input.secondary_held = guard;
+        input.swing_weapon = input.hold_attack = !guard;
+        input.view.look_delta = {.5F, 0};
+        connection.submit(input);
+        input.swing_weapon = input.secondary_pressed = false;
+        input.view.look_delta = {-6, 0};
+        connection.submit(input);
+        input.view.look_delta = {10, 0};
+        auto const after = connection.submit(input);
+        check(before.tick == after.tick, "all four input frames precede one simulation tick");
+        simulation.set_time_rate(1);
+        auto const state = wait_for(simulation, [&](auto const &s) {
+            return s.players.at(id).input_sequence == after.sequence;
+        });
+        auto const &actor = state->player(id);
+        check(guard ? actor.guard == GuardDirection::Left
+                    : actor.preparing_attack && actor.attack_direction == AttackDirection::Left,
+              "only the first deliberate motion during the press selects the direction");
+        check(std::abs(actor.pose.body_yaw() +
+                       24.5F * PlayerCharacterController::look_sensitivity) < .0001F,
+              "camera yaw still includes motion before and after the direction was selected");
+    }
+}
+
 void guard_input()
 {
     using namespace lc1;
@@ -1388,17 +1762,23 @@ void guard_input()
     GameClient client{server.endpoint(), fixtures, dialog_catalog};
     auto const id = client.player_id();
     select_character(client, {1});
-    for (bool held : {true, false}) {
-        auto const seq = client.send({.controls = {.view = {.mouse_enabled = true},
-                                                   .secondary_pressed = held,
-                                                   .secondary_held = held}});
+    auto guard = [&](glm::vec2 delta, bool pressed, bool held,
+                     std::optional<GuardDirection> expected) {
+        auto const seq =
+            client.send({.controls = {.view = {.look_delta = delta, .mouse_enabled = true},
+                                      .secondary_pressed = pressed,
+                                      .secondary_held = held}});
         auto const state = wait_frame(client, [&](auto const &s) {
             auto const &p = s.players.at(id);
             return p.input_sequence == seq && s.tick > p.input_tick;
         });
-        check(state.player(id).guarding == held && !state.player(id).attack_sequence,
-              "the server keeps the latest guard state across ticks without swinging");
-    }
+        check(state.player(id).guard == expected && !state.player(id).attack_sequence,
+              "the server preserves the selected guard until release without swinging");
+    };
+    guard({-6, 1}, true, true, GuardDirection::Left);
+    guard({8, 1}, false, true, GuardDirection::Left);
+    guard({}, false, false, std::nullopt);
+    guard({8, 1}, true, true, GuardDirection::Right);
 }
 
 void failure_and_shutdown()

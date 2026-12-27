@@ -178,6 +178,7 @@ struct SerializedCharacter {
     rfl::DefaultVal<CharacterProportions> proportions;
     rfl::DefaultVal<float> base_walk_speed{1.4F};
     rfl::DefaultVal<float> run_speed_bonus{1.4F};
+    rfl::DefaultVal<std::optional<float>> stride_scale{};
     rfl::DefaultVal<float> jump_height{0.5F};
     float x;
     float y;

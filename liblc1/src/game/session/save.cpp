@@ -479,8 +479,21 @@ void Save::read_parties()
 
 void Save::read_characters()
 {
-    for (auto const &record :
+    for (auto &record :
          read_save_file_sequence<SerializedCharacter>(directory_, "characters.yaml")) {
+        // Old saves also serialized the default Standard explicitly. Migrate the three
+        // former path bindings here so changing the asset later preserves its motion.
+        auto &model = record.model.value();
+        if (model.motion_profile.value() == MotionProfile::Standard &&
+            !model.path.value().starts_with("builtin:")) {
+            auto const path = path_from_utf8(model.path.value()).lexically_normal();
+            if (path == "models/characters/runtime/knight.glb")
+                model.motion_profile = MotionProfile::Knight;
+            else if (path == "models/characters/runtime/bandit.glb")
+                model.motion_profile = MotionProfile::Bandit;
+            else if (path == "models/characters/runtime/villager.glb")
+                model.motion_profile = MotionProfile::Villager;
+        }
         insert_unique(characters_, record, "character");
         spdlog::debug("[save] {}: character {} {} loaded", path_utf8(directory_), record.keyid,
                       record.name);
@@ -694,25 +707,48 @@ void Save::validate_references()
     auto const &build = construction();
     if (!build.next_id)
         throw Error("invalid construction sequence");
-    std::unordered_set<unsigned> sites, workers;
+    std::unordered_set<unsigned> sites, workers, posted;
     for (auto const &site : build.sites) {
         if (!site.id || site.id >= build.next_id || !sites.insert(site.id).second ||
-            !parties_.contains(site.party) || !std::isfinite(site.x) || !std::isfinite(site.y) ||
-            !std::isfinite(site.z) || site.turns > 3 || !site.cost.wood ||
-            !(site.cost.seconds > 0 && std::isfinite(site.cost.seconds)) ||
-            site.delivered > site.cost.wood ||
-            !(site.work >= 0 && site.work <= site.cost.seconds) ||
-            site.work > site.cost.seconds * (float(site.delivered) / site.cost.wood) ||
-            (!site.contents.empty() && (!site.complete() || site.kind != BuildKind::Chest)) ||
+            (site.town.value() ? site.party || site.kind < BuildKind::StoneWall ||
+                                     !build.walls_initialized.value()
+                               : !parties_.contains(site.party)) ||
+            !std::isfinite(site.x) || !std::isfinite(site.y) || !std::isfinite(site.z) ||
+            site.turns > 3 || !(site.length() > 0 && std::isfinite(site.length())) ||
+            !site.cost.valid(site.kind) || site.delivered > site.cost.quantity() ||
+            !(site.work >= 0 && site.work <= site.work_limit()) ||
+            !(site.durability.value() >= 0 && site.durability.value() <= 100) ||
+            !(site.repair_limit.value() >= 0 && site.repair_limit.value() <= 100) ||
+            (site.complete() && !site.durability.value()) ||
+            (!site.wall() && (site.durability.value() != 100 || site.repair_limit.value())) ||
+            (!site.complete() && site.repair_limit.value()) ||
+            (!site.contents.empty() && (!site.complete() || !site.storage())) ||
+            (!site.guards.value().empty() && !site.post()) ||
+            (site.open.value() && site.kind != BuildKind::Gate) ||
+            (site.lit.value() && site.kind != BuildKind::Beacon && site.kind != BuildKind::Bell) ||
             site.contents.size() > BuildSite::chest_capacity ||
-            std::ranges::any_of(site.contents,
-                                [](unsigned id) { return !game::find_resource(id); }))
+            std::ranges::any_of(site.contents, [&](unsigned id) {
+                return !game::find_resource(id) || !site.can_store(id);
+            }))
             throw Error("invalid construction site {}", site.id);
+        for (auto id : site.guards.value()) {
+            character(id, "guard");
+            if (!posted.insert(id).second || (site.party && characters_.at(id).party != site.party))
+                throw Error("invalid guard assignment {}", id);
+        }
         for (auto id : site.helpers) {
             character(id, "construction worker");
             if (!workers.insert(id).second)
                 throw Error("duplicate construction worker {}", id);
         }
+    }
+    std::set<std::pair<unsigned, unsigned>> defenses;
+    for (auto const &state : build.defenses.value()) {
+        if (!defenses.emplace(state.town, state.party).second ||
+            (state.town ? state.party != 0 : !parties_.contains(state.party)) ||
+            (state.suspect && !characters_.contains(state.suspect)) || !std::isfinite(state.x) ||
+            !std::isfinite(state.z) || !(state.remaining >= 0 && std::isfinite(state.remaining)))
+            throw Error("invalid defense state");
     }
     for (auto const &node : session_.ore_nodes.value()) {
         auto const &d = node.definition;

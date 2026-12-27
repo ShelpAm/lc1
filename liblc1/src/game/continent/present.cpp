@@ -75,6 +75,7 @@ struct MapFile {
     std::vector<RiverFile> rivers;
     std::vector<XYZ> pilgrim_path;
     rfl::DefaultVal<std::map<std::string, ShopSignFile>> shop_signs{};
+    rfl::DefaultVal<std::vector<DefenseLayout>> defenses{};
 };
 
 template <class T> T read_map(std::filesystem::path const &path)
@@ -145,6 +146,13 @@ ContinentData read_layout(std::filesystem::path const &path,
                                   region,
                                   {xz(p.low), xz(p.high)},
                                   xz(p.entrance)});
+    }
+    data.defenses = std::move(map.defenses.value());
+    for (auto const &site : data.defenses) {
+        if (site.kind < BuildKind::Gate || site.turns > 3 || !std::isfinite(site.x) ||
+            !std::isfinite(site.z) ||
+            !std::ranges::contains(data.locations, LocationId{site.town}, &Location::id))
+            throw Error("invalid military building for town {}", site.town);
     }
     for (auto &r : map.roads) {
         Road road{RoadId{r.id},     std::move(r.name), LocationId{r.from},

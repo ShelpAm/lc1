@@ -5,7 +5,9 @@
 #include "lc1/vk/resources/gpu-buffer.hpp"
 #include "lc1/vk/resources/one-time-submit.hpp"
 
+#include "lc1/vk/resources/upload-batch.hpp"
 #include <spdlog/spdlog.h>
+#include <utility>
 
 #include <algorithm>
 #include <cmath>
@@ -45,24 +47,24 @@ GpuImage make_texture_image(Device const &device, vk::Extent2D extent,
 
 } // namespace
 
-GpuTexture::GpuTexture(Device const &device, Image const &pixels, TextureColorSpace color_space)
+GpuTexture::GpuTexture(Device const &device, Image const &pixels, TextureColorSpace color_space,
+                       UploadBatch *batch)
     : GpuTexture(device, {.width = pixels.extent.x, .height = pixels.extent.y}, pixels.bytes(),
-                 color_space)
+                 color_space, batch)
 {
 }
 
 GpuTexture::GpuTexture(Device const &device, vk::Extent2D extent,
-                       std::span<std::uint8_t const> pixels, TextureColorSpace color_space)
+                       std::span<std::uint8_t const> pixels, TextureColorSpace color_space,
+                       UploadBatch *batch)
     : image_(make_texture_image(device, extent, pixels, color_space)), color_space_(color_space)
 {
-    // Only needed until the copy has finished; one_time_submit waits for that,
-    // so it can die at the end of this constructor.
     GpuBuffer staging{device, pixels.size_bytes(), vk::BufferUsageFlagBits2::eTransferSrc,
                       vma::AllocationCreateFlagBits::eHostAccessSequentialWrite};
     staging.upload(std::as_bytes(pixels));
 
     vk::Image const image = *image_.raii();
-    one_time_submit(device, [&](vk::raii::CommandBuffer const &command_buffer) {
+    auto const record = [&](vk::raii::CommandBuffer const &command_buffer) {
         // Nothing earlier to wait for: the image is new. All mip levels are
         // transitioned here: level 0 is written by COPY, the rest by BLIT.
         image_.transition_layout(
@@ -93,7 +95,13 @@ GpuTexture::GpuTexture(Device const &device, vk::Extent2D extent,
         image_.generate_mipmaps(command_buffer);
         // generate_mipmaps also transitions every mip to shader-read layout and
         // makes transfer writes visible to subsequent fragment shader reads.
-    });
+    };
+    if (batch) {
+        record(batch->commands);
+        batch->staging.push_back(std::move(staging));
+    }
+    else
+        one_time_submit(device, record);
 }
 
 } // namespace lc1

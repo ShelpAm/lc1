@@ -10,19 +10,22 @@
 #include <numbers>
 
 namespace lc1 {
-void resolve_melee(Character &attacker, std::span<Character *const> targets,
+bool resolve_melee(Character &attacker, std::span<Character *const> targets,
                    Continent const &continent, std::span<Tree> trees, std::span<OreNode> ore_nodes,
                    Terrain const *terrain, std::function<void(Character &, float)> const &on_hit,
                    std::span<Horse *const> horses,
-                   std::function<void(Horse &, float)> const &on_mount)
+                   std::function<void(Horse &, float)> const &on_mount, std::span<BuildSite> sites,
+                   std::function<void(glm::vec3)> const &drop_stone,
+                   std::function<void(BuildSite &)> const &strike)
 {
+    bool breached = false;
     auto const &attack = attacker.melee();
     auto const *weapon = attack.unarmed() ? nullptr : attacker.loadout().main_hand();
     auto const pending = attacker.take_melee_sweep();
     if (weapon && weapon->definition().action() == WeaponAction::DigTerrain)
-        return;
+        return false;
     if (!pending || attacker.dead())
-        return;
+        return false;
     auto &contacts = *pending->contacts;
     // A swing has at most one damage event per victim. Once the last
     // eligible body leaves or is hit, skip the remaining samples. Recheck
@@ -32,7 +35,7 @@ void resolve_melee(Character &attacker, std::span<Character *const> targets,
             return target != &attacker && !target->dead() &&
                    !std::ranges::contains(contacts.characters, target->id());
         }))
-        return;
+        return false;
     auto const &sweep = *pending;
     float const windup = attack.windup();
     float const active_end = attack.active_end();
@@ -84,6 +87,26 @@ void resolve_melee(Character &attacker, std::span<Character *const> targets,
         auto const tip =
             origin + attack.property().range *
                          (right * blade.x + glm::vec3{0, blade.y, 0} - heading * blade.z);
+        if (weapon && !contacts.struck_wall &&
+            (weapon->definition().action() == WeaponAction::MineOre ||
+             weapon->definition().action() == WeaponAction::ChopTree)) {
+            bool const mining = weapon->definition().action() == WeaponAction::MineOre;
+            for (auto &site : sites) {
+                if (!site.complete() || !site.wall() || site.stone() != mining)
+                    continue;
+                auto const hit = site.intersect(origin, tip, radius);
+                // Stop just before contact so the struck wall does not occlude itself.
+                if (!hit ||
+                    collision.segment_blocked(origin, glm::mix(origin, tip, *hit * .999F), radius))
+                    continue;
+                site.damage(attack.property().attack);
+                if (strike)
+                    strike(site);
+                contacts.struck_wall = true;
+                breached = !site.complete();
+                break;
+            }
+        }
         if (weapon && weapon->definition().action() == WeaponAction::ChopTree) {
             for (auto &tree : trees) {
                 if (std::ranges::contains(contacts.trees, tree.keyid))
@@ -146,6 +169,11 @@ void resolve_melee(Character &attacker, std::span<Character *const> targets,
                 node.instance.drop_positions.value()[index] = std::array{point.x, point.y, point.z};
                 node.instance.drops[index] = true;
                 --node.instance.remaining;
+                if (drop_stone) {
+                    auto stone = point + right * .5F;
+                    stone.y = collision.ground_height({stone.x, stone.z}).value_or(point.y);
+                    drop_stone(stone);
+                }
             }
         }
         for (auto *mount : horses) {
@@ -176,7 +204,7 @@ void resolve_melee(Character &attacker, std::span<Character *const> targets,
             if (!hit || collision.segment_blocked(origin, glm::mix(origin, tip, *hit), radius))
                 continue;
             contacts.characters.push_back(target->id());
-            if (target->blocks_attack(attacker.position(), IncomingAttack::Melee))
+            if (target->blocks_melee(attacker.position(), attack.direction()))
                 continue;
             if (on_hit)
                 on_hit(*target, attack.property().attack);
@@ -184,6 +212,7 @@ void resolve_melee(Character &attacker, std::span<Character *const> targets,
                 target->take_damage(attack.property().attack);
         }
     }
+    return breached;
 }
 
 void GameWorld::resolve_attacks(std::span<Character *const> by_x)
@@ -208,8 +237,20 @@ void GameWorld::resolve_attacks(std::span<Character *const> by_x)
                     if (available && !edit_terrain(*brush).empty()) {
                         if (*fill)
                             bag.remove(soil, 1);
-                        else
+                        else {
                             bag.add(soil, 1);
+                            for (auto const &site : construction_.sites) {
+                                if (!site.wall() || (!site.complete() && site.durability.value()))
+                                    continue;
+                                auto box = site.bounds();
+                                if (segment_box_fraction(brush->from, brush->to,
+                                                         box.min - brush->radius,
+                                                         box.max + brush->radius)) {
+                                    alert_defense(site, *character);
+                                    break;
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -267,11 +308,23 @@ void GameWorld::resolve_attacks(std::span<Character *const> by_x)
                         glm::all(glm::lessThanEqual(center, bounds->max + 1.6F)))
                         nearby_horses.push_back(&horse);
                 }
-            resolve_melee(
-                *character, attack_candidates, continent_, trees_, ore_nodes_, &terrain_,
-                [&](Character &victim, float damage) { resolve_hit(*character, victim, damage); },
-                nearby_horses,
-                [&](Horse &horse, float damage) { hit_horse(*character, horse, damage); });
+            if (resolve_melee(
+                    *character, attack_candidates, continent_, trees_, ore_nodes_, &terrain_,
+                    [&](Character &victim, float damage) {
+                        resolve_hit(*character, victim, damage);
+                    },
+                    nearby_horses,
+                    [&](Horse &horse, float damage) { hit_horse(*character, horse, damage); },
+                    construction_.sites,
+                    [&](glm::vec3 p) {
+                        dropped_items_.push_back({game::stone.keyid, {p.x, p.y, p.z}});
+                    },
+                    [&](BuildSite &site) {
+                        alert_defense(site, *character);
+                        if (!site.complete())
+                            drop_contents(site);
+                    }))
+                sync_structures();
             auto const pending = std::span{trees_}.subspan(existing);
             if (pending.empty())
                 continue;

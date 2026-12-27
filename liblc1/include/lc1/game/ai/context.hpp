@@ -1,5 +1,6 @@
 #pragma once
 
+#include "lc1/game/character/character-intent.hpp"
 #include "lc1/game/character/character-lookup.hpp"
 #include "lc1/game/party/formation.hpp"
 #include <span>
@@ -12,6 +13,12 @@ class GameWorld;
 class Party;
 class Weapon;
 class WorldCollision;
+
+struct GuardDuty {
+    CharacterIntent intent;
+    CharacterId target{};
+    bool tower{}, withdraw{};
+};
 
 // Reservations are local to the decision pass. Later attackers see earlier
 // commitments in stable character order, never their resulting movement.
@@ -93,7 +100,9 @@ class AiContext {
 
     double time() const { return time_; }
 
+    GuardDuty const *guard_duty(CharacterId id) const;
     glm::vec2 player_move(CharacterId id) const;
+    Character const *greeting_listener(Character const &speaker) const;
     FormationDirective const *order(CharacterId id) const;
 
     // Borrowed for this actor's serial decide() only.

@@ -407,9 +407,12 @@ void saved_files_remain_editable()
     lc1::Save const authored{fixtures / "saves/01"};
     lc1::GameWorld world{authored, dialog_catalog, fixtures};
     lc1::Save::write(scratch.directory(), world.snapshot());
-    check(rfl::yaml::write(authored.data()) ==
-              rfl::yaml::write(lc1::Save{scratch.directory()}.data()),
-          "initial character records restore every field without implicit state changes");
+    auto expected = authored.data();
+    expected.session.construction.value().seed_walls(world.continent(),
+                                                     lc1::ConstructionSettings{}.stone_wall);
+    expected.session.construction.value().seed_defenses(world.continent(), {});
+    check(rfl::yaml::write(expected) == rfl::yaml::write(lc1::Save{scratch.directory()}.data()),
+          "the first save preserves all authored fields and installs the initial city walls");
     auto const data = save_data();
     lc1::Save::write(scratch.directory(), data);
     check(!std::filesystem::exists(scratch.directory() / "checkpoint.yaml") &&
@@ -671,6 +674,39 @@ void character_levels()
           "an invalid level cannot replace the last good save");
 }
 
+void motion_profile_migration()
+{
+    using namespace lc1;
+    ScratchSave slot{"motion-profile"};
+    slot.patch("characters.yaml", "name: player",
+               "name: player\n  model: {path: ./models/characters/runtime/knight.glb}");
+    slot.patch("characters.yaml", "name: example",
+               "name: example\n  model: {path: models/characters/runtime/bandit.glb, "
+               "motion_profile: Standard}");
+    slot.patch("characters.yaml", "name: Ed",
+               "name: Ed\n  model: {path: models/characters/runtime/villager.glb}");
+    Save const legacy{slot.directory()};
+    check(legacy.characters().at(1).model.value().motion_profile.value() == MotionProfile::Knight &&
+              legacy.characters().at(2).model.value().motion_profile.value() ==
+                  MotionProfile::Bandit &&
+              legacy.characters().at(100024).model.value().motion_profile.value() ==
+                  MotionProfile::Villager,
+          "legacy paths resolve once for both missing and previously serialized defaults");
+    auto data = legacy.data();
+    for (auto &actor : data.characters) {
+        if (actor.keyid == 1)
+            actor.model.value().path = "models/reskinned.glb";
+        if (actor.keyid == 2)
+            actor.model.value().motion_profile = MotionProfile::Clips;
+    }
+    Save::write(slot.directory(), data);
+    GameWorld const world{Save{slot.directory()}, dialog_catalog, fixtures};
+    auto const frame = capture_world(world);
+    check(frame.character({1}).model->motion_profile.value() == MotionProfile::Knight &&
+              frame.character({2}).model->motion_profile.value() == MotionProfile::Clips,
+          "a reskin keeps its profile and an explicit clip-only binding wins over a legacy path");
+}
+
 void model_configuration_round_trip()
 {
     ScratchSave scratch{"models"};
@@ -692,6 +728,9 @@ void model_configuration_round_trip()
               character->animation_name(lc1::CharacterAnimation::Action) == "Nod",
           "explicit bindings can reuse asset clips and coexist with legacy slots");
     data.characters.front().model = *character;
+    data.characters.front().base_walk_speed = 2;
+    data.characters.front().stride_scale = std::optional{.5F};
+    data.characters.front().proportions.value().scale = .5F;
     data.characters.front().jump_height = 2;
     data.weapons.front().model = *weapon;
     for (auto &record : data.characters)
@@ -704,6 +743,11 @@ void model_configuration_round_trip()
           "model hierarchy, animations and material survive save round trip");
     lc1::GameWorld const world{restored, dialog_catalog, fixtures};
     auto const snapshot = world.snapshot();
+    auto const expected_walk = 2.F * std::pow(.5F * .5F, 2.F / 3.F);
+    check(std::abs(world.characters().front()->walk_speed() - expected_walk) < 1e-6F &&
+              snapshot.characters.front().stride_scale.value() == .5F &&
+              snapshot.characters.front().base_walk_speed.value() == 2,
+          "save and world capture retain the base stride and speed without baking in body scale");
     check(world.characters().front()->jump_height() == 2 &&
               snapshot.characters.front().jump_height.value() == 2,
           "configured jump height reaches runtime physics and survives snapshot capture");

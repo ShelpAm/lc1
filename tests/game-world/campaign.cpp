@@ -48,11 +48,23 @@ void order(GameWorld &w, SocialAction a, unsigned y = 100025, unsigned item = 0)
     w.update(.01F, {{PlayerId{1}, {.social = SocialRequest{a, y, item}}}});
 }
 
-void reply(GameWorld &world, std::string_view choice)
+void reply(GameWorld &world, std::string_view choice, PlayerId id = {1})
 {
-    auto const *dialog = world.dialogs().find(world.player({1}));
+    auto const *dialog = world.dialogs().find(world.player(id));
     check(dialog, "the merchant conversation remains open");
-    world.update(0, {{PlayerId{1}, {.response_index = response_index(*dialog, choice)}}});
+    world.update(0, {{id, {.response_index = response_index(*dialog, choice)}}});
+}
+
+void reply_and_advance(GameWorld &world, std::string_view choice, PlayerId id = {1})
+{
+    reply(world, choice, id);
+    auto const frame = capture_world(world);
+    auto const &player = frame.players.at(id);
+    auto const &line = frame.player(id).speech;
+    check(player.dialog && player.dialog->speaker == player.character_id &&
+              player.dialog->responses.empty() && line && line->choice_id == choice,
+          "the player speaks the selected reply before the merchant takes another turn");
+    world.update(0, {{id, {.advance_dialog = true}}});
 }
 
 void greet_vendor(GameWorld &world, unsigned vendor)
@@ -75,7 +87,7 @@ void talk_to_vendor(GameWorld &world, unsigned vendor, unsigned expected_payment
     auto const &bag = world.player({1}).bag();
     auto const coins = bag.quantity_of(game::moneta.keyid);
     for (auto choice : replies) {
-        reply(world, choice);
+        reply_and_advance(world, choice);
         check(bag.quantity_of(game::moneta.keyid) ==
                   coins + (choice == "bounty_collect" ? expected_payment : 0),
               "only explicitly collecting the selected bounty pays the player");
@@ -209,6 +221,42 @@ void market_recovery_clock()
                       (recovery == 2 ? 2U : 0U),
               "noon procurement depends on recovery before noon, not the final state at 16:00");
     }
+}
+
+void approach_greeting()
+{
+    Expedition game;
+    auto world = game.start();
+    constexpr PlayerId player{1};
+    auto &visitor = world.player(player);
+    auto const &merchant = world.character({100025});
+    auto const &settings = world.dialogs().catalog().settings();
+    auto const view = [&] { return capture_world(world).players.at(player); };
+    world.update(0, {{player, {.view = {.keyboard_enabled = true}}}});
+    auto const first = view();
+    check(first.interaction_target == merchant.id() && first.greeting == Greeting::Merchant &&
+              !first.dialog && world.campaign()->journal.value().empty(),
+          "a nearby merchant greets the visitor without opening dialogue or recording a job");
+    world.update(settings.line_seconds * .5F, {});
+    check(glm::dot(merchant.body_heading(), visitor.position() - merchant.position()) > 0,
+          "the idle speaker turns to the visitor");
+    world.update(settings.line_seconds, {});
+    check(view().greeting == Greeting::None, "the short greeting expires while standing nearby");
+    visitor.set_body_direction({0, 0, 1});
+    world.update(0, {});
+    visitor.set_body_direction({0, 0, -1});
+    world.update(0, {});
+    check(view().greeting == Greeting::None, "turning back does not repeat a greeting");
+    visitor.move(world.continent(), {0, 0, settings.end_distance});
+    world.update(0, {});
+    visitor.move(world.continent(), {0, 0, -settings.end_distance});
+    world.update(0, {});
+    check(view().greeting == Greeting::Merchant, "returning to the merchant starts a new visit");
+    world.update(0, {{player, {.view = {.keyboard_enabled = true}, .interact = true}}});
+    auto const active = view();
+    check(active.greeting == Greeting::None && active.dialog &&
+              active.dialog->speaker == merchant.id(),
+          "F replaces the greeting immediately with the merchant's dialogue");
 }
 
 void market_entry_points()
@@ -831,8 +879,99 @@ void campaign_capture()
           "ransom releases once and costs the broker six");
 }
 
+void delivery_quote_changes()
+{
+    for (bool restock : {true, false}) {
+        Expedition game;
+        auto const &market = game.data.session.campaign->markets.front();
+        std::ranges::find(game.data.characters, market.vendor, &SerializedCharacter::keyid)->bag = {
+            {game::moneta.keyid, market.delivery_fee()}};
+        auto world = game.start();
+        greet_vendor(world, market.vendor);
+        auto &bag = world.character({market.vendor}).bag();
+        if (restock) {
+            check(world.player({1}).bag().add(game::grain, 1), "prepare a sack to sell");
+            order(world, SocialAction::Sell, market.vendor, game::grain.keyid);
+            check(bag.quantity_of(game::grain.keyid),
+                  "the merchant buys grain during the conversation");
+        }
+        else
+            check(bag.remove(game::moneta, 1), "the merchant can no longer afford the delivery");
+        reply_and_advance(world, "delivery_ask");
+        auto const frame = capture_world(world);
+        auto const &line = frame.character({market.vendor}).speech;
+        auto const &menu = frame.players.at(PlayerId{1}).dialog;
+        check(line &&
+                  std::ranges::any_of(line->details,
+                                      [](auto const &detail) {
+                                          auto const *quote = std::get_if<DialogDelivery>(&detail);
+                                          return quote && !quote->fee;
+                                      }) &&
+                  menu && std::ranges::contains(menu->responses, "delivery_back") &&
+                  world.campaign()->journal.value().empty(),
+              "the merchant withdraws stale terms without recording a new job");
+    }
+}
+
+void merchant_dialog_turns()
+{
+    Expedition game;
+    auto const &market = game.data.session.campaign->markets.front();
+    std::ranges::find(game.data.characters, market.vendor, &SerializedCharacter::keyid)->bag = {
+        {game::moneta.keyid, market.delivery_fee()}};
+    std::ranges::find(game.data.parties, 3U, &SerializedParty::keyid)->raid_zone =
+        RaidZone{20, 64, 5};
+    game.data.session.campaign->camps = {{3, 0, 0, 0, 0}};
+    auto world = game.start();
+    constexpr PlayerId id{1};
+    auto const &journal = world.campaign()->journal.value();
+    greet_vendor(world, market.vendor);
+    reply(world, "delivery_ask");
+    world.update(0, {{id, {.interact = true}}});
+    check(journal.empty(), "leaving during the question does not reveal the delivery terms");
+
+    greet_vendor(world, market.vendor);
+    reply_and_advance(world, "delivery_back");
+    reply(world, "bounty_ask");
+    auto const duration = world.dialogs().catalog().settings().line_seconds;
+    world.update(duration / 2, {});
+    auto const asking = capture_world(world);
+    auto const &dialog = asking.players.at(id).dialog;
+    auto const &question = asking.player(id).speech;
+    check(dialog && dialog->responses.empty() && question && question->choice_id == "bounty_ask" &&
+              !asking.character({market.vendor}).speech && journal.empty(),
+          "the question has its own turn and neither offer has been heard yet");
+    world.update(duration / 2, {});
+    auto const offer = capture_world(world);
+    auto const &answer = offer.character({market.vendor}).speech;
+    check(answer && answer->bounty && !offer.player(id).speech && journal.size() == 1 &&
+              journal.front().kind == QuestKind::Bounty &&
+              journal.front().target == answer->bounty->camp,
+          "the merchant automatically answers and records only the requested bounty");
+
+    auto const *conversation = world.dialogs().find(world.player(id));
+    check(conversation, "the merchant waits for a decision");
+    auto const index = response_index(*conversation, "bounty_accept");
+    world.update(0, {{id, {.response_index = index}}});
+    check(world.campaign()->camps.front().contractor == world.player(id).id().value,
+          "the explicit reply accepts the offer before the acknowledgment");
+    world.update(0, {{id, {.response_index = index}}});
+    auto const accepting = capture_world(world);
+    check(accepting.player(id).speech &&
+              accepting.player(id).speech->choice_id == "bounty_accept" &&
+              accepting.players.at(id).dialog && accepting.players.at(id).dialog->responses.empty(),
+          "repeated input does not interrupt the player's spoken acceptance");
+    world.update(0, {{id, {.advance_dialog = true}}});
+    auto const receipt = capture_world(world);
+    auto const &confirmation = receipt.character({market.vendor}).speech;
+    check(confirmation && confirmation->bounty &&
+              confirmation->bounty->status == DialogBounty::Status::Accepted,
+          "advancing the player's line reveals the original confirmation without reapplying it");
+}
+
 void bounty_dialog()
 {
+    using enum QuestStage;
     Expedition game;
     auto &gang = *std::ranges::find(game.data.parties, 3U, &SerializedParty::keyid);
     gang.raid_zone = RaidZone{20, 64, 5};
@@ -855,24 +994,35 @@ void bounty_dialog()
         return *speaker.speech->bounty;
     };
 
+    auto const &journal = world.campaign()->journal.value();
     world.update(0, {{id, {.interact = true}}});
-    reply(world, "bounty_ask");
-    check(offer().camp == 3 && offer().x == 20 && offer().z == 64,
+    check(!std::ranges::contains(journal, QuestKind::Bounty, &Quest::kind),
+          "greeting the merchant does not reveal any bounties");
+    reply_and_advance(world, "bounty_ask");
+    auto const first = offer();
+    check(first.camp == 3 && first.x == 20 && first.z == 64 && first.reward > 0,
           "first quote is the nearer camp");
+    auto const &lead = journal_entry(world, 1, QuestKind::Bounty, 3, {Heard});
+    check(lead.issuer == 100025 && lead.reward == first.reward &&
+              std::ranges::count(journal, QuestKind::Bounty, &Quest::kind) == 1,
+          "the journal records only the quote the merchant has explained");
     reply(world, "bounty_next");
     check(offer().camp == 4, "the other camp has its own quote");
+    journal_entry(world, 1, QuestKind::Bounty, 4, {Heard});
     reply(world, "bounty_previous");
-    auto const first = offer();
-    check(first.camp == 3 && first.reward > 0, "browsing back restores the original quote");
+    auto const previous = offer();
+    check(previous.camp == first.camp && previous.reward == first.reward,
+          "browsing back restores the original quote");
+    journal_entry(world, 1, QuestKind::Bounty, 3, {Heard});
     world.character({100026}).take_damage(world.character({100026}).health().maximum());
-    reply(world, "bounty_accept");
+    reply_and_advance(world, "bounty_accept");
     check(offer().status == DialogBounty::Status::Unavailable &&
               std::ranges::none_of(world.campaign()->camps, &Outpost::contractor),
           "changed defenders invalidate the quote without silently taking another contract");
-    reply(world, "bounty_back");
-    reply(world, "bounty_ask");
+    reply_and_advance(world, "bounty_back");
+    reply_and_advance(world, "bounty_ask");
     auto const chosen = offer();
-    reply(world, "bounty_accept");
+    reply_and_advance(world, "bounty_accept");
     check(chosen.camp == 4 && offer().status == DialogBounty::Status::Accepted &&
               world.campaign()->camps.front().contractor == actor.id().value &&
               world.campaign()->camps.front().reward == chosen.reward &&
@@ -882,10 +1032,14 @@ void bounty_dialog()
               actor.bag().quantity_of(game::grain.keyid) == grain &&
               world.players().at(id).service->result == ServiceResult::None,
           "bounty replies cannot trigger the stall's buy or sell choices");
-    reply(world, "bounty_back");
+    reply_and_advance(world, "bounty_back");
     reply(world, "BuyGrain");
-    check(actor.bag().quantity_of(game::grain.keyid) == grain + 1,
-          "returning from a bounty keeps the merchant's original services usable");
+    auto const stall = capture_world(world);
+    auto const &menu = stall.players.at(id).dialog;
+    auto const &merchant = stall.character({100025}).speech;
+    check(actor.bag().quantity_of(game::grain.keyid) == grain + 1 && menu &&
+              std::ranges::contains(menu->responses, "BuyGrain") && merchant && merchant->instant,
+          "returning from a bounty leaves repeat purchases immediately available");
 }
 
 void journal_bounty()
@@ -908,10 +1062,26 @@ void journal_bounty()
     auto w = game.start();
     auto const before = w.player({1}).bag().quantity_of(game::moneta.keyid);
     talk_to_vendor(w, other.keyid, 0, {"bounty_ask", "bounty_back"});
-    check(!w.campaign()->camps.front().contractor && w.campaign()->journal.value().empty(),
+    check(!w.campaign()->camps.front().contractor,
           "browsing a merchant's offer and backing out never accepts it");
+    auto const quoted = journal_entry(w, 1, QuestKind::Bounty, 3, {Heard}).reward;
+    Save::write(game.slot.directory(), w.snapshot());
+    w.load(Save{game.slot.directory()});
+    auto const &lead = journal_entry(w, 1, QuestKind::Bounty, 3, {Heard});
+    check(lead.issuer == other.keyid && lead.reward == quoted &&
+              !w.campaign()->camps.front().contractor,
+          "an unaccepted quote keeps its source and reward across a reload");
+    w.update(.1F, {});
+    talk_to_vendor(w, 100025, 0, {"bounty_ask", "bounty_back"});
+    auto const &later = journal_entry(w, 1, QuestKind::Bounty, 3, {Heard});
+    check(later.issuer == 100025 && later.reward == quoted &&
+              later.notes.back().hour == w.local_hour(),
+          "the source and date of a new quote change together even at the same price");
+    auto &defender = w.character({100027});
+    defender.take_damage(defender.health().maximum());
     talk_to_vendor(w, 100025, 0, {"bounty_ask", "bounty_accept"});
     auto const reward = w.campaign()->camps.front().reward;
+    check(reward != quoted, "the second merchant quotes the changed garrison");
     talk_to_vendor(w, other.keyid);
     talk_to_vendor(w, 100025);
     auto const &offer = journal_entry(w, 1, QuestKind::Bounty, 3, {Accepted});
@@ -933,7 +1103,7 @@ void journal_bounty()
         greet_vendor(w, vendor);
         auto choices = [&] { return capture_world(w).players.at(PlayerId{1}).dialog->responses; };
         if (std::ranges::contains(choices(), "bounty_ask"))
-            reply(w, "bounty_ask");
+            reply_and_advance(w, "bounty_ask");
         check(!std::ranges::contains(choices(), "bounty_collect"),
               "only the original issuer can offer payment and only until the reward is claimed");
         w.update(0, {{PlayerId{1}, {.interact = true}}});
@@ -954,7 +1124,7 @@ void journal_bounty()
         journal_entry(w, 1, QuestKind::Bounty, 3, {Accepted, Cleared, Raided, Cleared, Secured});
     check(active.issuer == 100025 && !active.closed(), "the unpaid contract retains its issuer");
     greet_vendor(w, 100025);
-    reply(w, "bounty_ask");
+    reply_and_advance(w, "bounty_ask");
     auto const snapshot = capture_world(w);
     auto const &speech = snapshot.character({100025}).speech;
     check(speech && speech->bounty && speech->bounty->camp == 3 && speech->bounty->reward == reward,
@@ -963,7 +1133,7 @@ void journal_bounty()
     auto original = bag;
     bag = game::Bag{game::moneta.weight};
     check(bag.add(game::moneta, 1), "fill the bag after viewing the reward");
-    reply(w, "bounty_collect");
+    reply_and_advance(w, "bounty_collect");
     w.update(0, {{PlayerId{1}, {.interact = true}}});
     check(bag.quantity_of(game::moneta.keyid) == 1 &&
               w.campaign()->camps.front().reward == reward && w.campaign()->reports.empty() &&
@@ -1010,10 +1180,51 @@ void journal_delivery()
     Expedition game;
     game.data.session.players = {{1, 1}, {9, 2}};
     std::ranges::find(game.data.characters, 2U, &SerializedCharacter::keyid)->x = 1;
+    std::ranges::find(game.data.characters, 100025U, &SerializedCharacter::keyid)->bag.clear();
     auto w = game.start();
     auto &second = w.player({9});
-    check(w.character({100025}).bag().remove(game::grain, 3), "empty the stall");
+    greet_vendor(w, 100025);
+    auto const poor = capture_world(w);
+    auto const &choices = poor.players.at(PlayerId{1}).dialog;
+    check(choices && !std::ranges::contains(choices->responses, "delivery_ask") &&
+              w.campaign()->journal.value().empty(),
+          "a merchant without funds cannot offer payment");
+    auto const &market = poor.players.at(PlayerId{1}).campaign->markets.front();
+    check(market.accessible && !market.delivery,
+          "the unfunded stall can trade but offers no delivery on the campaign panel");
+    w.update(0, {{PlayerId{1}, {.interact = true}}});
+    auto const fee = w.campaign()->markets.front().delivery_fee();
+    check(w.character({100025}).bag().add(game::moneta, 2 * fee), "fund two deliveries");
     w.update(.01F, {});
+    check(w.campaign()->journal.value().empty(),
+          "standing next to an empty stall does not reveal a delivery");
+    greet_vendor(w, 100025);
+    auto const greeting = capture_world(w);
+    check(greeting.players.at(PlayerId{1}).campaign->markets.front().delivery == fee,
+          "a funded stall offers the same payment on the panel and in dialogue");
+    auto const matches = [&](auto const &detail) {
+        auto const *offer = std::get_if<DialogDelivery>(&detail);
+        return offer && offer->fee == fee && offer->quantity == Holding::delivery_quantity;
+    };
+    auto const &opening = greeting.character({100025}).speech;
+    check(opening && opening->shortage && std::ranges::none_of(opening->details, matches) &&
+              w.campaign()->journal.value().empty(),
+          "the merchant mentions the shortage without disclosing the offer");
+    reply_and_advance(w, "delivery_ask");
+    auto const terms = capture_world(w);
+    auto const &speech = terms.character({100025}).speech;
+    check(speech && std::ranges::any_of(speech->details, matches),
+          "the merchant tells the listener the quantity and payment");
+    check(w.campaign()->journal.value().size() == 1 &&
+              journal_entry(w, 1, QuestKind::Delivery, 100025, {Shortage}).reward == fee,
+          "only the listener records the offer");
+    w.update(0, {{PlayerId{1}, {.interact = true}}});
+    second.set_body_direction(w.character({100025}).position() - second.position());
+    w.update(0, {{PlayerId{9}, {.interact = true}}});
+    reply_and_advance(w, "delivery_ask", {9});
+    journal_entry(w, 2, QuestKind::Delivery, 100025, {Shortage});
+    reply_and_advance(w, "delivery_bye", {9});
+    check(!w.dialogs().find(second), "the spoken farewell ends the delivery conversation");
     order(w, SocialAction::Deliver);
     check(!journal_entry(w, 1, QuestKind::Delivery, 100025, {Shortage}).closed(),
           "a refused delivery leaves the shortage open");
@@ -1035,7 +1246,8 @@ void journal_delivery()
     check(w.character({100025}).bag().remove(game::grain, Holding::delivery_quantity),
           "the stall runs out again");
     w.update(.01F, {});
-    w.update(.01F, {});
+    journal_entry(w, 1, QuestKind::Delivery, 100025, {Shortage, Delivered});
+    talk_to_vendor(w, 100025, 0, {"delivery_ask"});
     unsigned receipts = 0, open = 0;
     for (auto const &entry : w.campaign()->journal.value()) {
         if (entry.actor != 1 || entry.kind != QuestKind::Delivery || entry.target != 100025)
@@ -1049,11 +1261,53 @@ void journal_delivery()
           "a later shortage opens a separate lead and preserves the previous receipt");
 }
 
+void journal_rumor()
+{
+    using enum QuestStage;
+    Expedition game;
+    auto &data = game.data;
+    data.session.southfield = Southfield{100025, 100026, 100027, 100028, 9};
+    data.session.southfield->quotes.value().push_back({100026, 0, 7, 8});
+    auto &source = *std::ranges::find(data.characters, 100026U, &SerializedCharacter::keyid);
+    source.x = 0;
+    source.z = 62;
+    std::ranges::find(data.characters, 100025U, &SerializedCharacter::keyid)->x = 12;
+    Save::write(game.slot.directory(), data);
+    GameWorld w{Save{game.slot.directory()}, fixtures / "dialogs/bulletin.yaml", fixtures};
+    check(w.campaign()->journal.value().empty(), "an NPC's knowledge is private until shared");
+    greet_vendor(w, source.keyid);
+    journal_entry(w, 1, QuestKind::Delivery, 100025, {Heard});
+    reply(w, "work");
+    w.update(.02F, {});
+    journal_entry(w, 1, QuestKind::Delivery, 100025, {Heard});
+    w.update(0, {{PlayerId{1}, {.interact = true}}});
+    auto &actor = w.player({1});
+    actor.move(w.continent(), {12, 0, 0});
+    w.update(0, {});
+    journal_entry(w, 1, QuestKind::Delivery, 100025, {Heard, Restocked});
+    actor.move(w.continent(), {-12, 0, 0});
+    greet_vendor(w, source.keyid);
+    journal_entry(w, 1, QuestKind::Delivery, 100025, {Heard, Restocked});
+}
+
 void journal_farm()
 {
     using enum QuestStage;
     Expedition game;
-    auto w = game.start();
+    game.data.session.southfield = Southfield{100025, 100026, 100027, 100028, 9};
+    std::ranges::find(game.data.characters, 100026U, &SerializedCharacter::keyid)->x = 2;
+    Save::write(game.slot.directory(), game.data);
+    GameWorld w{Save{game.slot.directory()}, fixtures / "dialogs/bulletin.yaml", fixtures};
+    greet_vendor(w, 100026);
+    reply(w, "land");
+    check(w.campaign()->journal.value().empty(),
+          "asking a question does not reveal the answer before it is spoken");
+    w.update(.02F, {});
+    check(!w.campaign()->markets.front().owner &&
+              journal_entry(w, 1, QuestKind::Farm, 100025, {Heard}).notes.front().hour ==
+                  w.local_hour(),
+          "hearing about a deed records a dated lead without buying land");
+    w.update(0, {{PlayerId{1}, {.interact = true}}});
     w.set_local_hour(10);
     order(w, SocialAction::PurchaseLand);
     order(w, SocialAction::PurchaseLand);
@@ -1091,11 +1345,11 @@ void campaign_outpost()
             a->take_damage(a->health().maximum());
     order(w, SocialAction::Claim, 3);
     greet_vendor(w, vendor.keyid);
-    reply(w, "bounty_ask");
+    reply_and_advance(w, "bounty_ask");
     // Leave the four-metre trading radius while staying inside the five-metre conversation.
     auto &actor = w.player({1});
     actor.move(w.continent(), {-2.5F, 0, 0});
-    reply(w, "bounty_collect");
+    reply_and_advance(w, "bounty_collect");
     check(actor.bag().quantity_of(game::moneta.keyid) == 50 &&
               w.campaign()->camps.front().reward == reward,
           "leaving trading range before confirming prevents payment");

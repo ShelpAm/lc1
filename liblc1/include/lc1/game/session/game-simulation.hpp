@@ -34,7 +34,7 @@ class GameSimulation {
 
     class Connection {
       public:
-        std::uint64_t send(ClientInput input) const;
+        std::uint64_t send(CharacterId character, ClientInput input) const;
         // Local callers can also inspect the fixed-step scheduler's input stamp.
         InputStamp submit(PlayerControls input, std::optional<EquipmentRequest> equipment = {},
                           std::optional<DropRequest> drop = {}) const;
@@ -64,14 +64,19 @@ class GameSimulation {
     DialogCatalog const &dialog_catalog() const;
 
   private:
-    InputStamp submit(PlayerId id, PlayerControls input, std::optional<EquipmentRequest> equipment,
-                      std::optional<DropRequest> drop);
+    InputStamp submit(PlayerId id, std::optional<CharacterId> character, ClientInput input);
     void transfer_control(PlayerId id, CharacterId target);
     void run(std::stop_token stop);
 
+    struct PendingInput {
+        CharacterId character;
+        PlayerControls controls{};
+        std::vector<EquipmentRequest> equipment{};
+        std::vector<DropRequest> drops{};
+    };
+
     struct PlayerInput {
-        std::optional<PlayerControls> pending;
-        InputStamp pending_stamp{};
+        std::optional<PendingInput> pending;
         InputStamp applied{};
         std::uint64_t sequence = 0;
     };
@@ -83,8 +88,6 @@ class GameSimulation {
     std::map<PlayerId, PlayerInput> inputs_;
     std::uint32_t next_player_ = 1;
     std::vector<PlayerId> departures_;
-    std::multimap<PlayerId, EquipmentRequest> equipment_requests_;
-    std::multimap<PlayerId, DropRequest> drop_requests_;
     std::map<PlayerId, CharacterId> transfer_requests_;
     std::uint64_t tick_ = 0;
     float time_rate_ = 1;

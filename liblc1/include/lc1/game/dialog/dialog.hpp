@@ -144,6 +144,7 @@ class Dialog {
     bool start(Character &talker, Character &target);
     // Only the current respondent may choose. A chosen response is displayed before advancing.
     void respond(Character &character, int response_index);
+    void advance(Character const &character);
     void update(float delta_seconds, bool automatic_response, float line_seconds);
 
     Character *talker() const;
@@ -159,7 +160,13 @@ class Dialog {
     DialogLine line(std::string_view dialog_id) const;
 
     // The world supplies offers only for player-initiated conversations with a merchant.
+    void offer_delivery(DialogDelivery offer);
+    DialogDelivery const *current_delivery() const;
+
+    void withdraw_delivery() { state_.delivery->fee = 0; }
+
     void offer_bounties(std::vector<DialogBounty> offers);
+    DialogBounty const *current_bounty() const;
     DialogBounty const *bounty_request(Character const &actor, int response_index) const;
     void resolve_bounty(bool success);
 
@@ -176,16 +183,25 @@ class Dialog {
     friend class DialogSystem;
     // Only the catalog can supply a validated alternative to the script entry.
     bool start(Character &talker, Character &target, std::string_view opening);
-    std::span<std::string_view const> bounty_choices() const;
+    std::span<std::string_view const> market_choices() const;
+    void begin_response(std::string_view id, std::string_view next = {});
+    void finish_response();
     Character *participant(DialogRole role) const;
     bool available(DialogChoice const &choice) const;
     void enter(std::string_view node_id);
     void refresh(bool quantity_changed = false);
 
+    // Both views borrow script strings or static market replies. An empty next
+    // resumes the merchant's current topic instead of entering a script node.
+    struct Reply {
+        std::string_view id, next;
+    };
+
     struct DialogState {
         std::size_t node_index{}, opening_index{};
         std::vector<std::size_t> visible_choices;
-        std::optional<std::size_t> pending_choice;
+        std::optional<Reply> pending_choice;
+        bool instant = false;
         float elapsed{};
         // Non-owning participants; both must outlive the active conversation.
         Character *target{};
@@ -193,6 +209,8 @@ class Dialog {
         std::vector<DialogDetail> details;
         std::vector<DialogBounty> bounties;
         std::optional<std::size_t> bounty_index;
+        std::optional<DialogDelivery> delivery;
+        bool quoted = false;
         std::uint32_t salvage_quantity{1}, salvage_held{}, salvage_reward{};
     };
 

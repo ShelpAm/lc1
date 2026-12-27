@@ -34,12 +34,23 @@ void player_controllers()
     check(near(character.body_heading(), {1, 0, 0}) && near(character.look_pitch(), 60),
           "mouse right turns right and mouse up looks up");
     auto const facing = character.body_heading();
+    auto const ahead = character.position();
     apply(lc1::PlayerCharacterController::direct(character, {0, -1}, {}));
-    check(near(character.position(), world.spawn()) && near(character.body_heading(), facing),
-          "walking backward does not turn the character around");
+    auto const back = character.position() - ahead;
+    check(back.x < 0 && -back.x < distance && near(back.y, 0) && near(back.z, 0) &&
+              near(character.body_heading(), facing),
+          "walking backward is slower than advancing and preserves the facing");
+    auto const after_back = character.position();
     apply(lc1::PlayerCharacterController::direct(character, {1, 0}, {}));
-    check(near(character.position(), world.spawn() + glm::vec3{0, 0, distance}),
-          "first-person strafe uses the horizontal right vector");
+    auto const side = character.position() - after_back;
+    check(side.z > 0 && side.z < distance && near(side.x, 0) && near(side.y, 0) &&
+              near(character.body_heading(), facing),
+          "first-person strafe takes a shorter step along the horizontal right vector");
+    auto const after_side = character.position();
+    apply(lc1::PlayerCharacterController::direct(character, {1, -1}, {}));
+    auto const diagonal = glm::distance(character.position(), after_side);
+    check(glm::length(back) < diagonal && diagonal < glm::length(side),
+          "a diagonal retreat is faster than backing straight up but slower than strafing");
     auto const before = character.position();
     apply(lc1::PlayerCharacterController::oblique({0, 1}, {0, -2, -4}));
     check(near(character.position(), before + glm::vec3{0, 0, -distance}) &&
@@ -142,6 +153,39 @@ void bound_player_controller()
     player.update(0.1F, world);
     check(player.controller() == controller && !near(player.position(), before_release),
           "the caller-owned controller remains usable after detaching and rebinding");
+
+    player.set_body_yaw(0);
+    for (auto mode : {lc1::ViewMode::FirstPerson, lc1::ViewMode::ThirdPerson}) {
+        controls.view.mode = mode;
+        for (auto move : {glm::vec2{1, 0}, glm::vec2{0, -1}, glm::vec2{-1, -1}}) {
+            controls.movement = move;
+            controls.gait = lc1::Gait::Run;
+            player.update(.1F, world);
+            auto const velocity = player.velocity();
+            check(
+                player.horizontal_speed() > 0 && player.horizontal_speed() < player.run_speed() &&
+                    near(glm::normalize(velocity), glm::normalize(glm::vec3{move.x, 0, -move.y})) &&
+                    near(player.body_yaw(), 0),
+                "a strafe or retreat keeps its direction at a reduced run speed");
+            auto const stamina = player.stamina().current();
+            controls.gait = lc1::Gait::Sprint;
+            player.update(.1F, world);
+            check(near(player.velocity(), velocity) && near(player.body_yaw(), 0) &&
+                      player.stamina().current() >= stamina,
+                  "holding Sprint while strafing or retreating keeps Run and saves stamina");
+        }
+        controls.movement = {0, 1};
+        auto const stamina = player.stamina().current();
+        player.update(.1F, world);
+        check(near(player.velocity(), {0, 0, -player.sprint_speed()}) &&
+                  player.stamina().current() < stamina,
+              "forward Sprint still reaches full speed and spends stamina");
+    }
+    controls.view = {.keyboard_enabled = true, .mode = lc1::ViewMode::Oblique};
+    controls.movement = {0, -1};
+    player.update(.1F, world);
+    check(near(player.velocity(), {0, 0, player.sprint_speed()}) && !near(player.body_yaw(), 0),
+          "oblique movement sprints at full speed while turning toward the requested direction");
 }
 
 void sprint_stamina()
@@ -179,7 +223,7 @@ void charge_stamina()
                            {.keyid = 1,
                             .settings = {.ai_acceleration = 20,
                                          .ai_braking = 20,
-                                         .sprint_seconds = .5F,
+                                         .sprint_seconds = 1.F,
                                          .sprint_resume_fraction = .5F,
                                          .stamina_recovery_per_second = .25F}}};
     lc1::Character target{world, {.position = world.spawn() + glm::vec3{0, 0, -12}}, {.keyid = 2}};
@@ -189,13 +233,27 @@ void charge_stamina()
     lc1::WorldCollision const collision{world};
     auto charge = [&] {
         auto const intent = lc1::ai::melee(soldier, target, nullptr, collision,
-                                           lc1::CombatResponse::Fight, lc1::Gait::Sprint, {});
+                                           lc1::CombatResponse::Fight, {.charge = true});
         soldier.execute(intent, .25F, world);
     };
     charge();
-    check(near(soldier.horizontal_speed(), soldier.sprint_speed()),
-          "a rested soldier charges at Sprint");
-    charge();
+    check(near(soldier.horizontal_speed(), soldier.run_speed()) &&
+              near(soldier.stamina().current(), 1.F),
+          "a distant charge saves stamina for the final approach");
+    target.execute({.move = {0, -1}, .gait = lc1::Gait::Run}, .1F, world);
+    auto const chase =
+        lc1::ai::melee(soldier, target, nullptr, collision, lc1::CombatResponse::Fight, {});
+    check(chase.gait == lc1::Gait::Sprint,
+          "an equally fast runner can be chased down beyond the charge distance");
+    // The target runs just ahead so the charge continues through exhaustion.
+    target.move(world, soldier.position() + glm::vec3{0, 0, -3} - target.position());
+    for (int i = 0; i < 4; ++i) {
+        charge();
+        check(near(soldier.horizontal_speed(), soldier.sprint_speed()),
+              "a rested soldier sprints on the final approach");
+        target.execute({.move = {0, -1}, .gait = lc1::Gait::Sprint}, .25F, world);
+    }
+    check(soldier.stamina().exhausted(), "a sustained charge depletes stamina");
     charge();
     check(near(soldier.horizontal_speed(), soldier.run_speed()) && soldier.stamina().current() > 0,
           "repeated charge orders cannot bypass exhaustion");
@@ -360,25 +418,85 @@ void melee_defense()
     duelist.set_controller(&evade);
     apply_character_intent(enemy, .05F, world,
                            {.swing_weapon = true, .attack_direction = AttackDirection::Thrust});
-    guard.execute(
-        lc1::ai::melee(guard, enemy, &sword, collision, CombatResponse::Fight, Gait::Run, {}), .05F,
-        world);
-    check(!guard.melee().sequence() && guard.blocks_attack(enemy.position(), IncomingAttack::Melee),
+    guard.execute(lc1::ai::melee(guard, enemy, &sword, collision, CombatResponse::Fight, {}), .05F,
+                  world);
+    check(!guard.melee().sequence() && guard.guard() == GuardDirection::Low &&
+              guard.blocks_melee(enemy.position(), AttackDirection::Thrust),
           "guard keeps the shield facing an incoming strike");
-    duelist.execute(lc1::ai::melee(duelist, enemy, &sword, collision, CombatResponse::Fight,
-                                   Gait::Run, {.training = 1}),
-                    .05F, world);
+    duelist.execute(
+        lc1::ai::melee(duelist, enemy, &sword, collision, CombatResponse::Fight, {.training = 1}),
+        .05F, world);
     check(!duelist.melee().sequence() && std::abs(duelist.velocity().x) > 0,
           "unshielded duelist steps across the thrust");
     enemy.update(.3F, world);
     std::array<Character *, 1> targets{&guard};
     lc1::resolve_melee(enemy, targets, world);
     check(!guard.hit_sequence(), "shield stops the incoming blade");
-    guard.execute(
-        lc1::ai::melee(guard, enemy, &sword, collision, CombatResponse::Fight, Gait::Run, {}), .05F,
-        world);
+    guard.execute(lc1::ai::melee(guard, enemy, &sword, collision, CombatResponse::Fight, {}), .05F,
+                  world);
     check(guard.melee().sequence() && guard.melee().direction() == AttackDirection::Overhead,
           "guard counters an exposed opponent during recovery");
+}
+
+void melee_skill()
+{
+    using namespace lc1;
+    auto const world = make_world();
+    WorldCollision const collision{world};
+    MeleeWeapon sword{1001, {.attack = 10, .range = 1.5F}};
+    auto decide = [&](int level, AttackDirection attack, MeleeContext context = {}) {
+        Character enemy{world,
+                        {.position = world.spawn() + glm::vec3{0, 0, -1}, .rotation = {0, 180, 0}},
+                        {.keyid = 2, .main_hand = &sword}};
+        Character fighter{
+            world, {.position = world.spawn()}, {.keyid = 1, .level = level, .main_hand = &sword}};
+        enemy.execute({.swing_weapon = true, .attack_direction = attack}, .05F, world);
+        return ai::melee(fighter, enemy, &sword, collision, CombatResponse::Fight, context);
+    };
+    auto const rush = decide(1, AttackDirection::Thrust);
+    auto const parry = decide(2, AttackDirection::Thrust);
+    auto const evade = decide(4, AttackDirection::Thrust);
+    check(rush.swing_weapon && !rush.guard && rush.move == glm::vec2{},
+          "an inexperienced fighter can race the windup");
+    check(parry.guard == GuardDirection::Low && !parry.swing_weapon && parry.move == glm::vec2{},
+          "a more experienced fighter guards the same thrust");
+    check(!evade.guard && !evade.swing_weapon && std::abs(evade.move.x) > std::abs(evade.move.y) &&
+              evade.gait == Gait::Run,
+          "a skilled mobile fighter steps off the line instead");
+    check(decide(4, AttackDirection::Left).guard == GuardDirection::Right &&
+              decide(4, AttackDirection::Right).guard == GuardDirection::Left,
+          "a veteran changes guard to meet a horizontal sweep");
+    check(decide(4, AttackDirection::Overhead, {.hold_position = true}).guard ==
+              GuardDirection::High,
+          "a fighter ordered to hold blocks instead of sidestepping");
+    check(std::abs(decide(1, AttackDirection::Thrust, {.training = 1}).move.x) > 0,
+          "formation training also improves footwork");
+}
+
+void melee_dodge_space()
+{
+    using namespace lc1;
+    auto data = make_world_data();
+    auto const origin = data.spawn;
+    data.blocks = {{{origin.x - 1, 0, origin.z - 2}, {origin.x - .55F, 3, origin.z + 2}},
+                   {{origin.x + .55F, 0, origin.z - 2}, {origin.x + 1, 3, origin.z + 2}}};
+    Continent corridor{std::move(data)};
+    auto const open = make_world();
+    MeleeWeapon sword{1001, {.attack = 10, .range = 1.5F}};
+    Character enemy{open,
+                    {.position = origin + glm::vec3{0, 0, -1}, .rotation = {0, 180, 0}},
+                    {.keyid = 2, .main_hand = &sword}};
+    Character fighter{open, {.position = origin}, {.keyid = 1, .level = 2}};
+    enemy.execute({.swing_weapon = true, .attack_direction = AttackDirection::Thrust}, .05F, open);
+    auto decide = [&](Continent const &map) {
+        return ai::melee(fighter, enemy, nullptr, WorldCollision{map}, CombatResponse::Fight, {});
+    };
+    check(std::abs(decide(open).move.x) > 0,
+          "an outmatched unarmed fighter tries to evade a thrust");
+    auto const blocked = decide(corridor);
+    check(blocked.guard == GuardDirection::Low && blocked.move == glm::vec2{} &&
+              !blocked.swing_weapon,
+          "blocked footwork falls back to the matching guard");
 }
 
 void melee_footwork()
@@ -396,18 +514,18 @@ void melee_footwork()
     IdleAiCharacterController ai{bindings};
     fighter.set_controller(&ai);
     auto decide = [&](MeleeContext context) {
-        return lc1::ai::melee(fighter, enemy, &sword, collision, CombatResponse::Fight, Gait::Run,
-                              context);
+        return lc1::ai::melee(fighter, enemy, &sword, collision, CombatResponse::Fight, context);
     };
     auto const flank = decide({.approach = {0, 0, -1}, .attackers = 1});
     auto const other = decide({.approach = {0, 0, -1}, .attackers = 2});
-    check(flank.move.x * other.move.x < 0 && !flank.swing_weapon && !other.swing_weapon,
+    check(flank.move.x * other.move.x < 0 && !flank.swing_weapon && !other.swing_weapon &&
+              flank.gait == Gait::Walk && other.gait == Gait::Walk,
           "two reinforcements split around a teammate attacking from the front");
     auto const hold = decide({.approach = {0, 0, -1}, .attackers = 1, .hold_position = true});
     check(hold.swing_weapon && hold.move == glm::vec2{}, "strict orders preclude flanking");
     fighter.execute(hold, .6F, world);
     auto const space = decide({});
-    check(space.move.y > 0 && space.body_direction->z < 0,
+    check(space.move.y > 0 && space.body_direction->z < 0 && space.gait == Gait::Walk,
           "a longer weapon backs out of punching range while recovering");
 }
 
@@ -426,12 +544,12 @@ void melee_crossing()
         Character enemy{world, {.position = world.spawn() + glm::vec3{0, 0, -1}}, {.keyid = 2}};
         apply_character_intent(enemy, .05F, world, {.move = {side, 0}});
         auto const strike =
-            lc1::ai::melee(fighter, enemy, &sword, collision, CombatResponse::Fight, Gait::Run, {});
+            lc1::ai::melee(fighter, enemy, &sword, collision, CombatResponse::Fight, {});
         check(strike.swing_weapon && strike.attack_direction == (side > 0 ? AttackDirection::Left
                                                                           : AttackDirection::Right),
               "a lateral cut follows the direction of a crossing target");
         auto const safe = lc1::ai::melee(fighter, enemy, &sword, collision, CombatResponse::Fight,
-                                         Gait::Run, {.nearby_ally = true});
+                                         {.nearby_ally = true});
         check(safe.attack_direction == AttackDirection::Thrust,
               "a nearby ally rules out a wide swing");
     }
@@ -455,18 +573,28 @@ void concrete_ai_behaviors()
     npc.set_controller(&idle);
     lc1::WorldCollision const collision{world};
     lc1::Character far{world, {.position = npc.position() + glm::vec3{0, 0, -6}}, {}};
-    auto pursue = [&](lc1::Character const &target, lc1::Gait gait = lc1::Gait::Run) {
-        return lc1::ai::melee(npc, target, nullptr, collision, lc1::CombatResponse::Fight, gait,
-                              {});
+    auto pursue = [&](lc1::Character const &target, lc1::MeleeContext context = {}) {
+        return lc1::ai::melee(npc, target, nullptr, collision, lc1::CombatResponse::Fight, context);
     };
     check(pursue(far).gait == lc1::Gait::Run, "pursuit uses Run");
-    check(pursue(far, lc1::Gait::Sprint).gait == lc1::Gait::Sprint, "charge uses Sprint");
+    check(pursue(far, {.charge = true}).gait == lc1::Gait::Sprint, "charge uses Sprint");
+    auto const flee = lc1::ai::melee(npc, far, nullptr, collision, lc1::CombatResponse::Flee, {});
+    check(flee.gait == lc1::Gait::Sprint && flee.move.y > 0 && flee.body_direction &&
+              flee.body_direction->z > 0,
+          "a fleeing fighter turns and sprints away from the threat");
+    far.execute({.move = {0, -1}}, .1F, world);
+    check(pursue(far).gait == lc1::Gait::Run, "walking away does not trigger a sprint");
+    far.execute({.move = {0, -1}, .gait = lc1::Gait::Run}, .1F, world);
+    check(pursue(far).gait == lc1::Gait::Sprint, "a pursuer sprints to catch a retreating runner");
+    far.execute({.move = {1, 0}, .gait = lc1::Gait::Run}, .1F, world);
+    check(pursue(far).gait == lc1::Gait::Run,
+          "pursuit eases when the runner turns across the path");
     lc1::Character close{
         world,
         {.position =
              npc.position() + glm::vec3{0, 0, -npc.unarmed_reach() - far.half_width() - .2F}},
         {}};
-    auto const approach = pursue(close, lc1::Gait::Sprint);
+    auto const approach = pursue(close, {.charge = true});
     check(approach.move != glm::vec2{} && approach.gait == lc1::Gait::Sprint &&
               approach.remaining_distance && *approach.remaining_distance < 1.F,
           "charge supplies braking distance without forcing a walk");

@@ -7,6 +7,7 @@
 #include <bitset>
 #include <cmath>
 #include <format>
+#include <fstream>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -532,6 +533,15 @@ void robbery_reward()
     auto saved = w.snapshot();
     check(saved.session.southfield->robberies.value().front().victor == 1,
           "defeat credits the party");
+    Save::write(slot.directory(), saved);
+    w.load(Save{slot.directory(), std::vector<SerializedPlayer>{}});
+    w.set_local_hour(saved.session.southfield->robberies.value().front().arrival + 24);
+    w.update(0, {});
+    saved = w.snapshot();
+    check(std::ranges::any_of(saved.session.southfield->robberies.value(),
+                              [](auto const &r) { return r.payable(1, 100026); }),
+          "the party keeps its earned bounty while disconnected past the notice deadline");
+    saved.session.players = {{1, 1}};
     auto &actor = *std::ranges::find(saved.characters, 1U, &SerializedCharacter::keyid);
     actor.x = 40;
     actor.z = 66;
@@ -550,6 +560,32 @@ void robbery_reward()
                   w.character({100026}).bag().quantity_of(1) == 20 - Robbery::bounty,
               "the host pays the party exactly once across reloads");
     }
+}
+
+void robbery_legacy()
+{
+    using namespace lc1;
+    TestSaveSlot slot;
+    std::ofstream{slot.directory() / "session.yaml"} << R"(players: []
+example: 0
+southfield:
+  merchant: 100025
+  host: 100026
+  traveller: 100027
+  farmer: 100028
+  hour: 32
+  guest: 0
+  checkout: 0
+  robberies:
+    - {trader: 2, raider: 100024, gang: 3, x: 0, z: 63, hour: 7, arrival: 8, stolen: 1, victor: 1, paid: false, accounts: [{person: 100026, source: 2, stolen: 1, resolved: false}]}
+    - {trader: 2, raider: 100025, gang: 3, x: 0, z: 64, hour: 7, arrival: 8, stolen: 1, victor: 1, paid: false, npc_victory: true, accounts: [{person: 100026, source: 2, stolen: 1, resolved: false}]}
+)";
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    world.update(0, {});
+    auto const saved = world.snapshot();
+    auto const &jobs = saved.session.southfield->robberies.value();
+    check(jobs.size() == 1 && jobs.front().raider == 100024 && jobs.front().payable(1, 100026),
+          "legacy unpaid rewards survive while known NPC victories expire");
 }
 
 void southfield_services()

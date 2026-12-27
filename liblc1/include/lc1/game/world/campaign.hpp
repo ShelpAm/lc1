@@ -67,6 +67,11 @@ struct Holding {
     unsigned price(unsigned stock) const { return grain_base + (stock <= 1); }
 
     unsigned delivery_fee() const { return delivery_quantity * grain_base + 1; }
+
+    unsigned delivery_offer(unsigned stock, unsigned funds) const
+    {
+        return !stock && funds >= delivery_fee() ? delivery_fee() : 0;
+    }
 };
 
 struct Outpost {
@@ -98,7 +103,8 @@ enum class QuestStage {
     Delivered,
     Restocked,
     Purchased,
-    Expanded
+    Expanded,
+    Heard
 };
 
 struct QuestNote {

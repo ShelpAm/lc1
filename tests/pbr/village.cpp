@@ -32,6 +32,7 @@ void shop_signs_test(lc1::Device const &device)
         auto state = lc1::capture_world(world);
         auto presentation = make_presentation(
             device, world, state, {.exposure = 2, .encoding = lc1::OutputEncoding::Srgb}, observer);
+        settle_world(presentation);
         presentation.update(.2F, {});
         auto frame = renderer.make_frame_resources(presentation.object_capacity());
         lc1::scene::FpsCamera camera;
@@ -118,6 +119,7 @@ void village_test(lc1::Device const &device)
 {
     auto world = load_world();
     auto state = lc1::capture_world(world);
+    state.world_hours = 12;
     auto &player = state.characters.front();
     player.pose.world_transform.position = {-5, 0, 103};
     auto const villager = std::ranges::find(state.characters, 12, &lc1::CharacterSnapshot::keyid);
@@ -135,8 +137,20 @@ void village_test(lc1::Device const &device)
         device, world, state,
         {.exposure = 2, .bloom_strength = 0.08F, .encoding = lc1::OutputEncoding::Srgb},
         lc1::PlayerId{1});
+    auto const *temporary = presentation.character_model(override_character.keyid).asset;
+    check(
+        temporary &&
+            !presentation.character_preview({override_character.keyid}, 0, 1).scene.draws().empty(),
+        "a loading actor is present in the world and preview");
+    settle_world(presentation);
+    check(presentation.character_model(override_character.keyid).asset != temporary,
+          "the uploaded material variant replaces its temporary model");
     presentation.update(0.2F, {});
-    check(!presentation.scene().particles().empty(), "smithy furnace burns without a held torch");
+    auto has_fire = [&](lc1::scene::FireKind kind) {
+        return std::ranges::contains(presentation.scene().fires(), kind, &lc1::scene::Fire::kind);
+    };
+    check(has_fire(lc1::scene::FireKind::Furnace), "smithy furnace burns without a held torch");
+    check(!has_fire(lc1::scene::FireKind::WallTorch), "wall torches are out in daylight");
     override_character.timed_animation =
         lc1::TimedCharacterAnimation{lc1::CharacterAnimation::SprintStart};
     override_character.moving = true;
@@ -275,6 +289,8 @@ void village_test(lc1::Device const &device)
     presentation.update(0.1F, {});
     check(presentation.scene().lights().size() > environment.lights.size() + 1,
           "wall torches join the moon and permanent lights at midnight");
+    check(has_fire(lc1::scene::FireKind::WallTorch) && has_fire(lc1::scene::FireKind::Furnace),
+          "night lights the wall torches while the furnace keeps burning");
     camera.set_position({-1, 2, 83});
     camera.look_at({-7, 2, 90});
     camera.set_fov_y(65);
@@ -284,6 +300,10 @@ void village_test(lc1::Device const &device)
                         {.width = 1200, .height = 800}, presentation.output(),
                         vk::Format::eR8G8B8A8Unorm);
     save_capture(night, "artifacts/village-night.ppm");
+    state.world_hours = 12;
+    presentation.update(.1F, {});
+    check(!has_fire(lc1::scene::FireKind::WallTorch) && has_fire(lc1::scene::FireKind::Furnace),
+          "daylight extinguishes the wall torches but leaves the forge lit");
     device.wait_idle();
 }
 } // namespace tests::pbr

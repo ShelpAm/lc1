@@ -114,12 +114,20 @@ void ModelState::update_animation(float delta_seconds)
     auto const time =
         playback_time(playback_->time + static_cast<double>(delta_seconds) * playback_->rate,
                       clip.duration(), playback_->looping);
+    overlay_animation(playback_->animation, static_cast<float>(time));
+    playback_->time = time;
+}
+
+void ModelState::overlay_animation(std::size_t animation, float time_seconds)
+{
+    auto const clips = definition_->animations();
+    if (animation >= clips.size() || !std::isfinite(time_seconds) || time_seconds < 0)
+        throw Error("invalid animation overlay");
     auto pose = local_transforms_;
-    clip.sample(static_cast<float>(time), pose);
+    clips[animation].sample(time_seconds, pose);
     for (auto const &transform : pose)
         transform.matrix();
     local_transforms_ = std::move(pose);
-    playback_->time = time;
 }
 
 void ModelState::blend_animation(std::size_t animation, float weight)
@@ -239,6 +247,19 @@ glm::quat ModelState::node_rotation(std::size_t node) const
     return glm::normalize(rotation);
 }
 
+std::optional<std::size_t> ModelState::mesh_index(std::size_t node) const
+{
+    auto const nodes = definition_->nodes();
+    if (node >= nodes.size())
+        throw Error("model instance node index is out of range");
+    auto const &entry = nodes[node];
+    if (entry.layer != MeshLayer::Shared &&
+        (entry.layer == MeshLayer::Alternate) != use_alternate_layer)
+        return std::nullopt;
+    return use_alternate_meshes && entry.alternate_mesh_index ? entry.alternate_mesh_index
+                                                              : entry.mesh_index;
+}
+
 std::vector<MeshPlacement> ModelState::mesh_placements() const
 {
     return mesh_placements(model_matrices());
@@ -250,7 +271,7 @@ std::vector<MeshPlacement> ModelState::mesh_placements(std::span<glm::mat4 const
     instances.reserve(definition_->draw_count());
     auto const nodes = definition_->nodes();
     for (std::size_t i = 0; i < nodes.size(); ++i) {
-        if (auto const mesh = nodes[i].mesh_index) {
+        if (auto const mesh = mesh_index(i)) {
             instances.push_back(
                 MeshPlacement{.mesh = *mesh, .model_matrix = compose_world_matrix(matrices[i])});
         }

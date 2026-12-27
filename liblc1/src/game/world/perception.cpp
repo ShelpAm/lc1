@@ -37,6 +37,14 @@ glm::vec2 AiContext::player_move(CharacterId id) const
     return it == player_moves_.end() ? glm::vec2{} : it->second;
 }
 
+Character const *AiContext::greeting_listener(Character const &speaker) const
+{
+    for (auto const &[id, player] : world_->players_)
+        if (player.interaction_target == &speaker && player.greeting != Greeting::None)
+            return player.character;
+    return nullptr;
+}
+
 bool AiContext::arrest(Character const &actor, Character const &other) const
 {
     return world_->enforces(actor, other);
@@ -174,6 +182,7 @@ void GameWorld::gather(Character const &actor, PerceptionBuffer &buffer,
     auto const threats =
         std::ranges::equal_range(threats_, party->keyid(), {}, &MemberThreat::party);
     bool const guard = std::ranges::contains(relations_.guards, id);
+    bool const on_duty = guard_orders_.contains(id);
     bool const raider = zone || std::ranges::contains(relations_.raids, id, &Raid::raider);
     Party const *previous = nullptr;
     bool war = false;
@@ -259,7 +268,7 @@ void GameWorld::gather(Character const &actor, PerceptionBuffer &buffer,
                 buffer.threats.emplace_back(threat.victim, threat.attacker);
             if (!choosing)
                 continue;
-            candidates.push_back({&*it, distance, support, defensive && individual});
+            candidates.push_back({&*it, distance, support, defensive && (individual || on_duty)});
         }
     }
     result.candidates = candidates;

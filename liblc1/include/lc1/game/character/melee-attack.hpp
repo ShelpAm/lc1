@@ -13,6 +13,7 @@ struct MeleeContacts {
     std::vector<CharacterId> characters;
     std::vector<unsigned> mounts;
     std::vector<std::uint32_t> trees, ores;
+    bool struck_wall = false;
 };
 
 struct MeleeSweep {

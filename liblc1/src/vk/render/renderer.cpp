@@ -62,6 +62,7 @@ vk::SampleCountFlagBits hdr_sample_count(Device const &device, vk::Format depth_
 
 constexpr std::array<std::uint8_t, 4> white_pixel{255, 255, 255, 255};
 constexpr std::array<std::uint8_t, 4> normal_pixel{128, 128, 255, 255};
+constexpr float water_ray_length = 1024.F;
 
 } // namespace
 
@@ -109,6 +110,7 @@ void Renderer::reset_history() noexcept
 {
     ray_query_shadows_.reset_history();
     ddgi_.reset_history();
+    fire_.reset_history();
 }
 
 FrameResources Renderer::make_frame_resources(std::uint32_t object_capacity) const
@@ -223,12 +225,32 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
     for (auto &light : lights)
         light.shadow_sample_count = std::min(light.shadow_sample_count, settings_.shadow_samples);
     bool const gi = settings_.ddgi && input.diffuse_gi().has_value();
-    auto const vp = camera.view_projection_matrix();
-    // Off-screen skins can appear in reflections even with shadows and GI disabled.
-    bool const water = input.has_visible_water(vp);
-    bool const ray_queries = settings_.shadows || gi || water;
+    auto const view = camera.view_matrix();
+    auto const vp = camera.projection_matrix() * view;
+    auto const water_bounds = input.visible_water_bounds(view, vp);
+    bool const water = water_bounds.has_value();
+    bool const lighting_rays = settings_.shadows || gi;
+    bool const ray_queries = lighting_rays || water;
     auto draws = input.draws(vp, ray_queries, scene::Scene::Skinning::Compute);
     validate_draws(resources, target.extent, draws);
+    bool compute_skinning = lighting_rays;
+    if (water && !lighting_rays) {
+        // Reflections can hit off-screen meshes, but a distant lake cannot see the
+        // entire foreground. Each extra interface advances at most 9.6 m plus bias.
+        float const reach = water_ray_length + 10.F * (settings_.water_bounces - 1);
+        auto const low = (*water_bounds)[0] - reach;
+        auto const high = (*water_bounds)[1] + reach;
+        for (auto &draw : draws) {
+            if (!draw.casts_shadow)
+                continue;
+            auto const &bounds = draw.skin_palette ? draw.skinned_bounds : draw.mesh->bounds();
+            auto const [lo, hi] = scene::transformed_bounds(view * draw.model_matrix, bounds);
+            if (glm::any(glm::lessThan(hi, low)) || glm::any(glm::greaterThan(lo, high)))
+                draw.casts_shadow = false;
+            else if (draw.skin_palette)
+                compute_skinning = true;
+        }
+    }
     resources.ray_scene.begin_frame(ray_queries);
     if (!water && !gi)
         resources.ray_geometry.reset();
@@ -236,7 +258,7 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
     // redistribute displaced allocations by skin binding within this idle frame slot.
     std::unordered_map<GpuBuffer const *, std::vector<FrameResources::SkinnedGeometry>> displaced;
     auto &slots = resources.skinned_geometry;
-    if (!ray_queries)
+    if (!compute_skinning)
         slots.clear();
     for (std::size_t i = 0; i < slots.size(); ++i) {
         auto &slot = slots[i];
@@ -245,7 +267,7 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
         displaced[slot.source].push_back(std::move(slot));
         slot.source = nullptr;
     }
-    if (ray_queries)
+    if (compute_skinning)
         slots.resize(draws.size());
     // Scene shares immutable palettes only within the same skin binding.
     std::unordered_map<std::vector<glm::mat4x3> const *, std::size_t> poses;
@@ -254,7 +276,7 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
     for (std::size_t i = 0; i < draws.size(); ++i) {
         auto &draw = draws[i];
         if (!draw.skin_palette ||
-            (!ray_queries && (draw.outside_view || draw.view_index_count == 0)))
+            (!compute_skinning && (draw.outside_view || draw.view_index_count == 0)))
             continue;
         auto const [pose, inserted] = poses.try_emplace(draw.skin_palette.get(), i);
         if (!inserted) {
@@ -270,7 +292,7 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
                                *draw.skin_palette,
                                draw.skinned_bounds,
                                draw.skinned_has_tangents};
-        if (!ray_queries) {
+        if (!compute_skinning) {
             updates.push_back(update);
             draw.skin_offset = transform_bytes;
             transform_bytes += update.palette.size_bytes();
@@ -285,8 +307,8 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
                 found->second.pop_back();
             }
             else
-                geometry.mesh = std::make_unique<GpuMesh>(
-                    *device_, draw.skin_input->size() / sizeof(std::uint32_t), *draw.skin_indices);
+                geometry.mesh = std::make_unique<GpuMesh>(*device_, draw.mesh->vertex_count(),
+                                                          *draw.skin_indices);
             geometry.source = draw.skin_input;
         }
         draw.mesh = geometry.mesh.get();
@@ -358,8 +380,8 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
                                vk::DependencyInfo{}.setMemoryBarriers(ready));
                        });
     graph.add_pass("Skinned geometry", {"frame.inputs"}, {"geometry.ready"},
-                   [this, &resources, scene, ray_queries](CommandBuffer &cmd) {
-                       skin_geometry(cmd, resources, *scene, ray_queries);
+                   [this, &resources, scene, compute_skinning](CommandBuffer &cmd) {
+                       skin_geometry(cmd, resources, *scene, compute_skinning);
                    });
     graph.add_pass(
         "Material preparation", {"frame.inputs"}, {"material.frame"},
@@ -401,9 +423,15 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
     if (clouds_enabled) {
         cloud_renderer_.add_passes(graph, resources, extent, cloud_settings_, scene);
     }
-    auto const [hdr_name, hdr_slot] = clouds_enabled
-                                          ? std::pair{"hdr.cloud", &resources.hdr_cloud_index}
-                                          : std::pair{"hdr.color", &resources.hdr_index};
+    // The sky replaces uncovered background pixels, so depth-tested flames must
+    // blend into its result, even when there is no opaque geometry behind them.
+    RenderGraph::SampledAttachment const background{clouds_enabled ? "hdr.cloud" : "hdr.color",
+                                                    clouds_enabled ? resources.hdr_cloud_image
+                                                                   : resources.hdr_image};
+    auto const *hdr_slot = clouds_enabled ? &resources.hdr_cloud_index : &resources.hdr_index;
+    bool const fire =
+        fire_.add_passes(graph, *device_, resources, extent, background, camera, input);
+    auto const hdr_name = fire ? "hdr.fire" : background.name;
     std::vector<std::string> tone_map_inputs{hdr_name};
     if (output.bloom_strength > 0) {
         graph.add_pass("Bloom", {hdr_name}, {"bloom.color"},
@@ -513,6 +541,8 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
     cmd.bind_descriptor_heap(*resources.descriptor_heap);
 
     GpuImage const &depth_image = *resources.depth_image;
+    if (depth_store == vk::AttachmentStoreOp::eStore)
+        resources.image_index(resources.depth_index, depth_image);
 
     constexpr auto depth_stages = vk::PipelineStageFlagBits2::eEarlyFragmentTests |
                                   vk::PipelineStageFlagBits2::eLateFragmentTests;
@@ -666,7 +696,8 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
                 .water_field = scene.water_field ? resources.field_buffer->device_address() : 0,
                 .water_optics = {scene.graphics.water_absorption, scene.graphics.water_scattering,
                                  scene.graphics.water_waves, scene.graphics.water_foam},
-                .water_detail = {scene.graphics.water_caustics, camera_water_depth, wave_time, 0},
+                .water_detail = {scene.graphics.water_caustics, camera_water_depth, wave_time,
+                                 water_ray_length},
                 .water_budget = {scene.graphics.water_bounces, scene.graphics.water_steps,
                                  scene.water_field
                                      ? static_cast<unsigned>(scene.water_field->cells.size() - 1)
@@ -676,8 +707,8 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
             resources.frames.write(i, frame_bo);
             FrameResources::PushData push_data{.frame_buffer_index = resources.frames.indices[i]};
             if (item.skin_input && !item.source_mesh) {
-                push_data.skin_groups = item.skin_input->device_address();
-                push_data.skin_transforms =
+                push_data.skin_influences = item.skin_input->device_address();
+                push_data.skin_palette =
                     resources.skin_parameters->device_address() + item.skin_offset;
             }
             cmd.push_data(std::span{&push_data, 1});

@@ -139,6 +139,18 @@ std::span<Particle const> Scene::particles() const
     return particles_;
 }
 
+void Scene::set_fires(std::vector<Fire> fires, double seconds)
+{
+    if (!std::isfinite(seconds) || seconds < 0)
+        throw Error("fire time must be finite and nonnegative");
+    for (auto const &fire : fires)
+        if (!std::isfinite(fire.position.x) || !std::isfinite(fire.position.y) ||
+            !std::isfinite(fire.position.z) || !std::isfinite(fire.yaw))
+            throw Error("fire transform must be finite");
+    fires_ = std::move(fires);
+    fire_seconds_ = seconds;
+}
+
 std::vector<Light> Scene::lights() const
 {
     std::vector<Light> result;
@@ -177,13 +189,30 @@ bool outside_bounds(glm::mat4 const &projection, Model const &model)
 }
 } // namespace
 
-bool Scene::has_visible_water(glm::mat4 const &view_projection) const
+std::optional<std::array<glm::vec3, 2>>
+Scene::visible_water_bounds(glm::mat4 const &view, glm::mat4 const &view_projection) const
 {
-    return std::ranges::any_of(models_, [&](auto const &entry) {
-        auto const &model = entry.second->model;
-        return model.water.grid && model.state.visible && model.state.view_visible &&
-               !outside_bounds(view_projection, model);
-    });
+    std::optional<std::array<glm::vec3, 2>> bounds;
+    for (auto const &[pointer, entry] : models_) {
+        auto const &model = entry->model;
+        auto const &state = model.state;
+        if (!model.water.grid || !state.visible || !state.view_visible ||
+            outside_bounds(view_projection, model))
+            continue;
+        // The vertex shader displaces the grid. Without page bounds no caster can be excluded.
+        if (!state.local_bounds) {
+            constexpr float infinity = std::numeric_limits<float>::infinity();
+            return std::array{glm::vec3{-infinity}, glm::vec3{infinity}};
+        }
+        auto const page = transformed_bounds(view * state.world_transform, *state.local_bounds);
+        if (!bounds)
+            bounds = page;
+        else {
+            (*bounds)[0] = glm::min((*bounds)[0], page[0]);
+            (*bounds)[1] = glm::max((*bounds)[1], page[1]);
+        }
+    }
+    return bounds;
 }
 
 std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection, bool ray_queries,
@@ -258,12 +287,14 @@ std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection, boo
         }
         if (skins.empty())
             continue;
-        bool const cached =
-            entry->skin_source == model.asset && entry->skin_matrices == item.matrices &&
-            bool(entry->skinned_vertices.front().vertices) == (skinning == Skinning::Cpu);
+        bool const cached = entry->skin_source == model.asset &&
+                            entry->skin_matrices == item.matrices && entry->skin_mode == skinning &&
+                            entry->alternate_layer == model.state.use_alternate_layer;
         if (!cached)
             item.vertices.resize(skins.size());
         for (std::size_t i = 0; i < skins.size(); ++i) {
+            if (!model.state.mesh_index(skins[i].node))
+                continue;
             auto const &binding = model.asset->skin_binding(i);
             if (skinning == Skinning::Compute && binding.rigid) {
                 auto const &skin = skins[i];
@@ -309,23 +340,18 @@ std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection, boo
                 auto const index = work[i].index;
                 auto const &skin = model.asset->skins()[index];
                 auto const &binding = model.asset->skin_binding(index);
-                auto const palette = ModelState::skin_palette(skin, item.matrices);
-                auto transforms = std::make_shared<std::vector<glm::mat4x3>>();
-                transforms->reserve(binding.blends.size());
+                auto palette = ModelState::skin_palette(skin, item.matrices);
+                // Reject singular blends before submission. Only joints cross the bus.
                 for (auto const &blend : binding.blends)
-                    transforms->push_back(ModelState::skin_transform(blend, palette));
+                    ModelState::skin_transform(blend, palette);
                 // Convex blends lie in the union's AABB. Transform each bind box by
                 // its own palette matrix, including reflection and non-uniform scale.
                 std::array bounds{glm::vec3{std::numeric_limits<float>::max()},
                                   glm::vec3{std::numeric_limits<float>::lowest()}};
                 for (auto const &joint : binding.bounds) {
-                    auto const &[lo, hi] = joint.bounds;
-                    auto const &m = palette[joint.node];
-                    auto const center = m * glm::vec4{(lo + hi) * 0.5F, 1};
-                    auto const radius = glm::mat3{glm::abs(m[0]), glm::abs(m[1]), glm::abs(m[2])} *
-                                        ((hi - lo) * 0.5F);
-                    bounds[0] = glm::min(bounds[0], center - radius);
-                    bounds[1] = glm::max(bounds[1], center + radius);
+                    auto const [lo, hi] = transformed_bounds(palette[joint.node], joint.bounds);
+                    bounds[0] = glm::min(bounds[0], lo);
+                    bounds[1] = glm::max(bounds[1], hi);
                 }
                 auto const &bind_mesh =
                     binding.alternate_mesh
@@ -333,7 +359,10 @@ std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection, boo
                         : model.asset
                               ->meshes()[*model.state.definition().nodes()[skin.node].mesh_index];
                 item.vertices[index] = {
-                    {}, bounds, bind_mesh.has_tangents(), std::move(transforms)};
+                    {},
+                    bounds,
+                    bind_mesh.has_tangents(),
+                    std::make_shared<std::vector<glm::mat4x3> const>(std::move(palette))};
                 continue;
             }
             auto vertices = std::make_shared<std::vector<Vertex> const>(
@@ -376,11 +405,13 @@ std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection, boo
                 entry->skinned_vertices = std::move(item.vertices);
                 entry->skin_matrices = matrices;
                 entry->skin_source = model->asset;
+                entry->skin_mode = skinning;
+                entry->alternate_layer = model->state.use_alternate_layer;
             }
             bool const outside_view = view_projection && outside_bounds(*view_projection, *model);
             auto const nodes = model->state.definition().nodes();
             for (std::size_t node = 0; node < nodes.size(); ++node) {
-                auto const mesh = nodes[node].mesh_index;
+                auto const mesh = model->state.mesh_index(node);
                 if (!mesh)
                     continue;
                 result.push_back(
@@ -418,7 +449,7 @@ std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection, boo
                         result.back().skin_palette = skin_result.palette;
                         if (skin_result.palette) {
                             auto const &binding = model->asset->skin_binding(skin_index);
-                            result.back().skin_input = &binding.groups;
+                            result.back().skin_input = &binding.influences;
                             if (binding.alternate_mesh)
                                 result.back().mesh = binding.alternate_mesh.get();
                             result.back().skin_indices = &binding.indices;

@@ -343,7 +343,7 @@ bool Application::prepare_swapchain()
 std::unique_ptr<GameSession> Application::make_session(std::function<bool()> const &stop_requested)
 {
     GameClient client{config_.remote, "runtime/server", "runtime/server/dialogs/catalog.yaml"};
-    GameUi ui(config_.client.ui_settings_file, false);
+    GameUi ui(config_.client.ui_settings_file);
     WorldNames names{locale_path(ui.language())};
     window_.set_cursor_captured(false);
     window_.set_title(ui.text().menu.choose_character);
@@ -392,12 +392,11 @@ std::unique_ptr<GameSession> Application::make_session(std::function<bool()> con
         return {};
     auto session = std::make_unique<GameSession>(
         device_, config_.client.asset_root, config_.client.presentation_root, std::move(client),
-        std::nullopt, output_settings(surface_format_.format), &window_, renderer_.cloud_settings(),
+        output_settings(surface_format_.format), &window_, renderer_.cloud_settings(),
         std::move(ui));
     auto const extent = window_.framebuffer_extent();
     if (extent.height != 0)
         session->set_aspect_ratio(static_cast<float>(extent.width) / extent.height);
-    session->resume_loaded();
     return session;
 }
 
@@ -484,7 +483,7 @@ void Application::run_loop(std::function<bool()> const &stop_requested)
         imgui_.begin_frame();
 
         auto const delta_seconds = stopwatch.tick();
-        static_cast<void>(game_->update(delta_seconds, window_.input(), preview_texture_));
+        game_->update(delta_seconds, window_.input(), preview_texture_);
         if (game_->quit_requested())
             break;
         bool const preview_open = game_->ui().character_preview().has_value();

@@ -71,16 +71,16 @@ GameSimulation::Connection::Connection(GameSimulation &simulation, PlayerId id)
 {
 }
 
-std::uint64_t GameSimulation::Connection::send(ClientInput input) const
+std::uint64_t GameSimulation::Connection::send(CharacterId character, ClientInput input) const
 {
-    return submit(std::move(input.controls), input.equipment, input.drop).sequence;
+    return simulation_->submit(id_, character, std::move(input)).sequence;
 }
 
 InputStamp GameSimulation::Connection::submit(PlayerControls input,
                                               std::optional<EquipmentRequest> equipment,
                                               std::optional<DropRequest> drop) const
 {
-    return simulation_->submit(id_, std::move(input), equipment, drop);
+    return simulation_->submit(id_, std::nullopt, {std::move(input), equipment, drop});
 }
 
 void GameSimulation::Connection::transfer_control(CharacterId target) const
@@ -94,8 +94,6 @@ void GameSimulation::transfer_control(PlayerId id, CharacterId target)
     if (failure_)
         std::rethrow_exception(failure_);
     transfer_requests_.insert_or_assign(id, target);
-    if (snapshot_->players.contains(id))
-        inputs_.at(id).pending = PlayerControls{};
 }
 
 PlayerId GameSimulation::Connection::player_id() const
@@ -111,54 +109,28 @@ GameSimulation::Connection GameSimulation::connect(PlayerId id)
     return Connection{*this, id};
 }
 
-InputStamp GameSimulation::submit(PlayerId id, PlayerControls input,
-                                  std::optional<EquipmentRequest> equipment,
-                                  std::optional<DropRequest> drop)
+InputStamp GameSimulation::submit(PlayerId id, std::optional<CharacterId> character,
+                                  ClientInput input)
 {
     std::scoped_lock lock{mutex_};
     if (failure_)
         std::rethrow_exception(failure_);
-    if (!snapshot_->players.contains(id))
+    auto const player = snapshot_->players.find(id);
+    if (player == snapshot_->players.end())
         throw Error("select a character before sending input");
+    auto const source = character.value_or(player->second.character_id);
     auto &slot = inputs_.at(id);
-    // Several render frames may arrive before the next tick. Keep the newest held state,
-    // accumulate mouse motion, and retain edges across a subsequent release/UI-gated frame.
-    if (slot.pending) {
-        auto const &previous = *slot.pending;
-        input.toggle_debug_flight ^= previous.toggle_debug_flight;
-        input.toggle_prone ^= previous.toggle_prone;
-        input.jump |= previous.jump;
-        if (!input.cancel_attack) {
-            input.swing_weapon |= previous.swing_weapon;
-            input.secondary_pressed |= previous.secondary_pressed;
-            input.release_attack |= previous.release_attack;
-        }
-        if (input.build && previous.build && input.build->action == BuildAction::None &&
-            previous.build->action != BuildAction::None) {
-            bool const held = input.build->hammer;
-            input.build = previous.build;
-            input.build->hammer = held;
-        }
-        input.nod |= previous.nod;
-        input.interact |= previous.interact;
-        input.formation_orders.insert(input.formation_orders.begin(),
-                                      previous.formation_orders.begin(),
-                                      previous.formation_orders.end());
-        if (!input.social)
-            input.social = previous.social;
-        if (!input.proportions)
-            input.proportions = previous.proportions;
-        if (input.response_index < 0)
-            input.response_index = previous.response_index;
-        input.view.merge_previous(previous.view);
-    }
-    if (equipment)
-        equipment_requests_.emplace(id, *equipment);
-    if (drop)
-        drop_requests_.emplace(id, *drop);
-    slot.pending = std::move(input);
-    slot.pending_stamp = {.sequence = ++slot.sequence, .tick = tick_ + 1};
-    return slot.pending_stamp;
+    if (slot.pending && slot.pending->character == source)
+        input.controls.merge_previous(slot.pending->controls);
+    else
+        slot.pending.emplace(PendingInput{source});
+    auto &pending = *slot.pending;
+    pending.controls = std::move(input.controls);
+    if (input.equipment)
+        pending.equipment.push_back(*input.equipment);
+    if (input.drop)
+        pending.drops.push_back(*input.drop);
+    return {.sequence = ++slot.sequence, .tick = tick_ + 1};
 }
 
 std::shared_ptr<WorldSnapshot const> GameSimulation::snapshot() const
@@ -210,6 +182,7 @@ void GameSimulation::run(std::stop_token stop)
 {
     std::vector<std::promise<SerializedWorld>> requests;
     try {
+        std::vector<std::pair<PlayerId, PendingInput>> batch;
         std::map<PlayerId, PlayerControls> controls;
         std::multimap<PlayerId, EquipmentRequest> equipment;
         std::multimap<PlayerId, DropRequest> drops;
@@ -231,27 +204,23 @@ void GameSimulation::run(std::stop_token stop)
                     break;
                 tick = ++tick_;
                 rate = time_rate_;
-                controls.clear();
+                batch.clear();
                 departures.clear();
                 departures.swap(departures_);
                 for (auto id : departures) {
                     inputs_.erase(id);
                     transfer_requests_.erase(id);
-                    equipment_requests_.erase(id);
-                    drop_requests_.erase(id);
                 }
                 for (auto &[id, slot] : inputs_) {
                     if (slot.pending) {
-                        controls.emplace(id, std::move(*slot.pending));
-                        slot.applied = slot.pending_stamp;
+                        batch.emplace_back(id, std::move(*slot.pending));
+                        slot.applied = {.sequence = slot.sequence, .tick = tick};
                         slot.pending.reset();
                     }
                 }
                 requests.swap(save_requests_);
                 edits.clear();
                 edits.swap(terrain_edits_);
-                equipment.swap(equipment_requests_);
-                drops.swap(drop_requests_);
                 transfers.clear();
                 transfers.swap(transfer_requests_);
             }
@@ -260,6 +229,18 @@ void GameSimulation::run(std::stop_token stop)
                 world_.release_control(id);
             for (auto const &[id, target] : transfers)
                 world_.transfer_control(id, target);
+            // Acknowledge every consumed sequence, but apply only the input sampled
+            // for the binding that survived this tick's transfers.
+            controls.clear();
+            for (auto &[id, input] : batch) {
+                if (world_.player(id).id() != input.character)
+                    continue;
+                controls.emplace(id, std::move(input.controls));
+                for (auto const &request : input.equipment)
+                    equipment.emplace(id, request);
+                for (auto const &request : input.drops)
+                    drops.emplace(id, request);
+            }
             for (auto const &edit : edits)
                 world_.edit_terrain(edit);
             auto const seconds = double(tick) / clock_.tick_rate;

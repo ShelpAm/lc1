@@ -84,26 +84,77 @@ Quest *Campaign::latest_quest(unsigned actor, QuestKind kind, unsigned target)
     return nullptr;
 }
 
-Quest &GameWorld::open_quest(unsigned actor, QuestKind kind, unsigned target, unsigned reward)
+Quest &GameWorld::open_quest(unsigned actor, QuestKind kind, unsigned target, QuestStage first,
+                             unsigned reward, unsigned issuer)
 {
     // A holding has one first expansion. Contracts and shortages can recur.
     auto *previous = campaign_->latest_quest(actor, kind, target);
-    if (previous && (kind == QuestKind::Farm || !previous->closed()))
+    if (previous && (kind == QuestKind::Farm || !previous->closed())) {
+        // The source, terms and date all belong to the same quote.
+        auto &last = previous->notes.back();
+        if (last.stage == QuestStage::Heard &&
+            (first != last.stage || previous->reward != reward || previous->issuer != issuer)) {
+            last = {first, local_hour_};
+            previous->reward = reward;
+            previous->issuer = issuer;
+        }
         return *previous;
-    auto const first = kind == QuestKind::Bounty     ? QuestStage::Accepted
-                       : kind == QuestKind::Delivery ? QuestStage::Shortage
-                                                     : QuestStage::Purchased;
+    }
     return campaign_->journal.value().emplace_back(
-        Quest{actor, kind, target, reward, {{first, local_hour_}}});
+        Quest{actor, kind, target, reward, {{first, local_hour_}}, issuer});
 }
 
 void GameWorld::update_journal()
 {
     using enum QuestStage;
+    for (auto const &[id, player] : players_) {
+        auto const &actor = *player.character;
+        auto *dialog = dialogs_.find(actor);
+        if (!dialog || dialog->talker() != &actor || dialog->speaker() != dialog->target())
+            continue;
+        auto const listener = actor.id().value;
+        auto const speaker = dialog->target()->id().value;
+        if (auto const *offer = dialog->current_delivery()) {
+            // Trading remains possible while the player asks about the shortage.
+            if (!offer->fee)
+                continue;
+            auto const &bag = dialog->target()->bag();
+            if (campaign_->market(speaker)->delivery_offer(bag.quantity_of(game::grain.keyid),
+                                                           bag.quantity_of(game::moneta.keyid)))
+                open_quest(listener, QuestKind::Delivery, speaker, Shortage, offer->fee);
+            else
+                dialog->withdraw_delivery();
+            continue;
+        }
+        if (auto const *offer = dialog->current_bounty()) {
+            if (offer->status == DialogBounty::Status::Offered)
+                open_quest(listener, QuestKind::Bounty, offer->camp, Heard, offer->reward, speaker);
+            continue;
+        }
+        auto const topic = dialog->bulletin();
+        if (!southfield_ || topic == Bulletin::None)
+            continue;
+        auto const vendor = southfield_->merchant;
+        if (!campaign_->market(vendor))
+            continue;
+        if (topic == Bulletin::Land) {
+            open_quest(listener, QuestKind::Farm, vendor, Heard);
+            continue;
+        }
+        auto const *quote = southfield_->quote(speaker);
+        if (!quote || (topic == Bulletin::Jobs ? !quote->fee : quote->grain != 0))
+            continue;
+        // A stale report cannot reopen a shortage the listener already settled.
+        auto const *previous = campaign_->latest_quest(listener, QuestKind::Delivery, vendor);
+        if (!previous || (previous->closed() && quote->hour > previous->notes.back().hour))
+            open_quest(listener, QuestKind::Delivery, vendor, Heard);
+    }
+
     for (auto const &camp : campaign_->camps) {
         if (!camp.contractor)
             continue;
-        auto &notes = open_quest(camp.contractor, QuestKind::Bounty, camp.party, camp.reward).notes;
+        auto &notes =
+            open_quest(camp.contractor, QuestKind::Bounty, camp.party, Accepted, camp.reward).notes;
         // The contractor can be away from both the market and the camp when control changes.
         bool const fighting = notes.back().stage == Accepted || notes.back().stage == Raided;
         if (defenders(*this, parties_.at(camp.party))) {
@@ -123,21 +174,20 @@ void GameWorld::update_journal()
     WorldCollision collision{continent_, trees_, ore_nodes_, &terrain_};
     for (auto const &market : campaign_->markets) {
         if (market.owner) {
-            auto &farm = open_quest(market.owner, QuestKind::Farm, market.vendor, 0);
+            auto &farm = open_quest(market.owner, QuestKind::Farm, market.vendor, Purchased);
             if (market.fields > 1 && !farm.closed())
                 farm.notes.push_back({Expanded, local_hour_});
         }
         auto const &vendor = character({market.vendor});
+        if (!vendor.bag().quantity_of(game::grain.keyid))
+            continue;
         for (auto const &[id, player] : players_) {
             auto const &actor = *player.character;
             if (market_access(actor, vendor, collision) != ActionResult::Done)
                 continue;
-            auto const owner = actor.id().value;
-            if (!vendor.bag().quantity_of(game::grain.keyid))
-                open_quest(owner, QuestKind::Delivery, market.vendor, market.delivery_fee());
-            else if (auto *quest =
-                         campaign_->latest_quest(owner, QuestKind::Delivery, market.vendor);
-                     quest && !quest->closed())
+            if (auto *quest =
+                    campaign_->latest_quest(actor.id().value, QuestKind::Delivery, market.vendor);
+                quest && !quest->closed())
                 quest->notes.push_back({Restocked, local_hour_});
         }
     }
@@ -411,7 +461,8 @@ ActionResult GameWorld::deliver(Character &actor, Character &vendor, Holding con
     auto result =
         purchase(vendor, actor, market.delivery_fee(), &game::grain, Holding::delivery_quantity);
     if (result == ServiceResult::Done) {
-        open_quest(actor.id().value, QuestKind::Delivery, market.vendor, market.delivery_fee())
+        open_quest(actor.id().value, QuestKind::Delivery, market.vendor, QuestStage::Shortage,
+                   market.delivery_fee())
             .notes.push_back({QuestStage::Delivered, local_hour_});
         campaign_->remember(vendor.id().value, actor.id().value).trust += 3;
         ++actor.renown_;
@@ -542,8 +593,8 @@ ActionResult GameWorld::apply_bounty(Character &actor, Character const &issuer,
             return Busy;
         camp->contractor = actor.id().value;
         camp->reward = offer.reward;
-        open_quest(camp->contractor, QuestKind::Bounty, camp->party, camp->reward).issuer =
-            issuer.id().value;
+        open_quest(camp->contractor, QuestKind::Bounty, camp->party, QuestStage::Accepted,
+                   camp->reward, issuer.id().value);
         return Done;
     }
     if (!view.accepted || view.defenders || camp->ruler != actor.party()->keyid())
@@ -563,14 +614,18 @@ ActionResult GameWorld::apply_bounty(Character &actor, Character const &issuer,
     return Done;
 }
 
-void GameWorld::discuss_bounties(Dialog &dialog, WorldCollision const &collision)
+void GameWorld::discuss_market(Dialog &dialog, WorldCollision const &collision)
 {
     auto const &actor = *dialog.talker();
     auto const &issuer = *dialog.target();
     auto const &state = *campaign_;
-    if (!state.market(issuer.id().value) ||
-        market_access(actor, issuer, collision) != ActionResult::Done)
+    auto const *market = state.market(issuer.id().value);
+    if (!market || market_access(actor, issuer, collision) != ActionResult::Done)
         return;
+    auto const fee = market->delivery_offer(issuer.bag().quantity_of(game::grain.keyid),
+                                            issuer.bag().quantity_of(game::moneta.keyid));
+    if (fee && dialog.speaker() == &issuer && dialog.respondent() == &actor)
+        dialog.offer_delivery({Holding::delivery_quantity, fee});
     std::vector<DialogBounty> offers;
     for (auto const &camp : state.camps) {
         auto const view = outpost_view(actor, camp);
@@ -634,8 +689,8 @@ CampaignView GameWorld::campaign_view(Character const &actor,
                 market.expand = true;
                 market.harvest = m.harvest;
             }
-            if (!vendor.bag().quantity_of(game::grain.keyid))
-                market.delivery = m.delivery_fee();
+            market.delivery = m.delivery_offer(vendor.bag().quantity_of(game::grain.keyid),
+                                               vendor.bag().quantity_of(game::moneta.keyid));
         }
         else if (!market.sign || !market.sign->open)
             continue;

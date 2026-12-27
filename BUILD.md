@@ -75,8 +75,8 @@ resources; run `git lfs pull` before building or running the game. See
 [resource versioning](docs/technical-design/resources.md#资源版本管理git-lfs) for the tracking policy.
 Runtime resources are grouped under `models/`, `textures/`, and `fonts/`.
 Unreferenced local resources live under `runtime/client/assets/unused/`, which Git ignores.
-The prepared Rumble variant and atlas are included. After changing `models/rumble/source.glb`,
-run `python scripts/prepare-rumble.py` and commit the updated generated assets together.
+After editing a character GLB, [regenerate and check its animation metadata](docs/technical-design/resources.md#模型资源与实例)
+and commit the updated `.glb.clips` file with the model.
 
 `make` defaults to `PLATFORM=linux-x86_64`, `BUILD_TYPE=Release`, and `JOBS=8`.
 It installs dependencies and configures CMake when preparing a build tree, then

@@ -23,18 +23,11 @@ void Environment::update(double hour, double simulation_seconds, glm::vec3 posit
     auto const angle = (hour - 6.0) * std::numbers::pi / 12.0;
     auto const altitude = static_cast<float>(std::sin(angle));
     sun.parameters.direction = glm::vec3{-static_cast<float>(std::cos(angle)), -altitude, 0.0F};
-    auto light = definition_.daylight;
-    for (auto const &zone : definition_.zones) {
-        auto const weight = zone.weight(position);
-        light.color = glm::mix(light.color, zone.daylight.color, weight);
-        light.intensity = glm::mix(light.intensity, zone.daylight.intensity, weight);
-        light.sky_radiance = glm::mix(light.sky_radiance, zone.daylight.sky_radiance, weight);
-    }
     torch_strength_ = 1.F - glm::smoothstep(-0.05F, 0.15F, altitude);
-    if (altitude < 0) {
-        light = definition_.moonlight;
+    bool const night = altitude < 0;
+    auto const &light = night ? definition_.moonlight : definition_.daylight;
+    if (night)
         sun.parameters.direction = -sun.parameters.direction;
-    }
     bool const directional = sun.enabled;
     sun.parameters.color = light.color;
     sun.parameters.intensity = light.intensity * std::abs(altitude);
@@ -49,16 +42,16 @@ void Environment::update(double hour, double simulation_seconds, glm::vec3 posit
     scene.set_sky(
         scene::Sky{.color = sky.night + sky.day * rise + sky.twilight * (0.55F * twilight),
                    .elapsed_seconds = static_cast<float>(simulation_seconds)});
-    scene.set_fog(fog_.enabled ? std::optional{scene::DistanceFog{
-                                     .radiance = fog_.radiance * std::max(altitude, 0.F),
-                                     .start = fog_.start,
-                                     .end = fog_.end}}
-                               : std::nullopt);
+    auto const sun_height = std::max(altitude, 0.F);
+    scene.set_fog(fog_.enabled
+                      ? std::optional{scene::DistanceFog{.radiance = fog_.radiance * sun_height,
+                                                         .start = fog_.start,
+                                                         .end = fog_.end}}
+                      : std::nullopt);
     scene.set_diffuse_gi(scene::DiffuseGi{
         .center = position + glm::vec3{0, 6, 0},
-        .sky_radiance = directional
-                            ? definition_.moonlight.sky_radiance * (1.F - rise) +
-                                  (altitude > 0 ? light.sky_radiance * altitude : glm::vec3{0})
-                            : glm::vec3{0}});
+        .sky_radiance = directional ? definition_.moonlight.sky_radiance * (1.F - rise) +
+                                          definition_.daylight.sky_radiance * sun_height
+                                    : glm::vec3{0}});
 }
 } // namespace lc1

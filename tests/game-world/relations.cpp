@@ -233,6 +233,45 @@ void battle_scheduling()
           "attackers actually reach the defending party");
 }
 
+void ai_directional_guard()
+{
+    using namespace lc1;
+    TestSaveSlot slot{game::sword.keyid};
+    auto data = Save{slot.directory()}.data();
+    data.session.example = 0;
+    data.session.relations.value().duels = {{1, 100025}};
+    for (auto &c : data.characters) {
+        c.companion_order = CompanionOrder::None;
+        if (c.keyid == 100025) {
+            c.z = 63;
+            c.body_yaw = 180;
+            c.level = 4;
+            c.main_hand = game::sword.keyid;
+            c.equipment.clear();
+            c.attack_recovery = .3F;
+        }
+    }
+    Save::write(slot.directory(), data);
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    auto const &defender = world.character({100025});
+    PlayerControls input{.view = {.look_delta = {-4, 0}, .mouse_enabled = true},
+                         .swing_weapon = true,
+                         .hold_attack = true};
+    world.update(.05F, {{PlayerId{1}, input}});
+    world.update(.05F, {});
+    auto const snapshot = capture_world(world);
+    check(snapshot.character(defender.id()).guard == GuardDirection::Right,
+          "a duelist outside a formation publishes the matching guard");
+    input.view.look_delta = {};
+    input.swing_weapon = input.hold_attack = false;
+    input.release_attack = true;
+    world.update(.2F, {{PlayerId{1}, input}});
+    check(!defender.hit_sequence() && !world.relations().duels.empty(),
+          "the AI guard prevents first blood when the player releases the cut");
+    world.update(.1F, {});
+    check(!defender.guard(), "the duelist lowers its guard when the cut is over");
+}
+
 void counter_checkpoint()
 {
     using namespace lc1;

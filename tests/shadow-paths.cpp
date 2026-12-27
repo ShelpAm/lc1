@@ -350,6 +350,10 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
              .indices = face,
              .influences = std::vector<lc1::scene::VertexInfluences>(
                  dense_patch.size(), {.joints = {0, 1, 0, 0}, .weights = {0.5F, 0.5F, 0, 0}})});
+    // Distinct influences across workgroups catch wrong strides and skipped weight lanes.
+    dense_skins.front().influences[128] = {.joints = {1, 0, 0, 1},
+                                           .weights = {0.125F, 0.25F, 0.125F, 0.5F}};
+    dense_skins.front().influences.back() = {.joints = {1, 1, 1, 0}, .weights = {0, 0, 0, 1}};
     lc1::scene::GpuModel dense_model{
         device,
         lc1::scene::ModelDefinition::Source{

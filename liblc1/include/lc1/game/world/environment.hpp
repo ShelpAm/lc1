@@ -2,6 +2,7 @@
 
 #include "lc1/scene/lights/light.hpp"
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -30,7 +31,6 @@ struct EnvironmentZone {
     glm::vec2 center;
     float inner_radius;
     float outer_radius;
-    Daylight daylight;
 
     float weight(glm::vec3 position) const;
 };
@@ -42,6 +42,12 @@ struct SoundEmitterDefinition {
     float gain;
     float reference_distance;
     std::size_t zone;
+};
+
+struct AlarmSound {
+    std::string clip;
+    float gain;
+    float reference_distance;
 };
 
 enum class StationaryEffect { Furnace, Smoke };
@@ -68,6 +74,7 @@ struct EnvironmentDefinition {
 
     Daylight moonlight{};
     std::vector<std::string> wall_torches{};
+    std::optional<AlarmSound> alarm{};
 
     static EnvironmentDefinition load(std::filesystem::path const &path,
                                       Continent const &continent);

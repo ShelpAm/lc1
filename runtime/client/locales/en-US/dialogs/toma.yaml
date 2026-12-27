@@ -4,12 +4,14 @@ hello:
     stitches: Who patched it?
     road: How's the road on your grain run?
     bye: Lucky you.
+    land: Who do I talk to about buying a field?
 morning:
   text: I bring grain at eight. Someone always beats me here.
   choices:
     stitches: Who's up that early?
     road: Any word from the stall?
     bye: I'll look in tomorrow morning.
+    land: Any fields for sale around here?
 stitches:
   text: Wish I knew. Every tear gets mended overnight, with a little fish stitched over it.
   choices:
@@ -29,3 +31,7 @@ road:
   choices:
     back: Let me see that sack again.
     bye: I'll let you work.
+land:
+  text: Rosa said she still had a deed a few days back. Ask her at the grain stall. You'll need wood if you want to clear another field.
+  choices:
+    bye: Thanks, I'll ask her.

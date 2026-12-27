@@ -117,6 +117,8 @@ add_slang_shaders(shaders
     spatial-shadows.slang
     text.slang
     particles.slang
+    fire.slang
+    fire-flow.slang
     bloom.slang
 )
 

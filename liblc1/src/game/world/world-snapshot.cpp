@@ -48,6 +48,22 @@ CharacterSnapshot const &WorldSnapshot::player(PlayerId id) const
     return character(players.at(id).character_id);
 }
 
+DefenseState const *WorldSnapshot::nearest_defense(glm::vec3 observer) const
+{
+    DefenseState const *nearest = nullptr;
+    float distance = 350.F;
+    for (auto const &defense : defenses) {
+        if (defense.phase == DefensePhase::Quiet)
+            continue;
+        auto const d = glm::length(glm::vec2{observer.x - defense.x, observer.z - defense.z});
+        if (d <= distance) {
+            nearest = &defense;
+            distance = d;
+        }
+    }
+    return nearest;
+}
+
 CharacterSnapshot &WorldSnapshot::local_player(PlayerId id)
 {
     auto const key = players.at(id).character_id.value;
@@ -147,6 +163,20 @@ WorldSnapshot interpolate_world(WorldSnapshot const &previous, WorldSnapshot con
         // the shortest arc; relative look angles have bounded, non-wrapping ranges.
         pose.world_transform.rotation.y =
             from.body_yaw() + std::remainder(to.body_yaw() - from.body_yaw(), 360.0F) * alpha;
+        // A turn must rotate the stride and the body on the same render frame.
+        // Interpolate speed even on a sharp reversal. Let the gait shorten through
+        // the switch instead of sweeping the legs through a sideways stride.
+        auto const v0 = prior->horizontal_velocity;
+        auto const v1 = character.horizontal_velocity;
+        if (prior->moving && character.moving && v0 != v1) {
+            float const speed = std::lerp(glm::length(v0), glm::length(v1), alpha);
+            float angle = std::atan2(v1.y, v1.x);
+            if (auto const dot = glm::dot(v0, v1); dot > 0) {
+                float const turn = std::atan2(v0.x * v1.y - v0.y * v1.x, dot);
+                angle -= (1 - alpha) * turn;
+            }
+            character.horizontal_velocity = speed * glm::vec2{std::cos(angle), std::sin(angle)};
+        }
         pose.relative_look_yaw = glm::mix(from.look_yaw(), to.look_yaw(), alpha);
         pose.relative_look_pitch = glm::mix(from.look_pitch(), to.look_pitch(), alpha);
         pose.body.height = glm::mix(from.body.height, to.body.height, alpha);
@@ -190,6 +220,7 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate, WorldSnapsh
     for (auto const &[id, faction] : world.factions())
         snapshot.factions.emplace(id, faction->name());
     snapshot.sites = world.construction_.sites;
+    snapshot.defenses = world.construction_.defenses.value();
     snapshot.trees.assign(world.trees().begin(), world.trees().end());
     snapshot.ore_nodes.assign(world.ore_nodes().begin(), world.ore_nodes().end());
     snapshot.arrows.assign(world.arrows().begin(), world.arrows().end());
@@ -283,15 +314,18 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate, WorldSnapsh
             auto const *dialog = world.dialogs().find(*character);
             if (dialog && dialog->speaker() == character) {
                 speech = dialog->line(world.dialogs().dialog_id(*character));
-                if (world.southfield_ && dialog->bulletin() != Bulletin::None)
+                auto const topic = dialog->bulletin();
+                if (world.southfield_ && (topic == Bulletin::News || topic == Bulletin::Jobs))
                     speech->details.emplace_back(
-                        world.bulletin(dialog->bulletin(), *character, *dialog->talker()));
+                        world.bulletin(topic, *character, *dialog->talker()));
             }
+            auto const velocity = character->velocity();
             CharacterSnapshot view{
                 .keyid = id,
                 .name = character->name(),
                 .faction = world.faction(character->faction()).name(),
                 .pose = *character,
+                .base_body = character->body(),
                 .model = character->shared_model_config(),
                 .attack_sequence = character->melee().sequence(),
                 .nod_sequence = character->nod_sequence(),
@@ -303,7 +337,7 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate, WorldSnapsh
                 .attack_direction = character->melee().direction(),
                 .attack_phase = character->melee().phase(),
                 .preparing_attack = character->preparing_attack(),
-                .guarding = character->guarding(),
+                .guard = character->guard(),
                 .bow_draw = character->archery().draw(),
                 .bow_aim = character->archery().aim(),
                 .stamina = character->stamina().current(),
@@ -315,7 +349,7 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate, WorldSnapsh
                 .point_direction = character->point_direction(),
                 .running = character->running(),
                 .moving = character->moving(),
-                .horizontal_speed = character->horizontal_speed(),
+                .horizontal_velocity = {velocity.x, velocity.z},
                 .crouch_amount = character->posture().crouch(),
                 .prone_amount = character->posture().prone(),
                 .reaction_time = character->reaction_time(),
@@ -399,8 +433,11 @@ WorldSnapshot capture_world(GameWorld const &world, float time_rate, WorldSnapsh
         }
         if (player.pruning)
             view.pruning_progress = player.pruning->elapsed / Tree::prune_duration;
-        if (player.interaction_target)
+        if (player.interaction_target) {
             view.interaction_target = player.interaction_target->id();
+            if (!world.dialogs().find(*player.interaction_target))
+                view.greeting = player.greeting;
+        }
         if (auto const *dialog = world.dialogs().find(actor)) {
             view.dialog = DialogSnapshot{.speaker = dialog->speaker()->id(), .responses = {}};
             if (dialog->respondent() == &actor) {

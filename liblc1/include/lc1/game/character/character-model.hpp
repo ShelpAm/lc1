@@ -5,6 +5,7 @@
 #include "lc1/scene/model-state.hpp"
 
 #include <array>
+#include <filesystem>
 #include <string_view>
 
 namespace lc1 {
@@ -12,11 +13,34 @@ namespace lc1 {
 struct CharacterBody;
 
 // Layer over the sampled pose. Restore the saved locals before sampling the next frame.
+// Body-space travel (+X right, -Z forward), metres per gait cycle and crouch drop.
+void apply_gait_pose(scene::ModelState &pose, glm::vec2 direction, float stride, float drop,
+                     std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved,
+                     bool roll_feet = false);
+
+// Store the leading foot in model space. A stationary character can keep a
+// staggered stance without changing the authoritative position.
+struct GaitStop {
+    bool left;
+    glm::vec2 ankle;
+    glm::vec2 direction;
+};
+
+std::optional<GaitStop> plan_gait_stop(scene::ModelState const &pose, glm::vec2 direction);
+
+// Travel is displacement since leaving Idle. On release, hold the leading
+// foot until the trailing leg has stepped in.
+void blend_gait(scene::ModelState &pose, std::span<scene::NodeTransform const> previous,
+                float progress, std::optional<glm::vec2> travel,
+                std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved,
+                std::optional<GaitStop> stop = {});
 void apply_archery(scene::ModelState &pose, float draw, float release, glm::vec3 aim,
                    std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved);
 void apply_punch(scene::ModelState &pose, AttackDirection direction, float phase,
                  std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved);
-void apply_guard(scene::ModelState &pose, float weight,
+void apply_sword_strike(scene::ModelState &pose, AttackDirection direction, float phase,
+                        std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved);
+void apply_guard(scene::ModelState &pose, glm::vec2 axis, float weight,
                  std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved);
 
 // Per-instance Remiel presentation state; does not affect gameplay or shared clips.
@@ -40,7 +64,6 @@ class RemielMotion {
     std::vector<Spring> springs_;
     std::vector<scene::NodeTransform> base_pose_;
     std::vector<scene::NodeTransform> displayed_pose_;
-    std::optional<std::size_t> head_;
     std::optional<std::size_t> torso_;
     std::vector<std::pair<std::size_t, glm::vec3>> pointing_pose_;
     std::vector<std::pair<std::size_t, std::size_t>> pointing_chain_;
@@ -51,7 +74,9 @@ class RemielMotion {
 // Remiel lower-body vertical stretch; call on the current unmodified animation pose.
 void apply_remiel_leg_height(scene::ModelState &pose, float scale, float prone_amount);
 // CPU-only placeholder content, shared by the game and rendering tests.
-scene::ModelDefinition::Source make_resident_model(std::string_view role);
+scene::AnimationClip breathing_idle(std::size_t torso);
+scene::ModelDefinition::Source make_resident_model(std::string_view role,
+                                                   std::filesystem::path const &asset_root);
 scene::ModelDefinition::Source make_character_model(CharacterBody const &body);
 scene::ModelDefinition::Source make_flashlight_model();
 scene::ModelDefinition::Source make_torch_model();

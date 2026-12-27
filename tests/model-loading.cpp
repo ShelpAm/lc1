@@ -5,9 +5,11 @@
 
 #include <tiny_gltf.h>
 
+#include <algorithm>
 #include <bit>
 #include <chrono>
 #include <filesystem>
+#include <initializer_list>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -363,6 +365,51 @@ void skinning()
     lc1::scene::ModelState other{model.definition()};
     check(other.skin_vertices(binding)[0].position == rest[0].position,
           "skin instances are independent");
+
+    // Both scenes share the animated hierarchy and joints. Only the garment
+    // (two primitives) and the skin beneath it (one primitive) are exclusive.
+    auto layers = source;
+    layers.meshes.emplace_back(source.meshes.front())
+        .primitives.push_back(source.meshes.front().primitives.front());
+    layers.meshes.push_back(source.meshes.front());
+    auto &garment = layers.nodes.emplace_back(source.nodes.front());
+    garment.name = "garment";
+    garment.mesh = 1;
+    auto &patch = layers.nodes.emplace_back(source.nodes.front());
+    patch.name = "patch";
+    patch.mesh = 2;
+    layers.scenes[0].nodes = {1, 3};
+    layers.scenes.emplace_back().nodes = {4, 1};
+    auto const ordinary = lc1::scene::ModelDefinition::load_from_file(fixture.write(layers, true));
+    check(!ordinary.definition().find_node("patch"),
+          "an unrelated scene must not add nodes to the default hierarchy");
+    layers.scenes[0].extras =
+        tinygltf::Value{tinygltf::Value::Object{{"lc1_alternate_scene", tinygltf::Value{1}}}};
+    auto const layered = lc1::scene::ModelDefinition::load_from_file(fixture.write(layers, true));
+    lc1::scene::ModelState first{layered.definition()}, second_pose{layered.definition()};
+    auto const shows = [](lc1::scene::ModelState const &state,
+                          std::initializer_list<std::size_t> expected) {
+        return std::ranges::is_permutation(state.mesh_placements(), expected, {},
+                                           &lc1::scene::MeshPlacement::mesh);
+    };
+    first.play_animation(0, false, 0.5F);
+    auto const animated = first.model_matrices();
+    check(shows(first, {0, 1, 2}), "the default layer shows both garment primitives");
+    first.use_alternate_layer = true;
+    check(shows(first, {0, 3}) && shows(second_pose, {0, 1, 2}),
+          "only the selected instance replaces the garment and keeps the shared mesh");
+    check(first.model_matrices() == animated, "switching layers preserves the animated pose");
+    auto const patch_skin = std::ranges::find_if(
+        layered.skins(), [&](auto const &mesh) { return first.mesh_index(mesh.node) == 3; });
+    first.set_local_transform(*layered.definition().find_node("joint"), transform);
+    check(patch_skin != layered.skins().end(), "the alternate surface has a skin binding");
+    auto const patch_world = first.node_world_matrix(patch_skin->node) *
+                             glm::vec4{first.skin_vertices(*patch_skin)[2].position, 1};
+    check(near(glm::vec3{patch_world}, {2, 1, 0}),
+          "the alternate surface deforms with the shared joint");
+    first.use_alternate_layer = false;
+    check(shows(first, {0, 1, 2}), "switching back hides the patch and restores the garment");
+
     // Mesh placement is inverted out of the palette, including animation on that node.
     auto const mesh_node = binding.node;
     transform = pose.local_transforms()[mesh_node];

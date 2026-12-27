@@ -6,6 +6,7 @@
 // blended or gamma encoded: both intermediate images stay in HDR until tone mapping.
 
 #include "cloud-data.slang"
+#include "scene-depth.slang"
 
 struct CloudInputs {
     uint data;
@@ -165,14 +166,6 @@ bool intersect_layer(float3 origin, float3 direction, float bottom, float top, f
     enter = max(near_plane, 0.0);
     leave = min(far_plane, max_distance);
     return leave > enter;
-}
-
-float nearest_depth(Texture2DMS<float> scene_depth, int2 pixel, uint sample_count)
-{
-    float depth = 1.0;
-    for (uint i = 0; i < max(sample_count, 1u); ++i)
-        depth = min(depth, scene_depth.Load(pixel, int(i)));
-    return depth;
 }
 
 float4 march_clouds(CloudInputs inputs, CloudData data, float2 pixel, float3 ray_direction,

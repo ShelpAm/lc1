@@ -8,6 +8,7 @@
 #include "lc1/game/resources/catalog.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <utility>
 
 namespace lc1 {
@@ -25,6 +26,20 @@ CharacterIntent AiCharacterController::decide(float delta_seconds)
     auto const &actor = character();
     if (actor.reacting_to_hit())
         return {};
+    auto const *duty = context_->collision() ? context_->guard_duty(actor.id()) : nullptr;
+    if (duty && (duty->tower || duty->withdraw)) {
+        if (duty->tower && duty->target.value && actor.loadout().ranged()) {
+            auto const &target = context_->character(duty->target);
+            if (auto shot = aim_bow(target, *actor.loadout().main_hand(), false)) {
+                shot->move = {};
+                shot->engaged = true;
+                return *shot;
+            }
+        }
+        auto intent = duty->intent;
+        steer_around(intent, intent.remaining_distance.value_or(0.F));
+        return intent;
+    }
     auto const *directive = context_->order(actor.id());
     auto const plan = context_->collision() ? combat(delta_seconds, directive) : CombatPlan{};
     CharacterIntent intent;
@@ -35,18 +50,30 @@ CharacterIntent AiCharacterController::decide(float delta_seconds)
             (dialog->talker() == &actor ? dialog->target() : dialog->talker())->position() -
             actor.position();
     }
-    else if (!order_)
+    else if (duty) {
+        intent = duty->intent;
+        steer_around(intent, intent.remaining_distance.value_or(0.F));
+    }
+    else if (!order_) {
         intent = decide_behavior(delta_seconds);
+        if (context_->collision() && !intent.body_direction && !intent.body_yaw &&
+            intent.move == glm::vec2{})
+            if (auto const *listener = context_->greeting_listener(actor))
+                intent.body_direction = listener->position() - actor.position();
+    }
     else if (*order_ == CompanionOrder::Follow || *order_ == CompanionOrder::Wait) {
         intent = companion_update(delta_seconds, actor, directive);
-        if (*order_ == CompanionOrder::Follow && intent.remaining_distance)
-            steer_around(intent, *intent.remaining_distance, plan.in_formation);
+        if (*order_ == CompanionOrder::Follow)
+            steer_around(intent,
+                         intent.remaining_distance.value_or(std::numeric_limits<float>::infinity()),
+                         directive != nullptr);
     }
     intent.engaged = plan.action.has_value();
     intent.in_formation = plan.in_formation;
     intent.pressure = plan.pressure;
-    intent.guard = intent.in_formation && directive->goal.guard &&
-                   actor.loadout().slots().contains(EquipmentType::Shield);
+    if (!intent.guard && intent.in_formation && directive->goal.guard &&
+        actor.loadout().slots().contains(EquipmentType::Shield))
+        intent.guard = GuardDirection::High;
     intent.equip_weapon = plan.equip;
     return intent;
 }
@@ -76,7 +103,7 @@ void AiCharacterController::steer_around(CharacterIntent &intent, float distance
     auto const body = actor.collision_body();
     auto const forward = glm::normalize(intent.move);
     auto const lateral = glm::vec2{-forward.y, forward.x};
-    // Close ranks must not treat the next marching soldier as a stationary obstacle.
+    // This includes unformed groups. A long probe treats a marching neighbour as a wall.
     auto const lookahead = std::min(distance, in_formation ? body.half_width * 1.5F
                                                            : std::max(1.2F, body.half_width * 4));
     auto clear = [&](WorldCollision const &scene, glm::vec2 direction) {
@@ -85,7 +112,8 @@ void AiCharacterController::steer_around(CharacterIntent &intent, float distance
         return glm::distance(glm::vec2{end.x - start.x, end.z - start.z}, step) < .005F;
     };
     // Waypoints can lead up stairs. Only detour from their line when a body blocks it.
-    if (clear(*collision, forward) || (autonomous() && !clear(*context_->collision(), forward))) {
+    if (clear(*collision, forward) || ((autonomous() || context_->guard_duty(actor.id())) &&
+                                       !clear(*context_->collision(), forward))) {
         passing_side_ = 0;
         return;
     }
@@ -99,7 +127,8 @@ void AiCharacterController::steer_around(CharacterIntent &intent, float distance
                 continue;
             passing_side_ = side;
             intent.move = direction * glm::length(intent.move);
-            intent.body_direction = glm::vec3{direction.x, 0, direction.y};
+            if (intent.face_movement)
+                intent.body_direction = glm::vec3{direction.x, 0, direction.y};
             return;
         }
     }
@@ -141,7 +170,7 @@ CharacterIntent AiCharacterController::companion_update(float delta_seconds,
             return intent;
         }
     }
-    if (*order_ == CompanionOrder::Wait)
+    if (*order_ == CompanionOrder::Wait || character.walk_speed() <= 0)
         return intent;
 
     float stop_distance = std::max(character.companion_stop_distance(),
@@ -161,7 +190,7 @@ CharacterIntent AiCharacterController::companion_update(float delta_seconds,
         // Neighbours correct their spacing simultaneously. Once at rest, wait
         // for a meaningful correction before starting another stride.
         if (glm::length(direction) <= (character.moving() ? .1F : .25F))
-            return intent;
+            direction = {};
         stop_distance = .05F;
     }
     else if (goal) {
@@ -180,28 +209,71 @@ CharacterIntent AiCharacterController::companion_update(float delta_seconds,
         }
         intent.crouch = goal->kneel && glm::length(direction) < stop_distance + .1F;
     }
+    auto const reference =
+        goal ? goal->velocity : glm::vec2{leader->velocity().x, leader->velocity().z};
     float const distance = glm::length(direction);
-    if (distance <= stop_distance || character.walk_speed() <= 0.0F)
+    float const gap = std::max(0.F, distance - stop_distance);
+    // A small step inside the group should not set every resting companion in motion.
+    if (!goal && gap == 0 && !character.moving() &&
+        (!directive || directive->goal.velocity == glm::vec2{}))
         return intent;
-
-    auto const heading = direction / distance;
-    // Facing the leader is a character intent; Character advances the turn with elapsed time.
-    // The movement below is limited to the remaining gap.
-    intent.body_direction = heading;
-    if (delta_seconds <= 0.0F)
-        return intent;
-
-    float const gap = distance - stop_distance;
-    intent.remaining_distance = gap;
-    // Separate the run and walk thresholds to avoid changing gait every tick.
-    if (gap > (character.running() ? 1.F : 3.F))
-        intent.gait = goal ? goal->gait : Gait::Run;
-    float const speed = intent.gait == Gait::Sprint ? character.sprint_speed()
-                        : intent.gait == Gait::Run  ? character.run_speed()
-                                                    : character.walk_speed();
-    float const scale = std::min(1.F, gap / speed / delta_seconds);
-    intent.move = glm::vec2{heading.x, heading.z} * scale;
-    intent.face_movement = true;
+    bool const following =
+        !goal || (directive->group->order == FormationOrder::Follow && !directive->group->routing);
+    // A straggler can turn and run back. Close to the group, even a local detour or
+    // a final step into position must preserve the front (including shield facing).
+    bool const catching_up = character.horizontal_speed() > character.run_speed() + .25F;
+    bool const hold_front =
+        following && (gap <= (catching_up ? 1.F : 3.F) ||
+                      (goal && directive->group->shape == FormationShape::ShieldWall));
+    if (hold_front && !goal)
+        intent.body_direction =
+            leader->moving() ? leader->body_heading() : character.body_heading();
+    auto const gait = goal ? goal->gait : Gait::Run;
+    if (reference != glm::vec2{} && delta_seconds > 0) {
+        // Follow the moving reference even inside the arrival radius. Only the offset needs
+        // correcting. Braking for a stationary destination here would keep opening a gap.
+        auto desired = reference;
+        if (gap > 0) {
+            constexpr float correction_seconds = .6F;
+            desired += glm::vec2{direction.x, direction.z} *
+                       (gap / distance / std::max(delta_seconds, correction_seconds));
+        }
+        float const speed = glm::length(desired);
+        if (speed == 0)
+            return intent;
+        float limit = character.walk_speed();
+        if (gait != Gait::Walk && speed > limit) {
+            intent.gait = Gait::Run;
+            limit = character.run_speed();
+            // Allow normal acceleration lag without spending stamina on every small correction.
+            if (speed > limit && !character.stamina().exhausted() &&
+                (gap > (catching_up ? .35F : 1.F) || glm::length(reference) > limit + .25F)) {
+                intent.gait = Gait::Sprint;
+                limit = character.sprint_speed();
+            }
+        }
+        intent.move = desired / std::max(speed, limit);
+        if (!hold_front)
+            intent.body_direction = glm::vec3{desired.x, 0, desired.y};
+    }
+    else {
+        if (gap <= 0)
+            return intent;
+        auto const heading = direction / distance;
+        if (!hold_front)
+            intent.body_direction = heading;
+        if (delta_seconds <= 0)
+            return intent;
+        intent.remaining_distance = gap;
+        // Finish ordinary moves at a walk. Charges and routs keep their urgency until braking.
+        if (gait == Gait::Sprint || gap > (character.running() ? 1.F : 3.F))
+            intent.gait = gait;
+        float const speed = intent.gait == Gait::Sprint ? character.sprint_speed()
+                            : intent.gait == Gait::Run  ? character.run_speed()
+                                                        : character.walk_speed();
+        intent.move = glm::vec2{heading.x, heading.z} * std::min(1.F, gap / speed / delta_seconds);
+    }
+    intent.face_movement = !hold_front;
     return intent;
 }
 

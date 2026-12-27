@@ -579,6 +579,15 @@ void unformed_follow()
     send({.action = Assign, .number = 1, .members = {100025, 100026}});
     auto const &group = party->formations().front();
     check(group.shape == FormationShape::Unformed, "new groups start without ranks");
+    PlayerControls const step{
+        .view = {.keyboard_enabled = true}, .movement = {0, -1}, .gait = Gait::Walk};
+    auto const start = leader.position();
+    for (int i = 0; i < 10; ++i) {
+        world.update(.02F, {{player, step}});
+        check(!left.moving() && !right.moving(), "a short step inside the group leaves it at rest");
+    }
+    check(leader.position() != start, "the leader can step between the two companions");
+    world.update(.02F, {{player, {}}});
     leader.set_body_yaw(180);
     leader.move(world.continent(), {0, 0, .8F});
     for (int i = 0; i < 60; ++i)
@@ -623,6 +632,263 @@ void unformed_follow()
         world.update(.02F, {});
         check(left.position().x < 0 && right.position().x > 0,
               "reversing facing at the destination does not make unformed soldiers trade places");
+    }
+}
+
+void follow_pace()
+{
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.example = 0;
+    // At identical Run speeds a follower cannot make up lost ground by running alone.
+    for (auto &c : data.characters) {
+        if (c.keyid == 1 || c.keyid == 2) {
+            c.x = c.keyid == 1 ? 0.F : -4.F;
+            c.z = 48;
+            c.base_walk_speed = 1.25F;
+            c.run_speed_bonus = 1.75F;
+        }
+    }
+    Save::write(slot.directory(), data);
+    SimulationSettings settings;
+    settings.character.companion_stop_distance = 2.F;
+    settings.character.sprint_seconds = 5.F;
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures, {}, settings};
+    constexpr PlayerId player{1};
+    auto const &leader = world.player(player);
+    auto &soldier = world.character(CharacterId{2});
+    world.update(0, {{player,
+                      {.formation_orders = {
+                           {.action = FormationAction::Assign, .number = 1, .members = {2}}}}}});
+    PlayerControls const run{
+        .view = {.keyboard_enabled = true}, .movement = {1, 0}, .gait = Gait::Run};
+    auto const gap = [&] { return leader.position().x - soldier.position().x; };
+    for (int i = 0; i < 50; ++i)
+        world.update(.02F, {{player, run}});
+    check(leader.running() && soldier.running(), "followers start running before falling behind");
+
+    auto const cruising_gap = gap();
+    soldier.move(world.continent(), {-6, 0, 0});
+    bool sprinted = false;
+    for (int i = 0; i < 300; ++i) {
+        world.update(.02F, {{player, run}});
+        sprinted |= soldier.horizontal_speed() > soldier.run_speed() + .1F &&
+                    soldier.stamina().current() < 1.F;
+    }
+    check(sprinted && gap() < cruising_gap + 1.F,
+          "a delayed follower spends stamina to rejoin a running leader");
+    for (int i = 0; i < 100; ++i) {
+        auto const stamina = soldier.stamina().current();
+        world.update(.02F, {{player, run}});
+        check(soldier.stamina().current() >= stamina && soldier.running() &&
+                  std::abs(soldier.horizontal_speed() - leader.horizontal_speed()) < .15F,
+              "the follower matches the leader without spending more stamina once back in place");
+    }
+    for (int i = 0; i < 100; ++i)
+        world.update(.02F, {{player, {}}});
+    for (int i = 0; i < 50; ++i) {
+        world.update(.02F, {});
+        check(!soldier.moving() && gap() >= soldier.companion_stop_distance(),
+              "the follower stays at rest with room behind the stopped leader");
+    }
+}
+
+void follow_facing()
+{
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.example = 0;
+    // Leave room for the leader to reverse without triggering the companion's sidestep.
+    SimulationSettings settings;
+    settings.character.companion_stop_distance = 3.F;
+    for (auto &c : data.characters) {
+        if (c.keyid == 1 || c.keyid == 2) {
+            c.x = 0;
+            c.z = c.keyid == 1 ? 52.F : 55.F;
+        }
+    }
+    Save::write(slot.directory(), data);
+    using enum FormationShape;
+    using enum FormationAction;
+    for (auto mode : {ViewMode::FirstPerson, ViewMode::ThirdPerson}) {
+        for (auto shape : {Unformed, Line, ShieldWall}) {
+            GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures, {}, settings};
+            constexpr PlayerId player{1};
+            auto const &leader = world.player(player);
+            auto const &soldier = world.character(CharacterId{2});
+            world.update(
+                0, {{player,
+                     {.formation_orders = {{.action = Assign, .number = 1, .members = {2}},
+                                           {.action = Shape, .number = 1, .shape = shape}}}}});
+            PlayerControls controls{
+                .view = {.keyboard_enabled = true, .mouse_enabled = true, .mode = mode},
+                .gait = Gait::Walk};
+            auto drive = [&](glm::vec2 movement, int ticks) {
+                controls.movement = movement;
+                for (int i = 0; i < ticks; ++i) {
+                    world.update(.02F, {{player, controls}});
+                    if (movement.y <= 0)
+                        check(soldier.body_heading().z < 0,
+                              "backpedalling, strafing and looking around never reverse the front");
+                }
+            };
+            drive({0, 1}, 200);
+            check(soldier.velocity().z < 0 && soldier.body_heading().z < -.95F,
+                  "the follower advances facing forward");
+            drive({0, -1}, 200);
+            check(leader.velocity().z > 0 && soldier.velocity().z > 0 &&
+                      soldier.body_heading().z < -.95F,
+                  "the follower backs up without turning away from the front");
+            drive({1, 0}, 200);
+            check(leader.velocity().x > 0 && soldier.velocity().x > 0 &&
+                      soldier.body_heading().z < -.95F,
+                  "the follower steps sideways without turning the line");
+            drive({}, 100);
+            auto const post = soldier.position();
+            controls.view.look_delta.x = 180.F / PlayerCharacterController::look_sensitivity;
+            drive({}, 1);
+            controls.view.look_delta = {};
+            drive({}, 50);
+            check(leader.body_heading().z > .95F && soldier.body_heading().z < -.95F &&
+                      glm::distance(soldier.position(), post) < .01F,
+                  "looking behind while stationary leaves the follower facing the original front");
+            drive({0, 1}, 450);
+            check(leader.velocity().z > 0 && soldier.velocity().z > 0 &&
+                      soldier.body_heading().z > .95F,
+                  "forward movement after the about-face brings the follower around");
+        }
+    }
+}
+
+void follow_return_facing()
+{
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.example = 0;
+    for (auto &c : data.characters) {
+        if (c.keyid == 1 || c.keyid == 2) {
+            c.x = c.keyid == 1 ? 0.F : -16.F;
+            c.z = 48;
+        }
+    }
+    Save::write(slot.directory(), data);
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    constexpr PlayerId player{1};
+    auto const &leader = world.player(player);
+    auto const &soldier = world.character(CharacterId{2});
+    world.update(0, {{player,
+                      {.formation_orders = {
+                           {.action = FormationAction::Assign, .number = 1, .members = {2}}}}}});
+    PlayerControls const strafe{.view = {.keyboard_enabled = true, .mode = ViewMode::FirstPerson},
+                                .movement = {1, 0},
+                                .gait = Gait::Walk};
+    for (int i = 0; i < 50; ++i)
+        world.update(.02F, {{player, strafe}});
+    check(leader.body_heading().z < -.95F && soldier.body_heading().x > .95F &&
+              soldier.velocity().x > leader.velocity().x,
+          "a straggler turns to run back to the moving group");
+    for (int i = 0; i < 350; ++i)
+        world.update(.02F, {{player, strafe}});
+    check(soldier.body_heading().z < -.95F &&
+              std::abs(soldier.velocity().x - leader.velocity().x) < .1F &&
+              glm::distance(soldier.position(), leader.position()) < 5.F,
+          "a rejoining soldier faces the front again and matches the group's strafe");
+}
+
+void formation_turn_pace()
+{
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.example = 0;
+    for (auto &c : data.characters) {
+        if (c.keyid == 1 || c.keyid == 2 || c.keyid == 100025) {
+            c.x = c.keyid == 1 ? 0.F : c.keyid == 2 ? -1.5F : 1.5F;
+            c.z = c.keyid == 1 ? 52.F : 54.F;
+            c.level = CharacterLevel{1};
+            c.base_walk_speed = 1.5F;
+            c.run_speed_bonus = 1.5F;
+        }
+    }
+    Save::write(slot.directory(), data);
+    GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures};
+    constexpr PlayerId player{1};
+    auto &leader = world.player(player);
+    auto const &outside = world.character(CharacterId{2});
+    auto &inside = world.character(CharacterId{100025});
+    leader.party()->recruit(leader, inside);
+    using enum FormationAction;
+    world.update(
+        0, {{player,
+             {.formation_orders = {{.action = Assign, .number = 1, .members = {2, 100025}},
+                                   {.action = Shape, .number = 1, .shape = FormationShape::Line},
+                                   {.action = Spacing, .number = 1, .spacing = 3.F}}}}});
+    PlayerControls walk{.view = {.keyboard_enabled = true}, .movement = {0, 1}, .gait = Gait::Walk};
+    for (int i = 0; i < 150; ++i)
+        world.update(.02F, {{player, walk}});
+    check(outside.moving() && inside.moving() && !outside.running() && !inside.running(),
+          "both ends of a straight line walk with the leader");
+    walk.movement = {1, 1};
+    float outer_path = 0, inner_path = 0;
+    for (int i = 0; i < 75; ++i) {
+        world.update(.02F, {{player, walk}});
+        outer_path += outside.horizontal_speed() * .02F;
+        inner_path += inside.horizontal_speed() * .02F;
+    }
+    check(outer_path > inner_path + outside.half_width(),
+          "the outer soldier covers more ground as the line wheels right");
+}
+
+void charge_approach()
+{
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.example = 0;
+    for (auto &c : data.characters) {
+        if (c.keyid == 2) {
+            c.x = -20;
+            c.z = 48;
+            c.main_hand = 1001;
+            c.base_walk_speed = 1.F;
+            c.run_speed_bonus = 2.F;
+        }
+        else if (c.keyid == 100024) {
+            c.x = 20;
+            c.z = 48;
+        }
+    }
+    Save::write(slot.directory(), data);
+    SimulationSettings settings;
+    settings.character.sprint_seconds = 3.F;
+    // Strict soldiers approach their assigned slot, flexible soldiers directly pursue the target.
+    for (auto mode : {FormationAdherence::Strict, FormationAdherence::Flexible}) {
+        GameWorld world{Save{slot.directory()}, dialog_catalog, fixtures, {}, settings};
+        constexpr PlayerId player{1};
+        auto const &soldier = world.character(CharacterId{2});
+        auto &target = world.character(CharacterId{100024});
+        target.set_controller(nullptr);
+        using enum FormationAction;
+        world.update(0,
+                     {{player,
+                       {.formation_orders = {{.action = Assign, .number = 1, .members = {2}},
+                                             {.action = Adherence, .number = 1, .adherence = mode},
+                                             {.action = Order,
+                                              .number = 1,
+                                              .order = FormationOrder::Charge,
+                                              .target = target.id().value}}}}});
+        auto const distance = [&] { return glm::distance(soldier.position(), target.position()); };
+        bool ran = false, sprinted = false;
+        for (int i = 0; i < 750 && distance() > 3.F; ++i) {
+            world.update(.02F, {});
+            if (distance() > 20.F) {
+                check(soldier.stamina().current() == 1.F, "a distant charge saves stamina");
+                ran |= soldier.running();
+            }
+            else
+                sprinted |= soldier.horizontal_speed() > soldier.run_speed() + .1F &&
+                            soldier.stamina().current() < 1.F;
+        }
+        check(ran && sprinted && distance() <= 3.F && !soldier.stamina().exhausted(),
+              "a charging soldier runs in, then sprints to the target with stamina to spare");
     }
 }
 
@@ -1479,7 +1745,14 @@ void formation_fire()
               target.health().current() == target.health().maximum(),
           "a volley consumes an arrow before impact");
     world.update(.35F, {});
-    check(world.arrows().empty(), "the first arrow has reached the shield");
+    check(world.arrows().empty() &&
+              std::ranges::any_of(world.dropped_items(),
+                                  [&](auto const &item) {
+                                      auto const &hit = item.impact.value();
+                                      return hit && hit->attached == target.id().value &&
+                                             hit->shield.value();
+                                  }),
+          "the first arrow attached to the shield rather than the body");
     check(target.health().current() == target.health().maximum() &&
               leader.party()->formations().front().volley > 0,
           "a raised shield intercepts a frontal volley");

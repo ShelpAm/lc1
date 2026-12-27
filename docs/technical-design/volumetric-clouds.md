@@ -144,13 +144,14 @@ single = exp(-Extinction * opticalDepth) * HenyeyGreenstein(cos(视向, 日光),
   → HDR 光照（hdr.color、scene.depth）
   → Cloud ray marching（cloud.result）
   → Cloud composite（hdr.cloud）
+  → Fire volume（可选，原地混合）
   → Bloom（可选）
   → Tone mapping
 ```
 
 合成 pass 以场景分辨率读取 `hdr.color` 和深度，为未被几何覆盖的像素计算天空与太阳，
 再将 `radiance + transmittance * background` 写入 `hdr.cloud`。
-Renderer 在注册 Bloom 和 Tone mapping 时把 `hdr.cloud` 选作它们的 HDR 输入。
+可见的[体积火焰](lighting.md#体积火焰)叠加在天空合成结果上，Bloom 和 Tone mapping 共用最终的 HDR 图。
 
 当相机到云顶的垂直距离至少等于云层厚度，且相机在云顶上方时，普通视图的 `cloud.result` 宽高各减半并向上取整。
 步进 pass 积分完整云层，避免把某个地形像素的深度带到相邻射线。
@@ -172,7 +173,7 @@ Renderer 在注册 Bloom 和 Tone mapping 时把 `hdr.cloud` 选作它们的 HDR
 | 参数 | 默认值 | 说明 |
 |---|---:|---|
 | `enabled` | false | 是否注册云层 pass |
-| `bottom` / `top` | 105 / 245 m | 云层高度区间 |
+| `bottom` / `top` | 1200 / 1340 m | 云层高度区间 |
 | `coverage` | 0.45 | 覆盖率，必须 > 0 |
 | `density` | 1.0 | 密度倍率 |
 | `noise_scale` | 980 m | 云团特征尺度（形态噪声瓦片的世界大小） |
@@ -183,7 +184,7 @@ Renderer 在注册 Bloom 和 Tone mapping 时把 `hdr.cloud` 选作它们的 HDR
 | `anisotropy` | 0.55 | Henyey-Greenstein 各向异性 |
 | `view_steps` / `light_steps` | 48 / 6 | 视线与太阳方向采样数 |
 | `light_march_distance` | 420 m | 太阳方向累计追踪距离上限 |
-| `max_trace_distance` | 2.8 km | 基础追踪距离，高空按相机到云顶的高度差扩展 |
+| `max_trace_distance` | 16 km | 基础追踪距离，高空按相机到云顶的高度差扩展 |
 | `ambient_scale` | 0.45 | 环境光占场景天空颜色的比例 |
 | `radiance_scale` | 4.0 | 太阳直射项增益（1.0 为与场景灯光一致） |
 | `debug` | Off | 关闭 / 密度 / 太阳透射率 / 视线透射率 / 步数 |

@@ -2,6 +2,7 @@
 #include "lc1/game/physics/world-collision.hpp"
 #include "lc1/game/resources/catalog.hpp"
 #include "lc1/game/world/game-world.hpp"
+#include "lc1/game/world/world-snapshot.hpp"
 #include <algorithm>
 #include <cmath>
 #include <glm/glm.hpp>
@@ -27,6 +28,24 @@ std::optional<float> intersect(Character const &actor, glm::vec3 from, glm::vec3
         actor.position().z > std::max(from.z, to.z) + w)
         return {};
     return actor.hitbox().intersect(from, to, radius);
+}
+
+// The offset and shaft direction are expressed at the recorded body yaw.
+// Only the vertical offset is relative to the target's collision height.
+void follow_target(DroppedItem &item, glm::vec3 pos, float yaw, float height)
+{
+    auto &impact = *item.impact.value();
+    float const angle = glm::radians(yaw - impact.yaw);
+    auto rotate = [&](std::array<float, 3> &v) {
+        auto const x = v[0], z = v[2];
+        v[0] = std::cos(angle) * x + std::sin(angle) * z;
+        v[2] = std::cos(angle) * z - std::sin(angle) * x;
+    };
+    rotate(impact.direction);
+    rotate(impact.offset);
+    impact.yaw = yaw;
+    item.position = {pos.x + impact.offset[0], pos.y + impact.offset[1] * height,
+                     pos.z + impact.offset[2]};
 }
 } // namespace
 
@@ -56,6 +75,37 @@ bool AiContext::clear_shot(Character const &shooter, Character const &target, gl
         start = end;
     }
     return true;
+}
+
+DroppedItem WorldSnapshot::placed_arrow(DroppedItem arrow) const
+{
+    auto const &impact = *arrow.impact.value();
+    auto target = impact.attached;
+    auto const horse_id = impact.horse.value();
+    if (horse_id) {
+        if (!campaign)
+            return arrow;
+        auto const horse = std::ranges::find(campaign->horses, horse_id, &Horse::keyid);
+        if (horse == campaign->horses.end())
+            return arrow;
+        if (!horse->rider) {
+            follow_target(arrow, horse->position(), horse->yaw, Horse::body.height);
+            return arrow;
+        }
+        // A ridden horse is drawn at the rider's interpolated or predicted transform.
+        target = horse->rider;
+    }
+    if (target) {
+        // At the AOI boundary the impact can arrive without the target's detailed pose.
+        auto const actor =
+            std::ranges::lower_bound(characters, target, {}, &CharacterSnapshot::keyid);
+        if (actor != characters.end() && actor->keyid == target) {
+            auto const &pose = actor->pose;
+            follow_target(arrow, pose.position(), pose.body_yaw(),
+                          horse_id ? Horse::body.height : pose.body.height);
+        }
+    }
+    return arrow;
 }
 
 void GameWorld::update_arrows(float dt)
@@ -96,17 +146,7 @@ void GameWorld::update_arrows(float dt)
             pos = actor.position();
             dead = actor.dead();
         }
-        float const angle = glm::radians(yaw - impact->yaw);
-        auto rotate = [&](std::array<float, 3> &v) {
-            auto const x = v[0], z = v[2];
-            v[0] = std::cos(angle) * x + std::sin(angle) * z;
-            v[2] = std::cos(angle) * z - std::sin(angle) * x;
-        };
-        rotate(impact->direction);
-        rotate(impact->offset);
-        impact->yaw = yaw;
-        item.position = {pos.x + impact->offset[0], pos.y + impact->offset[1] * height,
-                         pos.z + impact->offset[2]};
+        follow_target(item, pos, yaw, height);
         if (dead) {
             impact->horse = 0;
             impact->attached = 0;
@@ -173,7 +213,8 @@ void GameWorld::update_arrows(float dt)
                     impact.yaw = victim->body_yaw();
                     auto offset = end - victim->position();
                     float const height = offset.y / victim->height();
-                    if (victim->blocks_attack(start, IncomingAttack::Arrow)) {
+                    if (victim->blocks_arrow(start)) {
+                        impact.shield = true;
                         offset = victim->body_heading() * (victim->half_width() + .13F) -
                                  victim->right() * .12F;
                         offset.y = victim->height() * std::clamp(height, .34F, .78F);

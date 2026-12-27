@@ -37,8 +37,7 @@ struct CharacterIntent {
     // target every frame; third person only resets it when the view changes.
     std::optional<glm::vec2> look{};
 
-    // Turn the body toward move. First person keeps the body aligned with the view and
-    // therefore leaves this false; third person and AI turn toward movement.
+    // Direct views and soldiers holding a front can move independently of their facing.
     bool face_movement = false;
 
     // Requests, not commands: the character drops an impossible jump or applies the
@@ -61,13 +60,16 @@ struct CharacterIntent {
     bool point = false;
     glm::vec3 point_direction{0, 0, -1};
     bool nod = false;
-    bool guard = false;
+    std::optional<GuardDirection> guard{};
     // Nonzero requests a main-hand change before this action.
     std::uint32_t equip_weapon = 0;
     bool engaged{};
     bool in_formation{};
     // No pressure record means free recovery. Formations handle their own recovery.
     std::optional<CombatPressure> pressure{};
+
+    // Shared by authoritative foot movement and local prediction.
+    void limit_directional_movement();
 };
 
 } // namespace lc1

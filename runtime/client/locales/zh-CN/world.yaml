@@ -1,3 +1,8 @@
+greetings:
+  Merchant: 客人，来瞧瞧？
+  Host: 赶路累了吧？
+  Traveller: 你也打这儿过？
+  Farmer: 当心脚下的粮袋。
 signs:
   grain_shop: '粮铺'
   arms_shop: '兵器铺'
@@ -78,7 +83,7 @@ roles:
   blackpine_raider: 黑松匪徒
   caravan_guard: 商队护卫
 names:
-  '3': 北极星使者_彗
+  '3': 米拉
   '400': 阿洛
   '401': 莎拉
   '402': 莉娜

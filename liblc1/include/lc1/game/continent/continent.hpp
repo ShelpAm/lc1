@@ -1,6 +1,7 @@
 #pragma once
 
 #include "lc1/game/continent/identity.hpp"
+#include "lc1/game/world/construction.hpp"
 
 #include <glm/glm.hpp>
 
@@ -62,6 +63,12 @@ struct ShopSign {
     Goods goods;
 };
 
+struct CityWall {
+    LocationId town;
+    GroundBounds bounds;
+    unsigned turns = 0;
+};
+
 struct GroundPatch {
     GroundBounds bounds;
     ContinentSurface surface = ContinentSurface::Grass;
@@ -79,6 +86,9 @@ enum class BlockShape : std::uint8_t {
     TreeCrown
 };
 
+// Static scenery can share a model across several collision blocks without a foundation.
+enum class BlockModel : std::uint8_t { None, GateArch, Part };
+
 struct ContinentBlock {
     glm::vec3 min;
     glm::vec3 max;
@@ -89,6 +99,7 @@ struct ContinentBlock {
     // Shape axes are explicit; bounds remain the conservative collision volume.
     BlockShape shape = BlockShape::Box;
     std::uint32_t building = 0;
+    BlockModel model = BlockModel::None;
 };
 
 // A point on a terrain or walkable surface. `normal` is the surface normal used for
@@ -215,6 +226,8 @@ struct ContinentData {
     std::map<std::string, ShopSign> shop_signs{};
     std::vector<LandmarkLabel> labels{};
     std::vector<Foundation> foundations{};
+    std::vector<CityWall> city_walls{};
+    std::vector<DefenseLayout> defenses{};
     std::vector<River> rivers{};
     std::vector<glm::vec3> pilgrim_path{};
     std::uint32_t seed = 0;
@@ -323,6 +336,10 @@ class Continent {
 
     // Static exterior for map layout, vegetation and distant tessellation only.
     std::span<TerrainTunnel const> tunnels() const { return data_.tunnels; }
+
+    std::span<DefenseLayout const> defenses() const { return data_.defenses; }
+
+    std::span<CityWall const> city_walls() const { return data_.city_walls; }
 
     std::span<TerrainHill const> hills() const { return data_.hills; }
 
