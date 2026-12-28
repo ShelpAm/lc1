@@ -118,13 +118,34 @@ void ModelState::update_animation(float delta_seconds)
     playback_->time = time;
 }
 
-void ModelState::overlay_animation(std::size_t animation, float time_seconds)
+void ModelState::overlay_animation(std::size_t animation, float time_seconds, float weight)
 {
     auto const clips = definition_->animations();
-    if (animation >= clips.size() || !std::isfinite(time_seconds) || time_seconds < 0)
+    if (animation >= clips.size() || !std::isfinite(time_seconds) || time_seconds < 0 ||
+        !(weight >= 0 && weight <= 1))
         throw Error("invalid animation overlay");
+    auto const &clip = clips[animation];
     auto pose = local_transforms_;
-    clips[animation].sample(time_seconds, pose);
+    clip.sample(time_seconds, pose);
+    if (weight < 1) {
+        // A sparse clip may animate several distinct properties of the same node.
+        for (auto const &channel : clip.channels) {
+            auto const &a = local_transforms_[channel.node];
+            auto &b = pose[channel.node];
+            using enum AnimationChannel::Path;
+            switch (channel.path) {
+            case Translation:
+                b.translation = glm::mix(a.translation, b.translation, weight);
+                break;
+            case Rotation:
+                b.rotation = glm::normalize(glm::slerp(a.rotation, b.rotation, weight));
+                break;
+            case Scale:
+                b.scale = glm::mix(a.scale, b.scale, weight);
+                break;
+            }
+        }
+    }
     for (auto const &transform : pose)
         transform.matrix();
     local_transforms_ = std::move(pose);
@@ -133,22 +154,11 @@ void ModelState::overlay_animation(std::size_t animation, float time_seconds)
 void ModelState::blend_animation(std::size_t animation, float weight)
 {
     auto const clips = definition_->animations();
-    if (!playback_ || animation >= clips.size() || !(weight >= 0 && weight <= 1))
+    if (!playback_ || animation >= clips.size())
         throw Error("invalid animation blend");
     auto const duration = clips[playback_->animation].duration();
     auto const phase = duration > 0 ? playback_->time / duration : 0;
-    auto const &clip = clips[animation];
-    auto blended = local_transforms_;
-    clip.sample(static_cast<float>(phase * clip.duration()), blended);
-    for (std::size_t i = 0; i < blended.size(); ++i) {
-        auto const &a = local_transforms_[i];
-        auto &b = blended[i];
-        b.translation = glm::mix(a.translation, b.translation, weight);
-        b.rotation = glm::normalize(glm::slerp(a.rotation, b.rotation, weight));
-        b.scale = glm::mix(a.scale, b.scale, weight);
-        b.matrix();
-    }
-    local_transforms_ = std::move(blended);
+    overlay_animation(animation, static_cast<float>(phase * clips[animation].duration()), weight);
 }
 
 std::vector<Vertex> ModelState::skin_vertices(SkinnedMesh const &mesh) const

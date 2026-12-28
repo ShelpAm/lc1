@@ -50,7 +50,7 @@ class CharacterPresentation {
     bool sync(scene::Scene &scene);
     void toggle_outfit();
     void prepare_animation(float delta_seconds);
-    void finish_animation(float delta_seconds);
+    void finish_animation(float delta_seconds, WorldCollision const &collision);
     void update_instances(scene::Scene &scene, bool first_person);
     // Adjust a confirmed character hit after the current pose and equipment are committed.
     void attach_arrow(ArrowImpact const &hit, glm::vec3 &point, glm::vec3 &direction);
@@ -108,9 +108,9 @@ class CharacterPresentation {
         std::optional<std::size_t> crouch_animation;
         std::optional<std::size_t> prone_animation{};
         AlternateMotion alternate_motion;
-        std::vector<std::pair<std::size_t, scene::NodeTransform>> proportion_pose{};
-        std::vector<std::pair<std::size_t, scene::NodeTransform>> grip_pose{};
-        glm::quat wrist_adjustment{1, 0, 0, 0};
+        std::optional<GaitRig> gait;
+        SavedPose proportion_pose{};
+        std::optional<HandRig> left_hand, right_hand;
         std::optional<RemielMotion> remiel_motion{};
         bool mounted{};
         std::vector<scene::NodeTransform> previous_gait{};

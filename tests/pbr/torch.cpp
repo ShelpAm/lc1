@@ -44,12 +44,23 @@ void torch_test(lc1::Device const &device)
         check(torch != fires.end(), "equipping and advancing time lights the torch");
         return *torch;
     };
+    auto const check_grip = [&](glm::vec3 local, glm::vec3 shaft) {
+        auto const &body = presentation.character_model(player.keyid);
+        auto const grip =
+            body.state.definition().find_node(player.model->weapon_mount.value()).value();
+        auto const wrist = body.node_world_matrix(grip);
+        auto const &item = presentation.weapon_model(player.keyid)->state.world_transform;
+        check(glm::distance(wrist[3], item * glm::vec4{local, 1}) < .001F &&
+                  glm::dot(glm::normalize(glm::vec3{wrist[1]}), glm::mat3{item} * shaft) > .999F,
+              "the palm follows the handle centre and axis independently of the light direction");
+    };
     player.main_hand = lc1::game::torch.keyid;
     presentation.update(0, {});
     check(presentation.object_capacity() == capacity && scene.draws().size() == unlit_draws &&
               scene.fires().size() == ambient_fires,
           "equipping a torch preserves mesh capacity and waits for elapsed emission time");
     check(scene.lights().size() == unlit.size() + 1, "equipped torch enables its bearer light");
+    check_grip({}, {0, 1, 0});
     auto const torch_light = bearer_light();
     check(torch_light.color.r > torch_light.color.g && torch_light.color.g > torch_light.color.b,
           "torch emits warm omnidirectional light");
@@ -112,7 +123,9 @@ void torch_test(lc1::Device const &device)
           "switching away from the torch leaves ambient fires and lights intact");
     player.main_hand = lc1::game::flashlight.keyid;
     player.flashlight_on = true;
+    player.pose.relative_look_pitch = 32;
     presentation.update(0, {});
+    check_grip({0, 0, -.085F}, {0, 0, -1});
     auto const flashlight_lights = scene.lights();
     check(std::ranges::any_of(
               flashlight_lights,

@@ -225,6 +225,7 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
             state.dropped_items.clear();
             wearer = original;
             wearer.main_hand = lc1::game::bow.keyid;
+            wearer.equipment[lc1::EquipmentType::Shield] = lc1::game::shield.keyid;
             wearer.ranged = true;
             wearer.ammo = resource->keyid;
             wearer.bow_aim = {0, 0, -1};
@@ -243,6 +244,32 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
             auto drawn = nock(1.F);
             check(glm::dot(drawn - initial, wearer.bow_aim) < 0,
                   "drawing the string pulls the nocked arrow back");
+            auto const &rig = body.state.definition();
+            auto const left = rig.find_node("hand_l").value();
+            auto const middle = rig.find_node("middle_01_l").value();
+            auto const right = rig.find_node("RightHandGrip").value();
+            auto const palm =
+                rig.nodes()[middle].transform.translation.y * glm::vec3{.22F, .86F, .075F};
+            auto const check_hands = [&](glm::vec3 support, glm::vec3 grip) {
+                auto const l = glm::vec3{body.node_world_matrix(left) * glm::vec4{palm, 1}};
+                auto const r = glm::vec3{body.node_world_matrix(right)[3]};
+                check(glm::distance(l, support) < .005F,
+                      "the left palm supports the aimed weapon even with a shield equipped");
+                check(glm::distance(r, grip) < .005F,
+                      "the right palm meets the arrow nock or crossbow grip");
+            };
+            // Measure the leather handle between its end caps and the arrow tail
+            // 80 cm behind the rendered tip, independently of the IK targets.
+            auto const bow = presentation.weapon_model(id.value);
+            check(bow, "the drawn bow has a model");
+            auto const handle = (glm::vec3{.46875F, -.14F, 0} + glm::vec3{.5F, -.029F, .02F}) * .5F;
+            check_hands(glm::vec3{bow->state.world_transform * glm::vec4{handle, 1}},
+                        drawn - .8F * wearer.bow_aim);
+            auto const shoulder = rig.find_node("upperarm_r").value();
+            auto const elbow_offset =
+                glm::vec3{body.node_world_matrix(elbow)[3] - body.node_world_matrix(shoulder)[3]};
+            check(glm::dot(elbow_offset, wearer.pose.right()) > 0,
+                  "the draw elbow stays outside the shoulder at full draw");
             wearer.bow_draw.reset();
             wearer.bow_release = 1;
             presentation.update(.016F, {.first_person = true});
@@ -250,6 +277,17 @@ void inventory_preview_test(lc1::Device const &device, lc1::VulkanLoader const &
                       presentation.scene().draws(),
                       [&](auto const &part) { return part.mesh == meshes.front().mesh; }),
                   "release removes the nocked arrow");
+            wearer.main_hand = lc1::game::crossbow.keyid;
+            wearer.bow_release = 0;
+            nock(1.F);
+            auto const crossbow = presentation.weapon_model(id.value);
+            check(crossbow, "the loaded crossbow has a model");
+            auto const &stock = crossbow->state.world_transform;
+            auto const trigger = (glm::vec3{.16F, -.063F, 0} + glm::vec3{.111F, -.158F, 0}) * .5F;
+            check_hands(glm::vec3{stock * glm::vec4{.38F, -.05F, 0, 1}},
+                        glm::vec3{stock * glm::vec4{trigger, 1}});
+            check(body.node_world_matrix(elbow)[3].y < stock[3].y,
+                  "the trigger elbow stays below the crossbow stock");
             wearer = original;
             presentation.update(0, {.first_person = true});
         }

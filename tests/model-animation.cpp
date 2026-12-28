@@ -1,5 +1,6 @@
 #include "lc1/game/character/character-model.hpp"
 #include "lc1/game/character/character.hpp"
+#include "lc1/game/physics/world-collision.hpp"
 #include "lc1/game/world/character-presentation.hpp"
 #include "lc1/scene/model-state.hpp"
 #include "support/check.hpp"
@@ -298,6 +299,8 @@ void invalid_data_and_atomic_updates()
     rejects([&] { instance.update_animation(std::numeric_limits<float>::quiet_NaN()); });
     rejects([&] { instance.overlay_animation(1, 0); });
     rejects([&] { instance.overlay_animation(0, -1); });
+    rejects([&] { instance.overlay_animation(0, 1, -1); });
+    rejects([&] { instance.overlay_animation(0, 1, 2); });
     rejects([&] { instance.overlay_animation(0, std::numeric_limits<float>::quiet_NaN()); });
     check(instance.playback()->time == 0.5 &&
               near(instance.local_transforms()[0].translation, {1, 0, 0}),
@@ -579,6 +582,7 @@ void directional_gait()
     auto const right_ankle = rig.find_node("foot_r").value();
     auto const left_knee = rig.find_node("calf_l").value();
     auto const right_knee = rig.find_node("calf_r").value();
+    auto const gait = lc1::GaitRig::bind(rig, walk).value();
     ModelState pose{rig};
     // A short backward step fits within the clearance already provided by the clip.
     auto const rest = pose.model_matrices();
@@ -586,7 +590,7 @@ void directional_gait()
     lowered.translation.y -= .06F;
     pose.set_local_transform(hips, lowered);
     std::vector<std::pair<std::size_t, NodeTransform>> adjustments;
-    lc1::apply_gait_pose(pose, {0, 1}, .8F, 0, adjustments);
+    gait.apply(pose, {0, 1}, .8F, 0, adjustments);
     auto const step = pose.model_matrices();
     check(near(pose.local_transforms()[hips].translation, lowered.translation),
           "a reachable backward step does not lower the hips a second time");
@@ -608,7 +612,7 @@ void directional_gait()
             std::vector<std::pair<std::size_t, NodeTransform>> saved;
             auto const look = pose.node_rotation(eyes);
             auto const chest = pose.node_rotation(torso);
-            lc1::apply_gait_pose(pose, direction, 1.75F * duration, 0.F, saved);
+            gait.apply(pose, direction, 1.75F * duration, 0.F, saved);
             auto const across = pose.node_rotation(hips) * glm::vec3{1, 0, 0};
             if (input.x != 0 && input.y != 0) {
                 float const sign = -input.x * input.y;
@@ -644,6 +648,285 @@ void directional_gait()
     }
 }
 
+void gait_binding()
+{
+    // Neither the names above the ankles nor the import scale identify the character.
+    auto const pitch = [](float a) { return glm::angleAxis(a, glm::vec3{1, 0, 0}); };
+    auto const cycle = [&](std::string name, float sign) {
+        return AnimationClip{
+            .name = std::move(name),
+            .channels = {{.node = 2,
+                          .path = AnimationChannel::Path::Rotation,
+                          .times = {0, .5F, 1},
+                          .values = std::vector{pitch(.25F * sign), pitch(-.25F * sign),
+                                                pitch(.25F * sign)}},
+                         {.node = 5,
+                          .path = AnimationChannel::Path::Rotation,
+                          .times = {0, .5F, 1},
+                          .values = std::vector{pitch(-.25F * sign), pitch(.25F * sign),
+                                                pitch(-.25F * sign)}}}};
+    };
+    for (float scale : {1.F, .01F}) {
+        ModelDefinition const model{
+            0,
+            {{.name = "Import", .transform = {.scale = glm::vec3{scale}}},
+             {.name = "Body",
+              .parent_index = 0,
+              .transform = {.translation = glm::vec3{0, 1.08F, 0} / scale}},
+             {.parent_index = 1, .transform = {.translation = glm::vec3{-.1F, 0, 0} / scale}},
+             {.parent_index = 2, .transform = {.translation = glm::vec3{0, -.55F, 0} / scale}},
+             {.name = "foot_l",
+              .parent_index = 3,
+              .transform = {.translation = glm::vec3{0, -.45F, 0} / scale}},
+             {.parent_index = 1, .transform = {.translation = glm::vec3{.1F, 0, 0} / scale}},
+             {.parent_index = 5, .transform = {.translation = glm::vec3{0, -.45F, 0} / scale}},
+             {.name = "foot_r",
+              .parent_index = 6,
+              .transform = {.translation = glm::vec3{0, -.55F, 0} / scale}}},
+            {cycle("First", 1), cycle("Second", -1)}};
+        ModelState pose{model};
+        auto const gait = lc1::GaitRig::bind(model, 0, 1).value();
+        auto const rest = pose.model_matrices();
+        std::vector<std::pair<std::size_t, NodeTransform>> saved;
+        gait.apply(pose, {0, -1}, 0, .25F, saved);
+        auto const crouched = pose.model_matrices();
+        check(std::abs(rest[1][3].y - crouched[1][3].y - .25F) < 1.e-5F &&
+                  near(rest[4][3], crouched[4][3]) && near(rest[7][3], crouched[7][3]),
+              "crouch displacement is in model metres and both feet stay put");
+        for (std::size_t clip : {0U, 1U}) {
+            auto const support = clip == 0 ? 4 : 7;
+            auto const at = [&](float time) {
+                pose.play_animation(clip, true, time);
+                saved.clear();
+                gait.apply(pose, {0, 1}, .8F, 0, saved);
+                return glm::vec3{pose.model_matrices()[support][3]};
+            };
+            auto const start = at(0);
+            auto const next = at(.1F);
+            check(near(start, next + glm::vec3{0, 0, .08F}),
+                  "the initial support foot follows the clip when the leading side changes");
+        }
+    }
+    ModelDefinition const incomplete{0, {{.name = "foot_l"}, {.name = "foot_r"}}};
+    check(!lc1::GaitRig::bind(incomplete), "unconnected feet leave the sampled animation alone");
+}
+
+void crouching_gait()
+{
+    auto const resident = lc1::make_resident_model("porter", fixtures);
+    auto const &model = resident.definition();
+    auto const walk = model.find_animation("Walk").value();
+    auto const work = model.find_animation("Work").value();
+    auto const gait = lc1::GaitRig::bind(model, walk).value();
+    auto const eyes = model.find_node("Eyes").value();
+    ModelState pose{model};
+    pose.play_animation(walk, true);
+    std::vector<std::pair<std::size_t, NodeTransform>> saved;
+    auto const restore = [&] {
+        while (!saved.empty()) {
+            auto const &[node, local] = saved.back();
+            pose.set_local_transform(node, local);
+            saved.pop_back();
+        }
+    };
+    for (int i = 0; i < 16; ++i) {
+        pose.update_animation(model.animations()[walk].duration() / 16);
+        auto const time = pose.playback()->time;
+        auto const base = pose.model_matrices();
+        gait.crouch(pose, work, .0001F, saved);
+        auto const start = pose.model_matrices();
+        for (auto node : {eyes, model.find_node("hand_r").value()})
+            check(glm::distance(start[node][3], base[node][3]) < .001F,
+                  "entering crouch leaves the head and swinging hand continuous");
+        restore();
+        gait.crouch(pose, work, 1, saved);
+        auto const bent = pose.model_matrices();
+        check(pose.playback()->animation == walk && pose.playback()->time == time &&
+                  bent[eyes][3].y < base[eyes][3].y,
+              "a crouch clip bends the upper body without restarting the walk");
+        for (auto const &leg : gait.legs)
+            check(near(base[leg.ankle][3], bent[leg.ankle][3]) &&
+                      near(base[leg.ankle][2], bent[leg.ankle][2]),
+                  "the crouch retains each planted or swinging foot and its orientation");
+        restore();
+        check(pose.model_matrices() == base, "restoring the overlay recovers the unmodified gait");
+    }
+}
+
+void hand_placement()
+{
+    ModelDefinition const model{
+        0,
+        {{.name = "shoulder", .transform = {.translation = {.2F, 1.4F, 0}}},
+         {.name = "elbow", .parent_index = 0, .transform = {.translation = {0, -.32F, 0}}},
+         {.name = "hand_r", .parent_index = 1, .transform = {.translation = {0, 0, -.25F}}},
+         {.name = "socket", .parent_index = 2, .transform = {.translation = {0, 0, -.09F}}}}};
+    auto const hand = lc1::HandRig::bind(model, 3, false).value();
+    ModelState pose{model};
+    pose.world_transform = glm::scale(
+        glm::rotate(glm::translate(glm::mat4{1}, glm::vec3{3, 2, 1}), .7F, glm::vec3{0, 1, 0}),
+        glm::vec3{1.35F});
+    auto const rest = pose.model_matrices();
+    auto const target = glm::vec3{pose.world_transform * glm::vec4{.22F, 1.32F, -.44F, 1}};
+    auto const shaft = glm::normalize(glm::vec3{1, 1, 0});
+    lc1::SavedPose saved;
+    auto const held = hand.reach(pose, target, shaft, saved);
+    auto const socket = pose.node_world_matrix(3);
+    check(near(socket[3], target) && near(held, target) &&
+              near(glm::normalize(glm::vec3{socket[1]}), shaft),
+          "an offset palm reaches the grip and turns with its shaft in world space");
+    auto const far = hand.reach(pose, {4, 2, -4}, shaft, saved);
+    auto const extended = pose.model_matrices();
+    check(std::abs(glm::distance(extended[2][3], extended[0][3]) - .57F) < 1.e-5F &&
+              near(far, pose.node_world_matrix(3)[3]),
+          "an unreachable grip stops at full arm extension and reports the actual palm");
+    while (!saved.empty()) {
+        auto const &[node, local] = saved.back();
+        pose.set_local_transform(node, local);
+        saved.pop_back();
+    }
+    check(pose.model_matrices() == rest,
+          "unequipping leaves the arm and hand in their sampled pose");
+}
+
+void shared_grip()
+{
+    // Two out-of-reach targets on a rigid handle. Moving either one to its nearest
+    // reachable point alone would still leave the opposite hand behind.
+    ModelDefinition const model{
+        0,
+        {{.transform = {.translation = {-.25F, 1.4F, 0}}},
+         {.parent_index = 0, .transform = {.translation = {0, -.3F, 0}}},
+         {.name = "hand_l", .parent_index = 1, .transform = {.translation = {0, 0, -.3F}}},
+         {.transform = {.translation = {.25F, 1.4F, 0}}},
+         {.parent_index = 3, .transform = {.translation = {0, -.3F, 0}}},
+         {.name = "hand_r", .parent_index = 4, .transform = {.translation = {0, 0, -.3F}}},
+         {.name = "RightHandGrip",
+          .parent_index = 5,
+          .transform = {.translation = {0, 0, -.08F}}}}};
+    auto const left = lc1::HandRig::bind(model, 6, true).value();
+    auto const right = lc1::HandRig::bind(model, 6, false).value();
+    ModelState pose{model};
+    lc1::SavedPose saved;
+    glm::vec3 const a{-.06F, 1.4F, -1}, b{.06F, 1.4F, -1}, axis{0, 1, 0};
+    auto const origin = left.reach(pose, a, axis, saved, lc1::HandRig::Contact{&right, b, axis});
+    auto const l = glm::vec3{pose.node_world_matrix(2) * glm::vec4{0, 0, -.08F, 1}};
+    auto const r = glm::vec3{pose.node_world_matrix(6)[3]};
+    check(near(origin, l) && near(r - l, b - a) && l.z > a.z &&
+              std::abs(glm::distance(pose.node_world_matrix(0)[3], pose.node_world_matrix(2)[3]) -
+                       .6F) < 1.e-5F &&
+              std::abs(glm::distance(pose.node_world_matrix(3)[3], pose.node_world_matrix(5)[3]) -
+                       .6F) < 1.e-5F,
+          "both palms move the rigid handle together to their shared reach limit");
+}
+
+static ModelDefinition placement_model()
+{
+    // Both ankles are 8 cm above the sole. The foot joints use different axes.
+    return {0,
+            {{.transform = {.translation = {0, 1.08F, 0}}},
+             {.parent_index = 0, .transform = {.translation = {-.1F, 0, 0}}},
+             {.parent_index = 1, .transform = {.translation = {0, -.5F, 0}}},
+             {.name = "foot_l", .parent_index = 2, .transform = {.translation = {0, -.5F, 0}}},
+             {.parent_index = 0, .transform = {.translation = {.1F, 0, 0}}},
+             {.parent_index = 4, .transform = {.translation = {0, -.5F, 0}}},
+             {.name = "foot_r",
+              .parent_index = 5,
+              .transform = {.translation = {0, -.5F, 0},
+                            .rotation = glm::angleAxis(.7F, glm::vec3{1, 0, 0})}}}};
+}
+
+static lc1::Continent placement_world()
+{
+    return lc1::Continent{{.origin = {-32, -32},
+                           .tile_size = 16,
+                           .tiles = std::vector(4, std::vector<lc1::TileData>(4)),
+                           .spawn = {-12, 0, -12},
+                           .patches = {},
+                           .blocks = {},
+                           .locations = {},
+                           .roads = {},
+                           .hills = {{{16, 0}, 16, 8}}}};
+}
+
+void terrain_foot_placement()
+{
+    auto const model = placement_model();
+    auto const gait = lc1::GaitRig::bind(model).value();
+    ModelState pose{model};
+    auto const rest = pose.model_matrices();
+    auto const world = placement_world();
+    lc1::Terrain terrain;
+    terrain.set_structures({{{-7, 0, -1}, {-5, .24F, 0}}, {{-7, 2, -1}, {-5, 2.2F, 1}}});
+    lc1::WorldCollision const collision{world, {}, {}, &terrain};
+    lc1::CharacterBody const body{.step_height = .3F, .ground_snap_distance = .3F};
+    lc1::SavedPose saved;
+    gait.place_feet(pose, collision, glm::translate(glm::mat4{1}, glm::vec3{-6, 0, 3}), body,
+                    saved);
+    check(pose.model_matrices() == rest, "level ground preserves the authored pose exactly");
+
+    // Facing -X, the right foot is on the step and the left one over the lower floor.
+    auto const transform = glm::rotate(glm::translate(glm::mat4{1}, glm::vec3{-6, .24F, 0}),
+                                       glm::radians(90.F), glm::vec3{0, 1, 0});
+    auto airborne = transform;
+    airborne[3].y += .04F;
+    gait.place_feet(pose, collision, airborne, body, saved);
+    check(pose.model_matrices() == rest, "a jump within snapping distance does not plant the feet");
+    auto ledge = transform;
+    ledge[3].y = 2.2F;
+    ledge[3].z = 1;
+    gait.place_feet(pose, collision, ledge, body, saved);
+    check(pose.model_matrices() == rest, "an unreachable floor does not pull a foot off a ledge");
+
+    gait.place_feet(pose, collision, transform, body, saved);
+    auto const planted = pose.model_matrices();
+    check(near(planted[3][3], {-.1F, -.16F, 0}) && near(planted[6][3], rest[6][3]) &&
+              planted[0][3].y < rest[0][3].y,
+          "the pelvis lowers to reach the lower tread while the other foot stays on the step");
+    while (!saved.empty()) {
+        auto const &[node, local] = saved.back();
+        pose.set_local_transform(node, local);
+        saved.pop_back();
+    }
+    check(pose.model_matrices() == rest, "the next sample starts without terrain offsets");
+
+    auto hip = pose.local_transforms()[1];
+    hip.rotation = glm::angleAxis(.42F, glm::vec3{1, 0, 0});
+    pose.set_local_transform(1, hip);
+    auto const lifted = pose.model_matrices()[3];
+    gait.place_feet(pose, collision, transform, body, saved);
+    auto const swing = pose.model_matrices()[3];
+    check(near(swing[3], glm::vec3{lifted[3]} - glm::vec3{0, .24F, 0}) && near(swing[2], lifted[2]),
+          "a swinging foot keeps its clearance and rotation relative to the lower tread");
+}
+
+void slope_foot_placement()
+{
+    auto const model = placement_model();
+    auto const gait = lc1::GaitRig::bind(model).value();
+    ModelState pose{model};
+    auto const world = placement_world();
+    lc1::WorldCollision const collision{world};
+    auto const transform = glm::scale(glm::rotate(glm::translate(glm::mat4{1}, glm::vec3{8, 2, 0}),
+                                                  glm::radians(180.F), glm::vec3{0, 1, 0}),
+                                      glm::vec3{1.5F});
+    lc1::CharacterBody const body{.step_height = .3F, .ground_snap_distance = .3F};
+    lc1::SavedPose saved;
+    gait.place_feet(pose, collision, transform, body, saved);
+    auto const planted = pose.model_matrices();
+    for (auto const &leg : gait.legs) {
+        auto const point = transform * glm::vec4{leg.rest, 1};
+        auto const floor = collision.support_below({point.x, 2.3F, point.z}, .6F).value();
+        auto const ankle = transform * planted[leg.ankle];
+        auto const up = glm::inverse(leg.flat) * glm::vec3{0, 1, 0};
+        auto const sole = glm::vec3{ankle * glm::vec4{-.08F * up, 1}};
+        auto const normal = glm::normalize(glm::mat3{ankle} * up);
+        check(glm::distance(sole, glm::vec3{point.x, floor.height, point.z}) < .001F &&
+                  near(normal, floor.normal),
+              "each sole follows the slope in world space after body yaw and scaling");
+    }
+}
+
 void gait_foot_placement()
 {
     ModelDefinition::Source const rig{
@@ -656,6 +939,7 @@ void gait_foot_placement()
          {.name = "calf_r", .parent_index = 4, .transform = {.translation = {0, -.5F, 0}}},
          {.name = "foot_r", .parent_index = 5, .transform = {.translation = {0, -.5F, 0}}},
          {.name = "ball_l", .parent_index = 3, .transform = {.translation = {0, -.05F, -.17F}}}}};
+    auto const gait = lc1::GaitRig::bind(rig.definition()).value();
     ModelState pose{rig.definition()};
     auto const idle = pose.model_matrices();
     std::vector<std::pair<std::size_t, NodeTransform>> saved;
@@ -663,7 +947,7 @@ void gait_foot_placement()
     // The body travelled forward 12 cm. The original planted foot should
     // be at the same point in the world throughout the transition.
     previous[0].translation.z = -.12F;
-    lc1::blend_gait(pose, previous, .5F, glm::vec2{0, -.12F}, saved);
+    lc1::blend_gait(pose, &gait, previous, .5F, glm::vec2{0, -.12F}, saved);
     check(near(pose.model_matrices()[3][3], idle[3][3]),
           "start preserves the planted foot in world space");
 
@@ -675,7 +959,7 @@ void gait_foot_placement()
     auto const pivot = previous[7].translation;
     previous[0].translation += pivot - tilt * pivot;
     previous[3].rotation = tilt;
-    lc1::blend_gait(pose, previous, .5F, glm::vec2{}, saved);
+    lc1::blend_gait(pose, &gait, previous, .5F, glm::vec2{}, saved);
     check(std::abs(pose.model_matrices()[7][3].y - idle[7][3].y) < 1.e-5F,
           "a heel roll preserves the height of the planted forefoot");
 
@@ -690,14 +974,14 @@ void gait_foot_placement()
         for (std::size_t i = 0; i < previous.size(); ++i)
             pose.set_local_transform(i, previous[i]);
         auto const before = pose.model_matrices();
-        auto const stop = lc1::plan_gait_stop(pose, {0, -1});
-        auto const reverse = lc1::plan_gait_stop(pose, {0, 1});
+        auto const stop = gait.plan_stop(pose, {0, -1});
+        auto const reverse = gait.plan_stop(pose, {0, 1});
         check(stop && stop->left == left && reverse && reverse->left != left,
               "the leading foot is determined along the direction of travel");
         auto const settle = [&](float progress) {
             pose.reset_pose();
             saved.clear();
-            lc1::blend_gait(pose, previous, progress, glm::vec2{}, saved, stop);
+            lc1::blend_gait(pose, &gait, previous, progress, glm::vec2{}, saved, stop);
             return pose.model_matrices();
         };
         auto const first = settle(.25F);
@@ -724,7 +1008,7 @@ void gait_foot_placement()
               "the hips settle between the two feet after the closing step");
         pose.reset_pose();
         saved.clear();
-        lc1::blend_gait(pose, pose.local_transforms(), 1.F, glm::vec2{}, saved, stop);
+        lc1::blend_gait(pose, &gait, pose.local_transforms(), 1.F, glm::vec2{}, saved, stop);
         auto const standing = pose.model_matrices();
         check(near(standing[front][3], end[front][3]) && near(standing[rear][3], end[rear][3]),
               "idle keeps both footprints after the previous walk pose is discarded");

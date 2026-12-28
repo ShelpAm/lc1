@@ -205,7 +205,7 @@ NPC 的 `attack_recovery` 保存剩余攻击冷却。受击中的 `hit_reaction`
 | `first_person_hidden_nodes` | 第一人称隐藏的头部节点/骨骼及后代，默认 `[Head]`；空列表不隐藏模型部分，独立头盔仍隐藏 |
 | `eyes_offset` | 相对 `eyes` 节点的局部变换，格式同 `transform`，默认单位变换；`eyes` 为空时忽略 |
 | `weapon_mount` | 角色模型的主手挂点名称，默认 `RightHandGrip` |
-| `motion_profile` | 只影响[角色表现](character.md#动画与蒙皮边界)。`Knight`、`Bandit` 和 `Villager` 各自标定走跑步幅并支持屈膝下蹲，`Villager` 另有劳作姿态，`Remiel` 启用专属骨骼动作。`Clips` 使用通用动画规则。`DirectionalClips` 保留相同的走跑速率，在共用人形骨架上启用方向修正。默认 `Standard` 兼容旧存档。 |
+| `motion_profile` | 只影响[角色表现](character.md#动画与蒙皮边界)。`Knight`、`Bandit` 和 `Villager` 按动画中支撑脚的速度混合走跑，`Villager` 另有劳作姿态，`Remiel` 启用专属骨骼动作。`Clips` 和 `DirectionalClips` 沿用通用走跑速率。默认 `Standard` 兼容旧存档。双腿 IK 按骨架自动启用。 |
 | `animation_bindings` | 可选的角色动作到模型片段名映射，键使用 `CharacterAnimation` 的名称，例如 `{Idle: Stand, Attack: Slash}` |
 | `idle_animation` | 角色待机循环动画名称，默认不播放 |
 | `move_animation` | 位置移动时的循环动画名称，默认沿用待机 |

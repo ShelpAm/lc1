@@ -1,6 +1,7 @@
 #include "lc1/game/world/world-presentation.hpp"
 #include "lc1/error.hpp"
 #include "lc1/game/continent/continent.hpp"
+#include "lc1/game/physics/world-collision.hpp"
 #include "lc1/game/resources/catalog.hpp"
 #include "lc1/image.hpp"
 #include "lc1/scene/lights/directional-light.hpp"
@@ -274,13 +275,10 @@ void WorldPresentation::update_archery(glm::vec3 position)
         if (!model)
             continue;
         auto const base = model->state.world_transform;
-        bool const crossbow = key == game::crossbow.keyid;
-        float const half = key == game::longbow.keyid    ? .75F
-                           : key == game::shortbow.keyid ? .386F
-                                                         : .48F;
-        float const tip = key == game::recurve.keyid ? .22F : .135F;
-        float const pull = actor.bow_draw.value_or(std::max(0.F, actor.bow_release * 5 - 4));
-        auto const nock = glm::vec3{base * glm::vec4{glm::mix(tip, -.19F, pull), 0, 0, 1}};
+        auto const bow =
+            bow_geometry(world_->definitions->weapons.at(key).model_config().path.value());
+        auto const nock =
+            glm::vec3{base * glm::vec4{bow.nock(actor.bow_draw, actor.bow_release), 1}};
         if (actor.bow_draw) {
             drawing.insert(actor.keyid);
             if (!drawing_.contains(actor.keyid))
@@ -288,9 +286,9 @@ void WorldPresentation::update_archery(glm::vec3 position)
             if (actor.ammo)
                 show_arrow(actor.ammo, nock + .8F * actor.bow_aim, actor.bow_aim);
         }
-        for (float side : {-half, half}) {
-            auto const end =
-                glm::vec3{base * glm::vec4{tip, crossbow ? 0 : side, crossbow ? side : 0, 1}};
+        for (float side : {-bow.half, bow.half}) {
+            auto const end = glm::vec3{
+                base * glm::vec4{bow.tip, bow.crossbow ? 0 : side, bow.crossbow ? side : 0, 1}};
             auto const delta = end - nock;
             if (strings == strings_.size()) {
                 ModelAssetConfig config{};
@@ -496,7 +494,8 @@ bool WorldPresentation::update(float delta_seconds, WorldPresentationInput const
                    0.03125F, 16.0F);
     characters_.prepare_animation(delta_seconds);
     scene_.update_animations(delta_seconds);
-    characters_.finish_animation(delta_seconds);
+    WorldCollision const collision{*continent_, world_->trees, world_->ore_nodes, &world_->terrain};
+    characters_.finish_animation(delta_seconds, collision);
     return update_scene(delta_seconds, input) && characters_ready;
 }
 

@@ -59,7 +59,7 @@ class ModelState {
     void set_playback_rate(float rate);
     void update_animation(float delta_seconds);
     // Sample only the clip's channels on the current pose, preserving playback.
-    void overlay_animation(std::size_t animation, float time_seconds);
+    void overlay_animation(std::size_t animation, float time_seconds, float weight = 1);
     // Blend a second clip into the sampled pose at the same normalized phase.
     void blend_animation(std::size_t animation, float weight);
     std::optional<AnimationPlayback> playback() const;

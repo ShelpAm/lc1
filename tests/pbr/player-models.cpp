@@ -87,6 +87,8 @@ void player_models_test(lc1::Device const &device)
             break;
         case weapon_only_actor:
             actor.main_hand = 1002;
+            // Exercise generic clip playback on the same rig as the blended gait.
+            actor.model.value().motion_profile = lc1::MotionProfile::DirectionalClips;
             actor.model.value().animation_bindings.value().erase("Attack");
             actor.model.value().attack_animation.value().clear();
             actor.movement_profile.value().clear();
@@ -118,7 +120,8 @@ void player_models_test(lc1::Device const &device)
             return actor.model &&
                    actor.model->motion_profile.value() == lc1::MotionProfile::DirectionalClips;
         });
-        check(walker != state.characters.end(), "the seed includes a directional clip rig");
+        check(walker != state.characters.end(),
+              "the directional clip binding survives the save round trip");
         walker->pose.world_transform.position = state.player({73}).pose.position();
         walker->pose.world_transform.rotation.y = 0;
         lc1::WorldPresentation presentation{device,
@@ -174,6 +177,40 @@ void player_models_test(lc1::Device const &device)
             return playback && player_pose.definition().animations()[playback->animation].name ==
                                    character.animation_name(action);
         };
+        auto const left = player_pose.definition().find_node("foot_l").value();
+        auto const right = player_pose.definition().find_node("foot_r").value();
+        {
+            // Hold the same idle frame and remove the top step under the right foot only.
+            auto const terrain = state.terrain;
+            auto const pose = player_state.pose;
+            auto const base = pose.position() + glm::vec3{0, .5F, 0};
+            constexpr float rise = .14F;
+            auto const root = base + glm::vec3{0, rise, 0};
+            player_state.pose.world_transform.position = root;
+            player_state.pose.world_transform.rotation.y = 0;
+            lc1::BuildBox const floor{base - glm::vec3{1, .2F, 1}, base + glm::vec3{1, 0, 1}};
+            lc1::BuildBox step{base - glm::vec3{1, 0, 1}, root + glm::vec3{1, 0, 1}};
+            state.terrain.set_structures({floor, step});
+            presentation.update(0, {});
+            auto const pelvis = player_pose.definition().find_node("pelvis").value();
+            auto const hips = player_pose.node_world_matrix(pelvis)[3].y;
+            auto const high = player_pose.node_world_matrix(left)[3];
+            auto const low = player_pose.node_world_matrix(right)[3];
+            step.max.x = (root.x + low.x) * .5F;
+            state.terrain.set_structures({floor, step});
+            presentation.update(0, {});
+            check(glm::distance(player_pose.node_world_matrix(left)[3], high) < .001F &&
+                      glm::distance(player_pose.node_world_matrix(right)[3],
+                                    low - glm::vec4{0, rise, 0, 0}) < .001F,
+                  "each idle foot follows its own live support surface");
+            check(player_pose.node_world_matrix(pelvis)[3].y < hips &&
+                      glm::vec3{player_pose.world_transform[3]} == root &&
+                      player_state.pose.position() == root,
+                  "reaching the lower step lowers the pelvis without moving the character");
+            state.terrain = terrain;
+            player_state.pose = pose;
+            presentation.update(0, {});
+        }
         player_state.moving = true;
         player_state.horizontal_velocity = {0, -.6F};
         presentation.update(0.1F, {});
@@ -188,8 +225,6 @@ void player_models_test(lc1::Device const &device)
         check(playing(Idle), "stopping returns the player to idle");
 
         // Compare the feet in model space so the rider can move with the horse.
-        auto const left = player_pose.definition().find_node("foot_l").value();
-        auto const right = player_pose.definition().find_node("foot_r").value();
         auto const eyes = player_pose.definition().find_node(character.eyes.value()).value();
         // Facing -X, moving along world -Z is a right step even when looking to the side.
         auto const original_pose = player_state.pose;

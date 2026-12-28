@@ -21,17 +21,17 @@ void first_person_test(lc1::Device const &device)
     auto presentation = make_presentation(device, world, state, {}, lc1::PlayerId{1});
     // Changing the observer must exercise the view mask without changing terrain residency.
     auto const focus = state.player(lc1::PlayerId{1}).pose.position();
-    auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (!presentation.update(0, {.map_focus = focus})) {
-        check(std::chrono::steady_clock::now() < deadline, "first-person terrain did not settle");
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
     lc1::Renderer renderer{device, {vk::Format::eR8G8B8A8Unorm}, vk::SampleCountFlagBits::e4};
     std::array<std::optional<lc1::FrameResources>, 2> frames;
     for (auto const &actor : state.characters) {
         state.players.at(lc1::PlayerId{1}).character_id = lc1::CharacterId{actor.keyid};
-        presentation.update(0, {.map_focus = focus});
-        // Changing observers can stream characters in or out. Compare both views of this actor.
+        // The map focus pins the terrain, but character streaming follows the observer.
+        // Compare all three views after the same set of placements has loaded.
+        auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (!presentation.update(0, {.map_focus = focus})) {
+            check(std::chrono::steady_clock::now() < deadline, "first-person scene did not settle");
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
         auto const capacity = presentation.object_capacity();
         auto const complete = presentation.scene().draws();
         presentation.update(0, {.first_person = true, .map_focus = focus});

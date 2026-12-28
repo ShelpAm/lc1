@@ -232,8 +232,9 @@ lc1_add_suite(model_animation lc1_model_animation_tests lc1_game
         linear_and_independent_playback alternate_motion steps_and_rotations
         invalid_data_and_atomic_updates mesh_expansion_and_character_content alternate_meshes
         definition_outlives_geometry flashlight_content builtin_surfaces boxing_pose guard_pose player_nod_clip
-        first_person_visibility_mask gait_foot_placement
-    INTEGRATION imported_player_and_weapon resident_content directional_gait idle_breathing
+        first_person_visibility_mask gait_binding gait_foot_placement
+        terrain_foot_placement slope_foot_placement hand_placement shared_grip
+    INTEGRATION imported_player_and_weapon resident_content directional_gait crouching_gait idle_breathing
 )
 
 lc1_add_suite(scene lc1_scene_tests lc1_engine

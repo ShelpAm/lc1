@@ -232,6 +232,7 @@ endif()
 add_library(lc1_game STATIC
     src/game/character/model-asset.cpp
     src/game/character/character-model.cpp
+    src/game/character/foot-placement.cpp
     src/game/character/resident-model.cpp
     src/game/player/player-view.cpp
     src/game/camera/first-person-camera-controller.cpp

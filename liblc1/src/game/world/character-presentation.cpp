@@ -245,52 +245,30 @@ bool CharacterPresentation::sync(scene::Scene &scene)
         helmet_model.state.visible = false;
         auto *helmet = scene.add_model(std::move(helmet_model));
         auto *hand_light = scene.add_light(to_light(scene::SpotLight{}));
-        next.push_back({.keyid = character.keyid,
-                        .character = model,
-                        .weapon = equipped,
-                        .mount = mount,
-                        .attack_sequence = character.attack_sequence,
-                        .nod_sequence = character.nod_sequence,
-                        .hit_sequence = character.hit_sequence,
-                        .dead = character.dead,
-                        .weapons = std::move(weapons),
-                        .hand_light = hand_light,
-                        .helmet = helmet,
-                        .shield = scene.add_model(items_->model(game::shield.keyid)),
-                        .head_mount = definition.find_node("Head"),
-                        .eyes_mount = eyes_mount,
-                        .animations = animations,
-                        .crouch_animation = find_animation(*config.crouch_animation),
-                        .alternate_motion = AlternateMotion{definition},
-                        .mounted = mounted(character.keyid)});
-        // Fit the shared humanoid hand to the hilt once. The grip axis stays in
-        // the authored orientation while the palm turns and the fingers close.
-        auto const middle = definition.find_node("middle_01_r");
-        if (uses_humanoid_rig(config.motion_profile.value()) && mount && middle &&
-            definition.nodes()[*mount].parent_index &&
-            definition.nodes()[*mount].parent_index == definition.nodes()[*middle].parent_index) {
-            auto &models = next.back();
-            auto grip = definition.nodes()[*mount].transform;
-            float const palm = definition.nodes()[*middle].transform.translation.y;
-            grip.translation = palm * glm::vec3{-.22F, .86F, .075F};
-            auto const across = glm::normalize(glm::vec3{.8F, .05F, .6F});
-            models.wrist_adjustment = glm::rotation(across, grip.rotation * glm::vec3{0, 1, 0});
-            grip.rotation = glm::inverse(models.wrist_adjustment) * grip.rotation;
-            models.grip_pose.emplace_back(*mount, grip);
-            for (std::string_view digit : {"index", "middle", "ring", "pinky", "thumb"}) {
-                auto const curl = digit == "thumb" ? glm::vec3{10, 30, 45} : glm::vec3{52, 64, 38};
-                for (int joint = 0; joint < 3; ++joint) {
-                    auto const node =
-                        definition.find_node(std::format("{}_0{}_r", digit, joint + 1));
-                    if (!node)
-                        continue;
-                    auto finger = definition.nodes()[*node].transform;
-                    finger.rotation *=
-                        glm::angleAxis(glm::radians(curl[joint]), glm::vec3{1, 0, 0});
-                    models.grip_pose.emplace_back(*node, finger);
-                }
-            }
-        }
+        next.push_back(
+            {.keyid = character.keyid,
+             .character = model,
+             .weapon = equipped,
+             .mount = mount,
+             .attack_sequence = character.attack_sequence,
+             .nod_sequence = character.nod_sequence,
+             .hit_sequence = character.hit_sequence,
+             .dead = character.dead,
+             .weapons = std::move(weapons),
+             .hand_light = hand_light,
+             .helmet = helmet,
+             .shield = scene.add_model(items_->model(game::shield.keyid)),
+             .head_mount = definition.find_node("Head"),
+             .eyes_mount = eyes_mount,
+             .animations = animations,
+             .crouch_animation = find_animation(*config.crouch_animation),
+             .alternate_motion = AlternateMotion{definition},
+             .gait = GaitRig::bind(
+                 definition, animations[static_cast<std::size_t>(CharacterAnimation::Walk)],
+                 animations[static_cast<std::size_t>(CharacterAnimation::Sprint)]),
+             .left_hand = HandRig::bind(definition, mount, true),
+             .right_hand = HandRig::bind(definition, mount, false),
+             .mounted = mounted(character.keyid)});
         if (config.motion_profile.value() == MotionProfile::Remiel) {
             next.back().remiel_motion.emplace(model->state.definition());
             next.back().prone_animation = find_animation("Prone");
@@ -480,14 +458,15 @@ void CharacterPresentation::prepare_animation(float delta_seconds)
             auto const walk = models.animation(CharacterAnimation::Walk);
             auto const run = models.animation(CharacterAnimation::Sprint);
             auto const profile = state.model->motion_profile.value();
-            bool const knight = profile == MotionProfile::Knight;
-            bool const villager = profile == MotionProfile::Villager;
             float const speed = horizontal_speed / state.proportions.scale;
-            if (walk && run && uses_humanoid_rig(profile)) {
-                // Both clips start at left foot contact. Match stance foot travel to ground speed.
+            if (walk && run && models.gait && uses_humanoid_rig(profile) &&
+                models.gait->walk.speed > 0 &&
+                models.gait->sprint.speed > models.gait->walk.speed &&
+                models.gait->walk.left_contact == models.gait->sprint.left_contact) {
+                // Blend phase-aligned clips at the measured support-foot speeds.
                 float const gait_speed = speed / state.proportions.leg_height_scale;
-                float const slow = knight ? .63F : villager ? 7.F / 12.F : .59F;
-                float const fast = knight ? 4.3F : villager ? 4.5F : 4.F;
+                float const slow = models.gait->walk.speed;
+                float const fast = models.gait->sprint.speed;
                 auto const clips = pose.definition().animations();
                 float const walk_time = clips[*walk].duration();
                 float const run_time = clips[*run].duration();
@@ -524,8 +503,6 @@ void CharacterPresentation::prepare_animation(float delta_seconds)
         };
         restore(models.gait_end);
         auto const prior = pose.playback();
-        bool const directional =
-            state.model->motion_profile.value() == MotionProfile::DirectionalClips;
         float start_time = 0;
         if (prior && prior->looping && locomotion && prior->animation != *locomotion &&
             !models.remiel_motion && !models.mounted) {
@@ -533,7 +510,7 @@ void CharacterPresentation::prepare_animation(float delta_seconds)
             models.gait_elapsed = 0;
             models.gait_duration = .16F;
             models.gait_travel.reset();
-            if (directional) {
+            if (models.gait) {
                 auto const idle = models.animation(CharacterAnimation::Idle);
                 auto const clips = pose.definition().animations();
                 auto const duration = clips[prior->animation].duration();
@@ -545,24 +522,27 @@ void CharacterPresentation::prepare_animation(float delta_seconds)
                     if (prior->rate > 0)
                         models.gait_duration =
                             std::clamp(.51F * duration / prior->rate, .46F, 1.10F);
-                    models.stop = plan_gait_stop(pose, last_direction);
+                    models.stop = models.gait->plan_stop(pose, last_direction);
                 }
                 else {
                     // Preserve the support phase across a walk/run change.
-                    float start = phase;
+                    auto const &next = models.gait->cycle(*locomotion);
+                    float start =
+                        glm::fract(phase - models.gait->cycle(prior->animation).left_contact +
+                                   next.left_contact);
                     if (prior->animation == idle) {
-                        bool const walk = locomotion == models.animation(CharacterAnimation::Walk);
                         float const cycle = clips[*locomotion].duration();
-                        float const stride = cycle * (walk ? 1.75F : 2.8F);
-                        // Match the stance foot at the new heading. Forward
-                        // contact starts about a quarter-cycle ahead of the hip.
-                        auto const support = plan_gait_stop(pose, models.gait_direction);
+                        float const stride =
+                            rate > 0 ? cycle * horizontal_speed / (rate * state.proportions.scale)
+                                     : 0;
+                        auto const support = models.gait->plan_stop(pose, models.gait_direction);
                         bool const left = !support || support->left;
                         float const ahead =
                             support ? glm::dot(support->ankle, support->direction) : 0;
-                        float const mid = walk ? .241F : .162F;
-                        float const contact = std::clamp(mid - ahead / stride, 0.F, mid);
-                        start = contact + (left ? 0.F : .5F);
+                        float const mid = next.mid_stance;
+                        float const contact =
+                            stride > 0 ? std::clamp(mid - ahead / stride, 0.F, mid) : 0;
+                        start = glm::fract(next.left_contact + contact + (left ? 0.F : .5F));
                         // Give the trailing leg time to reach its swing phase.
                         if (rate > 0) {
                             float const blend = std::max(.14F, mid - contact + .075F);
@@ -653,7 +633,7 @@ void CharacterPresentation::prepare_animation(float delta_seconds)
     }
 }
 
-void CharacterPresentation::finish_animation(float delta_seconds)
+void CharacterPresentation::finish_animation(float delta_seconds, WorldCollision const &collision)
 {
     for (std::size_t i = 0; i < character_models_.size(); ++i) {
         auto &models = character_models_[i];
@@ -666,7 +646,7 @@ void CharacterPresentation::finish_animation(float delta_seconds)
                     pose.definition().animations()[*models.prone_animation].duration());
             continue;
         }
-        if (!state.dead && models.crouch_animation && state.crouch_amount > 0) {
+        if (!state.dead && !models.gait && models.crouch_animation && state.crouch_amount > 0) {
             auto &pose = models.character->state;
             pose.play_animation(
                 *models.crouch_animation, false,
@@ -709,12 +689,9 @@ void CharacterPresentation::finish_animation(float delta_seconds)
         auto const &state = world_->characters[active_[i]];
         auto &pose = models.character->state;
         auto const profile = state.model->motion_profile.value();
-        bool const humanoid = profile == MotionProfile::DirectionalClips ||
-                              uses_humanoid_rig(profile) ||
-                              state.model->path.value().starts_with(resident_prefix);
         float const bend =
             models.crouch_animation ? 0.F : glm::smoothstep(0.F, 1.F, state.crouch_amount);
-        if (humanoid && !models.mounted && !state.dead) {
+        if (models.gait && !models.mounted && !state.dead) {
             auto const playback = pose.playback();
             auto const timed = state.timed_animation;
             bool const moving =
@@ -742,8 +719,7 @@ void CharacterPresentation::finish_animation(float delta_seconds)
                     stride =
                         period * glm::length(state.horizontal_velocity) / state.proportions.scale;
                 }
-                apply_gait_pose(pose, direction, stride, .29F * bend, models.proportion_pose,
-                                profile == MotionProfile::DirectionalClips);
+                models.gait->apply(pose, direction, stride, .29F * bend, models.proportion_pose);
             }
         }
         if (!models.previous_gait.empty() || models.stop) {
@@ -763,7 +739,7 @@ void CharacterPresentation::finish_animation(float delta_seconds)
                         *models.gait_travel +=
                             models.gait_direction * (glm::length(state.horizontal_velocity) *
                                                      delta_seconds / state.proportions.scale);
-                    blend_gait(pose,
+                    blend_gait(pose, models.gait ? &*models.gait : nullptr,
                                models.previous_gait.empty()
                                    ? pose.local_transforms()
                                    : std::span<scene::NodeTransform const>{models.previous_gait},
@@ -774,6 +750,21 @@ void CharacterPresentation::finish_animation(float delta_seconds)
             }
         }
         models.gait_end = models.proportion_pose.size();
+        if (models.gait && models.crouch_animation && state.crouch_amount > 0 && !models.mounted &&
+            !state.dead && !state.timed_animation && (!pose.playback() || pose.playback()->looping))
+            models.gait->crouch(pose, *models.crouch_animation, state.crouch_amount,
+                                models.proportion_pose);
+        // Keep terrain correction out of the next gait transition. A sampled
+        // attack, hit reaction or fall owns the whole lower body.
+        if (models.gait && !models.mounted && !state.dead && !state.pose.debug_flying &&
+            state.fall_remaining == 0 && state.prone_amount == 0 &&
+            state.reaction_time >= combat::hit_duration && state.attack_progress >= 1 &&
+            (!pose.playback() || pose.playback()->looping || state.timed_animation)) {
+            auto const placement = glm::scale(state.pose.transform().model_matrix(),
+                                              glm::vec3{state.proportions.scale});
+            models.gait->place_feet(pose, collision, placement, state.pose.body,
+                                    models.proportion_pose);
+        }
         // Apply rotations in model space after sampling the humanoid rig.
         auto pitch = [&](std::string_view name, float angle, float roll = 0.F) {
             auto const node = pose.definition().find_node(name);
@@ -797,7 +788,7 @@ void CharacterPresentation::finish_animation(float delta_seconds)
             pitch("foot_l", .3F);
             pitch("foot_r", .3F);
         }
-        else if (!state.dead && humanoid) {
+        else if (!state.dead && models.gait) {
             if (bend > 0) {
                 pitch("spine_01", -.48F * bend);
                 pitch("neck_01", .4F * bend);
@@ -820,8 +811,9 @@ void CharacterPresentation::finish_animation(float delta_seconds)
         if (!state.dead && state.ranged && (state.bow_draw || state.bow_release > 0)) {
             auto const aim =
                 glm::transpose(glm::mat3(state.pose.transform().rigid_matrix())) * state.bow_aim;
-            apply_archery(models.character->state, state.bow_draw.value_or(1), state.bow_release,
-                          aim, models.proportion_pose);
+            apply_archery(models.character->state, state.main_hand == game::crossbow.keyid,
+                          state.bow_draw.value_or(1), state.bow_release, aim,
+                          models.proportion_pose);
         }
         // Blend only the pose. The simulation handles the guard immediately.
         if (state.guard) {
@@ -868,18 +860,6 @@ void CharacterPresentation::finish_animation(float delta_seconds)
                     pitch("lowerarm_r", .55F * correction);
                     pitch("hand_r", .45F * correction);
                 }
-            }
-        }
-        if (models.weapon && models.weapon->action == WeaponAction::MeleeAttack &&
-            !models.grip_pose.empty()) {
-            auto const wrist = *pose.definition().nodes()[*models.mount].parent_index;
-            auto hand = pose.local_transforms()[wrist];
-            models.proportion_pose.emplace_back(wrist, hand);
-            hand.rotation *= models.wrist_adjustment;
-            pose.set_local_transform(wrist, hand);
-            for (auto const &[node, closed] : models.grip_pose) {
-                models.proportion_pose.emplace_back(node, pose.local_transforms()[node]);
-                pose.set_local_transform(node, closed);
             }
         }
         models.alternate_motion.update(pose, state, delta_seconds, models.mounted);
@@ -997,7 +977,15 @@ void CharacterPresentation::update_instances(scene::Scene &scene, bool first_per
         bool const nearby =
             glm::distance(local.pose.position(), state.pose.position()) <= state.visible_range();
         models.character->state.visible = nearby;
-        models.character->state.use_alternate_meshes = models.weapon || state.hammer_phase;
+        auto &pose = models.character->state;
+        bool const aiming = models.weapon && state.ranged && !state.dead && !state.hammer_phase &&
+                            (state.bow_draw || state.bow_release > 0);
+        bool const shield = !state.dead && state.equipment.contains(EquipmentType::Shield);
+        pose.use_alternate_meshes = models.weapon || state.hammer_phase;
+        if (models.right_hand && pose.use_alternate_meshes)
+            models.right_hand->close(pose, models.proportion_pose);
+        if (models.left_hand && (aiming || shield))
+            models.left_hand->close(pose, models.proportion_pose);
         if (models.weapon)
             models.weapon->model->state.visible = nearby && !state.hammer_phase;
         if (state.hammer_phase && !models.mallet) {
@@ -1021,22 +1009,34 @@ void CharacterPresentation::update_instances(scene::Scene &scene, bool first_per
                 auto mat = glm::rotate(glm::translate(glm::mat4{1}, hand),
                                        glm::radians(state.pose.body_yaw()), glm::vec3{0, 1, 0});
                 tool.world_transform = glm::rotate(mat, .12F - 2.F * swing, glm::vec3{1, 0, 0});
+                if (models.right_hand && !state.dead)
+                    tool.world_transform[3] =
+                        glm::vec4{models.right_hand->reach(pose, hand, tool.world_transform[1],
+                                                           models.proportion_pose),
+                                  1};
             }
         }
         auto const observer = first_person && state.keyid == local.keyid;
         auto const guard = glm::smoothstep(0.F, 1.F, models.guard_progress);
         auto const axis = models.guard_axis;
         models.character->state.use_view_indices = observer;
-        models.shield->state.visible =
-            nearby && !state.dead && state.equipment.contains(EquipmentType::Shield);
+        models.shield->state.visible = nearby && shield;
         models.shield->state.view_visible = !observer;
-        if (models.shield->state.visible)
-            models.shield->state.world_transform =
+        if (models.shield->state.visible) {
+            auto &shield_pose = models.shield->state.world_transform;
+            shield_pose =
                 body *
                 glm::translate(glm::mat4{1},
                                glm::vec3{-.12F + (.08F + .24F * axis.x) * guard,
                                          rider.height * (.56F + (.03F + .11F * axis.y) * guard),
                                          -state.pose.body.half_width - .13F});
+            if (models.left_hand && !aiming) {
+                auto const handle = glm::vec3{shield_pose * glm::vec4{shield_handle, 1}};
+                auto const palm =
+                    models.left_hand->reach(pose, handle, shield_pose[1], models.proportion_pose);
+                shield_pose[3] += glm::vec4{palm - handle, 0};
+            }
+        }
         models.helmet->state.view_visible = !observer;
         auto const head = state.equipment.find(EquipmentType::Head);
         models.helmet->state.visible =
@@ -1112,10 +1112,69 @@ void CharacterPresentation::update_instances(scene::Scene &scene, bool first_per
                     glm::mat4_cast(glm::slerp(glm::quat_cast(orientation), strike, weight));
                 models.weapon->model->state.reset_pose();
             }
-            if (state.ranged && (state.bow_draw || state.bow_release > 0)) {
-                hand = state.pose.eye_position() + state.bow_aim * .22F - glm::vec3{0, .12F, 0};
+            if (aiming) {
+                // Brace the butt of the stock at the shoulder. A bow needs
+                // more clearance for the string hand beside the cheek.
+                float const distance = state.main_hand == game::crossbow.keyid ? .22F : .34F;
+                hand = state.pose.eye_position() + state.bow_aim * distance +
+                       state.pose.right() * .12F - glm::vec3{0, .08F, 0};
                 orientation = glm::mat4_cast(glm::rotation(glm::vec3{0, 0, -1}, state.bow_aim)) *
                               glm::rotate(glm::mat4{1}, glm::half_pi<float>(), glm::vec3{0, 1, 0});
+            }
+            auto const axes = glm::mat3{orientation};
+            if (models.weapon->action == WeaponAction::RangedAttack) {
+                auto const &config =
+                    world_->definitions->weapons.at(*state.main_hand).model_config();
+                auto const bow = bow_geometry(config.path.value());
+                auto const shaft = axes * (bow.top - bow.bottom);
+                if (aiming) {
+                    std::optional<HandRig::Contact> draw;
+                    if (models.right_hand && (bow.crossbow || state.bow_draw)) {
+                        auto const grip = bow.crossbow
+                                              ? bow.handle()
+                                              : bow.nock(state.bow_draw, state.bow_release);
+                        // Pull the string with the elbow out and back. The crossbow's
+                        // trigger hand stays under the stock through the whole draw.
+                        auto const elbow = bow.crossbow
+                                               ? .45F * state.pose.right() - glm::vec3{0, 1, 0}
+                                               : state.pose.right() - .6F * state.bow_aim -
+                                                     glm::vec3{0, 1.F - *state.bow_draw, 0};
+                        draw = HandRig::Contact{&*models.right_hand, hand + axes * grip,
+                                                bow.crossbow ? shaft : axes[1], elbow};
+                    }
+                    if (models.left_hand) {
+                        auto const support =
+                            bow.crossbow ? glm::vec3{.38F, -.05F, 0} : bow.handle();
+                        auto const offset = axes * support;
+                        hand = models.left_hand->reach(pose, hand + offset,
+                                                       bow.crossbow ? axes[0] : shaft,
+                                                       models.proportion_pose, draw) -
+                               offset;
+                    }
+                    else if (draw) {
+                        hand += draw->hand->reach(pose, draw->position, draw->axis,
+                                                  models.proportion_pose) -
+                                draw->position;
+                    }
+                }
+                else {
+                    if (models.right_hand && !state.dead && !state.hammer_phase)
+                        hand = models.right_hand->reach(pose, hand, shaft, models.proportion_pose);
+                    hand -= axes * bow.handle();
+                }
+            }
+            else if (models.right_hand && !state.hammer_phase && !state.dead) {
+                auto const action = models.weapon->action;
+                bool const light = action == WeaponAction::ToggleLight;
+                // A free sword follows its authored socket. Independent item
+                // rotations must carry the hand with them, including tool swings.
+                if (light || action == WeaponAction::Torch || guard > 0 ||
+                    state.attack_progress < 1) {
+                    auto const shaft = light ? -axes[2] : axes[1];
+                    hand = models.right_hand->reach(pose, hand, shaft, models.proportion_pose);
+                }
+                if (light)
+                    hand += .085F * axes[2];
             }
             models.weapon->model->state.world_transform =
                 glm::translate(glm::mat4{1}, hand) * orientation;

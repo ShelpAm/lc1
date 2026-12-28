@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <format>
 #include <random>
 #include <utility>
 
@@ -162,7 +163,7 @@ void RemielMotion::update(scene::ModelState &pose, glm::mat4 const &world, float
 }
 
 static void rotate_joint(scene::ModelState &pose, std::size_t joint, glm::quat delta,
-                         std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved)
+                         SavedPose &saved)
 {
     auto local = pose.local_transforms()[joint];
     saved.emplace_back(joint, local);
@@ -172,34 +173,292 @@ static void rotate_joint(scene::ModelState &pose, std::size_t joint, glm::quat d
     pose.set_local_transform(joint, local);
 }
 
-// Model-space targets let the planted foot stay put while the pelvis moves.
-struct StepTarget {
-    glm::vec3 ankle{};
-    glm::quat sole{1, 0, 0, 0};
-};
-
-static StepTarget joint_in_pose(scene::ModelDefinition const &rig,
-                                std::span<scene::NodeTransform const> locals, std::size_t node)
+JointPose joint_in_pose(scene::ModelDefinition const &rig,
+                        std::span<scene::NodeTransform const> locals, std::size_t node)
 {
-    StepTarget result;
+    JointPose result;
     for (std::optional<std::size_t> i = node; i; i = rig.nodes()[*i].parent_index) {
         auto const &local = locals[*i];
-        result.ankle = local.translation + local.rotation * (local.scale * result.ankle);
-        result.sole = local.rotation * result.sole;
+        result.position = local.translation + local.rotation * (local.scale * result.position);
+        result.rotation = local.rotation * result.rotation;
     }
     return result;
 }
 
-static void pose_legs(scene::ModelState &pose, glm::vec2 direction, float stride, float drop,
-                      std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved,
-                      bool roll_feet, std::array<StepTarget, 2> const *landing)
+std::optional<GaitRig> GaitRig::bind(scene::ModelDefinition const &model,
+                                     std::optional<std::size_t> walk,
+                                     std::optional<std::size_t> sprint)
+{
+    GaitRig gait{};
+    auto const nodes = model.nodes();
+    scene::ModelState sample{model};
+    for (std::size_t i = 0; i < 2; ++i) {
+        auto const ankle = model.find_node(i == 0 ? "foot_l" : "foot_r");
+        if (!ankle)
+            return {};
+        auto const knee = nodes[*ankle].parent_index;
+        auto const hip = knee ? nodes[*knee].parent_index : std::nullopt;
+        auto const pelvis = hip ? nodes[*hip].parent_index : std::nullopt;
+        if (!pelvis || (i == 1 && (gait.pelvis != *pelvis || gait.legs[0].hip == *hip)))
+            return {};
+        gait.pelvis = *pelvis;
+        auto const rest = joint_in_pose(model, sample.local_transforms(), *ankle);
+        auto toe = model.find_node(i == 0 ? "ball_l" : "ball_r");
+        glm::vec3 pivot{};
+        if (toe && nodes[*toe].parent_index == ankle) {
+            auto const tip = joint_in_pose(model, sample.local_transforms(), *toe);
+            pivot = glm::inverse(rest.rotation) * (tip.position - rest.position);
+        }
+        else
+            toe.reset();
+        gait.legs[i] = {*hip, *knee, *ankle, toe, rest.position, rest.rotation, pivot};
+    }
+    gait.spine = model.find_node("spine_01").or_else([&] { return model.find_node("Torso"); });
+    gait.neck = model.find_node("neck_01").or_else([&] { return model.find_node("Head"); });
+
+    // A cycle can open on either support foot. Its backwards motion during
+    // initial contact gives the ground speed of the unscaled clip.
+    auto const measure = [&](std::optional<std::size_t> clip) -> Cycle {
+        if (!clip)
+            return {};
+        float const duration = model.animations()[*clip].duration();
+        if (duration == 0)
+            return {};
+        sample.play_animation(*clip, true);
+        auto const z = [&](std::size_t i) {
+            return joint_in_pose(model, sample.local_transforms(), gait.legs[i].ankle).position.z;
+        };
+        float const l = z(0), r = z(1);
+        bool const left = l <= r;
+        float const start = left ? l : r;
+        sample.update_animation(duration / 8);
+        float const stride = 8 * (z(left ? 0 : 1) - start);
+        return {.left_contact = left ? 0.F : .5F,
+                .speed = stride / duration,
+                .mid_stance = stride > 0 ? std::clamp(-start / stride, 0.F, .5F) : 0.F};
+    };
+    gait.walk = measure(walk);
+    gait.sprint = measure(sprint);
+    gait.sprint_clip = sprint;
+    return gait;
+}
+
+static void shift_pelvis(scene::ModelState &pose, std::size_t pelvis, glm::vec3 offset,
+                         SavedPose &saved)
+{
+    auto const nodes = pose.definition().nodes();
+    auto const locals = pose.local_transforms();
+    glm::mat3 basis{1};
+    for (auto p = nodes[pelvis].parent_index; p; p = nodes[*p].parent_index)
+        basis = glm::mat3{locals[*p].matrix()} * basis;
+    auto local = locals[pelvis];
+    saved.emplace_back(pelvis, local);
+    local.translation += glm::inverse(basis) * offset;
+    pose.set_local_transform(pelvis, local);
+}
+
+// Intersection of two spheres, choosing the point facing the pole. The same
+// geometry locates an elbow, a knee or a grip shared by both arms.
+static glm::vec3 sphere_joint(glm::vec3 axis, float c, float a, float b, glm::vec3 pole)
+{
+    auto bend = pole - glm::dot(pole, axis) * axis;
+    if (glm::dot(bend, bend) < 1.e-8F)
+        bend = glm::cross(axis, std::abs(axis.y) < .9F ? glm::vec3{0, 1, 0} : glm::vec3{1, 0, 0});
+    float const along = (a * a + c * c - b * b) / (2 * c);
+    return along * axis + std::sqrt(std::max(0.F, a * a - along * along)) * glm::normalize(bend);
+}
+
+static void solve_two_bone(scene::ModelState &pose, std::array<std::size_t, 3> chain,
+                           glm::vec3 upper, glm::vec3 lower, float a, float b, glm::vec3 target,
+                           glm::vec3 pole, glm::quat orientation, SavedPose &saved)
+{
+    auto const axis = glm::normalize(target);
+    float const c = std::clamp(glm::length(target), std::abs(a - b), a + b);
+    auto const first = sphere_joint(axis, c, a, b, pole);
+    auto const swing = glm::rotation(upper / a, glm::normalize(first));
+    rotate_joint(pose, chain[0], swing, saved);
+    auto const flex = glm::rotation(swing * (lower / b), glm::normalize(c * axis - first));
+    rotate_joint(pose, chain[1], flex, saved);
+    rotate_joint(pose, chain[2], orientation * glm::inverse(pose.node_rotation(chain[2])), saved);
+}
+
+std::optional<HandRig> HandRig::bind(scene::ModelDefinition const &model,
+                                     std::optional<std::size_t> right_mount, bool left)
+{
+    auto const nodes = model.nodes();
+    auto const mount = left ? model.find_node("LeftHandGrip") : right_mount;
+    auto const wrist = model.find_node(left ? "hand_l" : "hand_r");
+    if (!wrist || (mount && nodes[*mount].parent_index != wrist))
+        return {};
+    auto const elbow = nodes[*wrist].parent_index;
+    auto const shoulder = elbow ? nodes[*elbow].parent_index : std::nullopt;
+    if (!shoulder)
+        return {};
+
+    HandRig rig{.shoulder = *shoulder,
+                .elbow = *elbow,
+                .wrist = *wrist,
+                .mount = mount,
+                .grip = {},
+                .fingers = {}};
+    if (mount)
+        rig.grip = nodes[*mount].transform;
+    else if (left && right_mount && nodes[*right_mount].parent_index == model.find_node("hand_r")) {
+        // The shared skeleton exports one socket. Mirror it in wrist space.
+        rig.grip = nodes[*right_mount].transform;
+        rig.grip.translation.x *= -1;
+        rig.grip.rotation.y *= -1;
+        rig.grip.rotation.z *= -1;
+    }
+    auto const middle = model.find_node(left ? "middle_01_l" : "middle_01_r");
+    if (!middle || nodes[*middle].parent_index != wrist)
+        return mount || (left && right_mount) ? std::optional{rig} : std::nullopt;
+
+    // Fit the grasp to the palm while retaining the clip's blade orientation.
+    float const side = left ? -1.F : 1.F;
+    float const palm = nodes[*middle].transform.translation.y;
+    rig.grip.translation = palm * glm::vec3{-.22F * side, .86F, .075F};
+    auto const across = glm::normalize(glm::vec3{.8F * side, .05F, .6F});
+    rig.wrist_adjustment = glm::rotation(across, rig.grip.rotation * glm::vec3{0, 1, 0});
+    rig.grip.rotation = glm::inverse(rig.wrist_adjustment) * rig.grip.rotation;
+    for (std::string_view digit : {"index", "middle", "ring", "pinky", "thumb"}) {
+        auto const curl = digit == "thumb" ? glm::vec3{10, 30, 45} : glm::vec3{52, 64, 38};
+        for (int joint = 0; joint < 3; ++joint) {
+            auto const node =
+                model.find_node(std::format("{}_0{}_{}", digit, joint + 1, left ? 'l' : 'r'));
+            if (!node)
+                continue;
+            auto finger = nodes[*node].transform;
+            finger.rotation *= glm::angleAxis(glm::radians(curl[joint]), glm::vec3{1, 0, 0});
+            rig.fingers.emplace_back(*node, finger);
+        }
+    }
+    return rig;
+}
+
+void HandRig::close(scene::ModelState &pose, SavedPose &saved) const
+{
+    if (fingers.empty())
+        return;
+    auto const locals = pose.local_transforms();
+    auto hand = locals[wrist];
+    saved.emplace_back(wrist, hand);
+    hand.rotation *= wrist_adjustment;
+    pose.set_local_transform(wrist, hand);
+    if (mount) {
+        saved.emplace_back(*mount, locals[*mount]);
+        pose.set_local_transform(*mount, grip);
+    }
+    for (auto const &[node, closed] : fingers) {
+        saved.emplace_back(node, locals[node]);
+        pose.set_local_transform(node, closed);
+    }
+}
+
+glm::vec3 HandRig::reach(scene::ModelState &pose, glm::vec3 handle, glm::vec3 axis,
+                         SavedPose &saved, std::optional<Contact> second) const
+{
+    struct Arm {
+        glm::vec3 upper, lower, target;
+        float a, b;
+        glm::quat rotation;
+
+        float radius(float distance) const { return std::clamp(distance, std::abs(a - b), a + b); }
+
+        glm::vec3 correction() const
+        {
+            float const d = glm::length(target);
+            return d > 0 ? target * ((radius(d) - d) / d) : glm::vec3{};
+        }
+    };
+
+    auto const inverse = glm::inverse(pose.world_transform);
+    auto const prepare = [&](HandRig const &rig, glm::vec3 handle, glm::vec3 axis,
+                             glm::vec3 shift) -> Arm {
+        auto const &model = pose.definition();
+        auto const locals = pose.local_transforms();
+        auto const root = joint_in_pose(model, locals, rig.shoulder).position;
+        auto const joint = joint_in_pose(model, locals, rig.elbow).position;
+        auto const hand = joint_in_pose(model, locals, rig.wrist);
+        auto const upper = joint - root;
+        auto const lower = hand.position - joint;
+        auto const direction = glm::normalize(glm::mat3{inverse} * axis);
+        auto const palm = glm::vec3{inverse * glm::vec4{handle, 1}} - root + shift;
+        // Place the palm, not the wrist, on the shaft. Keep the sampled wrist twist.
+        auto const shaft = hand.rotation * rig.grip.rotation * glm::vec3{0, 1, 0};
+        auto turn = glm::rotation(glm::normalize(shaft), direction);
+        auto const offset =
+            glm::mat3{inverse * pose.node_world_matrix(rig.wrist)} * rig.grip.translation;
+        auto const a = glm::length(upper), b = glm::length(lower);
+        auto target = palm - turn * offset;
+        // A cylindrical handle permits twist. Use only as much as needed to
+        // bring the wrist inside arm's reach, without moving the contact point.
+        auto const distance2 = glm::dot(target, target);
+        auto const excess = distance2 - std::clamp(distance2, (a - b) * (a - b), (a + b) * (a + b));
+        if (excess != 0) {
+            auto const from = glm::cross(direction, turn * offset);
+            auto const to = glm::cross(direction, palm);
+            float const radius = glm::length(from) * glm::length(to);
+            if (radius > 0) {
+                float const dot = glm::dot(from, to);
+                float const angle = std::atan2(glm::dot(direction, glm::cross(from, to)), dot);
+                float const limit = std::acos(std::clamp((dot + .5F * excess) / radius, -1.F, 1.F));
+                turn = glm::angleAxis(angle - std::copysign(limit, angle), direction) * turn;
+                target = palm - turn * offset;
+            }
+        }
+        return {upper, lower, target - shift, a, b, turn * hand.rotation};
+    };
+    auto const solve = [&](HandRig const &rig, Arm const &arm, glm::vec3 shift, glm::vec3 pole) {
+        auto const target = arm.target + shift;
+        if (arm.a == 0 || arm.b == 0 || glm::length(target) == 0)
+            return;
+        // Carry the elbow plane with the forearm as the target moves.
+        if (pole != glm::vec3{})
+            pole = glm::mat3{inverse} * pole;
+        else {
+            pole = arm.upper;
+            auto const sampled = arm.upper + arm.lower;
+            if (glm::length(sampled) > 0)
+                pole = glm::rotation(glm::normalize(sampled), glm::normalize(target)) * arm.upper;
+        }
+        solve_two_bone(pose, {rig.shoulder, rig.elbow, rig.wrist}, arm.upper, arm.lower, arm.a,
+                       arm.b, target, pole, arm.rotation, saved);
+    };
+    auto const first = prepare(*this, handle, axis, {});
+    auto shift = first.correction();
+    if (second) {
+        // Allow the second wrist to turn around the already reachable handle.
+        auto const other = prepare(*second->hand, second->position, second->axis, shift);
+        // Both wrists must admit the same translation. If projecting onto
+        // either arm's reach alone fails, use their common boundary.
+        float const d2 = glm::length(other.target + shift);
+        if (other.radius(d2) != d2) {
+            auto const alternative = other.correction();
+            float const d1 = glm::length(first.target + alternative);
+            if (first.radius(d1) == d1)
+                shift = alternative;
+            else {
+                auto const delta = first.target - other.target;
+                float const distance = glm::length(delta);
+                auto const r1 = first.radius(d1), r2 = other.radius(d2);
+                if (distance > 0 && distance >= std::abs(r1 - r2) && distance <= r1 + r2)
+                    shift = sphere_joint(delta / distance, distance, r1, r2, first.target) -
+                            first.target;
+            }
+        }
+        solve(*second->hand, other, shift, second->pole);
+    }
+    solve(*this, first, shift, {});
+    return glm::vec3{pose.node_world_matrix(wrist) * glm::vec4{grip.translation, 1}};
+}
+
+static void pose_legs(scene::ModelState &pose, GaitRig const &gait, glm::vec2 direction,
+                      float stride, float drop, SavedPose &saved,
+                      std::array<JointPose, 2> const *landing)
 {
     auto const &rig = pose.definition();
     auto const locals = pose.local_transforms();
-    auto const resident = rig.find_node("Hips");
-    auto const pelvis = resident ? resident : rig.find_node("pelvis");
-    if (!pelvis)
-        return;
     // Face along a forward diagonal, and back into a rear diagonal. Keep the turn
     // continuous through a strafe, where the feet take most of the lateral motion.
     constexpr float diagonal = glm::quarter_pi<float>();
@@ -220,57 +479,46 @@ static void pose_legs(scene::ModelState &pose, glm::vec2 direction, float stride
             auto const duration = rig.animations()[playback->animation].duration();
             if (duration > 0)
                 phase = static_cast<float>(playback->time) / duration;
-            // Resident Walk starts on the right foot, the shared GLB rig on the left.
-            if (resident)
-                phase += .5F;
+            phase -= gait.cycle(playback->animation).left_contact;
         }
 
-        struct Leg {
-            std::size_t hip, knee, ankle;
+        struct LegPose {
             glm::vec3 upper, lower, target;
             glm::quat sole;
             float a, b, side;
         };
 
-        std::array<Leg, 2> legs;
-        std::size_t count = 0;
-        for (bool left : {true, false}) {
-            auto const hip = rig.find_node(left ? "thigh_l" : "thigh_r");
-            auto const knee = rig.find_node(left ? "calf_l" : "calf_r");
-            auto const ankle = rig.find_node(left ? "foot_l" : "foot_r");
-            if (!hip || !knee || !ankle)
-                continue;
-            auto const upper = pose.node_rotation(*hip) * locals[*knee].translation;
-            auto const lower = pose.node_rotation(*knee) * locals[*ankle].translation;
+        std::array<LegPose, 2> legs{};
+        for (std::size_t i = 0; i < legs.size(); ++i) {
+            auto const &chain = gait.legs[i];
+            auto const origin = joint_in_pose(rig, locals, chain.hip).position;
+            auto const knee = joint_in_pose(rig, locals, chain.knee).position;
+            auto const foot = joint_in_pose(rig, locals, chain.ankle);
+            auto const upper = knee - origin;
+            auto const lower = foot.position - knee;
             float const a = glm::length(upper), b = glm::length(lower);
             if (a == 0 || b == 0)
                 continue;
-            float const side = left ? -1.F : 1.F;
+            float const side = i == 0 ? -1.F : 1.F;
             auto target = upper + lower;
-            auto sole = pose.node_rotation(*ankle);
+            auto sole = foot.rotation;
             if (landing) {
-                auto const &step = (*landing)[left ? 0 : 1];
-                target = step.ankle - joint_in_pose(rig, locals, *hip).ankle;
-                sole = step.sole;
+                auto const &step = (*landing)[i];
+                target = step.position - origin;
+                sole = step.rotation;
                 auto const vertical = std::sqrt(
                     std::max(0.F, (a + b) * (a + b) - target.x * target.x - target.z * target.z));
                 drop = std::max(drop, -target.y - vertical);
             }
             else if (weight > 0) {
                 // Use the rig's neutral sole height and orientation, but the animated hip.
-                glm::vec3 rest{};
-                glm::quat flat{1, 0, 0, 0};
-                for (auto i = ankle; i; i = rig.nodes()[*i].parent_index) {
-                    auto const &bind = rig.nodes()[*i].transform;
-                    rest = bind.translation + bind.rotation * (bind.scale * rest);
-                    flat = bind.rotation * flat;
-                }
-                auto const origin = joint_in_pose(rig, locals, *hip).ankle;
+                auto const rest = chain.rest;
+                auto flat = chain.flat;
                 // During contact, the foot travels back exactly as far as the body advances.
                 // Shorten contact at speed and return the foot through a low arc.
                 float const reach = (a + b) * std::lerp(.29F, .17F, lateral);
                 float const contact = std::min(.5F, 2 * reach / stride);
-                float const t = glm::fract(phase + (left ? 0.F : .5F));
+                float const t = glm::fract(phase + (i == 0 ? 0.F : .5F));
                 float const swing = std::max(0.F, (t - contact) / (1 - contact));
                 float const half_step = stride * contact * .5F;
                 float const offset = t <= contact
@@ -282,7 +530,7 @@ static void pose_legs(scene::ModelState &pose, glm::vec2 direction, float stride
                 // arc at once. Put the weight on the toe pad until the other
                 // foot lands, then lift through the middle half of the cycle.
                 float const swing_height =
-                    roll_feet
+                    chain.toe
                         ? std::sin(glm::pi<float>() * glm::clamp(2 * t - .5F - contact, 0.F, 1.F))
                         : (t <= contact ? 0.F : arc);
                 float const lift = swing_height * swing_height;
@@ -293,28 +541,26 @@ static void pose_legs(scene::ModelState &pose, glm::vec2 direction, float stride
                 auto const center = glm::vec3{side * width, rest.y, rest.z} - origin;
                 auto step = center + travel * offset;
                 step.y += std::min(.135F, .085F * stride) * lift * lift;
-                if (roll_feet) {
-                    if (auto const ball = rig.find_node(left ? "ball_l" : "ball_r")) {
-                        // Backsteps land on the forefoot. Side steps lift the
-                        // heel just before release. Keep the toe pad planted.
-                        auto const reverse = glm::clamp(travel.z, 0.F, 1.F);
-                        auto const rise = t <= contact ? glm::smoothstep(.64F, 1.F, u)
-                                                       : 1.F - glm::smoothstep(0.F, .32F, u);
-                        auto const land = t <= contact ? 1.F - glm::smoothstep(0.F, .36F, u)
-                                                       : glm::smoothstep(.68F, 1.F, u);
-                        auto const tilt = glm::angleAxis(-.27F * std::lerp(rise, land, reverse),
-                                                         glm::vec3{1, 0, 0});
-                        auto const &bind = rig.nodes()[*ball].transform;
-                        auto const pivot = flat * bind.translation;
-                        step += pivot - tilt * pivot;
-                        auto toe = locals[*ball];
-                        saved.emplace_back(*ball, toe);
-                        toe.rotation = glm::slerp(
-                            toe.rotation,
-                            glm::inverse(flat) * glm::inverse(tilt) * flat * bind.rotation, weight);
-                        pose.set_local_transform(*ball, toe);
-                        flat = tilt * flat;
-                    }
+                if (auto const ball = chain.toe) {
+                    // Backsteps land on the forefoot. Side steps lift the
+                    // heel just before release. Keep the toe pad planted.
+                    auto const reverse = glm::clamp(travel.z, 0.F, 1.F);
+                    auto const rise = t <= contact ? glm::smoothstep(.64F, 1.F, u)
+                                                   : 1.F - glm::smoothstep(0.F, .32F, u);
+                    auto const land = t <= contact ? 1.F - glm::smoothstep(0.F, .36F, u)
+                                                   : glm::smoothstep(.68F, 1.F, u);
+                    auto const tilt =
+                        glm::angleAxis(-.27F * std::lerp(rise, land, reverse), glm::vec3{1, 0, 0});
+                    auto const &bind = rig.nodes()[*ball].transform;
+                    auto const pivot = flat * chain.pivot;
+                    step += pivot - tilt * pivot;
+                    auto toe = locals[*ball];
+                    saved.emplace_back(*ball, toe);
+                    toe.rotation = glm::slerp(
+                        toe.rotation,
+                        glm::inverse(flat) * glm::inverse(tilt) * flat * bind.rotation, weight);
+                    pose.set_local_transform(*ball, toe);
+                    flat = tilt * flat;
                 }
                 target = glm::mix(target, step, weight);
                 sole = glm::slerp(sole, flat, weight);
@@ -328,105 +574,110 @@ static void pose_legs(scene::ModelState &pose, glm::vec2 direction, float stride
                     std::sqrt(std::max(0.F, length * length - far.x * far.x - far.z * far.z));
                 drop = std::max(drop, weight * (-center.y - vertical));
             }
-            legs[count++] = {*hip, *knee, *ankle, upper, lower, target, sole, a, b, side};
+            legs[i] = {upper, lower, target, sole, a, b, side};
         }
-        if (drop > 0) {
-            auto local = locals[*pelvis];
-            saved.emplace_back(*pelvis, local);
-            auto const parent = rig.nodes()[*pelvis].parent_index;
-            auto const basis =
-                parent ? glm::inverse(pose.node_rotation(*parent)) : glm::quat{1, 0, 0, 0};
-            local.translation -= basis * (drop * up);
-            pose.set_local_transform(*pelvis, local);
-        }
-        for (std::size_t i = 0; i < count; ++i) {
-            auto [hip, knee, ankle, upper, lower, target, sole, a, b, side] = legs[i];
+        if (drop > 0)
+            shift_pelvis(pose, gait.pelvis, -drop * up, saved);
+        for (std::size_t i = 0; i < legs.size(); ++i) {
+            auto const &chain = gait.legs[i];
+            auto [upper, lower, target, sole, a, b, side] = legs[i];
             target.y += drop;
             float const c = glm::length(target);
-            if (c == 0)
+            if (a == 0 || b == 0 || c == 0)
                 continue;
             auto const axis = target / c;
             // The knee bends toward the front of the body even when backing up.
-            glm::vec3 const pole{side * .25F * lateral, 0, -1};
-            auto bend = glm::normalize(pole - glm::dot(pole, axis) * axis);
+            glm::vec3 bend{side * .25F * lateral, 0, -1};
             // Keep the sampled knee plane as the stride leaves the forward clip.
             auto sampled = upper - glm::dot(upper, axis) * axis;
-            if (landing) {
+            if (landing && glm::length(upper + lower) > 0) {
                 auto const old = glm::normalize(upper + lower);
                 sampled = glm::rotation(old, axis) * (upper - glm::dot(upper, old) * old);
             }
             if (weight < 1 && glm::dot(sampled, sampled) > 1e-8F)
-                bend = glm::normalize(glm::mix(glm::normalize(sampled), bend, weight));
-            float const along = (a * a + c * c - b * b) / (2 * c);
-            auto const thigh =
-                along * axis + std::sqrt(std::max(0.F, a * a - along * along)) * bend;
-            auto const swing = glm::rotation(upper / a, glm::normalize(thigh));
-            rotate_joint(pose, hip, swing, saved);
-            auto const flex = glm::rotation(swing * (lower / b), glm::normalize(target - thigh));
-            rotate_joint(pose, knee, flex, saved);
-            rotate_joint(pose, ankle, sole * glm::inverse(pose.node_rotation(ankle)), saved);
+                bend = glm::mix(glm::normalize(sampled), bend, weight);
+            solve_two_bone(pose, {chain.hip, chain.knee, chain.ankle}, upper, lower, a, b, target,
+                           bend, sole, saved);
         }
     }
     if (yaw != 0) {
         // The chest follows two thirds of the turn. Counter-rotate at the neck
         // so the eyes retain the sampled look direction.
-        rotate_joint(pose, *pelvis, turn, saved);
-        if (auto spine = rig.find_node(resident ? "Torso" : "spine_01"))
+        rotate_joint(pose, gait.pelvis, turn, saved);
+        if (auto spine = gait.spine)
             rotate_joint(pose, *spine, glm::angleAxis(-yaw / 3, up), saved);
-        if (auto neck = rig.find_node(resident ? "Head" : "neck_01"))
+        if (auto neck = gait.neck)
             rotate_joint(pose, *neck, glm::angleAxis(-2 * yaw / 3, up), saved);
     }
 }
 
-void apply_gait_pose(scene::ModelState &pose, glm::vec2 direction, float stride, float drop,
-                     std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved,
-                     bool roll_feet)
+void GaitRig::crouch(scene::ModelState &pose, std::size_t clip, float amount,
+                     SavedPose &saved) const
 {
-    pose_legs(pose, direction, stride, drop, saved, roll_feet, nullptr);
+    // Keep the current footprints and playback clock while the authored clip
+    // supplies the lowering of the pelvis and the upper-body pose.
+    auto const &model = pose.definition();
+    auto const &animation = model.animations()[clip];
+    auto const locals = pose.local_transforms();
+    std::array const feet{joint_in_pose(model, locals, legs[0].ankle),
+                          joint_in_pose(model, locals, legs[1].ankle)};
+    for (auto const &channel : animation.channels)
+        saved.emplace_back(channel.node, locals[channel.node]);
+    pose.overlay_animation(clip, amount * animation.duration(), amount);
+    plant(pose, feet, saved);
 }
 
-std::optional<GaitStop> plan_gait_stop(scene::ModelState const &pose, glm::vec2 direction)
+void GaitRig::plant(scene::ModelState &pose, std::array<JointPose, 2> const &feet,
+                    SavedPose &saved) const
 {
-    auto const &rig = pose.definition();
-    auto const left = rig.find_node("foot_l");
-    auto const right = rig.find_node("foot_r");
-    if (!left || !right || direction == glm::vec2{})
+    pose_legs(pose, *this, {0, -1}, 0, 0, saved, &feet);
+}
+
+void GaitRig::apply(scene::ModelState &pose, glm::vec2 direction, float stride, float drop,
+                    SavedPose &saved) const
+{
+    pose_legs(pose, *this, direction, stride, drop, saved, nullptr);
+}
+
+std::optional<GaitStop> GaitRig::plan_stop(scene::ModelState const &pose, glm::vec2 direction) const
+{
+    if (direction == glm::vec2{})
         return std::nullopt;
-    auto const l = joint_in_pose(rig, pose.local_transforms(), *left).ankle;
-    auto const r = joint_in_pose(rig, pose.local_transforms(), *right).ankle;
+    auto const l =
+        joint_in_pose(pose.definition(), pose.local_transforms(), legs[0].ankle).position;
+    auto const r =
+        joint_in_pose(pose.definition(), pose.local_transforms(), legs[1].ankle).position;
     auto const forward = glm::normalize(direction);
     bool const left_leads = glm::dot(glm::vec2{l.x - r.x, l.z - r.z}, forward) > 0;
     auto const lead = left_leads ? l : r;
     return GaitStop{left_leads, {lead.x, lead.z}, forward};
 }
 
-void blend_gait(scene::ModelState &pose, std::span<scene::NodeTransform const> previous,
-                float progress, std::optional<glm::vec2> travel,
-                std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved,
-                std::optional<GaitStop> stop)
+void blend_gait(scene::ModelState &pose, GaitRig const *gait,
+                std::span<scene::NodeTransform const> previous, float progress,
+                std::optional<glm::vec2> travel, SavedPose &saved, std::optional<GaitStop> stop)
 {
     auto const &rig = pose.definition();
     auto const target = pose.local_transforms();
-    std::array<StepTarget, 2> landing;
+    std::array<JointPose, 2> landing;
     constexpr float mid_stance = .56F;
     std::optional<glm::vec3> support;
     std::array<float, 2> weight{};
     std::array<std::optional<std::size_t>, 2> toes{};
     float const t = glm::smoothstep(0.F, 1.F, progress);
-    auto const left = travel ? rig.find_node("foot_l") : std::nullopt;
-    auto const right = travel ? rig.find_node("foot_r") : std::nullopt;
-    if (left && right) {
-        toes = {rig.find_node("ball_l"), rig.find_node("ball_r")};
-        std::array const from{joint_in_pose(rig, previous, *left),
-                              joint_in_pose(rig, previous, *right)};
+    if (gait && travel) {
+        auto const left = gait->legs[0].ankle, right = gait->legs[1].ankle;
+        toes = {gait->legs[0].toe, gait->legs[1].toe};
+        std::array const from{joint_in_pose(rig, previous, left),
+                              joint_in_pose(rig, previous, right)};
         // A raised lead foot must finish landing before the trailing foot
         // leaves support. Grounded feet only need a brief weight transfer.
         std::size_t const lead = stop && !stop->left ? 1 : 0;
-        std::array goal{joint_in_pose(rig, target, *left), joint_in_pose(rig, target, *right)};
+        std::array goal{joint_in_pose(rig, target, left), joint_in_pose(rig, target, right)};
         float transfer = 0;
         if (stop) {
-            auto &front = goal[lead].ankle;
-            float const clearance = from[lead].ankle.y - front.y;
+            auto &front = goal[lead].position;
+            float const clearance = from[lead].position.y - front.y;
             transfer = std::lerp(.015F, .34F, glm::smoothstep(0.F, front.y, clearance));
             auto const ahead = glm::dot(stop->ankle - glm::vec2{front.x, front.z}, stop->direction);
             if (ahead > 0) {
@@ -434,14 +685,14 @@ void blend_gait(scene::ModelState &pose, std::span<scene::NodeTransform const> p
                 front.z = stop->ankle.y;
                 // The trailing leg closes part of the gap without passing the lead foot.
                 auto const stride = ahead * glm::vec3{stop->direction.x, 0, stop->direction.y};
-                goal[1 - lead].ankle += .22F * stride;
+                goal[1 - lead].position += .22F * stride;
             }
             // Use the foot geometry for both single and double support.
             // Approximate each sole centre a third of the way to the ball.
-            std::array centers{goal[0].ankle, goal[1].ankle};
+            std::array centers{goal[0].position, goal[1].position};
             for (std::size_t i = 0; i < 2; ++i) {
                 if (toes[i])
-                    centers[i] += goal[i].sole * rig.nodes()[*toes[i]].transform.translation / 3.F;
+                    centers[i] += goal[i].rotation * gait->legs[i].pivot / 3.F;
             }
             // Carry the weight from the lead heel onto the sole, then
             // share it between the feet as the closing step lands.
@@ -459,28 +710,29 @@ void blend_gait(scene::ModelState &pose, std::span<scene::NodeTransform const> p
             weight[i] = u;
             auto &step = landing[i];
             // At start-up, express the previous contact in the moving frame.
-            auto const anchor = from[i].ankle - glm::vec3{travel->x, 0, travel->y};
-            step.ankle = glm::mix(anchor, to.ankle, u);
-            step.sole = glm::slerp(from[i].sole, to.sole, u);
+            auto const anchor = from[i].position - glm::vec3{travel->x, 0, travel->y};
+            step.position = glm::mix(anchor, to.position, u);
+            step.rotation = glm::slerp(from[i].rotation, to.rotation, u);
             if (toes[i]) {
                 // The ball sweeps an arc when the heel rises. Keep it above
                 // the line between its two contact heights during the blend.
-                auto const pivot = rig.nodes()[*toes[i]].transform.translation;
-                auto const height = std::lerp((from[i].sole * pivot).y, (to.sole * pivot).y, u);
-                step.ankle.y += std::max(0.F, height - (step.sole * pivot).y);
+                auto const pivot = gait->legs[i].pivot;
+                auto const height =
+                    std::lerp((from[i].rotation * pivot).y, (to.rotation * pivot).y, u);
+                step.position.y += std::max(0.F, height - (step.rotation * pivot).y);
             }
             if (!stop && *travel != glm::vec2{}) {
                 // On restart the clip may still put the trailing leg behind
                 // its last footprint. Hold that footprint until it catches up.
                 glm::vec3 const axis = glm::normalize(glm::vec3{travel->x, 0, travel->y});
-                step.ankle -= std::min(0.F, glm::dot(step.ankle - anchor, axis)) * axis;
+                step.position -= std::min(0.F, glm::dot(step.position - anchor, axis)) * axis;
             }
             if (stop && i != lead) {
                 float const lift =
-                    std::min(.65F * to.ankle.y, .22F * glm::distance(anchor, to.ankle));
+                    std::min(.65F * to.position.y, .22F * glm::distance(anchor, to.position));
                 // The trailing heel is often already raised. Let the foot
                 // clear the ground as the hips pass over the support leg.
-                step.ankle.y += lift * 4.F * u * (1.F - u) * (.35F + u);
+                step.position.y += lift * 4.F * u * (1.F - u) * (.35F + u);
             }
         }
     }
@@ -497,33 +749,28 @@ void blend_gait(scene::ModelState &pose, std::span<scene::NodeTransform const> p
                     .scale = glm::mix(a.scale, b.scale, u)});
         }
     }
-    if (support) {
-        if (auto const pelvis = rig.find_node("pelvis")) {
-            auto const start = joint_in_pose(rig, previous, *pelvis).ankle;
-            auto const current = joint_in_pose(rig, target, *pelvis).ankle;
+    if (gait && travel) {
+        if (support) {
+            auto const start = joint_in_pose(rig, previous, gait->pelvis).position;
+            auto const current = joint_in_pose(rig, target, gait->pelvis).position;
             float const u = std::min(1.F, progress / mid_stance);
             // A cubic ease-out carries the incoming motion up to mid-stance.
             float const brake = u + u * (1 - u) * (.45F + .55F * u);
             auto shift = glm::mix(start, *support, brake) - current;
             shift.y = 0;
-            auto local = target[*pelvis];
-            saved.emplace_back(*pelvis, local);
-            auto const parent = rig.nodes()[*pelvis].parent_index;
-            local.translation += parent ? glm::inverse(pose.node_rotation(*parent)) * shift : shift;
-            pose.set_local_transform(*pelvis, local);
+            shift_pelvis(pose, gait->pelvis, shift, saved);
         }
+        gait->plant(pose, landing, saved);
     }
-    if (left && right)
-        pose_legs(pose, {0, -1}, 0, 0, saved, false, &landing);
 }
 
-enum class ArmAction { Punch, Sword, Guard, Archery };
+enum class ArmAction { Punch, Sword, Guard, Archery, Crossbow };
 
 static void pose_arms(scene::ModelState &pose, ArmAction action, AttackDirection direction,
-                      float progress, float release, glm::vec3 aim_direction,
-                      std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved)
+                      float progress, float release, glm::vec3 aim_direction, SavedPose &saved)
 {
-    bool const shooting = action == ArmAction::Archery;
+    bool const crossbow = action == ArmAction::Crossbow;
+    bool const shooting = action == ArmAction::Archery || crossbow;
     bool const sword = action == ArmAction::Sword;
     float const phase = action == ArmAction::Punch || sword ? progress : 0;
     if (phase <= -1 || phase >= 2)
@@ -551,11 +798,24 @@ static void pose_arms(scene::ModelState &pose, ArmAction action, AttackDirection
     if (action != ArmAction::Guard && !sword)
         for (auto name : {"spine_02", "Torso", "上半身2"})
             if (auto torso = model.find_node(name)) {
-                rotate(*torso,
-                       glm::angleAxis(shooting ? -.35F
-                                               : side * glm::mix(-.18F, hook ? .58F : .36F, strike),
-                                      glm::vec3{0, 1, 0}) *
-                           glm::angleAxis(-.12F * strike, glm::vec3{1, 0, 0}));
+                auto const up = glm::vec3{0, 1, 0};
+                if (shooting) {
+                    // Turn the support shoulder towards the bow so the string
+                    // can reach the cheek without pulling through the chest.
+                    float const yaw = std::atan2(-aim_direction.x, -aim_direction.z);
+                    float const draw = release > 0 ? 1.F : glm::smoothstep(0.F, 1.F, progress);
+                    float const stance = crossbow ? .35F : glm::mix(.35F, 1.05F, draw);
+                    float const turn = std::clamp(yaw - stance, -1.35F, 1.35F);
+                    rotate(*torso, glm::angleAxis(turn, up));
+                    if (auto neck = model.find_node("neck_01").or_else(
+                            [&] { return model.find_node("Head"); }))
+                        rotate(*neck, glm::angleAxis(std::clamp(yaw - turn, -1.2F, 1.2F), up));
+                }
+                else {
+                    rotate(*torso,
+                           glm::angleAxis(side * glm::mix(-.18F, hook ? .58F : .36F, strike), up) *
+                               glm::angleAxis(-.12F * strike, glm::vec3{1, 0, 0}));
+                }
                 break;
             }
     // Aim each segment in character space so imported joint axes need not agree.
@@ -608,7 +868,12 @@ static void pose_arms(scene::ModelState &pose, ArmAction action, AttackDirection
             lower = is_left ? f + .26F * r + glm::vec3{0, .34F, 0}
                             : f * (.86F - .61F * pull) - r * (.5F + .4F * pull) +
                                   glm::vec3{0, .33F - nock, 0};
-            if (release > 0)
+            if (crossbow && !is_left) {
+                // The trigger wrist points forward even at full draw.
+                upper = .35F * r + .38F * f - glm::vec3{0, .8F, 0};
+                lower = f - .25F * r + glm::vec3{0, .25F, 0};
+            }
+            else if (release > 0)
                 lower -= f * (1 - release);
         }
         if (auto arm = model.find_node(is_left ? "LeftArm" : "RightArm")) {
@@ -654,28 +919,27 @@ void apply_remiel_leg_height(scene::ModelState &pose, float scale, float prone_a
     pose.set_local_transform(*lower, lower_transform);
 }
 
-void apply_punch(scene::ModelState &pose, AttackDirection direction, float phase,
-                 std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved)
+void apply_punch(scene::ModelState &pose, AttackDirection direction, float phase, SavedPose &saved)
 {
     pose_arms(pose, ArmAction::Punch, direction, phase, 0, {}, saved);
 }
 
 void apply_sword_strike(scene::ModelState &pose, AttackDirection direction, float phase,
-                        std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved)
+                        SavedPose &saved)
 {
     pose_arms(pose, ArmAction::Sword, direction, phase, 0, {}, saved);
 }
 
-void apply_guard(scene::ModelState &pose, glm::vec2 axis, float weight,
-                 std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved)
+void apply_guard(scene::ModelState &pose, glm::vec2 axis, float weight, SavedPose &saved)
 {
     pose_arms(pose, ArmAction::Guard, AttackDirection::Thrust, weight, 0, {axis, 0}, saved);
 }
 
-void apply_archery(scene::ModelState &pose, float draw, float release, glm::vec3 aim,
-                   std::vector<std::pair<std::size_t, scene::NodeTransform>> &saved)
+void apply_archery(scene::ModelState &pose, bool crossbow, float draw, float release, glm::vec3 aim,
+                   SavedPose &saved)
 {
-    pose_arms(pose, ArmAction::Archery, AttackDirection::Thrust, draw, release, aim, saved);
+    pose_arms(pose, crossbow ? ArmAction::Crossbow : ArmAction::Archery, AttackDirection::Thrust,
+              draw, release, aim, saved);
 }
 
 static scene::ModelDefinition::Source make_firewood()
@@ -760,6 +1024,26 @@ static scene::ModelDefinition::Source make_firewood()
     meshes.emplace_back(std::move(log.vertices), std::move(log.indices));
     return {
         std::move(meshes), {{.name = "Firewood", .mesh_index = 0}}, {}, {}, std::move(materials)};
+}
+
+BowGeometry bow_geometry(std::string_view name)
+{
+    if (name.starts_with("builtin:"))
+        name.remove_prefix(std::string_view{"builtin:"}.size());
+    if (name == "crossbow")
+        return {true, .48F, .135F, {.111F, -.158F, 0}, {.16F, -.063F, 0}};
+    float const half = name == "longbow" ? .75F : name == "shortbow" ? .386F : .48F;
+    return {false,
+            half,
+            name == "recurve" ? .22F : .135F,
+            {.5F - .0072F / (half * half), -.14F, 0},
+            {.5F, -.029F, .02F}};
+}
+
+glm::vec3 BowGeometry::nock(std::optional<float> draw, float release) const
+{
+    float const pull = draw.value_or(std::max(0.F, release * 5 - 4));
+    return {glm::mix(tip, -.19F, pull), 0, 0};
 }
 
 scene::ModelDefinition::Source make_inventory_model(std::string_view name)
@@ -1063,7 +1347,7 @@ scene::ModelDefinition::Source make_inventory_model(std::string_view name)
             mesh.rod({0, .505F, 0}, prev, .017F, brass);
             mesh.rod({0, sign * .102F, .025F}, {0, sign * .102F, .103F}, .016F, steel);
         }
-        mesh.rod({0, -.115F, .103F}, {0, .115F, .103F}, .021F, leather);
+        mesh.rod(shield_handle - V{0, .115F, 0}, shield_handle + V{0, .115F, 0}, .021F, leather);
         mesh.oval({0, 0, -.042F}, {.145F, .145F, .022F}, brass);
         mesh.oval({0, 0, -.049F}, {.112F, .112F, .076F}, steel);
         for (int i = 0; i < 8; ++i) {
@@ -1098,7 +1382,8 @@ scene::ModelDefinition::Source make_inventory_model(std::string_view name)
     }
     else if (name == "bow" || name == "longbow" || name == "shortbow" || name == "recurve" ||
              name == "crossbow") {
-        bool const crossbow = name == "crossbow";
+        auto const bow = bow_geometry(name);
+        bool const crossbow = bow.crossbow;
         if (crossbow) {
             auto const along_x = glm::angleAxis(-glm::half_pi<float>(), V{0, 0, 1});
             mesh.loft({0, -.05F, 0},
@@ -1110,11 +1395,11 @@ scene::ModelDefinition::Source make_inventory_model(std::string_view name)
                       wood, 8, along_x);
             for (float z : {-.015F, .015F})
                 mesh.rod({-.19F, -.015F, z}, {.55F, -.015F, z}, .008F, steel);
-            mesh.rod({.16F, -.063F, 0}, {.111F, -.158F, 0}, .028F, leather);
+            mesh.rod(bow.top, bow.bottom, .028F, leather);
             mesh.rod({.044F, -.056F, 0}, {.068F, -.112F, 0}, .007F, brass);
         }
         // The outer rings meet the animated string in WorldPresentation::update_archery.
-        float const half = name == "longbow" ? .75F : name == "shortbow" ? .386F : .48F;
+        float const half = bow.half;
         auto const rotation = crossbow ? along_z : glm::quat{1, 0, 0, 0};
         std::array<Ring, 33> limbs;
         for (int i = -16; i <= 16; ++i) {
@@ -1132,10 +1417,8 @@ scene::ModelDefinition::Source make_inventory_model(std::string_view name)
         for (auto tip : {limbs.front(), limbs.back()})
             mesh.oval(rotation * V{tip.x_offset, tip.y, 0}, {.014F, .014F, .014F}, brass);
         if (!crossbow) {
-            auto const bottom = V{.5F - .0072F / (half * half), -.14F, 0};
-            auto const top = V{.5F, -.029F, .02F};
-            mesh.rod(bottom, top, .026F, leather);
-            for (auto end : {bottom, top})
+            mesh.rod(bow.bottom, bow.top, .026F, leather);
+            for (auto end : {bow.bottom, bow.top})
                 mesh.rod(end - V{0, .006F, 0}, end + V{0, .006F, 0}, .028F, brass);
         }
     }
