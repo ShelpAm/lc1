@@ -111,7 +111,8 @@ Capture capture(lc1::Device const &device, lc1::Renderer &renderer, lc1::FrameRe
                                  vk::AccessFlagBits2::eColorAttachmentWrite,
                                  vk::PipelineStageFlagBits2::eCopy,
                                  vk::AccessFlagBits2::eTransferRead);
-        lc1::GpuImage const &hdr_image = composited ? *frame.hdr_cloud_image : *frame.hdr_image;
+        lc1::GpuImage const &hdr_image =
+            composited ? *frame.attachments->hdr_cloud : *frame.attachments->hdr;
         hdr_image.transition_layout(
             commands, vk::ImageLayout::eShaderReadOnlyOptimal, vk::ImageLayout::eTransferSrcOptimal,
             vk::PipelineStageFlagBits2::eFragmentShader, vk::AccessFlagBits2::eShaderSampledRead,
@@ -248,7 +249,8 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
     clouds.noise_scale = 560.0F;
     auto const first = capture(device, renderer, frame, camera, scene);
     check(first.ldr != clear_sky.ldr, "tone mapping must sample the composited HDR image");
-    check(frame.hdr_cloud_image.has_value(), "cloud rendering must produce a composited HDR image");
+    check(frame.attachments->hdr_cloud.has_value(),
+          "cloud rendering must produce a composited HDR image");
     check(frame.cloud_image.has_value(),
           "cloud rendering must produce a radiance/transmittance image");
 
@@ -725,12 +727,12 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
         clouds.enabled = false;
         // Give only the test image transfer-src usage so the independent reader can check the
         // pixels.
-        auto const view = frame.depth_image->view_create_info();
-        frame.depth_image.emplace(device, view.format, test_extent, 1, samples,
-                                  vk::ImageUsageFlagBits::eDepthStencilAttachment |
-                                      vk::ImageUsageFlagBits::eSampled |
-                                      vk::ImageUsageFlagBits::eTransferSrc,
-                                  view.subresourceRange.aspectMask);
+        auto const view = frame.attachments->depth->view_create_info();
+        frame.attachments->depth.emplace(device, view.format, test_extent, 1, samples,
+                                         vk::ImageUsageFlagBits::eDepthStencilAttachment |
+                                             vk::ImageUsageFlagBits::eSampled |
+                                             vk::ImageUsageFlagBits::eTransferSrc,
+                                         view.subresourceRange.aspectMask);
         std::array<std::uint32_t, test_extent.width * test_extent.height> pixels{};
         auto buffer = device.allocator().createBuffer(
             {.size = sizeof(pixels), .usage = vk::BufferUsageFlagBits::eTransferDst},
@@ -738,7 +740,7 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
              .usage = vma::MemoryUsage::eAuto});
         lc1::RenderGraph depth_graph;
         depth_graph.add_pass("Read scene depth", {"scene.depth"}, {}, [&](lc1::CommandBuffer &cmd) {
-            auto const &depth = *frame.depth_image;
+            auto const &depth = *frame.attachments->depth;
             depth.transition_layout(
                 cmd.raii(), vk::ImageLayout::eShaderReadOnlyOptimal,
                 vk::ImageLayout::eTransferSrcOptimal, vk::PipelineStageFlagBits2::eFragmentShader,

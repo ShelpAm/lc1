@@ -76,14 +76,14 @@ Capture capture(lc1::Device const &device, lc1::Renderer &renderer, lc1::FrameRe
             .imageExtent = {.width = extent.width, .height = extent.height, .depth = 1}};
         commands.copyImageToBuffer(*output.raii(), vk::ImageLayout::eTransferSrcOptimal, *readback,
                                    region);
-        frame.hdr_image->transition_layout(
+        frame.attachments->hdr->transition_layout(
             commands, vk::ImageLayout::eShaderReadOnlyOptimal, vk::ImageLayout::eTransferSrcOptimal,
             vk::PipelineStageFlagBits2::eFragmentShader, vk::AccessFlagBits2::eShaderSampledRead,
             vk::PipelineStageFlagBits2::eCopy, vk::AccessFlagBits2::eTransferRead);
         region.bufferOffset = hdr_offset;
-        commands.copyImageToBuffer(*frame.hdr_image->raii(), vk::ImageLayout::eTransferSrcOptimal,
-                                   *readback, region);
-        frame.hdr_image->transition_layout(
+        commands.copyImageToBuffer(*frame.attachments->hdr->raii(),
+                                   vk::ImageLayout::eTransferSrcOptimal, *readback, region);
+        frame.attachments->hdr->transition_layout(
             commands, vk::ImageLayout::eTransferSrcOptimal, vk::ImageLayout::eShaderReadOnlyOptimal,
             vk::PipelineStageFlagBits2::eCopy, vk::AccessFlagBits2::eTransferRead,
             vk::PipelineStageFlagBits2::eFragmentShader, vk::AccessFlagBits2::eShaderSampledRead);

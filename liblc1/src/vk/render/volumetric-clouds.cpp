@@ -172,7 +172,7 @@ void VolumetricCloudRenderer::add_passes(RenderGraph &graph, FrameResources &res
     // name is one version.
     graph.add_attachment_pass(
         "Cloud composite", {"hdr.color", "scene.depth", "cloud.result"},
-        {{"hdr.cloud", resources.hdr_cloud_image}},
+        {{"hdr.cloud", resources.attachments->hdr_cloud}},
         [this, &resources, extent](CommandBuffer &cmd,
                                    std::span<vk::AttachmentStoreOp const> stores) {
             record_composite(cmd, resources, extent, stores.front());
@@ -330,8 +330,8 @@ void VolumetricCloudRenderer::record_march(CommandBuffer &cmd, FrameResources &r
 void VolumetricCloudRenderer::record_composite(CommandBuffer &cmd, FrameResources &resources,
                                                vk::Extent2D extent, vk::AttachmentStoreOp store)
 {
-    auto &composited = resources.hdr_cloud_image;
-    if (!composited || composited->extent() != extent) {
+    auto &composited = resources.attachments->hdr_cloud;
+    if (!composited) {
         composited.emplace(*device_, cloud_hdr_format, extent, 1, vk::SampleCountFlagBits::e1,
                            vk::ImageUsageFlagBits::eColorAttachment |
                                vk::ImageUsageFlagBits::eSampled |
@@ -350,7 +350,7 @@ void VolumetricCloudRenderer::record_composite(CommandBuffer &cmd, FrameResource
 
     composited->transition_layout(
         cmd.raii(), vk::ImageLayout::eUndefined, vk::ImageLayout::eColorAttachmentOptimal,
-        vk::PipelineStageFlagBits2::eFragmentShader |
+        vk::PipelineStageFlagBits2::eFragmentShader | vk::PipelineStageFlagBits2::eComputeShader |
             vk::PipelineStageFlagBits2::eColorAttachmentOutput,
         vk::AccessFlagBits2::eShaderSampledRead | vk::AccessFlagBits2::eColorAttachmentWrite,
         vk::PipelineStageFlagBits2::eColorAttachmentOutput,

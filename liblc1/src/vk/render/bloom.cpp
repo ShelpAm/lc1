@@ -9,9 +9,9 @@ void Renderer::record_bloom(CommandBuffer &commands, FrameResources &resources, 
 {
     vk::Extent2D const reduced{std::max(1U, (extent.width + 1) / 2),
                                std::max(1U, (extent.height + 1) / 2)};
-    for (std::size_t i = 0; i < resources.bloom_images.size(); ++i) {
-        auto &image = resources.bloom_images[i];
-        if (!image || image->extent() != reduced)
+    for (std::size_t i = 0; i < resources.attachments->bloom.size(); ++i) {
+        auto &image = resources.attachments->bloom[i];
+        if (!image)
             image.emplace(*device_, hdr_format, reduced, 1, vk::SampleCountFlagBits::e1,
                           vk::ImageUsageFlagBits::eColorAttachment |
                               vk::ImageUsageFlagBits::eSampled,
@@ -37,7 +37,7 @@ void Renderer::record_bloom(CommandBuffer &commands, FrameResources &resources, 
 
     static_assert(sizeof(PushData) == 32);
     for (std::uint32_t pass = 0; pass < 3; ++pass) {
-        auto &target = *resources.bloom_images[pass % 2];
+        auto &target = *resources.attachments->bloom[pass % 2];
         // Discard old content, retaining dependencies on both old reads and writes.
         target.transition_layout(
             commands.raii(), vk::ImageLayout::eUndefined, vk::ImageLayout::eColorAttachmentOptimal,

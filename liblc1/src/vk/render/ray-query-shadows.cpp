@@ -84,21 +84,17 @@ void RayQueryShadows::add_passes(RenderGraph &graph, FrameResources &resources, 
     if (!scene->graphics.shadows) {
         graph.add_pass("Invalidate shadow history", {}, {},
                        [this](CommandBuffer &) { reset_history(); });
-        if (!scene->diffuse_gi) {
-            resources.shadow.visibility.reset();
-            resources.shadow.depth.reset();
-            resources.scene_surface.reset();
+        if (!scene->diffuse_gi)
             return;
-        }
         graph.add_pass("Surface preparation", {"frame.inputs"}, {"surface.frame"},
                        [this, &resources, extent](CommandBuffer &) {
                            ensure_attachments(resources, extent);
                            resources.pass_data.current_surface = resources.image_index(
-                               resources.surface_index, *resources.scene_surface);
+                               resources.surface_index, *resources.attachments->scene_surface);
                        });
         graph.add_attachment_pass(
             "Scene surface", {"frame.uniforms", "geometry.ready", "surface.frame"},
-            {{"scene.surface", resources.scene_surface}},
+            {{"scene.surface", resources.attachments->scene_surface}},
             [this, &resources, extent, scene](CommandBuffer &cmd,
                                               std::span<vk::AttachmentStoreOp const> stores) {
                 cmd.bind_descriptor_heap(*resources.descriptor_heap);
@@ -113,8 +109,8 @@ void RayQueryShadows::add_passes(RenderGraph &graph, FrameResources &resources, 
                    });
     graph.add_attachment_pass(
         "Shadow receivers", {"frame.uniforms", "geometry.ready", "shadow.frame"},
-        {{"shadow.receivers", resources.shadow.visibility},
-         {"scene.surface", resources.scene_surface}},
+        {{"shadow.receivers", resources.attachments->shadow_visibility},
+         {"scene.surface", resources.attachments->scene_surface}},
         [this, &resources, extent, scene](CommandBuffer &cmd,
                                           std::span<vk::AttachmentStoreOp const> stores) {
             cmd.bind_descriptor_heap(*resources.descriptor_heap);
@@ -127,8 +123,8 @@ void RayQueryShadows::add_passes(RenderGraph &graph, FrameResources &resources, 
     graph.add_in_place_pass(
         "Shadow visibility", std::move(inputs), "shadow.receivers", "shadow.raw_visibility",
         [this, &resources, extent](CommandBuffer &cmd) {
-            auto const &image = *resources.shadow.visibility;
-            auto &slot = resources.shadow.storage_index;
+            auto const &image = *resources.attachments->shadow_visibility;
+            auto &slot = resources.shadow_storage_index;
             if (slot)
                 resources.descriptor_heap->write_image(*slot, image, vk::ImageLayout::eGeneral,
                                                        vk::DescriptorType::eStorageImage);
@@ -177,9 +173,8 @@ void RayQueryShadows::add_passes(RenderGraph &graph, FrameResources &resources, 
 
 void RayQueryShadows::ensure_attachments(FrameResources &resources, vk::Extent2D extent) const
 {
-    // The caller has waited for these resources. Other submissions use their
-    // own resources, so replacing these images needs no device-wide wait here.
-    if (!resources.shadow.visibility || resources.shadow.visibility->extent() != extent) {
+    auto &images = *resources.attachments;
+    if (!images.shadow_visibility) {
         vk::ImageAspectFlags depth_aspects = vk::ImageAspectFlagBits::eDepth;
         if (depth_format_ == vk::Format::eD32SfloatS8Uint ||
             depth_format_ == vk::Format::eD24UnormS8Uint) {
@@ -187,18 +182,17 @@ void RayQueryShadows::ensure_attachments(FrameResources &resources, vk::Extent2D
             // of a combined format even though only depth is attached.
             depth_aspects |= vk::ImageAspectFlagBits::eStencil;
         }
-        resources.shadow.visibility.emplace(
+        images.shadow_visibility.emplace(
             *device_, vk::Format::eR32G32B32A32Uint, extent, 1, vk::SampleCountFlagBits::e1,
             vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled |
                 vk::ImageUsageFlagBits::eStorage,
             vk::ImageAspectFlagBits::eColor);
-        resources.scene_surface.emplace(
+        images.scene_surface.emplace(
             *device_, vk::Format::eR32G32B32A32Sfloat, extent, 1, vk::SampleCountFlagBits::e1,
             vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled,
             vk::ImageAspectFlagBits::eColor);
-        resources.shadow.depth.emplace(
-            *device_, depth_format_, extent, 1, vk::SampleCountFlagBits::e1,
-            vk::ImageUsageFlagBits::eDepthStencilAttachment, depth_aspects);
+        images.shadow_depth.emplace(*device_, depth_format_, extent, 1, vk::SampleCountFlagBits::e1,
+                                    vk::ImageUsageFlagBits::eDepthStencilAttachment, depth_aspects);
     }
 }
 
@@ -208,21 +202,23 @@ void RayQueryShadows::record_surface(CommandBuffer &cmd, FrameResources &resourc
                                      vk::AttachmentStoreOp surface_store) const
 {
     auto const &commands = cmd.raii();
-    auto const &visibility = *resources.shadow.visibility;
-    auto const &depth = *resources.shadow.depth;
-    auto const &surface = *resources.scene_surface;
+    auto const &images = *resources.attachments;
+    auto const &visibility = *images.shadow_visibility;
+    auto const &depth = *images.shadow_depth;
+    auto const &surface = *images.scene_surface;
     constexpr auto depth_stages = vk::PipelineStageFlagBits2::eEarlyFragmentTests |
                                   vk::PipelineStageFlagBits2::eLateFragmentTests;
     visibility.transition_layout(
         commands, vk::ImageLayout::eUndefined, vk::ImageLayout::eColorAttachmentOptimal,
-        vk::PipelineStageFlagBits2::eFragmentShader |
+        vk::PipelineStageFlagBits2::eFragmentShader | vk::PipelineStageFlagBits2::eComputeShader |
             vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-        vk::AccessFlagBits2::eShaderSampledRead | vk::AccessFlagBits2::eColorAttachmentWrite,
+        vk::AccessFlagBits2::eShaderSampledRead | vk::AccessFlagBits2::eShaderStorageRead |
+            vk::AccessFlagBits2::eShaderStorageWrite | vk::AccessFlagBits2::eColorAttachmentWrite,
         vk::PipelineStageFlagBits2::eColorAttachmentOutput,
         vk::AccessFlagBits2::eColorAttachmentWrite);
     surface.transition_layout(
         commands, vk::ImageLayout::eUndefined, vk::ImageLayout::eColorAttachmentOptimal,
-        vk::PipelineStageFlagBits2::eFragmentShader |
+        vk::PipelineStageFlagBits2::eFragmentShader | vk::PipelineStageFlagBits2::eComputeShader |
             vk::PipelineStageFlagBits2::eColorAttachmentOutput,
         vk::AccessFlagBits2::eShaderSampledRead | vk::AccessFlagBits2::eColorAttachmentWrite,
         vk::PipelineStageFlagBits2::eColorAttachmentOutput,
@@ -304,10 +300,10 @@ void RayQueryShadows::prepare_frame(CommandBuffer &cmd, FrameResources &resource
     auto const &command_buffer = cmd.raii();
 
     ensure_attachments(resources, extent);
-    resources.pass_data.current_visibility =
-        resources.image_index(resources.shadow_visibility_index, *resources.shadow.visibility);
+    resources.pass_data.current_visibility = resources.image_index(
+        resources.shadow_visibility_index, *resources.attachments->shadow_visibility);
     resources.pass_data.current_surface =
-        resources.image_index(resources.surface_index, *resources.scene_surface);
+        resources.image_index(resources.surface_index, *resources.attachments->scene_surface);
     prepare_history(command_buffer, resources, extent);
     bool const same_topology = std::ranges::equal(
         draws, previous_draws_, [](DrawItem const &current, PreviousDraw const &previous) {

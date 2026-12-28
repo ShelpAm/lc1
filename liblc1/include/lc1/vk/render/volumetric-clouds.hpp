@@ -91,8 +91,8 @@ static_assert(offsetof(CloudData, steps) == 192);
 
 // Layer-based volumetric clouds: one ray-march pass into a radiance/transmittance
 // image, then one composite pass into a second HDR image before Bloom and tone
-// mapping. Both intermediates belong to the frame slot, the two noise volumes are
-// owned here. Device outlives this object.
+// mapping. The frame slot owns the march image, SceneAttachments owns the
+// composite and this renderer owns the noise volumes. Device outlives this object.
 class VolumetricCloudRenderer {
   public:
     explicit VolumetricCloudRenderer(Device const &device);

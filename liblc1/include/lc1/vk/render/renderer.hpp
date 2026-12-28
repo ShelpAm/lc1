@@ -39,10 +39,9 @@ namespace scene {
 class FpsCamera;
 } // namespace scene
 
-// Owns material rendering and ray-query shadows.
-// Records using one
-// caller-owned set of FrameResources; neither resource counts nor frame-slot
-// indices are part of this interface.
+// Owns material rendering and ray-query shadows. Submit frames in recording
+// order on the same queue. Intermediate images may be overwritten by the next
+// frame, so record any readback before it. Output targets belong to the caller.
 //
 // Takes the raii command buffer: a non-raii vk::CommandBuffer dispatches
 // through VULKAN_HPP_DEFAULT_DISPATCHER, which this project never defines.
@@ -128,6 +127,7 @@ class Renderer {
                   OutputSettings output, HeapIndex hdr_index) const;
 
     Device const *device_; // Non-owning, non-null; the device outlives this object.
+    std::shared_ptr<SceneAttachments> attachments_;
     vk::Format color_format_;
     vk::Format depth_format_;
     GraphicsState main_state_;

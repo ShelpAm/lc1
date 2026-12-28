@@ -33,11 +33,13 @@ constexpr float ground_texture_metres = 4.0F;
 struct GroundFinish {
     glm::vec3 color;
     float paving = 0.F;
+    float soil = 0.F; // Bare or grass-covered soil.
 
     void overlay(GroundFinish layer, float coverage)
     {
         color = glm::mix(color, layer.color, coverage);
         paving = glm::mix(paving, layer.paving, coverage);
+        soil = glm::mix(soil, layer.soil, coverage);
     }
 };
 
@@ -115,11 +117,11 @@ struct Geometry {
 
     void terrain_vertex(glm::vec3 point, glm::vec3 normal, GroundFinish finish)
     {
-        // Triplanar terrain samples world coordinates, leaving UV.x for stone coverage.
+        // Triplanar terrain samples world coordinates, leaving UV for surface coverage.
         vertices.push_back({.position = point - origin,
                             .normal = normal,
                             .color = finish.color,
-                            .uv = {finish.paving, 0.F}});
+                            .uv = {finish.paving, finish.soil}});
     }
 };
 
@@ -263,9 +265,11 @@ struct GroundPaint {
         bool const arid = region == RegionType::Wasteland;
         if (arid)
             color = glm::mix(glm::vec3{0.51F, 0.17F, 0.045F}, glm::vec3{0.95F, 0.56F, 0.18F}, dry);
-        if (region == RegionType::Archipelago)
-            color = glm::mix(glm::vec3{0.92F, 0.75F, 0.41F}, glm::vec3{0.08F, 0.35F, 0.16F},
-                             glm::smoothstep(0.F, 9.F, height + 4.F * (meadow - 0.5F)));
+        float soil = region == RegionType::Mountain ? 0.F : 1.F;
+        if (region == RegionType::Archipelago) {
+            soil = glm::smoothstep(0.F, 9.F, height + 4.F * (meadow - 0.5F));
+            color = glm::mix(glm::vec3{0.92F, 0.75F, 0.41F}, glm::vec3{0.08F, 0.35F, 0.16F}, soil);
+        }
         float const flat = glm::smoothstep(0.64F, 0.96F, up);
         float const rock =
             std::max(1.F - flat, glm::smoothstep(23.F, 84.F, height + 10.F * (meadow - 0.5F)));
@@ -277,7 +281,8 @@ struct GroundPaint {
         // Sediment follows the contour of the slope, broken by local erosion.
         float const strata =
             std::sin(height * 1.25F + point.x * .15F + point.y * .08F + flecks * 4.F);
-        color = glm::mix(color, stone * (1.F + .14F * strata * (1.F - up)), rock);
+        GroundFinish finish{.color = color, .soil = soil};
+        finish.overlay({stone * (1.F + .14F * strata * (1.F - up))}, rock);
         // Tilted, discontinuous sediment bands on the gorge walls, moss
         // pockets on the shoulder and a narrow wet margin at the stream.
         float margin = 6.F;
@@ -293,9 +298,9 @@ struct GroundPaint {
                 std::sin(4.1F * height + .54F * point.x - .33F * point.y + flecks * 4.F);
             auto const shale = glm::mix(glm::vec3{.092F, .105F, .11F}, glm::vec3{.38F, .31F, .22F},
                                         glm::smoothstep(-1.F, 1.F, layer) * .58F + flecks * .38F);
-            color = glm::mix(color, shale,
-                             exposure * std::max(rock, 1.F - glm::smoothstep(-1.F, .6F, margin)));
-            color *= .65F + .35F * glm::smoothstep(-1.6F, 1.F, margin);
+            finish.overlay({shale},
+                           exposure * std::max(rock, 1.F - glm::smoothstep(-1.F, .6F, margin)));
+            finish.color *= .65F + .35F * glm::smoothstep(-1.6F, 1.F, margin);
         }
         // Snow supply increases with altitude. Retention is separate: exposed
         // ribs and steep faces still shed snow above the permanent snowline.
@@ -309,12 +314,11 @@ struct GroundPaint {
                 auto const snow =
                     glm::mix(glm::vec3{.82F, 1.04F, 1.38F}, glm::vec3{1.4F, 1.6F, 1.85F},
                              glm::smoothstep(30.F, 260.F, elevation));
-                color = glm::mix(color, snow, glm::smoothstep(0.F, 205.F, elevation) * cover);
+                finish.overlay({snow}, glm::smoothstep(0.F, 205.F, elevation) * cover);
             }
         }
         float const noise = (ground_noise(point / 2.7F, 4096) - 0.5F) * 0.8F +
                             (ground_noise(point / 0.65F, 4096) - 0.5F) * 0.25F;
-        GroundFinish finish{color};
         float const wander = ground_noise(point / 6.F, 4096) - .5F;
         for (auto const &patch : patches) {
             float const coverage =
@@ -333,7 +337,11 @@ struct GroundPaint {
                 float const rut = (1 - glm::smoothstep(.06F, .47F, track)) * (1 - rock);
                 patch_color *= 1 - rut * (.5F - .3F * flecks);
             }
-            finish.overlay({patch_color, patch.surface == ContinentSurface::Stone ? flat : 0.F},
+            bool const grass_or_dirt =
+                patch.surface == ContinentSurface::Grass || patch.surface == ContinentSurface::Road;
+            finish.overlay({.color = patch_color,
+                            .paving = patch.surface == ContinentSurface::Stone ? flat : 0.F,
+                            .soil = grass_or_dirt ? 1.F - rock : 0.F},
                            coverage);
         }
         float coverage = 0.0F;
@@ -357,7 +365,7 @@ struct GroundPaint {
                 glm::mix(glm::vec3{.29F, .215F, .14F}, glm::vec3{.56F, .45F, .3F}, flecks);
             finish.overlay({pavers}, 1 - glm::smoothstep(.9F, 1.7F, trail.w + noise * .55F));
         }
-        finish.overlay({dirt}, coverage);
+        finish.overlay({.color = dirt, .soil = 1.F}, coverage);
         finish.color *= 0.88F + 0.24F * flecks;
         return finish;
     }
@@ -1309,7 +1317,15 @@ Geometry detailed_ground(Continent const &continent, Terrain const &terrain, Gro
                     auto finish = paint(point, p.y, smooth, region->type);
                     finish.color = glm::mix(finish.color, glm::vec3(0.33F, 0.29F, 0.23F),
                                             glm::smoothstep(0.F, 0.5F, depth));
-                    finish.paving *= 1.F - glm::smoothstep(0.F, 0.5F, std::abs(depth));
+                    float const displaced = glm::smoothstep(0.F, 0.5F, std::abs(depth));
+                    if (displaced > 0) {
+                        // Read the exposed material one grid step inside the edited surface.
+                        glm::ivec3 const inside{glm::round(p / Terrain::spacing - smooth)};
+                        auto const material = terrain.sample(continent, inside).material;
+                        finish.soil = glm::mix(
+                            finish.soil, material == TerrainMaterial::Soil ? 1.F : 0.F, displaced);
+                        finish.paving *= 1.F - displaced;
+                    }
                     geometry.terrain_vertex(stitch(p), smooth, finish);
                 }
             }

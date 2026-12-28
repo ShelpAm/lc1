@@ -2,7 +2,7 @@
 
 应用的帧录制回调创建局部 `RenderGraph`，调用 `Renderer::add_passes()` 注册场景渲染，
 再追加 ImGui overlay，在录制 GPU 命令前编译依赖，然后在调用者已开始录制的
-`CommandBuffer` 中同步执行。回调随本次调用结束销毁，不会把上一帧的帧槽、extent、
+`CommandBuffer` 中同步执行。回调随本次调用结束销毁，不会把上一帧的帧槽、
 相机、draw span 或输出目标保存在 Renderer 成员中。离屏调用可继续使用
 `Renderer::record()`，它创建并执行只包含场景渲染的局部图。
 
@@ -45,7 +45,7 @@ Renderer 还注册 Material preparation、HDR lighting、Bloom、Tone mapping �
 有[火源](lighting.md#体积火焰)进入视野时，Fire volume 加载 `hdr.cloud`（关闭云层时使用 `hdr.color`），
 原地混合后恢复 shader read layout 并提供 `hdr.fire`。这使没有不透明背景的火焰也能叠加在天空上。
 Fire flow 与前一帧的 vertex 和 fragment 读取以及本帧的绘制通过 graphics queue 上的 barrier 同步。
-两个 Cloud pass 和体积火焰共享当前帧槽的 `scene.depth`。常规视角在 Cloud ray marching 中按深度截断射线，
+两个 Cloud pass 和体积火焰共享当前帧的 `scene.depth`。常规视角在 Cloud ray marching 中按深度截断射线，
 高空半分辨率路径在 Cloud composite 中按场景像素处理遮挡。合成也用深度区分天空和地面。
 Renderer 在注册 Bloom 和 Tone mapping 时为它们选定同一张 HDR 输入图。
 未绘制火焰时直接使用 `hdr.cloud` 或 `hdr.color`。其他 pass 仍可声明读取 `scene.depth`。
@@ -63,7 +63,7 @@ HDR 对半分辨率 irradiance 做 upsampling 时也读取 `scene.surface`。关
 水面、世界文字和透明粒子在光照 pass 的同一个渲染实例末尾依次绘制：瞬态 MSAA 附件不保证跨实例内容，
 留在同一实例里既能复用场景深度做遮挡，也不需要第二次 resolve。详见[文字渲染](text-rendering.md)。
 粒子启用深度测试但不写深度，按相机深度从后向前排序；不进入 TLAS 和 DDGI。
-Bloom 在 resolve 后执行半分辨率高亮提取和两次分离模糊；帧槽图片在各阶段显式同步，色调映射读取最终结果。
+Bloom 在 resolve 后执行半分辨率高亮提取和两次分离模糊。各阶段显式同步，色调映射读取最终结果。
 图的执行顺序由输入／输出依赖决定，不要求生产者先于消费者注册。
 
 ## 逻辑资源与同步
@@ -95,7 +95,16 @@ Shadow receivers、HDR lighting 和两个 Cloud pass 通过 `add_attachment_pass
 
 每个 recorder 负责准备 attachment 的起始 layout，并在返回时结束 dynamic rendering。
 compute、transfer、TLAS 和跨帧 history 的同步仍由相应的 pass 或调用者负责。
-原始附件和 HDR 附件属于 `FrameResources`，只能在其帧槽 fence 完成后复用。
+
+同一 `Renderer` 的各 frame slot 共用一组 `SceneAttachments`，包括 shadow visibility、surface、
+shadow depth、场景 depth、MSAA color、HDR resolve、云层合成结果和 Bloom。每帧在同一条 queue 上按录制顺序提交。
+下一帧覆盖这些图像前，barrier 必须覆盖前一帧的读写，包括 shadow compute 和云层、火焰的 depth 采样。
+需要读回中间图像时，在本帧录制读回命令。最终输出目标由调用方持有。
+
+渲染尺寸、MSAA 或是否需要 surface 发生变化时，Renderer 改用新的一组图像。
+每个 `FrameResources` 保留本次提交的引用，直到自己的 fence 完成后才可替换。
+descriptor heap、CPU 写入的 buffer 和可独立改变分辨率的云层步进图仍按 slot 管理。
+
 阴影跨帧历史仍由 `RayQueryShadows` 双缓冲持有，resize 时等待整个设备空闲；
 DDGI 的固定尺寸双缓冲由 `Ddgi` 持有，发光三角形预处理、射线采集、探针融合、空间分块发光候选筛选（仅在缓存失效时）与半分辨率间接光在一个节点内顺序录制，
 与 HDR 采样之间有显式附件写入到片元读取屏障；
@@ -182,7 +191,7 @@ editable after selecting it. The earlier 1× MSAA measurements are recorded in t
 Settings are copied into the immutable `FrameScene`. Internal HDR, depth, shadows, DDGI resolve,
 clouds and Bloom use the scaled extent. Tone mapping samples the HDR image at output resolution;
 at native resolution it retains the original texel load. Screen text and ImGui remain at output
-resolution. When MSAA changes, each idle frame slot replaces its depth/MSAA attachments on reuse.
+resolution. An MSAA change selects a new set of scene attachments on the next frame.
 Applying settings invalidates temporal histories; resizing a shared history retains its existing
 all-submissions wait requirement. VSync changes recreate the swapchain on the next loop iteration.
 VSync off uses the existing Mailbox/FIFO fallback policy; FPS limit zero disables the CPU limiter.

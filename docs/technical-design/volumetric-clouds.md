@@ -18,14 +18,14 @@
 | `shaders/clouds.slang` | 生成云层图 | 输出 `float4(辐亮度, 透射率)` |
 | `shaders/clouds-composite.slang` | 合成 | 输出 `cloud.rgb + cloud.a * scene.rgb` |
 
-资源由帧槽持有，两张噪声体纹理属于 `VolumetricCloudRenderer`：
+两张噪声体纹理属于 `VolumetricCloudRenderer`。步进图按帧槽分配，合成图与场景深度遵守 [SceneAttachments 的复用规则](render-graph.md#逻辑资源与同步)。
 
 | 资源 | 格式 | 用途 |
 |---|---|---|
 | `shape_noise_` | `R8_UNORM` 128³ | 云层形态与覆盖阈值，重复寻址采样 |
 | `detail_noise_` | `RG8_UNORM` 64³ | 独立 Worley 的中频翻卷与高频侵蚀；增加 512 KiB 体素数据 |
 | `FrameResources::cloud_image` | `RGBA16F` | 视线步进结果：rgb 累积辐亮度，a 累积透射率 |
-| `FrameResources::hdr_cloud_image` | `RGBA16F` | 合成后的 HDR，Bloom 与色调映射读它 |
+| `SceneAttachments::hdr_cloud` | `RGBA16F` | 合成后的 HDR，Bloom 与色调映射读它 |
 | `FrameResources::cloud_buffer` | UBO | 每帧云参数，布局与 `CloudData` 一一对应 |
 | 场景深度 | 现有深度附件 | 限制积分终点 |
 

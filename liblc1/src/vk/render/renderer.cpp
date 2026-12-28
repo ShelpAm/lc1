@@ -161,14 +161,8 @@ FrameResources Renderer::make_frame_resources(std::uint32_t object_capacity) con
 
 void Renderer::ensure_attachments(FrameResources &resources, vk::Extent2D extent) const
 {
-    if (resources.attachment_samples != main_state_.samples) {
-        resources.depth_image.reset();
-        resources.color_image.reset();
-        resources.attachment_samples = main_state_.samples;
-    }
-    // The caller has waited for these resources. Other submissions use their
-    // own resources, so replacing these images needs no device-wide wait here.
-    if (!resources.depth_image || resources.depth_image->extent() != extent) {
+    auto &images = *resources.attachments;
+    if (!images.depth) {
         vk::ImageAspectFlags depth_aspects = vk::ImageAspectFlagBits::eDepth;
         if (depth_format_ == vk::Format::eD32SfloatS8Uint ||
             depth_format_ == vk::Format::eD24UnormS8Uint) {
@@ -176,28 +170,22 @@ void Renderer::ensure_attachments(FrameResources &resources, vk::Extent2D extent
             // of a combined format even though only depth is attached.
             depth_aspects |= vk::ImageAspectFlagBits::eStencil;
         }
-        // Readers of scene.depth sample this frame slot's depth attachment.
-        resources.depth_image.emplace(*device_, depth_format_, extent, 1, main_state_.samples,
-                                      vk::ImageUsageFlagBits::eDepthStencilAttachment |
-                                          vk::ImageUsageFlagBits::eSampled,
-                                      depth_aspects);
-    }
-    if (main_state_.samples != vk::SampleCountFlagBits::e1 &&
-        (!resources.color_image || resources.color_image->extent() != extent)) {
-        resources.color_image.emplace(*device_, hdr_format, extent, 1, main_state_.samples,
+        images.depth.emplace(*device_, depth_format_, extent, 1, main_state_.samples,
+                             vk::ImageUsageFlagBits::eDepthStencilAttachment |
+                                 vk::ImageUsageFlagBits::eSampled,
+                             depth_aspects);
+        if (images.samples != vk::SampleCountFlagBits::e1)
+            images.msaa_color.emplace(*device_, hdr_format, extent, 1, main_state_.samples,
                                       vk::ImageUsageFlagBits::eColorAttachment |
                                           vk::ImageUsageFlagBits::eTransientAttachment,
                                       vk::ImageAspectFlagBits::eColor);
+        images.hdr.emplace(*device_, hdr_format, extent, 1, vk::SampleCountFlagBits::e1,
+                           vk::ImageUsageFlagBits::eColorAttachment |
+                               vk::ImageUsageFlagBits::eSampled |
+                               vk::ImageUsageFlagBits::eTransferSrc,
+                           vk::ImageAspectFlagBits::eColor);
     }
-    if (!resources.hdr_image || resources.hdr_image->extent() != extent) {
-        // The caller waited this slot's fence before replacing the image.
-        resources.hdr_image.emplace(*device_, hdr_format, extent, 1, vk::SampleCountFlagBits::e1,
-                                    vk::ImageUsageFlagBits::eColorAttachment |
-                                        vk::ImageUsageFlagBits::eSampled |
-                                        vk::ImageUsageFlagBits::eTransferSrc,
-                                    vk::ImageAspectFlagBits::eColor);
-    }
-    resources.image_index(resources.hdr_index, *resources.hdr_image);
+    resources.image_index(resources.hdr_index, *images.hdr);
 }
 
 void Renderer::record(CommandBuffer &cmd, FrameResources &resources, RenderTarget const &target,
@@ -233,6 +221,16 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
     bool const ray_queries = lighting_rays || water;
     auto draws = input.draws(vp, ray_queries, scene::Scene::Skinning::Compute);
     validate_draws(resources, target.extent, draws);
+
+    // Slot fences protect CPU writes to descriptors and buffers. The queue
+    // barriers between passes also order the next frame's attachment writes.
+    if (!attachments_ || attachments_->extent != extent ||
+        attachments_->samples != main_state_.samples ||
+        attachments_->needs_surface != lighting_rays)
+        attachments_ =
+            std::make_shared<SceneAttachments>(extent, main_state_.samples, lighting_rays);
+    resources.attachments = attachments_;
+
     bool compute_skinning = lighting_rays;
     if (water && !lighting_rays) {
         // Reflections can hit off-screen meshes, but a distant lake cannot see the
@@ -411,7 +409,7 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
     }
     graph.add_attachment_pass(
         "HDR lighting", std::move(hdr_inputs),
-        {{"hdr.color", resources.hdr_image}, {"scene.depth", resources.depth_image}},
+        {{"hdr.color", resources.attachments->hdr}, {"scene.depth", resources.attachments->depth}},
         [this, &resources, extent, scene, text,
          output](CommandBuffer &commands, std::span<vk::AttachmentStoreOp const> stores) {
             record_hdr(commands, resources, extent, *scene, text, stores[0], stores[1],
@@ -425,9 +423,9 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
     }
     // The sky replaces uncovered background pixels, so depth-tested flames must
     // blend into its result, even when there is no opaque geometry behind them.
-    RenderGraph::SampledAttachment const background{clouds_enabled ? "hdr.cloud" : "hdr.color",
-                                                    clouds_enabled ? resources.hdr_cloud_image
-                                                                   : resources.hdr_image};
+    RenderGraph::SampledAttachment const background{
+        clouds_enabled ? "hdr.cloud" : "hdr.color",
+        clouds_enabled ? resources.attachments->hdr_cloud : resources.attachments->hdr};
     auto const *hdr_slot = clouds_enabled ? &resources.hdr_cloud_index : &resources.hdr_index;
     bool const fire =
         fire_.add_passes(graph, *device_, resources, extent, background, camera, input);
@@ -540,17 +538,21 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
     ensure_attachments(resources, extent);
     cmd.bind_descriptor_heap(*resources.descriptor_heap);
 
-    GpuImage const &depth_image = *resources.depth_image;
+    auto const &images = *resources.attachments;
+    GpuImage const &depth_image = *images.depth;
     if (depth_store == vk::AttachmentStoreOp::eStore)
         resources.image_index(resources.depth_index, depth_image);
 
     constexpr auto depth_stages = vk::PipelineStageFlagBits2::eEarlyFragmentTests |
                                   vk::PipelineStageFlagBits2::eLateFragmentTests;
-    // Depth is cleared every frame, so discard its old contents. Keep the
-    // dependency on earlier depth writes when reusing an existing image.
+    // Clouds and fire may still be sampling the preceding frame's depth.
     depth_image.transition_layout(command_buffer, vk::ImageLayout::eUndefined,
-                                  vk::ImageLayout::eDepthStencilAttachmentOptimal, depth_stages,
-                                  vk::AccessFlagBits2::eDepthStencilAttachmentWrite, depth_stages,
+                                  vk::ImageLayout::eDepthStencilAttachmentOptimal,
+                                  depth_stages | vk::PipelineStageFlagBits2::eFragmentShader |
+                                      vk::PipelineStageFlagBits2::eComputeShader,
+                                  vk::AccessFlagBits2::eDepthStencilAttachmentWrite |
+                                      vk::AccessFlagBits2::eShaderSampledRead,
+                                  depth_stages,
                                   vk::AccessFlagBits2::eDepthStencilAttachmentRead |
                                       vk::AccessFlagBits2::eDepthStencilAttachmentWrite);
 
@@ -568,33 +570,33 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
         std::array<float, 4>{scene.sky_color.x, scene.sky_color.y, scene.sky_color.z,
                              transparent_background ? 0.0F : 1.0F}};
 
-    // Preserve the dependency on prior shader reads when this frame slot is reused.
-    resources.hdr_image->transition_layout(
+    // Overwrite only after all reads of the preceding HDR resolve.
+    images.hdr->transition_layout(
         command_buffer, vk::ImageLayout::eUndefined, vk::ImageLayout::eColorAttachmentOptimal,
-        vk::PipelineStageFlagBits2::eFragmentShader |
+        vk::PipelineStageFlagBits2::eFragmentShader | vk::PipelineStageFlagBits2::eComputeShader |
             vk::PipelineStageFlagBits2::eColorAttachmentOutput,
         vk::AccessFlagBits2::eShaderSampledRead | vk::AccessFlagBits2::eColorAttachmentWrite,
         vk::PipelineStageFlagBits2::eColorAttachmentOutput,
         vk::AccessFlagBits2::eColorAttachmentWrite);
     vk::RenderingAttachmentInfo color_attachment{
-        .imageView = *resources.hdr_image->view(),
+        .imageView = *images.hdr->view(),
         // The HDR barrier above establishes this layout before rendering.
         .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
         .loadOp = vk::AttachmentLoadOp::eClear,
         .storeOp = color_store,
         .clearValue = vk::ClearValue{}.setColor(clear_color),
     };
-    if (resources.color_image) {
-        resources.color_image->transition_layout(
+    if (images.msaa_color) {
+        images.msaa_color->transition_layout(
             command_buffer, vk::ImageLayout::eUndefined, vk::ImageLayout::eColorAttachmentOptimal,
             vk::PipelineStageFlagBits2::eColorAttachmentOutput,
             vk::AccessFlagBits2::eColorAttachmentWrite,
             vk::PipelineStageFlagBits2::eColorAttachmentOutput,
             vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eColorAttachmentWrite);
-        color_attachment.imageView = *resources.color_image->view();
+        color_attachment.imageView = *images.msaa_color->view();
         if (color_store == vk::AttachmentStoreOp::eStore) {
             color_attachment.resolveMode = vk::ResolveModeFlagBits::eAverage;
-            color_attachment.resolveImageView = *resources.hdr_image->view();
+            color_attachment.resolveImageView = *images.hdr->view();
             color_attachment.resolveImageLayout = vk::ImageLayout::eColorAttachmentOptimal;
         }
         // Only the single-sampled output must survive the rendering pass.

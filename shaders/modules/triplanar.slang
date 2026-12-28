@@ -106,8 +106,13 @@ float2 stone_paving(float2 xz, float2 footprint, float2 masks, float coverage,
                      + 0.10 * grain + 0.022 * (slab.yz - 0.5));
 }
 
-float2 ground_finish(float2 masks, float3 tint, float3 n, float2 xz, float2 footprint, float paving,
-                     inout float4 albedo, inout float4 mr)
+struct GroundDetail {
+    float2 paving_slope;
+    float dryness;
+};
+
+GroundDetail ground_finish(float2 masks, float3 tint, float3 n, float2 xz, float2 footprint, float paving,
+                           inout float4 albedo, inout float4 mr)
 {
     float turf = smoothstep(0.015, 0.105, tint.g - tint.r) * smoothstep(0.55, 0.92, n.y);
     float dry = smoothstep(0.32, 0.68, masks.x + 0.38*(masks.y-0.5));
@@ -121,10 +126,12 @@ float2 ground_finish(float2 masks, float3 tint, float3 n, float2 xz, float2 foot
     float snow = saturate((tint.b - 0.34) / 1.51) * smoothstep(0.04, 0.25, tint.b - tint.r);
     albedo.rgb = lerp(albedo.rgb * weathering * lerp(0.86,1.10,mottling),
                       float3(0.86, 0.91, 0.96) * lerp(0.94, 1.0, mottling), snow);
-    mr.g = clamp(mr.g - (1.0-dry)*(1.0-turf)*0.18 + turf*0.1, 0.55, 1.0);
+    float damp = (1.0 - dry) * (1.0 - turf);
+    mr.g = clamp(mr.g - damp * 0.18 + turf * 0.1, 0.55, 1.0);
+    float2 slope = 0;
     if (paving > 0)
-        return stone_paving(xz, footprint, masks, paving, albedo, mr);
-    return 0;
+        slope = stone_paving(xz, footprint, masks, paving, albedo, mr);
+    return {slope, 1.0 - damp};
 }
 
 float3 submerged_ground(float3 base_color, float3 position, float3 normal, float2 masks,

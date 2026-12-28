@@ -13,12 +13,13 @@ H = normalize(L + V)
 alpha = max(roughness, 0.045)²
 F0 = lerp(0.04, base_color, metallic)
 diffuse = (1 - F) * (1 - metallic) * base_color / pi
-specular = D * G * F / (4 * NdotV * NdotL)
+specular = specular_weight * D * G * F / (4 * NdotV * NdotL)
 color = emissive
       + ddgi_irradiance * base_color * (1 - metallic) / pi
       + Σ visibility * radiance * (diffuse + specular) * NdotL
 ```
 
+`specular_weight` 默认为 1，只有[干燥草地和泥土](#地表细节)降低直接光的镜面反射。
 背光、视线处于表面背侧或半程向量退化时，直接光 BRDF 为零。`sample_light` 已计算点光源的距离衰减和
 聚光灯的锥角衰减，这些权重只应用一次。主通道保留最多 4× sample shading，按实际 HDR 和深度格式
 选择支持的采样数。主场景通过局部 DDGI 提供漫反射间接光。
@@ -74,7 +75,7 @@ occlusion 仍待 IBL 接入，非空贴图目前明确报未支持。
 普通 PBR 材质仍按不透明单面绘制，alpha 不开启混合；参与投影的几何仍视为不透明遮挡物。
 火把、炉火和篝火的透明效果独立于普通材质，不将 glTF alphaMode 自动转换为透明材质。
 
-颜色先写入各帧槽的 RGBA16F 附件，在 HDR 空间完成 MSAA resolve，再用单采样全屏通道执行
+颜色先写入 RGBA16F 附件，在 HDR 空间完成 MSAA resolve，再用单采样全屏通道执行
 `mapped = (color * exposure) / (1 + color * exposure)`。渲染器曝光默认 1，主游戏初始曝光为 2，必须有限且大于零。
 输出到 sRGB attachment 时由硬件编码；UNORM 显示输出显式传 `OutputEncoding::Srgb`，
 线性离屏输出使用默认 `Linear`，避免二次 gamma。超出 half-float 范围的亮度饱和到 65504。
@@ -405,6 +406,11 @@ Schlick Fresnel 决定反射占比，从水下观察时超过临界角会全反�
 MR 的 R 和 A 通道保存两种尺度的噪声。HDR 和 DDGI 在世界坐标中斜向采样这些通道，
 扰动细节贴图坐标，并按植被色差和坡度调整干湿色调。湿土的粗糙度低于干土。
 
+`GroundPaint` 将草地和泥土的覆盖率写入 `UV.y`，土路、岩石、积雪和铺装边缘按底色相同的权重过渡。
+挖填处按露出的地层材质更新覆盖率。HDR 在干草地和干土上减弱直接光的 specular，保留 diffuse 和原有 roughness。
+泥土的干湿噪声与 roughness 共用，草地不受泥土湿斑影响。开启 Wet banks 时，岸边和退水湿痕按湿润程度恢复反光。
+完全湿润的地面和水下可见的河床保留完整的 specular。
+
 `Stone` 铺装有独立的程序材质。地形用 `UV.x` 传递[石板覆盖率](world-map.md#road-与-groundpatch)，
 HDR、DDGI 和水面反射按世界坐标 XZ 生成同一套错缝石板。石板只复用 MR 的两路噪声来表现颗粒和边缘磨损，
 底色、接缝和倒角斜率由 [stone_paving](../../shaders/modules/triplanar.slang) 生成。HDR 按像素覆盖范围过滤窄缝和倒角。
@@ -480,7 +486,7 @@ Renderer 在同一 HDR 渲染实例的不透明物体和世界文字之后，按
 
 OutputSettings::bloom_strength 默认为零，独立材质测试和工具不改变输出；主场景启用 0.12。
 HDR resolve 后以半分辨率提取高亮，线性 HDR 1 附近使用软阈值，再进行横向、纵向 Gaussian 模糊。
-两张 RGBA16F 图片及 heap 索引由帧槽持有，在该槽 fence 完成后重用/resize；每阶段显式同步写入与读取。
+两张 RGBA16F 图片由 [SceneAttachments](render-graph.md#逻辑资源与同步) 持有，heap 索引仍按帧槽独立分配。每阶段显式同步写入与读取。
 Bloom 在色调映射前加回颜色，不修改原始 HDR 图，不影响 UI；关闭时跳过通道和图片分配。
 采样使用 clamp-to-edge 和线性过滤，奇数尺寸及 1×1 输出均支持。它是屏幕空间光晕，不替代照明或体积散射。
 

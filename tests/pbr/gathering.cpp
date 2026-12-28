@@ -74,7 +74,7 @@ void campfire_test(lc1::Device const &device)
         auto const sky = render(0);
         scene.set_fires(
             {{.position = {}, .kind = scene::FireKind::Torch, .scale = {.25F, .5F, .25F}}}, 1.);
-        check(frames[0].hdr_cloud_image && render(0).output != sky.output,
+        check(frames[0].attachments->hdr_cloud && render(0).output != sky.output,
               "the sky composite preserves the foreground torch");
     }
 }

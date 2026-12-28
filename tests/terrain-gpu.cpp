@@ -56,18 +56,19 @@ int main(int argc, char **argv)
             .tile_size = 16,
             .tiles = std::vector(2, std::vector<TileData>(2)),
             .spawn = {},
-            .patches = {{{{-8, -8}, {8, 8}}, ContinentSurface::Stone}},
+            .patches = {{{{-8, -8}, {8, 8}}, ContinentSurface::Stone},
+                        {{{8, -8}, {16, 8}}, ContinentSurface::Road}},
             .blocks = {},
             .locations = {},
             .roads = {},
         }};
         ContinentView view{device, white, paving};
-        // Aim at the specular peak. A black base and flat normal isolate roughness.
+        // Aim at the specular peak. A black base and flat normal isolate the highlight.
         GpuTexture smooth{
-            device, {1, 1}, std::array<std::uint8_t, 4>{128, 0, 0, 128}, TextureColorSpace::Linear};
+            device, {1, 1}, std::array<std::uint8_t, 4>{255, 0, 0, 255}, TextureColorSpace::Linear};
         GpuTexture rough{device,
                          {1, 1},
-                         std::array<std::uint8_t, 4>{128, 255, 0, 128},
+                         std::array<std::uint8_t, 4>{255, 255, 0, 255},
                          TextureColorSpace::Linear};
         MaterialInfo ground;
         scene::Scene plaza;
@@ -84,29 +85,44 @@ int main(int argc, char **argv)
         Renderer renderer{device, {vk::Format::eR8G8B8A8Unorm}, vk::SampleCountFlagBits::e1};
         auto frame = renderer.make_frame_resources(plaza.draws().size());
         scene::FpsCamera camera;
-        camera.set_position({.25F, 1, 3.25F});
-        camera.look_at({.25F, 0, .25F});
-        auto highlight = [&] {
+        auto highlight = [&](float x) {
+            camera.set_position({x, 1, 3.25F});
+            camera.look_at({x, 0, .25F});
             return tests::pbr::capture(device, renderer, frame, camera, plaza).center().r;
         };
         ground.metallic_roughness.texture = &rough;
-        float const dry = highlight();
+        float const dry = highlight(.25F);
         ground.metallic_roughness.texture = &smooth;
-        tests::pbr::near(highlight(), dry, "stone paving ignores the soil roughness map");
+        tests::pbr::near(highlight(.25F), dry, "stone paving ignores the soil roughness map");
         auto damp = std::make_shared<WaterSurface>();
         damp->damp.push_back({.25F, 0, .25F, 1});
+        damp->damp.push_back({12, 0, .25F, 1});
         view.sync_water(plaza, damp);
-        tests::check(highlight() > dry,
+        tests::check(highlight(.25F) > dry,
                      "a receding waterline brightens the specular peak on stone");
         view.sync_water(plaza, {});
-        tests::pbr::near(highlight(), dry, "drying restores the original stone finish");
+        tests::pbr::near(highlight(.25F), dry, "drying restores the original stone finish");
 
-        camera.set_position({-12, 1, 3.25F});
-        camera.look_at({-12, 0, .25F});
-        float const smooth_soil = highlight();
+        float const smooth_soil = highlight(-12);
         ground.metallic_roughness.texture = &rough;
-        tests::check(smooth_soil > highlight() && smooth_soil > dry,
+        float const grass = highlight(-12);
+        tests::check(smooth_soil > grass && smooth_soil > dry,
                      "outside the paving the soil roughness map still controls the highlight");
+
+        // Both the dry map and the unmasked white fallback have unit roughness.
+        float const dirt = highlight(12);
+        ground.metallic_roughness.texture = nullptr;
+        float const reference = highlight(12);
+        tests::check(grass > 0 && grass < reference, "dry grass softens the specular peak");
+        tests::check(dirt > 0 && dirt < reference, "dry dirt roads soften the specular peak");
+
+        view.sync_water(plaza, damp);
+        float const wet = highlight(12);
+        ground.metallic_roughness.texture = &rough;
+        tests::pbr::near(highlight(12), wet, "a wet bank retains the full specular peak");
+        tests::pbr::near(highlight(-12), grass, "nearby water leaves dry grass unchanged");
+        view.sync_water(plaza, {});
+        tests::pbr::near(highlight(12), dirt, "drying restores the dirt finish");
     }
     Continent const world{ContinentData{
         .origin = {-32, -32},

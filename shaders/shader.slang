@@ -159,18 +159,19 @@ float4 fragMain(VSOutput input, uint sample_index: SV_SampleIndex) : SV_TARGET
         material.metallic_roughness_texture_sampler, primary);
     float3 w = projection_weights(surface_normal);
     float paving = has_masks ? saturate(input.uv.x) : 0;
-    float2 paving_slope = 0;
+    GroundDetail ground = {float2(0), 0};
     if (projected) {
         albedo = projected_texture(material.base_color_texture, material.base_color_texture_sampler,
                                    albedo, p, w);
         mr = projected_texture(material.metallic_roughness_texture,
                                material.metallic_roughness_texture_sampler, mr, p, w);
         if (has_masks)
-            paving_slope = ground_finish(masks, input.color, surface_normal, input.world_position.xz,
-                                         fwidth(input.world_position.xz), paving, albedo, mr);
+            ground = ground_finish(masks, input.color, surface_normal, input.world_position.xz,
+                                   fwidth(input.world_position.xz), paving, albedo, mr);
     }
     if (!dry_opaque && projected && frame_buffer.water_budget.w != 0 && frame_buffer.water_budget.z != 0) {
         float wet = wet_bank(frame_buffer.water_field, frame_buffer.water_budget.z, input.world_position);
+        ground.dryness *= 1 - wet;
         albedo.rgb *= 1 - 0.44 * wet;
         // Damp paving retains its coarse finish beneath the waterline sheen.
         float wet_roughness = lerp(0.31, 0.55, paving);
@@ -180,7 +181,7 @@ float4 fragMain(VSOutput input, uint sample_index: SV_SampleIndex) : SV_TARGET
         float3 texel = material.normal_texture.Sample(material.normal_texture_sampler, primary).rgb;
         if (projected)
             normal = projected_normal(material.normal_texture, material.normal_texture_sampler,
-                                      texel, p, w, surface_normal, material.normal_scale, paving, paving_slope);
+                                      texel, p, w, surface_normal, material.normal_scale, paving, ground.paving_slope);
         else
             normal = mapped_normal(surface_normal, input.world_tangent, texel, material.normal_scale);
     }
@@ -227,12 +228,15 @@ float4 fragMain(VSOutput input, uint sample_index: SV_SampleIndex) : SV_TARGET
     if (column_depth > 0 && has_masks) {
         WaterSample bed = water_at(frame_buffer.water_field, frame_buffer.water_budget.z,
                                    int2(round(input.world_position.xz * 4)), input.world_position.y, false);
-        if (abs(input.world_position.y - bed.motion.w) < 0.5) {
+        if (bed.motion.z > 0 && abs(input.world_position.y - bed.motion.w) < 0.5) {
+            ground.dryness = 0;
             bed_motion = bed.motion.xyz;
             base_color = submerged_ground(base_color, input.world_position, surface_normal, masks,
                                           mr.r, bed.motion.z, distance(camera.position.xyz, input.world_position));
         }
     }
+    // UV.y carries the grass and soil fraction, including transitions to rock and paving.
+    float specular_weight = 1.0 - 0.35 * saturate(input.uv.y) * ground.dryness;
 #endif
     float metallic = saturate(material.metallic_factor * mr.b);
     float roughness = saturate(material.roughtness_factor * mr.g);
@@ -314,8 +318,8 @@ float4 fragMain(VSOutput input, uint sample_index: SV_SampleIndex) : SV_TARGET
             glints += shadow * sample.radiance * brdf * n_dot_l;
             color += shadow * sample.radiance * base_color * (n_dot_l / pi);
 #else
-            float3 brdf =
-                evaluate_pbr(base_color, metallic, roughness, normal, view_direction, sample.direction);
+            float3 brdf = evaluate_pbr(base_color, metallic, roughness, normal, view_direction,
+                                       sample.direction, specular_weight);
             float direct = shadow * n_dot_l;
             if (bed_motion.z > 0 && light.type == 0 && direct > 0)
                 direct *= bed_focus(input.world_position, sample.direction, bed_motion.z,
