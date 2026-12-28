@@ -39,7 +39,7 @@ class Plant:
             a, b, c = points[faces].transpose(1, 0, 2)
             normals = np.zeros_like(points)
             np.add.at(normals, faces, np.cross(b - a, c - a)[:, None])
-        normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+        normals = normals / np.linalg.norm(normals, axis=1, keepdims=True)
         if uv is None:
             uv = [(0., 0.)] * len(points)  # Stems and seeds use the neutral texel at export.
         else:
@@ -139,8 +139,8 @@ def blade_tangents(plant):
     return np.column_stack((result, sign))
 
 
-def save(path, fixed, *, motion=None, falling=None, textures=None, level=0):
-    """Export a static mesh or a stump and rigid stem using the authored fall pivot."""
+def save(path, fixed, *, motion=None, parts=None, textures=None, level=0):
+    """Export a static plant or attach shared meshes to fixed and falling nodes."""
     data, views, accessors = bytearray(), [], []
 
     def pack(values, kind, dtype="<f4", bounds=False, normalized=False):
@@ -159,7 +159,7 @@ def save(path, fixed, *, motion=None, falling=None, textures=None, level=0):
         return len(accessors) - 1
 
     meshes, nodes, roots = [], [], []
-    foliage = next((p.foliage for p in (fixed, falling) if p and p.foliage), None)
+    foliage = fixed.foliage
 
     def add(plant):
         primitives = []
@@ -186,7 +186,6 @@ def save(path, fixed, *, motion=None, falling=None, textures=None, level=0):
                      "TANGENT": pack(tangents, "VEC4"), "COLOR_0": pack(tint, "VEC3")}
             primitives.append(dict(attributes=attrs, indices=pack(faces, "SCALAR", "<u2"),
                                    material=1))
-        nodes.append(dict(mesh=len(meshes), name=plant.name))
         meshes.append(dict(primitives=primitives))
 
     material = dict(pbrMetallicRoughness=dict(metallicFactor=0, roughnessFactor=.73))
@@ -197,18 +196,27 @@ def save(path, fixed, *, motion=None, falling=None, textures=None, level=0):
         time, translation, rotation = motion
         roots.append(0)
         nodes.append(dict(name="Fall pivot", translation=translation[0].tolist()))
-        if falling:
-            nodes[0]["children"] = [1]
-            add(falling)
-            nodes[1]["translation"] = (-translation[0]).tolist()
+        nodes[0]["children"] = []
+        for plant, static, moving in parts:
+            mesh = len(meshes)
+            add(plant)
+            if static:
+                roots.append(len(nodes))
+                nodes.append(dict(mesh=mesh, name=plant.name, extras=dict(lc1_variants=static)))
+            if moving:
+                nodes[0]["children"].append(len(nodes))
+                nodes.append(dict(mesh=mesh, name="Moving " + plant.name,
+                                  translation=(-translation[0]).tolist(),
+                                  extras=dict(lc1_variants=moving)))
         keys = pack(time, "SCALAR", bounds=True)
         samplers, channels = [], []
         for key, values, fmt in [("translation", translation, "VEC3"), ("rotation", rotation, "VEC4")]:
             channels.append(dict(sampler=len(samplers), target=dict(node=0, path=key)))
             samplers.append(dict(input=keys, output=pack(values, fmt), interpolation="LINEAR"))
         model["animations"] = [dict(name="Fell", samplers=samplers, channels=channels)]
-    if fixed:
-        roots.append(len(nodes))
+    else:
+        roots.append(0)
+        nodes.append(dict(mesh=0, name=fixed.name))
         add(fixed)
 
     def add_material(name, maps, strength):
@@ -241,4 +249,5 @@ def save(path, fixed, *, motion=None, falling=None, textures=None, level=0):
     path.write_bytes(struct.pack("<4sIII4s", b"glTF", 2, 28 + len(header) + len(data),
                                  len(header), b"JSON") + header
                      + struct.pack("<I4s", len(data), b"BIN\0") + data)
-    print(path.name, sum(len(m.faces) + sum(len(part[-1]) for part in m.wood) for m in (fixed, falling) if m), "triangles")
+    print(path.name, sum(accessors[p["indices"]]["count"] // 3
+                         for m in meshes for p in m["primitives"]), "triangles")

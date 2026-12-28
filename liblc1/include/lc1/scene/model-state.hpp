@@ -35,6 +35,11 @@ class ModelState {
     bool casts_shadow = true;
     bool depth_bias = false;
     bool visible = true;
+
+    void select_mesh_variant(std::string_view name) { variant_ = &definition_->mesh_variant(name); }
+
+    auto mesh_variant() const { return variant_; }
+
     bool use_alternate_meshes = false;
     // Selects a set of whole nodes, independently of rigid mesh substitutions.
     bool use_alternate_layer = false;
@@ -85,6 +90,8 @@ class ModelState {
 
   private:
     ModelDefinition const *definition_;
+    // Optional selection borrowed from the same immutable definition.
+    ModelDefinition::MeshVariant const *variant_ = nullptr;
     std::vector<NodeTransform> local_transforms_;
     std::optional<AnimationPlayback> playback_;
 };

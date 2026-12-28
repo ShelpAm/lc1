@@ -132,28 +132,46 @@ void vegetation_models()
         return scene::ModelDefinition::load_from_file(
             std::filesystem::path{"runtime/client/assets"} / path);
     };
-    auto check_motion = [&](std::string const &path) {
-        auto const source = load(path);
-        auto const &model = source.definition();
-        auto const clip = model.find_animation(catalog.animation);
-        check(clip && model.find_node(catalog.pivot) &&
-                  model.animations()[*clip].duration() == Tree::fall_duration,
-              "felled trees, stumps and log sections use the simulation's fall pivot and duration");
-    };
     auto check_batch = [&](std::string const &path) {
         auto const source = load(path);
         check(source.mesh_count() == 1 && source.skins().empty() && !source.indices(0).empty(),
               "batched vegetation supplies one rigid mesh");
     };
     for (auto const &[kind, variant] : catalog.species) {
-        for (auto const &path : variant.standing)
-            check(load(path).mesh_count() > 0, "standing trees have geometry at every cut");
+        auto const source = load(variant.model);
+        auto const &model = source.definition();
+        auto const clip = model.find_animation(catalog.animation);
+        check(clip && model.find_node(catalog.pivot) &&
+                  model.animations()[*clip].duration() == Tree::fall_duration,
+              "trees use the simulation's fall pivot and duration");
+        scene::ModelState pose{model};
+        auto select = [&](std::string const &name) {
+            pose.select_mesh_variant(name);
+            std::set<std::size_t> meshes;
+            for (auto const &part : pose.mesh_placements())
+                meshes.insert(part.mesh);
+            check(!meshes.empty(), "each tree variant has visible geometry");
+            return meshes;
+        };
+        auto shared = select(catalog.standing.front());
+        for (auto const &name : catalog.standing) {
+            auto const meshes = select(name);
+            std::erase_if(shared, [&](auto id) { return !meshes.contains(id); });
+        }
+        pose.play_animation(*clip, false, Tree::fall_duration);
+        auto const falling = select(catalog.falling);
+        std::erase_if(shared, [&](auto id) { return !falling.contains(id); });
+        check(!shared.empty(), "the crown is shared from standing through felling");
+        auto check_pruned = [&](auto const &name) {
+            auto const meshes = select(name);
+            for (auto id : shared)
+                check(!meshes.contains(id), "pruning removes the crown from the stump and logs");
+        };
+        check_pruned(catalog.stump);
+        for (auto const &name : catalog.sections)
+            check_pruned(name);
         for (auto const &path : variant.forest_lods)
             check(load(path).mesh_count() > 0, "every tree detail level has geometry");
-        check_motion(variant.falling);
-        check_motion(variant.stump);
-        for (auto const &path : variant.sections)
-            check_motion(path);
         check_batch(variant.forest_batch);
     }
     for (auto const &[kind, path] : catalog.understory)

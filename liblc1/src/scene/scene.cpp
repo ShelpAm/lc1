@@ -267,11 +267,19 @@ std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection, boo
         if (!model.asset || &model.state.definition() != &model.asset->definition() ||
             (!model.material && !model.asset->has_embedded_materials()))
             throw Error("scene model has invalid resource bindings");
-        visible_draws += model.state.definition().draw_count();
-        auto &item =
-            prepared.emplace_back(PreparedModel{entry.get(), model.state.model_matrices(), {}});
+        auto const *variant = model.state.mesh_variant();
+        visible_draws += variant ? variant->draws.size() : model.state.definition().draw_count();
+        auto &item = prepared.emplace_back(PreparedModel{entry.get(), {}, {}});
         auto const skins = model.asset->skins();
-        if (!skins.empty() && view_projection && (!ray_queries || !model.state.casts_shadow)) {
+        // A rigid variant can draw just its selected nodes without evaluating
+        // the entire dormant skeleton (e.g. the standing oak's fall rig).
+        if (variant && std::ranges::none_of(
+                           skins, [&](auto const &skin) { return variant->visible[skin.node]; }))
+            continue;
+        item.matrices = model.state.model_matrices();
+        if (skins.empty())
+            continue;
+        if (view_projection && (!ray_queries || !model.state.casts_shadow)) {
             // Linear skinning is a convex combination. Cull only when *all*
             // contributing boxes lie beyond the same clip plane.
             auto const projection = *view_projection * model.state.world_transform;
@@ -285,9 +293,7 @@ std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection, boo
             if (item.skins_outside)
                 continue;
         }
-        if (skins.empty())
-            continue;
-        bool const cached = entry->skin_source == model.asset &&
+        bool const cached = entry->skin_source == model.asset && entry->skin_variant == variant &&
                             entry->skin_matrices == item.matrices && entry->skin_mode == skinning &&
                             entry->alternate_layer == model.state.use_alternate_layer;
         if (!cached)
@@ -405,12 +411,16 @@ std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection, boo
                 entry->skinned_vertices = std::move(item.vertices);
                 entry->skin_matrices = matrices;
                 entry->skin_source = model->asset;
+                entry->skin_variant = model->state.mesh_variant();
                 entry->skin_mode = skinning;
                 entry->alternate_layer = model->state.use_alternate_layer;
             }
             bool const outside_view = view_projection && outside_bounds(*view_projection, *model);
             auto const nodes = model->state.definition().nodes();
-            for (std::size_t node = 0; node < nodes.size(); ++node) {
+            auto const *variant = model->state.mesh_variant();
+            auto const count = variant ? variant->draws.size() : nodes.size();
+            for (std::size_t i = 0; i < count; ++i) {
+                auto const node = variant ? variant->draws[i] : i;
                 auto const mesh = model->state.mesh_index(node);
                 if (!mesh)
                     continue;
@@ -418,7 +428,9 @@ std::vector<DrawItem> Scene::draws(std::optional<glm::mat4> view_projection, boo
                     {.mesh = &model->asset->meshes()[*mesh],
                      .material = model->material ? model->material
                                                  : &model->asset->embedded_material(*mesh),
-                     .model_matrix = model->state.compose_world_matrix(matrices[node]),
+                     .model_matrix = matrices.empty()
+                                         ? model->state.node_world_matrix(node)
+                                         : model->state.compose_world_matrix(matrices[node]),
                      .casts_shadow = model->state.casts_shadow,
                      .depth_bias = model->state.depth_bias,
                      .view_index_count =

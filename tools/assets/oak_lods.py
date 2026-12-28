@@ -4,36 +4,27 @@ uv run --with numpy --with pillow --with meshoptimizer==0.2.30a0 tools/assets/oa
 """
 import io
 import json
-from pathlib import Path
 import struct
 
 import meshoptimizer
 import numpy as np
 from PIL import Image
 
-from oak_leaves import detach_leaf_maps
+from tree_variants import TreeAsset, folder, oak_path
 
 
-folder = Path(__file__).resolve().parents[2] / "runtime/client/assets/models/vegetation/oak"
-source = (folder / "oak.glb").read_bytes()
-size = struct.unpack_from("<I", source, 12)[0]
-doc = json.loads(source[20:20 + size])
-_, _, leaf_scale = detach_leaf_maps(doc)
-binary = memoryview(source)[28 + size:]
-leaves, bark = (mesh["primitives"][0] for mesh in doc["meshes"])
+oak = TreeAsset(oak_path)
+doc = oak.doc
+meshes = {m["name"]: m["primitives"][0] for m in doc["meshes"]}
+leaves = meshes["Oak leaves"]
+bark = meshes["Oak trunk, roots and branches"]
+leaf_scale = doc["materials"][leaves["material"]]["extras"]["lc1OakLeaves"]["scale"]
 
 
 def read(mesh, name):
     key = mesh["indices"] if name == "indices" else mesh["attributes"][name]
-    item = doc["accessors"][key]
-    view = doc["bufferViews"][item["bufferView"]]
-    kind = {5123: "<u2", 5125: "<u4", 5126: "<f4"}[item["componentType"]]
-    width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[item["type"]]
-    values = np.ndarray((item["count"], width), dtype=kind, buffer=binary,
-                        offset=view.get("byteOffset", 0) + item.get("byteOffset", 0),
-                        strides=(view.get("byteStride", np.dtype(kind).itemsize * width),
-                                 np.dtype(kind).itemsize))
-    return values.astype(np.float32) / 65535 if item.get("normalized") else values
+    values = oak.read(key)
+    return values.astype(np.float32) / 65535 if doc["accessors"][key].get("normalized") else values
 
 
 # Each authored leaf has a ten-point rim and two centres. Keep both faces,
@@ -53,9 +44,7 @@ assert np.array_equal(faces - np.arange(len(faces))[:, None, None] * 12,
 # can then share one vertex-coloured draw without duplicating any 2K textures.
 texture_id = doc["materials"][bark["material"]]["pbrMetallicRoughness"]["baseColorTexture"]["index"]
 image = doc["images"][doc["textures"][texture_id]["source"]]
-view = doc["bufferViews"][image["bufferView"]]
-start = view["byteOffset"]
-albedo = np.asarray(Image.open(io.BytesIO(binary[start:start + view["byteLength"]])).convert("RGB"))
+albedo = np.asarray(Image.open(io.BytesIO(oak.views[image["bufferView"]])).convert("RGB"))
 u, v = (read(bark, "TEXCOORD_0") % 1 * albedo.shape[1::-1]).astype(int).T
 colors = read(bark, "COLOR_0")[:, :3] * (albedo[v, u] / 255.) ** 2.2
 trunk, keep, remap = np.unique(np.round(read(bark, "POSITION"), 4), axis=0,

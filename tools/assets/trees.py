@@ -1,40 +1,44 @@
 """Build habitat-specific crowns on the original oak's harvestable stem (NumPy and Pillow)."""
-import json
 from math import tau
 from random import Random
-import struct
 
 import numpy as np
 
 from bark import bark_maps, encode
+from tree_variants import TreeAsset, oak_path
 from vegetation import Plant, folder, radial, save, spiral, unit, up
 
 
-class Oak:
-    def __init__(self, stage):
-        raw = (folder / "oak" / f"oak{stage}.glb").read_bytes()
-        size = struct.unpack_from("<I", raw, 12)[0]
-        self.doc = json.loads(raw[20:20 + size])
-        self.data = memoryview(raw)[28 + size:]
+standing = ["Intact", "Cut01", "Cut02", "Cut03"]
 
-    def read(self, index):
-        item = self.doc["accessors"][index]
-        view = self.doc["bufferViews"][item["bufferView"]]
-        width = {"VEC2": 2, "VEC3": 3, "VEC4": 4, "SCALAR": 1}[item["type"]]
-        dtype = np.dtype({5126: "<f4", 5125: "<u4", 5123: "<u2"}[item["componentType"]])
-        return np.ndarray((item["count"], width), dtype=dtype, buffer=self.data,
-                          offset=view.get("byteOffset", 0) + item.get("byteOffset", 0),
-                          strides=(view.get("byteStride", width * dtype.itemsize), dtype.itemsize))
 
-    def wood(self):
-        for mesh in self.doc["meshes"]:
+class Oak(TreeAsset):
+    def wood(self, variant):
+        # The authored cuts share the upper stem. Rejoin the parts for the
+        # connectivity query so branch removal preserves each cut silhouette.
+        parts = {}
+        for node in self.doc["nodes"]:
+            if variant not in node.get("extras", {}).get("lc1_variants", []):
+                continue
+            mesh = self.doc["meshes"][node["mesh"]]
             name = mesh["name"]
             if name == "Oak leaves" or name.startswith("Torn oak fibre"):
                 continue
-            p = mesh["primitives"][0]
-            pos = self.read(p["attributes"]["POSITION"])
-            normals = self.read(p["attributes"]["NORMAL"])
-            faces = self.read(p["indices"]).reshape(-1, 3)
+            if name == "Upper trunk":
+                name = "Falling stem bark"
+            parts.setdefault(name, []).append(mesh["primitives"][0])
+        for name, primitives in parts.items():
+            positions, triangles, texcoords, tangents, directions = [], [], [], [], []
+            start = 0
+            for p in primitives:
+                attrs = p["attributes"]
+                positions.append(self.read(attrs["POSITION"]))
+                directions.append(self.read(attrs["NORMAL"]))
+                texcoords.append(self.read(attrs["TEXCOORD_0"]))
+                tangents.append(self.read(attrs["TANGENT"]))
+                triangles.append(self.read(p["indices"]).reshape(-1, 3) + start)
+                start += len(positions[-1])
+            pos, normals, faces = map(np.concatenate, (positions, directions, triangles))
             if len(pos) > 2000:
                 # Branches are disconnected from the main stem. Weld UV seams for
                 # connectivity only, keeping the original vertices and cut geometry.
@@ -52,8 +56,8 @@ class Oak:
             a, b, c = pos[faces].transpose(1, 0, 2)
             faces = faces[np.any(np.cross(b - a, c - a) != 0, axis=1)]
             vertices, remap = np.unique(faces, return_inverse=True)
-            uv = self.read(p["attributes"]["TEXCOORD_0"])[vertices]
-            tangent = self.read(p["attributes"]["TANGENT"])[vertices]
+            uv = np.concatenate(texcoords)[vertices]
+            tangent = np.concatenate(tangents)[vertices]
             yield name, pos[vertices], normals[vertices].astype(float), remap.reshape(-1, 3), uv, tangent
 
 
@@ -285,11 +289,49 @@ def distant(kind, height, bark, green, skeleton, level):
     return out
 
 
+def harvest_parts(canopy, wood):
+    """Share all unchanged triangles including their UV seams and tangent frames."""
+    stems = {stage: trunk(wood[stage]) for stage in standing}
+    stems["Falling"] = trunk([part for part in wood["Falling"] if not part[0].startswith("Stump")])
+    # At each stage the main stem is the largest bark surface.
+    slots = [max(range(len(part.wood)), key=lambda i: len(part.wood[i][-1])) for part in stems.values()]
+    surfaces = [part.wood[i] for part, i in zip(stems.values(), slots)]
+    keys = []
+    for *attributes, faces in surfaces:
+        vertices = np.column_stack(attributes).astype("<f4")
+        keys.append([face.tobytes() for face in vertices[faces]])
+    common = set.intersection(*(set(group) for group in keys))
+
+    def subset(surface, triangles):
+        indices, remap = np.unique(triangles, return_inverse=True)
+        return (*(a[indices] for a in surface[:-1]), remap.reshape(-1, 3))
+
+    upper = Plant("Upper trunk")
+    for i, ((stage, part), surface, group) in enumerate(zip(stems.items(), surfaces, keys)):
+        shared = np.array([key in common for key in group])
+        if i == 0:
+            upper.wood.append(subset(surface, surface[-1][shared]))
+        part.wood[slots[i]] = subset(surface, surface[-1][~shared])
+        part.name = stage + " cut"
+        if part.points:
+            part.foliage = canopy.foliage  # Cut faces use the neutral swatch.
+    parts = [(canopy, standing, ["Falling"]), (upper, standing, ["Falling"])]
+    parts.extend((stems[stage], [stage], []) for stage in standing)
+    parts.append((stems["Falling"], [], ["Falling"]))
+    stump = trunk(wood["Stump"])
+    stump.name = "Stump"
+    parts.append((stump, ["Stump", "Falling"], []))
+    for i in range(3):
+        name = f"Section{i}"
+        section = trunk(wood[name])
+        section.name = name
+        parts.append((section, [], [name]))
+    return parts
+
+
 if __name__ == "__main__":
-    cuts = ["", "-cut-01", "-cut-02", "-cut-03"]
-    stages = {s: list(Oak(s).wood()) for s in cuts + ["-pruned", "-stump", "-pruned-0",
-                                                     "-pruned-1", "-pruned-2"]}
-    oak = Oak("-pruned")
+    oak = Oak(oak_path)
+    stages = {s: list(oak.wood(s)) for s in (*standing, "Falling", "Stump", "Section0", "Section1", "Section2")}
     samplers = oak.doc["animations"][0]["samplers"]
     motion = (oak.read(samplers[0]["input"]), oak.read(samplers[0]["output"]),
               oak.read(samplers[1]["output"]))
@@ -304,25 +346,14 @@ if __name__ == "__main__":
         albedo = (np.asarray(maps[0]) / 255.) ** 2.2
         bark = albedo.mean(axis=(0, 1))
         green = np.array(foliage)
-        # The cuts and moving sections reuse smaller maps to limit resident texture memory.
-        full, cut = encode(maps, 1024), encode(maps, 512)
         skeleton = grow(species, height, green)
         canopy = crown(species, skeleton, 0, bark)
-        for stage in cuts:
-            save(output / f"{species}{stage}.glb", combine(canopy, trunk(stages[stage])),
-                 textures=cut if stage else full)
-        stump = trunk(stages["-stump"])
-        stem = trunk([m for m in stages["-pruned"] if not m[0].startswith("Stump")])
-        save(output / f"{species}-felling.glb", stump, motion=motion, falling=combine(canopy, stem),
-             textures=cut)
-        save(output / f"{species}-stump.glb", stump, motion=motion, textures=cut)
-        for i in range(3):
-            section = trunk(stages[f"-pruned-{i}"])
-            save(output / f"{species}-pruned-{i}.glb", None, motion=motion, falling=section, textures=cut)
+        save(output / f"{species}.glb", canopy, motion=motion, parts=harvest_parts(canopy, stages),
+             textures=encode(maps, 1024))
         for level in (1, 2):
             model = crown(species, skeleton, level, bark)
             if level == 1:
-                model = combine(model, trunk(stages[""], albedo))
+                model = combine(model, trunk(stages["Intact"], albedo))
             else:
                 model.limb([spine(y) for y in [0, 2, 4.2, 6.17, 7.1]],
                      [.39, .27, .16, .065, .028], bark, 6)

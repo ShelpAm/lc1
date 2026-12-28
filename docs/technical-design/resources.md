@@ -12,8 +12,7 @@
   Worker 持有配置和体型副本，借用 Device 和已就绪的纹理，读取 GLB 及外部贴图，在独立 command pool 内录制网格、蒙皮、纹理和 mipmap 上传。它不操作 Scene、graphics queue 或主线程的资源缓存。
   渲染线程用零超时轮询任务，提交整批命令，等后续帧确认 fence 完成才将资源转入会话缓存。任务和上传共用一个批次额度，下一批按最新位置重新选择。
   `[model] prepared` 记录资产准备时间，不包含批次提交后的 GPU 执行。退出会话时等待在途上传及 Worker 结束，随后释放资源。
-- `TreePresentation` 根据当前砍伐阶段选择站立、倒下或树桩模型，只在去枝后加载尚未分离的树段。
-  首次使用时同步加载和解析动画与挂点，已加载的 GPU 资产由会话共享，切换阶段只替换对应的 Scene 实例。
+- `TreePresentation` 按[砍伐阶段](#野外树木)切换同一近景模型的 mesh variant。每个树种首次加载时上传全部部件，去枝后才为尚未分离的木段创建独立实例。
 - CPU 资源按类型加载，GPU 资源接收对应的 CPU 数据并完成上传，例如 `GpuTexture` 接收 `Image`、
   `GpuFont` 接收 `GlyphAtlas`。GPU 资源由表现对象持有，地形和角色 streaming 在 Worker 构造待提交资源，其余由渲染线程构造。
 - 存档与材质配置中的路径按 UTF-8 保存；进入 `std::filesystem` 前统一经 `path_from_utf8()`
@@ -85,25 +84,27 @@ uv run --python 3.12 --with numpy --with pillow --with meshoptimizer==0.2.30a0 t
 
 ## 野外树木
 
-[trees.yaml](../../runtime/client/presentation/trees.yaml) 按树种配置站立、切口、倒木、树桩、木段和远景模型，另列出各类林下植物的模型。树种和环境的对应关系见[地表装饰](continent.md#野外植被)。
+[trees.yaml](../../runtime/client/presentation/trees.yaml) 为各树种指定近景 GLB、远景 LOD 和合批模型，另列出各类林下植物的模型。五种树共用一组 variant 名称。`standing` 依次列出完整树和各档切口，`falling`、`stump` 和 `sections` 分别选择倒木、树桩和三段木材。树种和环境的对应关系见[地表装饰](continent.md#野外植被)。
 
-`WorldPresentation` 加载一次配置。`TreeModels::forest` 取各树种的 `standing[0]` 作为最近一档，与未砍伐的树共享 `ModelResources` 中的模型、材质和 BLAS。后台地形任务生成放置数据和远景合并网格，渲染线程按观察点距离增删 Scene 实例，按镜头距离选择细节。卸载 Chunk 时同时移除对应树木。
+`WorldPresentation` 加载一次配置。`TreeModels::forest` 对各树种的 `model` 选择 `standing[0]` 作为最近一档，与未砍伐的树共享 `ModelResources` 中的模型、材质和 BLAS。后台地形任务生成放置数据和远景合并网格，渲染线程按观察点距离增删 Scene 实例，按镜头距离选择细节。卸载 Chunk 时同时移除对应树木。
 
 近景按 64 m 方格管理。观察点到方格中心的水平距离在 `distances` 最后一档范围内（当前 500 m）时，按树实例化，离开时保留 5% 回差。按镜头到每棵树的距离选择该树种的原始 GLB 和后续 `forest_lods`。各档距离随实例等比缩放，相邻 LOD 有 8% 回差。
 
 离开逐树范围后，后台从各树种的 `forest_batch` 读取单 Mesh 静态模型，按树根、旋转和缩放在同一网格中混合不同树种，保留法线和顶点色。更远的 Quadtree 节点沿用地形、植被密度、水面和道路分布来采样林冠，采样间距随节点跨度放大，按 512 m 方格合并。观察点到组中心超过 3 km 后不再显示。
 
-首次砍伐时 `TreePresentation` 根据[存档树种](save-data.md#树木与倒木)和砍伐进度选择模型。`ContinentView` 立即移除原有逐树实例，并重建相交的合批节点。重新加载时根据 Terrain 中共享的树根索引排除已有记录的树。远景仍按区域近似林冠。
+首次砍伐时 `TreePresentation` 根据[存档树种](save-data.md#树木与倒木)和砍伐进度选择 variant。`ContinentView` 立即移除原有逐树实例，并重建相交的合批节点。重新加载时根据 Terrain 中共享的树根索引排除已有记录的树。远景仍按区域近似林冠。
+
+同一树种在直立、切口和倒下阶段共用树冠 mesh。白桦、云杉、松树和垂柳共用各自未改变的上部树干，切口只保留差异三角形。倒下时，树冠和上部树干由 `Fall pivot` 下的节点引用，树桩固定在树根。橡树的直立叶片和倒下叶片引用同一 mesh，仅倒下节点绑定原有的柔性骨架；三个切口共用未改变的枝干。去枝后各段独立采样 `Fell`，按存档应用位移与地面高度。
 
 植被资源随 Git LFS 提交，正常构建直接读取 GLB。在仓库根目录按需重建，材质导出需要 NumPy 和 Pillow。
 
-- 运行 `python tools/assets/oak_leaves.py` 给完整橡树、三档切口和倒木的原始叶片添加 UV、底色和粗糙度。重复执行会替换上次附加的叶片资源。生成远景或去枝模型时，脚本会还原叶片原有的颜色或移除对应贴图。
+- 运行 `python tools/assets/oak_leaves.py` 更新 `oak.glb` 内的共享叶片底色、粗糙度和顶点色。生成远景时脚本会还原原始叶片颜色。
 
 - 更新 `oak.glb` 后运行 `uv run --with numpy --with pillow --with meshoptimizer==0.2.30a0 tools/assets/oak_lods.py`。脚本简化树干和枝条，将树皮颜色烘入顶点，按原树冠中的叶片位置、朝向与颜色选取样本，并补偿稀疏采样损失的叶面积。最远一档将叶簇边界限制在原树冠内。
-- 更新橡树倒木后先运行 `python tools/assets/prune_oak.py`。运行 `python tools/assets/trees.py`，从橡树主干、切口和木段提取各阶段几何，按树种生成枝冠和树皮材质。新树的倒木和木段沿用原来的 `Fell` 枢轴运动，枝冠随主干刚性倒下。
+- `oak.glb` 是橡树的源模型。更新倒木后运行 `python tools/assets/prune_oak.py`，原地重建其中的三个木段。运行 `python tools/assets/trees.py` 从橡树提取主干、切口和木段，重建其余四种树的近景 GLB 和远景 LOD。新树的倒木和木段沿用原来的 `Fell` 枢轴运动，枝冠随主干刚性倒下。
 - 运行 `python tools/assets/understory.py` 重建灌木和草本植物。每株使用以根部为原点的单个静态网格，枝、果和种穗通过贴图上的中性色块保留原有顶点色。
 
-[树皮材质脚本](../../tools/assets/bark.py)首次运行时把 CC0 素材缓存到 `build/vegetation-sources/`。白桦使用 [TextureCan 的 Wood 0027](https://www.texturecan.com/details/221/)，云杉使用 [ambientCG 的冷杉树皮 Bark 014](https://ambientcg.com/view?id=Bark014)，松树和垂柳分别使用 Poly Haven 的 [Pine Bark](https://polyhaven.com/a/pine_bark) 和 [Bark Willow 02](https://polyhaven.com/a/bark_willow_02)。完整模型保留主干的 UV 与切线，内嵌 1K 底色、法线和粗糙度贴图。切口、倒木、树桩和木段使用同源的 512 像素贴图。远景使用顶点色，游戏运行时无需联网。
+[树皮材质脚本](../../tools/assets/bark.py)首次运行时把 CC0 素材缓存到 `build/vegetation-sources/`。白桦使用 [TextureCan 的 Wood 0027](https://www.texturecan.com/details/221/)，云杉使用 [ambientCG 的冷杉树皮 Bark 014](https://ambientcg.com/view?id=Bark014)，松树和垂柳分别使用 Poly Haven 的 [Pine Bark](https://polyhaven.com/a/pine_bark) 和 [Bark Willow 02](https://polyhaven.com/a/bark_willow_02)。这四种树各自保留主干的 UV 与切线，完整树、切口、倒木、树桩和木段共用同一套内嵌的 1K 底色、法线和粗糙度贴图。远景使用顶点色，游戏运行时无需联网。
 
 [叶片材质脚本](../../tools/assets/leaves.py)共用上述素材缓存，沿实物图中主脉的走向采样，叶片轮廓和阴影仍由不透明几何决定。顶点色控制同种植物的明暗与色差。白桦、云杉、松树和垂柳的近景及六种林下植物内嵌底色、切线空间法线和粗糙度贴图。四种树的第一档简化模型只保留半分辨率底色和粗糙度。橡树沿用原有叶片法线，其简化模型及所有树种的更远档使用顶点色。
 
@@ -269,6 +270,8 @@ build/linux-x86_64/Release/lc1_export_animation --check runtime/client/assets/mo
 `ModelState::use_alternate_layer` 切换，初始显示默认层。未选中的网格不参与 skinning、绘制和光线查询。
 两层都计入帧容量，切换时保留动画播放进度。
 共享网格不重复存储；每个 primitive 形成独立网格，多 primitive 节点通过单位子节点展开。
+
+带 mesh 的 glTF 节点可在 `extras.lc1_variants` 中列出所属的 variant 名称，如 `["Intact", "Cut01"]`。该列表作用于本节点的所有 primitive，不传播给其他子节点。未声明的 mesh 在所有 variant 下共享。未选择 variant 时只显示共享 mesh。`ModelDefinition` 为每个名称准备可见节点表，按最大同时绘制数预留容量。`ModelState::select_mesh_variant` 只改变当前实例的选择，保留动画姿态。选择结果同时作用于光栅、阴影和 GI，参与 skinning 缓存匹配。纯刚性 variant 只求可见节点的变换，无需遍历休眠骨架。
 相邻的平面着色 primitive 可复用同一组 accessor 的解码结果。带法线的索引网格在校验后只保留引用到的顶点，
 同步重排权重和索引，保留三角形顺序。配置角色层级时转移导入数据的所有权，避免复制整份几何和动画。
 支持 TRIANGLES、索引及非索引几何、交错缓冲、accessor/view 偏移、8/16/32 位无符号索引、

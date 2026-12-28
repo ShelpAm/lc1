@@ -144,6 +144,7 @@ class Scene {
         GpuModel const *skin_source = nullptr;
         Skinning skin_mode = Skinning::Cpu;
         bool alternate_layer = false;
+        ModelDefinition::MeshVariant const *skin_variant = nullptr;
         std::vector<glm::mat4> skin_matrices{};
         std::vector<SkinResult> skinned_vertices{};
     };

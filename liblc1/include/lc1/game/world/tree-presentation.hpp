@@ -23,16 +23,17 @@ struct ForestModels {
 
 struct TreeModels {
     struct Variant {
-        std::vector<std::string> standing;
-        std::string falling;
-        std::string stump;
-        std::array<std::string, 3> sections;
+        std::string model;
         std::vector<std::string> forest_lods;
         std::string forest_batch;
     };
 
     std::map<TreeSpecies, Variant> species;
     std::map<Understory, std::string> understory;
+    std::vector<std::string> standing;
+    std::string falling;
+    std::string stump;
+    std::array<std::string, 3> sections;
     std::string animation;
     std::string pivot;
     std::vector<float> distances;
@@ -49,7 +50,7 @@ class TreePresentation {
     void update(std::span<Tree const> trees);
 
   private:
-    // Stable configuration paths are borrowed for the lifetime of the presentation.
+    // Stable variant names are borrowed for the lifetime of the presentation.
     TreeModels const *config_;
     // Required borrows, all outlive this presentation.
     scene::Scene *scene_;
@@ -58,7 +59,7 @@ class TreePresentation {
 
     struct Part {
         scene::Model *model = nullptr;
-        std::string const *path = nullptr;
+        std::string const *variant = nullptr;
         std::size_t animation = 0;
         std::size_t pivot = 0;
     };

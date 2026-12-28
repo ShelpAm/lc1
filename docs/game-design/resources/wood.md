@@ -19,7 +19,7 @@ Overhead、Thrust、其他武器、距离外攻击和被实体遮挡的攻击均
 
 `GameWorld` 拥有 Tree；Tree 通过 composition 持有 `TreeDefinition` 和 `TreeInstance`。
 Definition 保存树干半径和所需切口数，instance 保存位置、当前切口、倒下时间和倒木位移。
-模板需要四次有效横砍，依次显示三个切口模型，然后播放对应树种的 4 秒 Fell 动画。
+模板需要四次有效横砍，依次显示三档切口，然后播放对应树种的 4 秒 Fell 动画。
 倒木保留为有碰撞的场景物体，不自动恢复。靠近并朝向倒木（2 米内、无遮挡）时按 F 开始去枝，持续 2 秒并显示进度条；完成后才移除枝叶。移动或攻击立即打断，重新操作从零计时。
 处理中状态属于玩家，不写入存档，切换角色或读档后不继续。HUD 不提示砍树方向。
 
@@ -32,8 +32,7 @@ Definition 保存树干半径和所需切口数，instance 保存位置、当前
 
 `log_offset` 仅保留旧存档中已移动倒木的位置。
 Simulation 推进状态，snapshot 传递值，presentation 选择模型；保存格式见
-[session.yaml](../../technical-design/save-data.md#树木与倒木)。`tools/assets/prune_oak.py` 从 oak-felling 的主干连通部分生成
-去枝和树桩资产，原始动画与材质保持一致。
+[session.yaml](../../technical-design/save-data.md#树木与倒木)。各阶段的模型和动画组织见[野外树木](../../technical-design/resources.md#野外树木)。
 
 ### 采集点方案
 

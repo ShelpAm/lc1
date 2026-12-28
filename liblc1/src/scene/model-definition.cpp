@@ -18,11 +18,32 @@ ModelDefinition::ModelDefinition(std::size_t mesh_count, std::vector<ModelNode> 
             throw Error("alternate mesh requires a default mesh");
         if (!node.mesh_indices_in_range(mesh_count))
             throw Error("model node mesh index is out of range");
-        draw_count_ += node.mesh_index.has_value();
+        draw_count_ += node.mesh_index && node.mesh_variants.empty();
         node.transform.matrix();
+        for (auto const &name : node.mesh_variants)
+            variants_.try_emplace(name);
+    }
+    for (auto &[name, variant] : variants_) {
+        for (auto const &node : nodes_) {
+            bool const visible =
+                node.mesh_index &&
+                (node.mesh_variants.empty() || std::ranges::contains(node.mesh_variants, name));
+            if (visible)
+                variant.draws.push_back(variant.visible.size());
+            variant.visible.push_back(visible);
+        }
+        draw_count_ = std::max(draw_count_, variant.draws.size());
     }
     for (auto const &animation : animations_)
         animation.validate(nodes_.size());
+}
+
+ModelDefinition::MeshVariant const &ModelDefinition::mesh_variant(std::string_view name) const
+{
+    auto const found = variants_.find(name);
+    if (found == variants_.end())
+        throw Error("unknown mesh variant '{}'", name);
+    return found->second;
 }
 
 std::span<ModelNode const> ModelDefinition::nodes() const

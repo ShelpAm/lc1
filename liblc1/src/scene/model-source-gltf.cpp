@@ -427,15 +427,29 @@ AnimatedHierarchy import_hierarchy(tinygltf::Model const &source,
                          .transform = node_transform(node),
                          .layer = layer});
         if (mesh_indices && node.mesh >= 0) {
+            std::vector<std::string> variants;
+            if (node.extras.Has("lc1_variants")) {
+                auto const &names = node.extras.Get("lc1_variants");
+                if (!names.IsArray() || !names.ArrayLen())
+                    throw Error("glTF lc1_variants requires a nonempty list of names");
+                for (auto const &name : names.Get<tinygltf::Value::Array>()) {
+                    if (!name.IsString() || name.Get<std::string>().empty())
+                        throw Error("glTF mesh variant requires a nonempty name");
+                    variants.push_back(name.Get<std::string>());
+                }
+            }
             auto const &primitives = element(*mesh_indices, node.mesh);
-            if (primitives.size() == 1)
+            if (primitives.size() == 1) {
                 nodes[imported].mesh_index = primitives.front();
+                nodes[imported].mesh_variants = std::move(variants);
+            }
             else
                 for (auto const mesh : primitives)
                     nodes.push_back({.name = node.name + "/primitive",
                                      .parent_index = imported,
                                      .mesh_index = mesh,
-                                     .layer = layer});
+                                     .layer = layer,
+                                     .mesh_variants = variants});
         }
         for (auto it = node.children.rbegin(); it != node.children.rend(); ++it)
             pending.push_back({*it, imported, layer});

@@ -498,10 +498,39 @@ int main(int argc, char **argv)
     auto const forest = trees.forest(resources);
     for (auto const &[kind, variant] : trees.species) {
         ModelAssetConfig uncut;
-        uncut.path = variant.standing.front();
+        uncut.path = variant.model;
         tests::check(resources.instantiate(uncut, {}).asset ==
                          forest.lods.front().models.at(kind).asset,
                      "the nearest scenery shares each harvestable tree asset");
+        scene::Scene stages;
+        auto &pose = stages.add_model(resources.instantiate(uncut, {}))->state;
+        auto const &definition = pose.definition();
+        auto const animation = definition.find_animation(trees.animation);
+        tests::check(animation.has_value(), "each tree supplies the fall animation");
+        auto check_draws = [&](std::string const &name) {
+            pose.select_mesh_variant(name);
+            auto const placements = pose.mesh_placements();
+            auto const draws = stages.draws();
+            tests::check(!draws.empty() && draws.size() == placements.size() &&
+                             draws.size() <= stages.draw_count(),
+                         "the selected tree fits the scene draw capacity");
+            for (std::size_t i = 0; i < draws.size(); ++i) {
+                auto const &placement = placements[i];
+                auto const *asset = forest.lods.front().models.at(kind).asset;
+                tests::check(draws[i].mesh == &asset->meshes()[placement.mesh] &&
+                                 draws[i].model_matrix == placement.model_matrix,
+                             "each stage reuses the forest geometry at its authored pose");
+            }
+        };
+        for (auto const &name : trees.standing)
+            check_draws(name);
+        pose.play_animation(*animation, false, Tree::fall_duration * .5F);
+        check_draws(trees.falling);
+        pose.play_animation(*animation, false, Tree::fall_duration);
+        check_draws(trees.stump);
+        for (auto const &name : trees.sections)
+            check_draws(name);
+        check_draws(trees.falling);
     }
     auto const &oak = forest.lods.front().models.at(TreeSpecies::Oak);
 
@@ -647,7 +676,8 @@ int main(int argc, char **argv)
                                        ? fixture.lods.back().models.at(TreeSpecies::Oak).asset
                                        : oak.asset;
             for (auto const &level : fixture.lods)
-                for (auto const &mesh : level.models.at(TreeSpecies::Oak).asset->meshes()) {
+                for (auto const &part : level.models.at(TreeSpecies::Oak).state.mesh_placements()) {
+                    auto const &mesh = level.models.at(TreeSpecies::Oak).asset->meshes()[part.mesh];
                     auto const count = std::ranges::count_if(draws, [&](auto const &d) {
                         return d.mesh == &mesh &&
                                glm::vec3(d.model_matrix[3]) == glm::vec3{0, 0, 36.5F};
@@ -691,11 +721,12 @@ int main(int argc, char **argv)
         for (auto [range, near] :
              {std::pair{10.5F, true}, {12.F, false}, {9.5F, false}, {8.F, true}}) {
             region.stream(local, dug, fixed, plain.spawn(), glm::vec3{0, range, 36.5F});
-            auto const *expected =
-                near ? oak.asset : fixture.lods.back().models.at(TreeSpecies::Oak).asset;
+            auto const &expected = near ? oak : fixture.lods.back().models.at(TreeSpecies::Oak);
+            auto const &first_mesh =
+                expected.asset->meshes()[expected.state.mesh_placements().front().mesh];
             tests::check(std::ranges::any_of(local.draws(),
                                              [&](auto const &draw) {
-                                                 return draw.mesh == &expected->meshes().front() &&
+                                                 return draw.mesh == &first_mesh &&
                                                         glm::vec3(draw.model_matrix[3]) ==
                                                             glm::vec3{0, 0, 36.5F};
                                              }),

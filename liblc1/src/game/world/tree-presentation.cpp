@@ -22,16 +22,13 @@ TreeModels TreeModels::load(std::filesystem::path const &path)
         if (name.empty())
             throw Error("{}: empty vegetation model path", path.string());
     };
+    if (config.standing.empty())
+        throw Error("{}: missing standing tree variants", path.string());
     for (auto const &[kind, variant] : config.species) {
-        if (variant.standing.empty() || variant.forest_lods.size() + 1 != config.distances.size())
-            throw Error("{}: missing standing model or mismatched LOD distances for {}",
-                        path.string(), rfl::enum_to_string(kind));
-        for (auto const &name : variant.standing)
-            require_path(name);
-        require_path(variant.falling);
-        require_path(variant.stump);
-        for (auto const &name : variant.sections)
-            require_path(name);
+        if (variant.forest_lods.size() + 1 != config.distances.size())
+            throw Error("{}: mismatched LOD distances for {}", path.string(),
+                        rfl::enum_to_string(kind));
+        require_path(variant.model);
         for (auto const &name : variant.forest_lods)
             require_path(name);
         require_path(variant.forest_batch);
@@ -46,17 +43,19 @@ ForestModels TreeModels::forest(ModelResources &resources) const
     ForestModels result;
     for (auto distance : distances)
         result.lods.push_back({distance, {}});
-    auto load = [&](std::string const &path) {
+    auto load = [&](std::string const &path, bool near_tree = false) {
         ModelAssetConfig asset;
         asset.path = path;
         auto model = resources.instantiate(asset, {});
+        if (near_tree)
+            model.state.select_mesh_variant(standing.front());
         model.state.local_bounds = model_bounds(model);
         return model;
     };
     for (auto const &[kind, variant] : species) {
         for (std::size_t i = 0; i < result.lods.size(); ++i)
-            result.lods[i].models.emplace(
-                kind, load(i == 0 ? variant.standing.front() : variant.forest_lods[i - 1]));
+            result.lods[i].models.emplace(kind, i == 0 ? load(variant.model, true)
+                                                       : load(variant.forest_lods[i - 1]));
         auto source =
             scene::ModelDefinition::load_from_file(resources.asset_root() / variant.forest_batch);
         if (source.mesh_count() != 1 || !source.skins().empty())
@@ -96,29 +95,28 @@ void TreePresentation::update(std::span<Tree const> trees)
         }
         bool const pruned = tree.instance.pruned.value();
         bool const cut = tree.instance.cuts == tree.definition.cuts_required;
-        auto const &variant = config_->species.at(tree.definition.species.value());
-        auto const stage = std::min<std::size_t>(tree.instance.cuts, variant.standing.size() - 1);
-        auto show = [&](Part &part, std::string const &path, bool animated) {
-            if (part.path != &path) {
+        auto const &path = config_->species.at(tree.definition.species.value()).model;
+        auto const stage = std::min<std::size_t>(tree.instance.cuts, config_->standing.size() - 1);
+        auto show = [&](Part &part, std::string const &variant, bool animated) {
+            if (!part.model) {
                 ModelAssetConfig asset;
                 asset.path = path;
                 auto model = resources_->instantiate(asset, {});
-
-                if (animated) {
-                    auto const &definition = model.state.definition();
-                    auto const animation = definition.find_animation(config_->animation);
-                    auto const pivot = definition.find_node(config_->pivot);
-                    if (!animation || !pivot)
-                        throw Error("{} requires animation '{}' and node '{}'", path,
-                                    config_->animation, config_->pivot);
-                    part.animation = *animation;
-                    part.pivot = *pivot;
-                }
-                auto *next = scene_->add_model(std::move(model));
-                if (part.model)
-                    scene_->remove_model(part.model);
-                part.model = next;
-                part.path = &path;
+                auto const &definition = model.state.definition();
+                auto const animation = definition.find_animation(config_->animation);
+                auto const pivot = definition.find_node(config_->pivot);
+                if (!animation || !pivot)
+                    throw Error("{} requires animation '{}' and node '{}'", path,
+                                config_->animation, config_->pivot);
+                part.animation = *animation;
+                part.pivot = *pivot;
+                part.model = scene_->add_model(std::move(model));
+            }
+            if (part.variant != &variant) {
+                part.model->state.select_mesh_variant(variant);
+                if (!animated && part.model->state.playback())
+                    part.model->state.reset_pose();
+                part.variant = &variant;
             }
             auto &pose = part.model->state;
             pose.world_transform = tree.transform();
@@ -132,14 +130,14 @@ void TreePresentation::update(std::span<Tree const> trees)
             pose.set_local_transform(part.pivot, transform);
         };
         show(models.trunk,
-             pruned ? variant.stump
-             : cut  ? variant.falling
-                    : variant.standing[stage],
+             pruned ? config_->stump
+             : cut  ? config_->falling
+                    : config_->standing[stage],
              pruned || cut);
         for (unsigned i = 0; i < models.logs.size(); ++i) {
             auto const detached = tree.section_detached(i);
             if (pruned && !detached) {
-                show(models.sections[i], variant.sections[i], true);
+                show(models.sections[i], config_->sections[i], true);
                 models.sections[i].model->state.world_transform[3].y +=
                     tree.instance.ground_offsets.value()[i];
             }

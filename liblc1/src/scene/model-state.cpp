@@ -253,6 +253,8 @@ std::optional<std::size_t> ModelState::mesh_index(std::size_t node) const
     if (node >= nodes.size())
         throw Error("model instance node index is out of range");
     auto const &entry = nodes[node];
+    if (variant_ ? !variant_->visible[node] : !entry.mesh_variants.empty())
+        return std::nullopt;
     if (entry.layer != MeshLayer::Shared &&
         (entry.layer == MeshLayer::Alternate) != use_alternate_layer)
         return std::nullopt;

@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace lc1::scene {
 
@@ -34,6 +35,9 @@ struct ModelNode {
     std::optional<std::size_t> alternate_mesh_index = std::nullopt;
     // Layer membership is inherited from the authored glTF scene root.
     MeshLayer layer = MeshLayer::Shared;
+
+    // Empty membership is shared by every variant.
+    std::vector<std::string> mesh_variants{};
 
     bool mesh_indices_in_range(std::size_t count) const
     {

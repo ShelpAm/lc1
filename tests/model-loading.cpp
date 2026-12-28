@@ -469,6 +469,41 @@ void skinning()
     rejects([&] { lc1::scene::ModelDefinition::load_from_file(fixture.write(invalid)); });
 }
 
+void mesh_variants()
+{
+    Fixture fixture;
+    auto source = triangle();
+    auto &cut = source.meshes.emplace_back(source.meshes.front());
+    cut.primitives.push_back(source.meshes.front().primitives.front());
+    auto &node = source.nodes.emplace_back();
+    node.name = "cut";
+    node.mesh = 1;
+    node.extras = tinygltf::Value{tinygltf::Value::Object{
+        {"lc1_variants",
+         tinygltf::Value{tinygltf::Value::Array{tinygltf::Value{std::string{"cut"}},
+                                                tinygltf::Value{std::string{"falling"}}}}}}};
+    source.scenes.front().nodes.push_back(2);
+    auto &stump = source.nodes.emplace_back();
+    stump.mesh = 0;
+    stump.extras = tinygltf::Value{tinygltf::Value::Object{
+        {"lc1_variants",
+         tinygltf::Value{tinygltf::Value::Array{tinygltf::Value{std::string{"stump"}}}}}}};
+    source.scenes.front().nodes.push_back(3);
+    auto const model = lc1::scene::ModelDefinition::load_from_file(fixture.write(source, true));
+    lc1::scene::ModelState a{model.definition()}, b{model.definition()};
+    a.play_animation(0, false, .5F);
+    auto const matrices = a.model_matrices();
+    a.select_mesh_variant("cut");
+    b.select_mesh_variant("stump");
+    check(a.mesh_placements().size() == 3 && b.mesh_placements().size() == 2,
+          "instances independently select all primitives and retain shared nodes");
+    a.select_mesh_variant("falling");
+    check(a.model_matrices() == matrices && a.mesh_placements().size() == 3,
+          "a mesh shared across variants retains its animated pose");
+    rejects([&] { a.select_mesh_variant("missing"); });
+    check(a.mesh_placements().size() == 3, "invalid selection preserves the current variant");
+}
+
 void invalid_files()
 {
     Fixture fixture;
@@ -477,6 +512,10 @@ void invalid_files()
         change(source);
         rejects([&] { lc1::scene::ModelDefinition::load_from_file(fixture.write(source)); });
     };
+    invalid([](auto &s) {
+        s.nodes[0].extras =
+            tinygltf::Value{tinygltf::Value::Object{{"lc1_variants", tinygltf::Value{1}}}};
+    });
     invalid([](auto &s) { s.bufferViews[0].byteLength = 8; });
     invalid([](auto &s) { s.accessors[0].count = std::numeric_limits<std::size_t>::max(); });
     invalid([](auto &s) { s.buffers[0].data[76] = 9; });

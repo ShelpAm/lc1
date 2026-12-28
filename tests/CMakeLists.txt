@@ -253,7 +253,7 @@ lc1_add_suite(model_loading lc1_model_loading_tests lc1_engine
     CUSTOM_MAIN
     SOURCES model-loading.cpp
     INTEGRATION
-        files_and_animation geometry_variants attribute_encodings invalid_files
+        files_and_animation geometry_variants mesh_variants attribute_encodings invalid_files
         skinning
 )
 
