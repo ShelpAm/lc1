@@ -1,9 +1,9 @@
 """Read and update the authored oak GLB, retaining its shared accessors and animation."""
-import json
-import struct
 from pathlib import Path
 
 import numpy as np
+
+from glb import read_glb, write_glb
 
 
 folder = Path(__file__).resolve().parents[2] / "runtime/client/assets/models/vegetation/oak"
@@ -12,10 +12,8 @@ oak_path = folder / "oak.glb"
 
 class TreeAsset:
     def __init__(self, path):
-        raw = path.read_bytes()
-        size = struct.unpack_from("<I", raw, 12)[0]
-        self.doc = json.loads(raw[20:20 + size])
-        data = memoryview(raw)[28 + size:]
+        self.doc, payload = read_glb(path)
+        data = memoryview(payload)
         self.views = [data[v.get("byteOffset", 0):][:v["byteLength"]]
                       for v in self.doc["bufferViews"]]
 
@@ -76,9 +74,4 @@ class TreeAsset:
             obj["bufferView"] = offsets[old]
         doc["bufferViews"] = views
         doc["buffers"][0]["byteLength"] = len(data)
-        header = json.dumps(doc, separators=(",", ":")).encode()
-        header += b" " * (-len(header) % 4)
-        data.extend(b"\0" * (-len(data) % 4))
-        path.write_bytes(struct.pack("<4sIII4s", b"glTF", 2, 28 + len(header) + len(data),
-                                     len(header), b"JSON") + header
-                         + struct.pack("<I4s", len(data), b"BIN\0") + data)
+        write_glb(path, doc, data)

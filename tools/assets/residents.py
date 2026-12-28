@@ -6,13 +6,14 @@ uv run --python 3.12 --with numpy --with pillow --with meshoptimizer==0.2.30a0 t
 import argparse
 import io
 import json
-import struct
 import urllib.request
 from pathlib import Path
 
 import meshoptimizer as mo
 import numpy as np
 from PIL import Image
+
+from glb import read_glb, write_glb
 
 ROOT = Path(__file__).resolve().parents[2] / "runtime/client/assets/models/characters"
 # Microsoft Rocketbox, MIT. Keep licenses/Rocketbox-MIT.txt with the exported assets.
@@ -37,11 +38,8 @@ def fetch(path, url):
 
 
 def glb(path):
-    """Read the quantized meshopt streams used by Rocketbox and embedded GLB images."""
-    data = path.read_bytes()
-    (size,) = struct.unpack_from("<I", data, 12)
-    doc = json.loads(data[20 : 20 + size])
-    chunk = data[28 + size :]
+    """Read the quantized meshopt streams used by Rocketbox and GLB images."""
+    doc, chunk = read_glb(path)
 
     def raw(view):
         offset = view.get("byteOffset", 0)
@@ -67,7 +65,10 @@ def glb(path):
         return values[start : start + a["count"]]
 
     def image(index):
-        return Image.open(io.BytesIO(raw(doc["bufferViews"][doc["images"][index]["bufferView"]])))
+        entry = doc["images"][index]
+        if "uri" in entry:
+            return Image.open(path.parent / entry["uri"])
+        return Image.open(io.BytesIO(raw(doc["bufferViews"][entry["bufferView"]])))
 
     return doc, read, image
 
@@ -222,14 +223,7 @@ def save(p, *meshes):
         "bufferViews": views,
         "accessors": accessors,
     }
-    header = json.dumps(doc, separators=(",", ":")).encode()
-    header += b" " * (-len(header) % 4)
-    p.write_bytes(
-        struct.pack("<4sIII4s", b"glTF", 2, 28 + len(data) + len(header), len(header), b"JSON")
-        + header
-        + struct.pack("<I4s", len(data), b"BIN\0")
-        + data
-    )
+    write_glb(p, doc, data)
 
 
 def build(cache):

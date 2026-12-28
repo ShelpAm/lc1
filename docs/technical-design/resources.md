@@ -51,7 +51,22 @@ AVIF、BMP、TIFF、ICO 和 SVG 图片交给 Git LFS（扩展名不区分大小�
 原始资源与运行时派生资源一并跟踪。修改角色 GLB 时，一并更新对应的 [`.glb.clips` 清单](#模型资源与实例)。
 CI 在检出后下载测试所需的 LFS 文件。
 
-[`knight.glb`](../../runtime/client/assets/models/characters/runtime/knight.glb) 是 Knight 和 Bandit 共用动作的源文件。编辑 Sprint 时同时检查骨盆轨迹、脚掌着地和起停片段的衔接。更新后在仓库根目录运行 `python3 tools/assets/bandit_motion.py`，按骨架比例将共用片段同步到 Bandit 并更新其清单。Bandit 自己的 Idle 保留。
+### GLB 压缩与编辑
+
+仓库中的运行时模型按文件使用 zstd 无损压缩，扩展名为 `.glb.zst`。存档、YAML 和代码沿用 `.glb` 路径。
+加载器优先读取同名 `.glb.zst`，不存在时读取普通 GLB。也可以直接传入 `.glb.zst`。
+Client 在内存中解压，再交给 TinyGLTF。贴图路径相对于模型所在目录，解压后的模型无需写入磁盘。
+
+离线生成脚本通过 [glb.py](../../tools/assets/glb.py) 读写模型，需要 PATH 中有 `zstd`。
+手动修改时可在模型目录执行以下命令，在两步之间编辑解压的文件。重新压缩后只提交 `.glb.zst`，角色还要更新 `.glb.clips`。
+
+```sh
+zstd -d knight.glb.zst
+# Edit knight.glb and keep the relative image paths.
+zstd -19 --single-thread -f knight.glb
+```
+
+[`knight.glb.zst`](../../runtime/client/assets/models/characters/runtime/knight.glb.zst) 是 Knight 和 Bandit 共用动作的源文件。编辑 Sprint 时同时检查骨盆轨迹、脚掌着地和起停片段的衔接。更新后在仓库根目录运行 `python3 tools/assets/bandit_motion.py`，按骨架比例将共用片段同步到 Bandit 并更新其清单。Bandit 自己的 Idle 保留。
 
 ## 居民模型
 
@@ -96,7 +111,7 @@ uv run --python 3.12 --with numpy --with pillow --with meshoptimizer==0.2.30a0 t
 
 同一树种在直立、切口和倒下阶段共用树冠 mesh。白桦、云杉、松树和垂柳共用各自未改变的上部树干，切口只保留差异三角形。倒下时，树冠和上部树干由 `Fall pivot` 下的节点引用，树桩固定在树根。橡树的直立叶片和倒下叶片引用同一 mesh，仅倒下节点绑定原有的柔性骨架；三个切口共用未改变的枝干。去枝后各段独立采样 `Fell`，按存档应用位移与地面高度。
 
-植被资源随 Git LFS 提交，正常构建直接读取 GLB。在仓库根目录按需重建，材质导出需要 NumPy 和 Pillow。
+植被资源随 Git LFS 提交，正常构建直接读取压缩的 GLB。在仓库根目录按需重建，材质导出需要 NumPy 和 Pillow。
 
 - 运行 `python tools/assets/oak_leaves.py` 更新 `oak.glb` 内的共享叶片底色、粗糙度和顶点色。生成远景时脚本会还原原始叶片颜色。
 
@@ -230,8 +245,10 @@ OBJ、程序化顶点/索引构造生成一个引用网格 0 的单位根节点�
 占位角色的 `Eyes` 节点挂在头部下。表现层保存挂点索引和静止姿势下的变换，在动画更新后向 Scene 查询挂点，
 按[第一人称规则](character.md#动画与蒙皮边界)计算相机眼位与朝向。
 
-GLB 导入按 primitive 保留 PBR 材质和对应的内嵌贴图，从 `bufferView` 解码 RGBA8，使用 `TEXCOORD_0`。
-`GpuModel` 按图片索引和色彩空间共享 GPU 纹理，`Scene` 按网格选材质。程序装配仍可通过
+GLB 按 primitive 保留 PBR 材质，使用 `TEXCOORD_0`。内嵌贴图在导入时从 `bufferView` 解码为 RGBA8，`GpuModel` 按图片索引和色彩空间共享 GPU 纹理。
+外部贴图的 `images[].uri` 使用相对 GLB 所在目录的本地路径，使用正斜杠，不支持上级目录、URL 或百分号编码。
+导入时只解析路径，上传时才读取文件。`ModelResources` 通过 `ModelTextures` 按规范化路径和色彩空间缓存 GLB 和 YAML 引用的外部贴图，独立构造的 `GpuModel` 自行持有纹理。
+`Scene` 按网格选材质。程序装配仍可通过
 `Model.material` 指定整模材质。GLB 当前沿用不透明绘制和默认采样器，材质扩展与 AO 不参与绘制。
 
 `ModelConfig::asset()` 提取 `ModelAssetConfig`，供 `ModelResources` 加载和复用 GPU 资源。路径、变换、材质、节点、动画定义和 `first_person_hidden_nodes` 参与比较，后者会改变蒙皮索引排列。
@@ -240,7 +257,7 @@ GLB 导入按 primitive 保留 PBR 材质和对应的内嵌贴图，从 `bufferV
 `GameWorld` 按 `movement_profile` 缓存 [Server 动作配置](save-data.md#角色与武器的-model)，每次 load 清空缓存。
 Simulation 不读取 GLB 或 `.glb.clips`。Client 用实际模型的 clip 时长将 Gameplay 进度换算成采样时间。
 
-`lc1_export_animation` 可离线导出和核对 GLB 的 `.clips` 清单。清单包含格式版本、模型字节数、片段名和时长。
+`lc1_export_animation` 可离线导出和核对 GLB 的 `.clips` 清单。清单包含格式版本、磁盘上模型文件的字节数、片段名和时长。压缩模型仍使用 `.glb.clips` 文件名。
 
 在仓库根目录运行以下命令，可在末尾追加更多 GLB 路径。
 
@@ -282,7 +299,7 @@ build/linux-x86_64/Release/lc1_export_animation --check runtime/client/assets/mo
 动画导入 translation/rotation/scale 的 STEP 和 LINEAR，继续使用运行时的完整校验与独立实例播放。
 缓冲范围、步长、属性数量、索引和节点拓扑均在返回模型前检查。
 
-模型文件中的图片须存于 GLB 的 `bufferView`。外部贴图由[模型配置](save-data.md#角色与武器的-model)引用。
+带贴图的模型使用 GLB。Bandit、Knight、Villager 的材质通过相对路径引用同一组 [PNG](../../runtime/client/assets/models/characters/runtime/textures/)，分发和离线编辑时要保留该目录。
 稀疏 accessor、必需扩展、压缩 primitive、非三角形、额外顶点属性、透明顶点色、
 CUBICSPLINE、morph 和额外权重组（如 JOINTS_1）明确报错，不产生声称支持这些特性的模型。
 

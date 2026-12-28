@@ -68,6 +68,8 @@ make
 具体跟踪范围见[资源版本管理](docs/technical-design/resources.md#资源版本管理git-lfs)。
 模型、贴图和字体分别放在 `models/`、`textures/`、`fonts/`。未使用的本地资源放在
 `unused/`，Git 会忽略该目录。
+运行时模型以 `.glb.zst` 保存，Client 用 Conan 提供的 zstd 库在内存中解压。
+[离线生成和编辑模型](docs/technical-design/resources.md#glb-压缩与编辑)需要安装 `zstd` 命令行工具。
 
 `make` 默认使用 `PLATFORM=linux-x86_64`、`BUILD_TYPE=Release`、`JOBS=8`，依次执行
 首次构建所需的依赖安装、CMake 配置和增量构建。后续不会无条件重复安装和配置。

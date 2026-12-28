@@ -1,6 +1,5 @@
 #include "lc1/game/world/model-resources.hpp"
 #include "lc1/game/world/world-snapshot.hpp"
-#include "lc1/image.hpp"
 #include "lc1/utf8-path.hpp"
 #include <algorithm>
 #include <chrono>
@@ -28,7 +27,7 @@ std::array<glm::vec3, 2> model_bounds(scene::Model const &model)
 
 struct ModelResources::Upload {
     UploadCommands transfer;
-    Textures textures;
+    scene::ModelTextures textures;
     std::vector<std::unique_ptr<Asset>> assets;
 
     explicit Upload(Device const &device) : transfer(device) {}
@@ -119,9 +118,11 @@ bool ModelResources::request(CharacterSnapshot const &character, float distance)
 
 ModelResources::Asset::Asset(Device const &device, ModelAssetConfig const &config,
                              CharacterBody const &body, MaterialInfo const &material,
-                             std::filesystem::path const &root, UploadBatch *batch)
+                             std::filesystem::path const &root, scene::ModelTextures &textures,
+                             UploadBatch *batch)
     : config(config), body(body),
-      model(device, load_model_asset(config, root, body), material, batch), material(material)
+      model(device, load_model_asset(config, root, body), material, batch, &textures),
+      material(material)
 {
 }
 
@@ -145,7 +146,7 @@ ModelResources::Asset const *ModelResources::find(ModelAssetConfig const &config
 
 std::unique_ptr<ModelResources::Asset> ModelResources::prepare(ModelAssetConfig const &config,
                                                                CharacterBody const &body,
-                                                               Textures &textures,
+                                                               scene::ModelTextures &textures,
                                                                UploadBatch *batch) const
 {
     auto const &device = *device_;
@@ -158,14 +159,7 @@ std::unique_ptr<ModelResources::Asset> ModelResources::prepare(ModelAssetConfig 
                                   TextureColorSpace space) -> MaterialTexture {
         if (path.empty())
             return {};
-        auto const key = std::pair{path_from_utf8(path).lexically_normal(), space};
-        if (auto it = textures.lookup.find(key); it != textures.lookup.end())
-            return {.texture = it->second};
-        auto texture = std::make_unique<GpuTexture>(
-            device, Image::load_from_file(asset_root_ / key.first), space, batch);
-        auto const *ptr = textures.owned.emplace_back(std::move(texture)).get();
-        textures.lookup.emplace(key, ptr);
-        return {.texture = ptr};
+        return textures.load(device, asset_root_ / path_from_utf8(path), space, batch);
     };
     material.base_color =
         load_texture(configured.base_color_texture.value(), TextureColorSpace::Srgb);
@@ -173,7 +167,8 @@ std::unique_ptr<ModelResources::Asset> ModelResources::prepare(ModelAssetConfig 
         load_texture(configured.metallic_roughness_texture.value(), TextureColorSpace::Linear);
     material.normal = load_texture(configured.normal_texture.value(), TextureColorSpace::Linear);
     material.emissive = load_texture(configured.emissive_texture.value(), TextureColorSpace::Srgb);
-    auto asset = std::make_unique<Asset>(device, config, body, material, asset_root_, batch);
+    auto asset =
+        std::make_unique<Asset>(device, config, body, material, asset_root_, textures, batch);
     spdlog::debug("[model] prepared path={} meshes={} elapsed_ms={}",
                   config.path.empty() ? "<procedural>" : config.path, asset->model.meshes().size(),
                   std::chrono::duration_cast<std::chrono::milliseconds>(

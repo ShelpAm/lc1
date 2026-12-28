@@ -12,6 +12,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace lc1::scene {
@@ -65,7 +66,7 @@ struct EmbeddedMaterial {
 };
 
 struct EmbeddedMaterials {
-    std::vector<EmbeddedImage> images;
+    std::vector<std::variant<EmbeddedImage, std::filesystem::path>> images;
     std::vector<EmbeddedMaterial> materials;
     std::vector<std::size_t> mesh_materials;
 };

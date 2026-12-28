@@ -1,11 +1,11 @@
 """Assemble the checked-in Modular Village kit. Run with uv run --with numpy tools/assets/village.py."""
 from functools import cache
-import json
 from pathlib import Path
-import struct
 from zipfile import ZipFile
 
 import numpy as np
+
+from glb import write_glb
 
 runtime = Path(__file__).resolve().parents[2] / "runtime/client"
 folder = runtime / "assets/models/buildings"
@@ -155,11 +155,7 @@ def save(name, walls, roof, door):
         doc["meshes"].append(dict(primitives=[dict(attributes=attributes,
             indices=accessor(indices.reshape(-1).astype("<u4"), "SCALAR"))]))
     doc["buffers"] = [dict(byteLength=len(data))]
-    header = json.dumps(doc, separators=(",", ":")).encode()
-    header += b" " * (-len(header) % 4)
-    (output / f"{name}.glb").write_bytes(
-        struct.pack("<4sIII4s", b"glTF", 2, 28 + len(header) + len(data), len(header), b"JSON")
-        + header + struct.pack("<I4s", len(data), b"BIN\0") + data)
+    write_glb(output / f"{name}.glb", doc, data)
 
 
 # Shared architecture of the garrison. All lengths are in metres. The front

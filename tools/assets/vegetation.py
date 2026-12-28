@@ -1,12 +1,11 @@
 """Geometry and GLB export shared by the tree and understory generators."""
-import json
 from math import cos, pi, sin, tau
 from pathlib import Path
 from random import Random
-import struct
 
 import numpy as np
 
+from glb import write_glb
 from leaves import albedo, leaf_maps, swatch_uv
 
 
@@ -243,11 +242,6 @@ def save(path, fixed, *, motion=None, parts=None, textures=None, level=0):
     if foliage:
         add_material("Foliage", leaf_maps(foliage, level), 0 if level else .56)
     model["buffers"] = [dict(byteLength=len(data))]
-    header = json.dumps(model, separators=(",", ":")).encode()
-    header += b" " * (-len(header) % 4)
-    data += b"\0" * (-len(data) % 4)
-    path.write_bytes(struct.pack("<4sIII4s", b"glTF", 2, 28 + len(header) + len(data),
-                                 len(header), b"JSON") + header
-                     + struct.pack("<I4s", len(data), b"BIN\0") + data)
+    write_glb(path, model, data)
     print(path.name, sum(accessors[p["indices"]]["count"] // 3
                          for m in meshes for p in m["primitives"]), "triangles")

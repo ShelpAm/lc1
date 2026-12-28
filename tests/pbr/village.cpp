@@ -207,9 +207,8 @@ void village_test(lc1::Device const &device)
             first_color = embedded.base_color.texture;
         }
         if (embedded.normal.texture) {
-            check(overridden.normal.texture && overridden.normal.texture->image().extent() ==
-                                                   embedded.normal.texture->image().extent(),
-                  "base color override preserves the embedded normal map");
+            check(overridden.normal.texture == embedded.normal.texture,
+                  "villager variants share the same GPU normal map after a base color override");
             preserved_normal = true;
         }
         check(std::ranges::any_of(draws,

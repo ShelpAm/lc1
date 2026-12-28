@@ -1,8 +1,11 @@
 #include "lc1/error.hpp"
+#include "lc1/scene/glb.hpp"
 #include "lc1/scene/model-definition.hpp"
+#include "lc1/utf8-path.hpp"
 
 #include <spdlog/spdlog.h>
 #include <tiny_gltf.h>
+#include <zstd.h>
 
 #include <algorithm>
 #include <bit>
@@ -321,42 +324,70 @@ Mesh import_primitive(tinygltf::Model const &model, tinygltf::Primitive const &p
 
 tinygltf::Model read_gltf(std::filesystem::path const &path, bool decode_images)
 {
-    auto const extension = path.extension();
-    if (extension != ".gltf" && extension != ".glb")
-        throw Error("expected a .gltf or .glb model");
+    auto const file = glb_file(path);
+    auto const extension = file.extension();
+    bool const compressed = extension == ".zst" && file.stem().extension() == ".glb";
+    if (!compressed && extension != ".gltf" && extension != ".glb")
+        throw Error("expected a .gltf, .glb or .glb.zst model");
     tinygltf::Model source;
     tinygltf::TinyGLTF loader;
-    bool const embedded = extension == ".glb";
-    if (extension == ".glb")
+    bool const binary = extension != ".gltf";
+    if (binary)
         loader.SetURICallbacks({.encode = {},
                                 .decode = [](auto const &, auto *, void *) { return false; },
                                 .user_data = nullptr});
     loader.SetImageLoader(
-        [embedded, decode_images](tinygltf::Image *image, int index, std::string *error,
-                                  std::string *warning, int width, int height,
-                                  unsigned char const *bytes, int size, void *) {
-            if (!decode_images || !embedded || image->bufferView < 0)
+        [binary, decode_images](tinygltf::Image *image, int index, std::string *error,
+                                std::string *warning, int width, int height,
+                                unsigned char const *bytes, int size, void *) {
+            if (!decode_images || !binary || image->bufferView < 0)
                 return true;
             return tinygltf::LoadImageData(image, index, error, warning, width, height, bytes, size,
                                            nullptr);
         },
         nullptr);
     std::string error, warning;
-    auto const utf8 = path.u8string();
+    auto const utf8 = file.u8string();
     std::string const filename{utf8.begin(), utf8.end()};
-    bool const loaded = extension == ".glb"
-                            ? loader.LoadBinaryFromFile(&source, &error, &warning, filename)
-                            : loader.LoadASCIIFromFile(&source, &error, &warning, filename);
+    bool loaded;
+    if (compressed) {
+        std::vector<unsigned char> packed;
+        if (!tinygltf::ReadWholeFile(&packed, &error, filename, nullptr))
+            throw Error("failed to read {}: {}", filename, error);
+        auto const size = ZSTD_getFrameContentSize(packed.data(), packed.size());
+        if (size == ZSTD_CONTENTSIZE_ERROR || size == ZSTD_CONTENTSIZE_UNKNOWN || size == 0 ||
+            size > loader.GetMaxExternalFileSize())
+            throw Error("invalid or missing zstd frame size in {}", filename);
+        std::vector<unsigned char> bytes(size);
+        auto const result =
+            ZSTD_decompress(bytes.data(), bytes.size(), packed.data(), packed.size());
+        if (ZSTD_isError(result))
+            throw Error("failed to decompress {}: {}", filename, ZSTD_getErrorName(result));
+        if (result != size)
+            throw Error("incorrect decompressed GLB size in {}", filename);
+        loaded = loader.LoadBinaryFromMemory(&source, &error, &warning, bytes.data(),
+                                             static_cast<unsigned>(bytes.size()));
+    }
+    else
+        loaded = binary ? loader.LoadBinaryFromFile(&source, &error, &warning, filename)
+                        : loader.LoadASCIIFromFile(&source, &error, &warning, filename);
     if (!warning.empty())
         spdlog::warn("[gltf] {}", warning);
     if (!loaded)
         throw Error("failed to load glTF model {}: {}", filename, error);
     if (!source.extensionsRequired.empty())
         throw Error("required glTF extensions are unsupported");
-    if (std::ranges::any_of(source.images, [embedded](auto const &image) {
-            return !embedded || image.bufferView < 0;
-        }))
-        throw Error("model textures must be embedded in a GLB bufferView");
+    for (auto const &image : source.images) {
+        if (!binary)
+            throw Error("model textures require a GLB");
+        if (image.bufferView >= 0)
+            continue;
+        auto const &uri = image.uri;
+        if (uri.empty() || uri.starts_with('/') ||
+            uri.find_first_of(":\\%?#") != std::string::npos || uri.contains('\0') ||
+            std::ranges::contains(path_from_utf8(uri), ".."))
+            throw Error("expected a local image path relative to the GLB: {}", uri);
+    }
     return source;
 }
 
@@ -530,9 +561,8 @@ ModelDefinition::load_animation_durations(std::filesystem::path const &path)
 ModelDefinition::Source ModelDefinition::load_from_gltf(std::filesystem::path const &path)
 {
     auto source = read_gltf(path, true);
-    bool const embedded = path.extension() == ".glb";
     EmbeddedMaterials imported_materials;
-    if (embedded && !source.materials.empty()) {
+    if (path.extension() != ".gltf" && !source.materials.empty()) {
         std::vector<std::optional<std::size_t>> image_indices(source.images.size());
         auto const texture_image = [&](auto const &binding) -> std::optional<std::size_t> {
             if (binding.index < 0)
@@ -541,15 +571,21 @@ ModelDefinition::Source ModelDefinition::load_from_gltf(std::filesystem::path co
             element(source.images, texture.source);
             auto &image = source.images[texture.source];
             if (binding.texCoord != 0 || binding.extensions.contains("KHR_texture_transform"))
-                throw Error("GLB embedded textures require untransformed TEXCOORD_0");
-            if (image.bits != 8 || image.component != 4 || image.width <= 0 || image.height <= 0)
-                throw Error("GLB embedded textures require decoded RGBA8 images");
+                throw Error("GLB textures require untransformed TEXCOORD_0");
             auto &index = image_indices[texture.source];
-            if (!index) {
-                index = imported_materials.images.size();
-                imported_materials.images.push_back(
-                    {{static_cast<unsigned>(image.width), static_cast<unsigned>(image.height)},
-                     std::move(image.image)});
+            if (index)
+                return index;
+            index = imported_materials.images.size();
+            if (image.bufferView < 0)
+                imported_materials.images.emplace_back(path.parent_path() /
+                                                       path_from_utf8(image.uri));
+            else {
+                if (image.bits != 8 || image.component != 4 || image.width <= 0 ||
+                    image.height <= 0)
+                    throw Error("GLB embedded textures require decoded RGBA8 images");
+                imported_materials.images.emplace_back(EmbeddedImage{
+                    {static_cast<unsigned>(image.width), static_cast<unsigned>(image.height)},
+                    std::move(image.image)});
             }
             return index;
         };

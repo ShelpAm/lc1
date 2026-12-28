@@ -4,7 +4,6 @@
 #include "lc1/game/character/model-config.hpp"
 #include "lc1/scene/model.hpp"
 #include <future>
-#include <map>
 #include <memory>
 
 namespace lc1 {
@@ -39,13 +38,8 @@ class ModelResources {
         MaterialInfo material;
 
         Asset(Device const &device, ModelAssetConfig const &config, CharacterBody const &body,
-              MaterialInfo const &material, std::filesystem::path const &root, UploadBatch *batch);
-    };
-
-    struct Textures {
-        // Pointers stay valid as ownership moves from an upload into the session.
-        std::map<std::pair<std::filesystem::path, TextureColorSpace>, GpuTexture const *> lookup;
-        std::vector<std::unique_ptr<GpuTexture>> owned;
+              MaterialInfo const &material, std::filesystem::path const &root,
+              scene::ModelTextures &textures, UploadBatch *batch);
     };
 
     struct Request {
@@ -54,7 +48,7 @@ class ModelResources {
         float distance;
     };
     struct Upload;
-    Textures textures_;
+    scene::ModelTextures textures_;
     std::vector<std::unique_ptr<Asset>> assets_;
     std::vector<Request> requests_;
     std::future<std::unique_ptr<Upload>> job_;
@@ -62,6 +56,6 @@ class ModelResources {
 
     Asset const *find(ModelAssetConfig const &config, CharacterBody const &body) const;
     std::unique_ptr<Asset> prepare(ModelAssetConfig const &config, CharacterBody const &body,
-                                   Textures &textures, UploadBatch *batch) const;
+                                   scene::ModelTextures &textures, UploadBatch *batch) const;
 };
 } // namespace lc1

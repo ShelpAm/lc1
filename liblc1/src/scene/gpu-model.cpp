@@ -1,6 +1,7 @@
 #include "lc1/scene/gpu-model.hpp"
 
 #include "lc1/error.hpp"
+#include "lc1/image.hpp"
 
 #include <array>
 #include <glm/gtx/hash.hpp>
@@ -40,8 +41,22 @@ std::vector<GpuMesh> upload_meshes(Device const &device, ModelDefinition::Source
 }
 } // namespace
 
+MaterialTexture ModelTextures::load(Device const &device, std::filesystem::path const &path,
+                                    TextureColorSpace space, UploadBatch *batch)
+{
+    auto const key = std::pair{path.lexically_normal(), space};
+    if (auto it = lookup.find(key); it != lookup.end())
+        return {.texture = it->second};
+    auto texture =
+        std::make_unique<GpuTexture>(device, Image::load_from_file(key.first), space, batch);
+    auto const *ptr = owned.emplace_back(std::move(texture)).get();
+    lookup.emplace(key, ptr);
+    return {.texture = ptr};
+}
+
 GpuModel::GpuModel(Device const &device, ModelDefinition::Source model,
-                   MaterialInfo const &texture_overrides, UploadBatch *batch)
+                   MaterialInfo const &texture_overrides, UploadBatch *batch,
+                   ModelTextures *shared_textures)
     : meshes_(upload_meshes(device, model, batch)), definition_(std::move(model).definition()),
       skins_(std::move(model).skins())
 {
@@ -157,12 +172,17 @@ GpuModel::GpuModel(Device const &device, ModelDefinition::Source model,
             return override;
         if (!image_index)
             return {};
-        auto const &image = source.images.at(*image_index);
+        auto const &input = source.images.at(*image_index);
+        if (auto const *path = std::get_if<std::filesystem::path>(&input)) {
+            auto &textures = shared_textures ? *shared_textures : material_textures_;
+            return textures.load(device, *path, space, batch);
+        }
+        auto const &image = std::get<EmbeddedImage>(input);
         auto &texture = uploaded[*image_index][space == TextureColorSpace::Srgb ? 0 : 1];
         if (!texture) {
-            material_textures_.push_back(std::make_unique<GpuTexture>(
+            material_textures_.owned.push_back(std::make_unique<GpuTexture>(
                 device, vk::Extent2D{image.extent.x, image.extent.y}, image.rgba, space, batch));
-            texture = material_textures_.back().get();
+            texture = material_textures_.owned.back().get();
         }
         return {.texture = texture};
     };

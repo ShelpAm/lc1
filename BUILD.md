@@ -75,6 +75,8 @@ resources; run `git lfs pull` before building or running the game. See
 [resource versioning](docs/technical-design/resources.md#资源版本管理git-lfs) for the tracking policy.
 Runtime resources are grouped under `models/`, `textures/`, and `fonts/`.
 Unreferenced local resources live under `runtime/client/assets/unused/`, which Git ignores.
+Runtime GLBs are stored as `.glb.zst`. The client decompresses them in memory using Conan's zstd library.
+[Offline model generation and editing](docs/technical-design/resources.md#glb-压缩与编辑) require the `zstd` CLI.
 After editing a character GLB, [regenerate and check its animation metadata](docs/technical-design/resources.md#模型资源与实例)
 and commit the updated `.glb.clips` file with the model.
 

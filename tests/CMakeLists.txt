@@ -254,9 +254,10 @@ lc1_add_suite(model_loading lc1_model_loading_tests lc1_engine
     CUSTOM_MAIN
     SOURCES model-loading.cpp
     INTEGRATION
-        files_and_animation geometry_variants mesh_variants attribute_encodings invalid_files
-        skinning
+        files_and_animation external_glb_textures compressed_glb geometry_variants mesh_variants
+        attribute_encodings invalid_files skinning
 )
+target_link_libraries(lc1_model_loading_tests PRIVATE zstd::libzstd)
 
 lc1_add_suite(tangent_space lc1_tangent_tests lc1_engine
     SOURCES tangent-space.cpp

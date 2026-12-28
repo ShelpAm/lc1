@@ -12,12 +12,9 @@ namespace lc1::scene {
 
 ModelDefinition::Source ModelDefinition::load_from_file(std::filesystem::path const &path)
 {
-    auto extension = path.extension();
-    if (extension == ".obj")
+    if (path.extension() == ".obj")
         return load_from_obj(path);
-    if (extension == ".gltf" || extension == ".glb")
-        return load_from_gltf(path);
-    throw Error("unsupported model file extension: {}", path.extension().string());
+    return load_from_gltf(path);
 }
 
 ModelDefinition::Source ModelDefinition::load_from_obj(std::filesystem::path const &path)

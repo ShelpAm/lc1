@@ -202,6 +202,7 @@ target_link_libraries(lc1_engine
         drwav::drwav
     PRIVATE
         mikktspace::mikktspace
+        zstd::libzstd
 )
 
 # Conan's MinGW KTX package installs its ASTC encoder as a separate archive,

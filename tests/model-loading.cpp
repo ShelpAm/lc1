@@ -4,11 +4,13 @@
 #include "support/check.hpp"
 
 #include <tiny_gltf.h>
+#include <zstd.h>
 
 #include <algorithm>
 #include <bit>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <initializer_list>
 #include <iostream>
 #include <limits>
@@ -47,6 +49,7 @@ class Fixture {
     {
         auto const path = directory_ / (binary ? "model.glb" : "model.gltf");
         tinygltf::TinyGLTF writer;
+        writer.SetImageWriter(nullptr, nullptr); // Keep the fixture's original image URIs.
         check(
             writer.WriteGltfSceneToFile(&model, path.string(), true, embed_buffers, false, binary),
             "write fixture");
@@ -203,6 +206,60 @@ void files_and_animation()
                    .contains("Move"),
               "motion must ignore animation channels outside the selected scene");
     }
+}
+
+void external_glb_textures()
+{
+    Fixture fixture;
+    auto source = triangle();
+    auto uv = source.accessors.front();
+    uv.type = TINYGLTF_TYPE_VEC2;
+    auto &primitive = source.meshes[0].primitives[0];
+    primitive.attributes["TEXCOORD_0"] = static_cast<int>(source.accessors.size());
+    source.accessors.push_back(uv);
+    primitive.material = 0;
+    source.materials.emplace_back().pbrMetallicRoughness.baseColorTexture.index = 0;
+    source.textures.emplace_back().source = 0;
+    auto &image = source.images.emplace_back();
+    image.uri = "textures/cloth.png";
+    auto const path = fixture.write(source, true);
+    auto const model = lc1::scene::ModelDefinition::load_from_file(path);
+    auto const &bindings = model.embedded_materials();
+    auto const &material = bindings.materials.at(bindings.mesh_materials.at(0));
+    auto const &texture = bindings.images.at(material.base_color.value());
+    check(std::get<std::filesystem::path>(texture) == path.parent_path() / image.uri,
+          "GLB material resolves its texture beside the model before GPU upload");
+    check(lc1::scene::ModelDefinition::load_animation_durations(path).contains("Move"),
+          "clip extraction does not require the external texture");
+    for (auto uri : {"../outside.png", "/absolute.png", "https://example.org/image.png"}) {
+        image.uri = uri;
+        rejects([&] { lc1::scene::ModelDefinition::load_from_file(fixture.write(source, true)); });
+    }
+}
+
+void compressed_glb()
+{
+    Fixture fixture;
+    auto const path = fixture.write(triangle(), true);
+    auto packed = path;
+    packed += ".zst";
+    std::ifstream input{path, std::ios::binary};
+    std::string const bytes{std::istreambuf_iterator<char>{input}, {}};
+    input.close();
+    std::vector<char> encoded(ZSTD_compressBound(bytes.size()));
+    auto const size = ZSTD_compress(encoded.data(), encoded.size(), bytes.data(), bytes.size(), 1);
+    check(!ZSTD_isError(size), "compress GLB fixture");
+    std::ofstream{packed, std::ios::binary}.write(encoded.data(), size);
+    std::filesystem::remove(path);
+    auto const model = lc1::scene::ModelDefinition::load_from_file(path);
+    check(near(model.vertices(0)[1].position, {1, 0, 0}),
+          "the saved GLB path resolves compressed geometry");
+    check(lc1::scene::ModelDefinition::load_animation_durations(packed).at("Move") == 1,
+          "the packed file can be read directly for animation metadata");
+    std::filesystem::resize_file(packed, size - 1);
+    rejects([&] { lc1::scene::ModelDefinition::load_from_file(path); });
+    std::ofstream{packed} << "version https://git-lfs.github.com/spec/v1\n";
+    rejects([&] { lc1::scene::ModelDefinition::load_from_file(packed); });
 }
 
 void geometry_variants()

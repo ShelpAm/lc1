@@ -3,13 +3,12 @@
 uv run --with numpy --with pillow --with meshoptimizer==0.2.30a0 tools/assets/oak_lods.py
 """
 import io
-import json
-import struct
 
 import meshoptimizer
 import numpy as np
 from PIL import Image
 
+from glb import write_glb
 from tree_variants import TreeAsset, folder, oak_path
 
 
@@ -118,13 +117,8 @@ def build(level, leaf_count, triangle_count):
                  meshes=[dict(primitives=[primitive])], materials=[material],
                  accessors=accessors, bufferViews=views,
                  buffers=[dict(byteLength=len(payload))])
-    header = json.dumps(model, separators=(",", ":")).encode()
-    header += b" " * (-len(header) % 4)
-    payload += b"\0" * (-len(payload) % 4)
     output = folder / f"oak-lod-{level}.glb"
-    output.write_bytes(struct.pack("<4sIII4s", b"glTF", 2, 28 + len(header) + len(payload),
-                                   len(header), b"JSON") + header +
-                       struct.pack("<I4s", len(payload), b"BIN\0") + payload)
+    write_glb(output, model, payload)
     print(f"{output.name}: {count} leaves, {len(triangles)//3} triangles")
 
 

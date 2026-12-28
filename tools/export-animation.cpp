@@ -1,4 +1,4 @@
-#include "lc1/error.hpp"
+#include "lc1/scene/glb.hpp"
 #include "lc1/scene/model-definition.hpp"
 #include "lc1/utf8-path.hpp"
 
@@ -13,16 +13,18 @@ int main(int argc, char **argv)
     bool const check = argc > 1 && std::string_view{argv[1]} == "--check";
     int const first = check ? 2 : 1;
     if (argc <= first) {
-        std::cerr << "usage: lc1_export_animation [--check] MODEL.glb ...\n";
+        std::cerr << "usage: lc1_export_animation [--check] MODEL.glb[.zst] ...\n";
         return 1;
     }
     for (int i = first; i < argc; ++i) {
-        auto const path = lc1::path_from_utf8(argv[i]);
-        if (path.extension() != ".glb") {
-            std::cerr << "expected a self-contained GLB: " << path << '\n';
+        auto const path = lc1::scene::glb_file(lc1::path_from_utf8(argv[i]));
+        auto output = path;
+        if (output.extension() == ".zst")
+            output.replace_extension();
+        if (output.extension() != ".glb") {
+            std::cerr << "expected a GLB: " << path << '\n';
             return 1;
         }
-        auto output = path;
         output += ".clips";
         auto const clips = lc1::scene::ModelDefinition::load_animation_durations(path);
         std::ostringstream text;
