@@ -390,6 +390,41 @@ slot wait. `render cpu` starts after that wait. Percentiles use nearest rank. VM
 and reserved bytes per heap. Set `LC1_VALIDATION=1` for a separate validation run and unset it
 for timings.
 
+### Performance regression tests
+
+On Linux x86_64, use the same machine and power mode, close other heavy workloads and
+unset `LC1_VALIDATION`. Both targets enable `BUILD_TESTING` in the full Release tree and
+build the four benchmarks. Neither the default build nor CTest runs the timed suite.
+
+```sh
+make perf-baseline
+# After reviewing the three runs in test-results/performance/latest.json
+cp test-results/performance/{proposed,baseline}.json
+make perf
+```
+
+Calibration proposes the median of three runs per metric. Only the explicit copy accepts
+a baseline. Keep the local baseline across revisions. Recalibrate on a known good version
+when changing CPU, GPU, driver, benchmark commands or sources, maps, save 01, simulation
+settings or graphics presets. Keep other assets comparable.
+
+The four offscreen views (`player`, `street`, `aerial`, `pan`) use High at 1920 × 1080,
+60 warm-up frames and 300 measured frames. They track mean, P95 and P99 for frame,
+render CPU, simulation and GPU. Server workloads cover 200, 1,000 and 2,000 combatants,
+100,000 characters with 10% of added NPCs walking, 600 seconds of regional hydrology
+and 30 days of economy events. The latter skips travel and excludes daily output.
+These benchmarks do not measure network latency or presentation.
+
+If a metric exceeds both margins in [performance.py](scripts/performance.py), only that
+scenario runs twice more. A per-metric median still above the limit gives `FAIL`.
+Incompatible inputs, invalid samples and execution failures give `ERROR`. Both make the
+command fail. The local `test-results/performance/` directory keeps `latest.json` and
+timestamped reports with all attempts and confirmed regressions. Timings are in ms.
+`other_cpu_cores` estimates how many logical cores other workloads used during each
+attempt. Use it to spot contention before accepting a baseline. It is not a pass criterion.
+
+### Optional configuration
+
 After installing dependencies, configure CMake to disable test builds or enable
 AddressSanitizer:
 

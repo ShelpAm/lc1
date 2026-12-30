@@ -291,6 +291,36 @@ cd build/linux-x86_64/Release
 百分位数使用最近秩法。VMA 按内存堆报告当前分配量和预留量。
 单独验收时设置 `LC1_VALIDATION=1`，计时前取消该环境变量。
 
+### 性能回归测试
+
+在同一台 Linux x86_64 机器上保持供电模式一致，关闭其他高负载程序，取消 `LC1_VALIDATION`。
+两个命令都会在完整的 Release 构建目录启用 `BUILD_TESTING` 并编译四个 benchmark。
+日常 `make` 和 CTest 不会运行计时场景。
+
+```sh
+make perf-baseline
+# 检查 test-results/performance/latest.json 中的三轮样本后，确认采用候选值
+cp test-results/performance/{proposed,baseline}.json
+make perf
+```
+
+`make perf-baseline` 逐项取三轮中位数，只生成候选值。手动复制后，后续版本用 `make perf`
+与同一份本机 baseline 比较。CPU、GPU、driver、benchmark 命令或源码、地图、01 存档、simulation 配置
+或画质预设变化时，应选已验证的版本重新采样。其他资源也要保持可比。
+
+Client 用 High、1920 × 1080 跑 `player`、`street`、`aerial`、`pan` 四个离屏视角，
+各预热 60 帧、测量 300 帧，统计 frame、render CPU、simulation 和 GPU 的平均耗时、P95 和 P99。
+Server 测 200、1,000、2,000 人战斗，10 万人口（新增 NPC 中 10% 行走），600 秒区域水文和
+30 天经济事件。经济场景跳过商队赶路，计时排除每日汇总输出。这些场景不覆盖网络延迟和屏幕呈现。
+
+某项耗时同时超过[脚本](scripts/performance.py)中的相对和绝对阈值时，只补跑该场景两次。
+逐项取三轮中位数后仍有超限项，结果为 `FAIL`。环境或输入不匹配、样本无效、执行失败时为 `ERROR`。
+两者都返回非零退出码。本机 `test-results/performance/` 下的 `latest.json` 和按时间归档的报告
+保留各轮样本及确认的回归项，耗时单位为 ms。`other_cpu_cores` 估算每轮采样期间
+其他任务平均占用的逻辑核数，供审核 baseline 时排查干扰，不参与回归判定。
+
+### 可选配置
+
 需要关闭测试构建或启用 AddressSanitizer 时，可在依赖安装后配置：
 
 ```sh

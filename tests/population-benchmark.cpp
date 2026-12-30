@@ -12,6 +12,7 @@
 #include <iostream>
 #include <random>
 #include <spdlog/spdlog.h>
+#include <string>
 #include <thread>
 using namespace lc1;
 using Clock = std::chrono::steady_clock;
@@ -37,9 +38,14 @@ class WalkingController final : public TestCharacterController {
 int main(int argc, char **argv)
 {
     spdlog::set_level(spdlog::level::err);
-    if (argc == 2 && std::string_view{argv[1]} == "--battle") {
+    if (argc >= 2 && std::string_view{argv[1]} == "--battle") {
+        if (argc > 3)
+            return EXIT_FAILURE;
         tests::TestSaveSlot slot;
         for (unsigned files : {25U, 125U, 250U}) {
+            // Allow the regression runner to retry just one formation size.
+            if (argc == 3 && std::to_string(files * 8) != argv[2])
+                continue;
             auto data = Save{tests::fixtures / "saves/01"}.data();
             data.session.players.clear();
             data.session.example = 0;
@@ -60,7 +66,8 @@ int main(int argc, char **argv)
                     soldier.keyid = 1 + data.characters.size();
                     soldier.party = party.keyid;
                     soldier.x = (float(i % files) - files * .5F) * 1.35F;
-                    soldier.z = 32 + (north ? -1.F : 1.F) * (.7F + 1.4F * (i / files));
+                    // The widest ranks cross the stall on the road at z=30.
+                    soldier.z = 320 + (north ? -1.F : 1.F) * (.7F + 1.4F * (i / files));
                     soldier.y = 0;
                     soldier.body_yaw = north ? 180 : 0;
                     if (!i)
@@ -88,8 +95,10 @@ int main(int argc, char **argv)
                       << std::endl;
             if (!hits)
                 return EXIT_FAILURE;
+            if (argc == 3)
+                return EXIT_SUCCESS;
         }
-        return EXIT_SUCCESS;
+        return argc == 2 ? EXIT_SUCCESS : EXIT_FAILURE;
     }
     auto settings = SimulationSettings::load("runtime/server");
     float dt = 1.F / settings.world.tick_rate;
@@ -159,14 +168,15 @@ int main(int argc, char **argv)
     std::mt19937 gen(11);
     std::vector<glm::vec3> positions;
     std::uniform_real_distribution<float> x(-15000, 15000), z(-13000, 7000);
-    bool const large = argc == 2 && std::string_view{argv[1]} == "--large";
-    auto const sizes = preview ? std::vector<std::size_t>{100000}
+    bool const mixed = argc == 2 && std::string_view{argv[1]} == "--mixed";
+    bool const large = mixed || (argc == 2 && std::string_view{argv[1]} == "--large");
+    auto const sizes = preview || mixed ? std::vector<std::size_t>{100000}
                        : large
                            ? std::vector<std::size_t>{10000, 100000}
                            : std::vector<std::size_t>{save.characters().size(), 1200, 2000, 4000};
     for (unsigned moving : {0U, 10U, 100U})
         for (std::size_t count : sizes) {
-            if ((preview && moving) || (moving == 10 && !large))
+            if ((preview && moving) || (mixed && moving != 10) || (moving == 10 && !large))
                 continue;
             auto const start = Clock::now();
             if (count < save.characters().size() || (moving && count == save.characters().size()))

@@ -19,6 +19,13 @@ function(lc1_add_test_executable target library)
 endfunction()
 
 find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+foreach(case IN ITEMS margins frame reports)
+    add_test(NAME performance.${case}
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_performance.py"
+                PerformanceTests.test_${case})
+    set_tests_properties(performance.${case} PROPERTIES LABELS "unit")
+endforeach()
+
 add_test(NAME descriptor_heap_shader_interfaces
     COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/check_heap_shaders.py"

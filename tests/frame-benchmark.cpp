@@ -273,7 +273,9 @@ void run(Options const &options)
         series;
     for (auto &entry : series)
         entry.samples.reserve(options.frames);
-    auto const period = device.raii_physical().getProperties().limits.timestampPeriod;
+    auto const properties = device.raii_physical().getProperties();
+    std::println("device {} driver {}", properties.deviceName.data(), properties.driverVersion);
+    auto const period = properties.limits.timestampPeriod;
     auto const finish = [&](Slot &slot) {
         if (!slot.pending)
             return;

@@ -3,6 +3,7 @@
 #include "lc1/game/world/game-world.hpp"
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <map>
 #include <print>
@@ -128,7 +129,10 @@ int main(int argc, char **argv)
                               : static_cast<unsigned>(24 * settings.world.seconds_per_hour *
                                                       settings.world.tick_rate);
     std::println("mode={} caravans={}", events ? "events" : "world", fleet.size());
+    using Clock = std::chrono::steady_clock;
+    Clock::duration elapsed{};
     for (unsigned day = 0; day < days; ++day) {
+        auto const begin = Clock::now();
         for (unsigned tick = 0; tick < ticks; ++tick) {
             auto const hour = day * 24 + tick;
             if (events) {
@@ -163,6 +167,7 @@ int main(int argc, char **argv)
                 }
             }
         }
+        elapsed += Clock::now() - begin;
         for (auto const &market : world.campaign()->markets) {
             if (!market.economy.value())
                 continue;
@@ -182,4 +187,6 @@ int main(int argc, char **argv)
         std::println("balance {} {}", day + 1, balance());
         std::fflush(stdout);
     }
+    std::println("days={} ticks_per_day={} day_mean_ms={:.3f}", days, ticks,
+                 std::chrono::duration<double, std::milli>(elapsed).count() / days);
 }

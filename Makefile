@@ -6,6 +6,8 @@
 #   make BUILD_TYPE=Debug                   # opt into Debug
 #   make build-server                       # standalone server without graphics dependencies
 #   make build-client                       # build just the client
+#   make perf-baseline                      # propose a local performance baseline
+#   make perf                               # check against the accepted baseline
 #   make cs                                 # launch separate server and client processes
 #   make server                             # headless TCP server on 127.0.0.1:24680
 #   make client                             # connect to the local TCP server
@@ -96,6 +98,19 @@ build-client: private targets = --target lc1-client
 build-cs: private targets = --target lc1-server lc1-client
 build build-client build-cs: $(CONAN_TOOLCHAIN) $(if $(SLANGC),configure,$(BUILD_DIR)/CMakeCache.txt)
 	cmake --build --preset $(PRESET) -j $(JOBS) $(targets)
+
+.PHONY: perf perf-baseline
+ifeq ($(PRESET),linux-x86_64-release)
+perf perf-baseline: $(CONAN_TOOLCHAIN)
+	cmake --preset $(PRESET) -DBUILD_TESTING=ON $(if $(SLANGC),-DSLANGC_EXECUTABLE=$(SLANGC))
+	cmake --build --preset $(PRESET) -j $(JOBS) --target lc1_frame_benchmark \
+		lc1_population_benchmark lc1_swe_benchmark lc1_economy_benchmark
+	cd $(BUILD_DIR) && . ./generators/conanrun.sh && \
+		exec python3 "$(CURDIR)/scripts/performance.py" $(if $(filter perf-baseline,$@),--baseline)
+else
+perf perf-baseline:
+	@echo "$@ requires the full Linux x86_64 Release build"; exit 1
+endif
 
 # Both executables resolve runtime files from their own build directory.
 EXE := $(if $(filter windows-x86_64,$(PLATFORM)),.exe)
