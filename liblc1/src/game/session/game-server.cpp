@@ -2,9 +2,13 @@
 #include "lc1/error.hpp"
 #include "network.hpp"
 
+#include <algorithm>
 #include <asio/experimental/parallel_group.hpp>
 #include <format>
+#include <mutex>
 #include <spdlog/spdlog.h>
+#include <thread>
+#include <vector>
 
 namespace lc1 {
 namespace {
@@ -19,10 +23,12 @@ using Clock = std::chrono::steady_clock;
 
 struct Peer {
     explicit Peer(tcp::socket incoming)
-        : socket(std::move(incoming)), changed(socket.get_executor(), Clock::time_point::max())
+        : executor(incoming.get_executor()), socket(std::move(incoming)),
+          changed(executor, Clock::time_point::max())
     {
     }
 
+    asio::any_io_executor const executor;
     tcp::socket socket;
     asio::steady_timer changed;
     std::optional<GameSimulation::Connection> connection;
@@ -68,58 +74,73 @@ struct GameServer::Impl {
     asio::io_context io;
     tcp::acceptor listener;
     Endpoint bound;
-    // Each peer is owned by its coroutine completion handler, which removes
-    // this non-null borrow before releasing the socket.
-    std::map<PlayerId, Peer *> peers;
+    // The registry is shared; each peer's socket, timer and stream live on its strand.
+    std::mutex peers_mutex;
+    std::map<PlayerId, std::shared_ptr<Peer>> peers;
     std::uint32_t tick_rate;
     GameSimulation simulation;
-    std::jthread worker;
+    std::vector<std::jthread> workers;
 
     Impl(Save const &save, std::filesystem::path const &catalog, std::filesystem::path const &root,
          SimulationSettings settings, Endpoint const &listen)
-        : listener(io, tcp_address(listen)),
+        : listener(asio::make_strand(io), tcp_address(listen)),
           bound{listen.address, listener.local_endpoint().port()},
           tick_rate(settings.world.tick_rate), simulation(save, catalog, root, settings, [this] {
               asio::post(io, [this] {
+                  std::scoped_lock lock{peers_mutex};
                   for (auto const &[id, peer] : peers)
-                      peer->changed.cancel();
+                      asio::post(peer->executor, [peer] { peer->changed.cancel(); });
               });
           })
     {
         accept();
-        spdlog::info("[server] listening {}:{}", bound.address, bound.port);
-        worker = std::jthread([this] { io.run(); });
+        auto const count = std::clamp(std::thread::hardware_concurrency(), 2U, 4U);
+        workers.reserve(count);
+        try {
+            for (unsigned i = 0; i < count; ++i)
+                workers.emplace_back([this] { io.run(); });
+        }
+        catch (...) {
+            io.stop();
+            throw;
+        }
+        spdlog::info("[server] listening {}:{} io_threads={}", bound.address, bound.port, count);
     }
 
     ~Impl() { io.stop(); }
 
     void accept()
     {
-        listener.async_accept([this](asio::error_code error, tcp::socket socket) {
+        listener.async_accept(asio::make_strand(io), [this](asio::error_code error,
+                                                            tcp::socket socket) {
             if (!error) {
                 auto peer = std::make_shared<Peer>(std::move(socket));
-                asio::co_spawn(io, serve(*peer), [this, peer](std::exception_ptr failure) {
-                    if (peer->connection) {
-                        auto id = peer->connection->player_id();
-                        peers.erase(id);
-                        peer->connection->disconnect();
-                        spdlog::info("[server] disconnected player={}", id.value);
-                    }
-                    if (failure) {
-                        try {
-                            std::rethrow_exception(failure);
-                        }
-                        catch (std::system_error const &e) {
-                            spdlog::debug("[server] socket: {}", e.what());
-                        }
-                        catch (Error const &e) {
-                            spdlog::error("[server] {}", e.diagnostic());
-                        }
-                        catch (std::exception const &e) {
-                            spdlog::error("[server] {}", e.what());
-                        }
-                    }
-                });
+                asio::co_spawn(peer->executor, serve(peer),
+                               [this, peer](std::exception_ptr failure) {
+                                   if (peer->connection) {
+                                       auto id = peer->connection->player_id();
+                                       {
+                                           std::scoped_lock lock{peers_mutex};
+                                           peers.erase(id);
+                                       }
+                                       peer->connection->disconnect();
+                                       spdlog::info("[server] disconnected player={}", id.value);
+                                   }
+                                   if (failure) {
+                                       try {
+                                           std::rethrow_exception(failure);
+                                       }
+                                       catch (std::system_error const &e) {
+                                           spdlog::debug("[server] socket: {}", e.what());
+                                       }
+                                       catch (Error const &e) {
+                                           spdlog::error("[server] {}", e.diagnostic());
+                                       }
+                                       catch (std::exception const &e) {
+                                           spdlog::error("[server] {}", e.what());
+                                       }
+                                   }
+                               });
             }
             else
                 spdlog::warn("[server] accept: {}", error.message());
@@ -127,8 +148,9 @@ struct GameServer::Impl {
         });
     }
 
-    awaitable<void> serve(Peer &peer)
+    awaitable<void> serve(std::shared_ptr<Peer> owner)
     {
+        auto &peer = *owner;
         peer.socket.set_option(tcp::no_delay(true));
         auto hello = net::read_hello(co_await receive(peer.socket, 64));
         net::Welcome reply{};
@@ -140,7 +162,10 @@ struct GameServer::Impl {
         else {
             peer.connection = simulation.connect();
             reply.player = peer.connection->player_id();
-            peers.emplace(reply.player, &peer);
+            {
+                std::scoped_lock lock{peers_mutex};
+                peers.emplace(reply.player, owner);
+            }
             reply.continent = simulation.continent().identity();
             reply.tick_rate = tick_rate;
         }
@@ -151,8 +176,8 @@ struct GameServer::Impl {
         // Report the terminating operation, not the cancellation of its sibling.
         auto [order, input, output] =
             co_await asio::experimental::make_parallel_group(
-                asio::co_spawn(io, peer.inputs(), asio::deferred),
-                asio::co_spawn(io, peer.publish(simulation), asio::deferred))
+                asio::co_spawn(peer.executor, peer.inputs(), asio::deferred),
+                asio::co_spawn(peer.executor, peer.publish(simulation), asio::deferred))
                 .async_wait(asio::experimental::wait_for_one(), use_awaitable);
         if (auto failure = order.front() == 0 ? input : output)
             std::rethrow_exception(failure);

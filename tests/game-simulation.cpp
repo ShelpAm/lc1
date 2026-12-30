@@ -13,6 +13,7 @@
 #include <cmath>
 #include <filesystem>
 #include <format>
+#include <future>
 #include <iostream>
 #include <limits>
 #include <ranges>
@@ -1475,6 +1476,48 @@ void simultaneous_selection()
     auto both = select_character(other, {2});
     check(both.players.size() == 2 && both.controlled({1}) && both.controlled({2}),
           "a rejected connection can still select an available character");
+}
+
+void concurrent_connections()
+{
+    using namespace lc1;
+    TestSaveSlot slot;
+    GameServer server{slot.directory(), dialog_catalog, fixtures};
+    auto const endpoint = server.endpoint();
+    GameClient observer{endpoint, fixtures, dialog_catalog};
+    auto play = [&](CharacterId role) {
+        GameClient client{endpoint, fixtures, dialog_catalog};
+        auto const initial = select_character(client, role);
+        auto const id = client.player_id();
+        auto const nod = initial.player(id).nod_sequence;
+        auto const seq = client.send({.controls = {.nod = true}});
+        auto frame = wait_frame(
+            client, [&](auto const &s) { return s.players.at(id).input_sequence == seq; });
+        check(frame.player(id).keyid == role.value && frame.player(id).nod_sequence == nod + 1,
+              "each connection receives its own action and acknowledgement");
+        return id;
+    };
+    auto a = std::async(std::launch::async, play, CharacterId{1});
+    auto b = std::async(std::launch::async, play, CharacterId{2});
+    auto churn = std::async(std::launch::async, [&] {
+        for (int i = 0; i < 4; ++i) {
+            GameClient client{endpoint, fixtures, dialog_catalog};
+            auto tick = client.presentation_snapshot().tick;
+            wait_frame(client, [&](auto const &frame) { return frame.tick > tick; });
+        }
+    });
+    check(a.get() != b.get(), "concurrent handshakes allocate distinct player identities");
+    churn.get();
+    auto const released =
+        wait_for(server.simulation(), [](auto const &frame) { return frame.players.empty(); });
+    wait_frame(observer, [&](auto const &frame) {
+        return frame.tick >= released->tick && frame.players.empty();
+    });
+    select_character(observer, {1});
+    auto seq = observer.send({.controls = {.nod = true}});
+    wait_frame(observer, [&](auto const &frame) {
+        return frame.players.at(observer.player_id()).input_sequence == seq;
+    });
 }
 
 void temporary_patrol_control()

@@ -276,7 +276,7 @@ lc1_add_suite(game_simulation lc1_game_simulation_tests lc1_game
         predicted_controls predicted_motion prediction_animation_motion prediction_animated_controls
         prediction_animated_look
         prediction_walk_cadence prediction_stall prediction_reconciliation
-        reconnect_player simultaneous_selection temporary_patrol_control
+        reconnect_player simultaneous_selection concurrent_connections temporary_patrol_control
         equipment_and_tool_messages construction_messages construction_wall_network prepared_attack_input guard_input failure_and_shutdown
 )
 target_link_libraries(lc1_game_simulation_tests PRIVATE lc1_server)

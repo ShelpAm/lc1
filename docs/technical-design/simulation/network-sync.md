@@ -26,7 +26,7 @@ AOI 沿用 v2 的模型定义和分页格式。v3 在 `PlayerSnapshot` 增加本
 
 ## 数据流
 
-[传输](../../../liblc1/src/game/session/network.cpp)使用 Asio。每条消息以 32 位小端长度开头，长度不含前缀。Client 握手时发送协议版本，Server 成功接受连接后返回分配的玩家 ID、大陆标识和 tick rate。此后按 TCP 顺序传送输入和控制权请求。每条输入递增一次序号，两端从同一个起点计数。输入合并和确认见[玩家绑定](../players.md#输入与绑定)。
+[传输](../../../liblc1/src/game/session/network.cpp)使用 Asio。 Server 的同一 I/O context 由 2–4 个线程运行（根据硬件并发数选择），不同连接可并行执行输入处理和快照编码。同一连接的接收、发送、通知和 Delta 基准由独立 strand 串行化；模拟线程仍独占 GameWorld，仅向各连接发布不可变快照。每条消息以 32 位小端长度开头，长度不含前缀。Client 握手时发送协议版本，Server 成功接受连接后返回分配的玩家 ID、大陆标识和 tick rate。此后按 TCP 顺序传送输入和控制权请求。每条输入递增一次序号，两端从同一个起点计数。输入合并和确认见[玩家绑定](../players.md#输入与绑定)。
 
 初次连接到收到首份 Snapshot 共用 15 秒超时。Client 超时日志标明卡在 TCP 连接、发送 `Hello`、等待 `Welcome` 或等待首份 Snapshot 的哪一步。协议不匹配时，Server 在 `Welcome` 的错误消息中给出自己的版本，Client 报出连接地址、本地版本和拒绝原因。没有收到 `Welcome` 时无法判断远端版本。
 
