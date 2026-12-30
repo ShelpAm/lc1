@@ -1,4 +1,5 @@
 #include "frame-scene.hpp"
+#include "lc1/scene/skin.hpp"
 #include "lc1/vk/render/renderer.hpp"
 #include "lc1/vk/resources/command-buffer.hpp"
 #include <algorithm>
@@ -7,14 +8,14 @@
 
 namespace lc1 {
 void Renderer::skin_geometry(CommandBuffer &cmd, FrameResources &resources, FrameScene const &scene,
-                             bool ray_queries) const
+                             bool compute_skinning) const
 {
     if (scene.deformations.empty())
         return;
 
     // Each workgroup owns a contiguous slice of one mesh, including its tail.
     struct Job {
-        vk::DeviceAddress input, output, groups, palette;
+        vk::DeviceAddress input, output, influences, palette;
         std::uint32_t count, padding;
     };
 
@@ -22,8 +23,8 @@ void Renderer::skin_geometry(CommandBuffer &cmd, FrameResources &resources, Fram
     constexpr std::size_t lanes = 128;
     std::size_t groups = 0, palette_bytes = 0;
     for (auto const &pose : scene.deformations) {
-        if (ray_queries) {
-            auto const count = pose.groups->size() / sizeof(std::uint32_t);
+        if (compute_skinning) {
+            std::size_t const count = pose.bind_mesh->vertex_count();
             groups += (count + lanes - 1) / lanes;
         }
         palette_bytes += pose.palette.size_bytes();
@@ -53,14 +54,15 @@ void Renderer::skin_geometry(CommandBuffer &cmd, FrameResources &resources, Fram
     auto const base = buffer->device_address();
     std::size_t job_offset = 0, palette_offset = jobs_bytes;
     for (auto const &pose : scene.deformations) {
-        if (ray_queries) {
+        if (compute_skinning) {
             auto const input = pose.bind_mesh->vertex_address();
             auto const output = pose.mesh->vertex_address();
-            auto const count = pose.groups->size() / sizeof(std::uint32_t);
+            std::size_t const count = pose.bind_mesh->vertex_count();
             for (std::size_t i = 0; i < count; i += lanes) {
                 Job const job{input + i * sizeof(Vertex),
                               output + i * sizeof(Vertex),
-                              pose.groups->device_address() + i * sizeof(std::uint32_t),
+                              pose.influences->device_address() +
+                                  i * sizeof(scene::VertexInfluences),
                               base + palette_offset,
                               static_cast<std::uint32_t>(std::min(lanes, count - i)),
                               0};
@@ -75,15 +77,15 @@ void Renderer::skin_geometry(CommandBuffer &cmd, FrameResources &resources, Fram
     auto const &commands = cmd.raii();
     if (staging) {
         commands.copyBuffer(*staging->raii(), *buffer->raii(), vk::BufferCopy{.size = size});
-        vk::MemoryBarrier2 const copied{.srcStageMask = vk::PipelineStageFlagBits2::eCopy,
-                                        .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
-                                        .dstStageMask =
-                                            ray_queries ? vk::PipelineStageFlagBits2::eComputeShader
-                                                        : vk::PipelineStageFlagBits2::eVertexShader,
-                                        .dstAccessMask = vk::AccessFlagBits2::eShaderStorageRead};
+        vk::MemoryBarrier2 const copied{
+            .srcStageMask = vk::PipelineStageFlagBits2::eCopy,
+            .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
+            .dstStageMask = compute_skinning ? vk::PipelineStageFlagBits2::eComputeShader
+                                             : vk::PipelineStageFlagBits2::eVertexShader,
+            .dstAccessMask = vk::AccessFlagBits2::eShaderStorageRead};
         commands.pipelineBarrier2(vk::DependencyInfo{}.setMemoryBarriers(copied));
     }
-    if (!ray_queries)
+    if (!compute_skinning)
         return;
     cmd.bind_descriptor_heap(*resources.descriptor_heap);
     cmd.bind_shaders(std::array{vk::ShaderStageFlagBits::eCompute},

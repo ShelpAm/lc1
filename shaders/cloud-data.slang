@@ -16,7 +16,7 @@ struct CloudData {
     float4 detail;                   // x detail frequency multiplier, y erosion strength
     float4 march;                    // x max trace distance, y light march distance,
                                      // z radiance scale
-    uint4 steps;                     // x view steps, y light steps, z debug mode, w reserved
+    uint4 steps;                     // x view steps, y light steps, z debug, w march divisor
     float4 sky_color; // unmodified scene background, independent of cloud ambient scale
     float4 horizon;
 };
@@ -42,6 +42,12 @@ CloudData load_cloud_data(ConstantBuffer<CloudData> source)
     data.sky_color = source.sky_color;
     data.horizon = source.horizon;
     return data;
+}
+
+float2 cloud_ndc(float2 uv)
+{
+    // Framebuffer rows run downwards while the projection's clip-space y points up.
+    return float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
 }
 
 float3 camera_offset(float2 ndc, float depth, CloudData data)

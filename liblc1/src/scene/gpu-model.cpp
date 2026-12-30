@@ -1,11 +1,12 @@
 #include "lc1/scene/gpu-model.hpp"
 
 #include "lc1/error.hpp"
+#include "lc1/image.hpp"
 
 #include <array>
 #include <glm/gtx/hash.hpp>
 #include <optional>
-#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace lc1::scene {
@@ -17,26 +18,46 @@ struct InfluenceHash {
     }
 };
 
-std::vector<GpuMesh> upload_meshes(Device const &device, ModelDefinition::Source const &model)
+std::vector<GpuMesh> upload_meshes(Device const &device, ModelDefinition::Source const &model,
+                                   UploadBatch *batch)
 {
     std::vector<GpuMesh> meshes;
     meshes.reserve(model.mesh_count());
-    if (model.mesh_count()) {
+    auto const record = [&](UploadBatch &upload) {
+        for (std::size_t i = 0; i < model.mesh_count(); ++i)
+            meshes.emplace_back(device, model.vertices(i), model.indices(i), &upload);
+    };
+    if (batch)
+        record(*batch);
+    else if (model.mesh_count()) {
         std::vector<GpuBuffer> staging;
         staging.reserve(2 * model.mesh_count());
         one_time_submit(device, [&](vk::raii::CommandBuffer const &commands) {
-            MeshUploadBatch batch{commands, staging};
-            for (std::size_t i = 0; i < model.mesh_count(); ++i)
-                meshes.emplace_back(device, model.vertices(i), model.indices(i), &batch);
+            UploadBatch upload{commands, staging};
+            record(upload);
         });
     }
     return meshes;
 }
 } // namespace
 
+MaterialTexture ModelTextures::load(Device const &device, std::filesystem::path const &path,
+                                    TextureColorSpace space, UploadBatch *batch)
+{
+    auto const key = std::pair{path.lexically_normal(), space};
+    if (auto it = lookup.find(key); it != lookup.end())
+        return {.texture = it->second};
+    auto texture =
+        std::make_unique<GpuTexture>(device, Image::load_from_file(key.first), space, batch);
+    auto const *ptr = owned.emplace_back(std::move(texture)).get();
+    lookup.emplace(key, ptr);
+    return {.texture = ptr};
+}
+
 GpuModel::GpuModel(Device const &device, ModelDefinition::Source model,
-                   MaterialInfo const &texture_overrides)
-    : meshes_(upload_meshes(device, model)), definition_(std::move(model).definition()),
+                   MaterialInfo const &texture_overrides, UploadBatch *batch,
+                   ModelTextures *shared_textures)
+    : meshes_(upload_meshes(device, model, batch)), definition_(std::move(model).definition()),
       skins_(std::move(model).skins())
 {
     // The joint-local box encloses every bind vertex with nonzero weight for
@@ -44,18 +65,13 @@ GpuModel::GpuModel(Device const &device, ModelDefinition::Source model,
     using Bounds = std::array<glm::vec3, 2>;
     std::vector<std::optional<Bounds>> bounds(definition_.nodes().size());
     for (auto const &mesh : skins_) {
-        std::unordered_map<VertexInfluences, std::uint32_t, InfluenceHash> groups;
+        std::unordered_set<VertexInfluences, InfluenceHash> unique;
         std::vector<VertexInfluences> blends;
-        std::vector<std::uint32_t> input;
-        input.reserve(mesh.vertices.size());
         std::vector<std::optional<Bounds>> joint_boxes(mesh.skin.joints.size());
         for (std::size_t i = 0; i < mesh.vertices.size(); ++i) {
             auto const &influence = mesh.influences[i];
-            auto const [group, inserted] =
-                groups.try_emplace(influence, static_cast<std::uint32_t>(groups.size()));
-            if (inserted)
+            if (unique.insert(influence).second)
                 blends.push_back(influence);
-            input.push_back(group->second);
             for (int j = 0; j < 4; ++j) {
                 if (influence.weights[j] == 0)
                     continue;
@@ -79,13 +95,15 @@ GpuModel::GpuModel(Device const &device, ModelDefinition::Source model,
                 }
             }
         }
-        auto const bytes = std::as_bytes(std::span{input});
+        // Matches VertexInfluences in mesh_vertex.slang.
+        static_assert(sizeof(VertexInfluences) == 32 && offsetof(VertexInfluences, weights) == 16);
+        auto const bytes = std::as_bytes(std::span{mesh.influences});
         auto const topology = std::as_bytes(std::span{mesh.indices});
         auto &binding = skin_bindings_.emplace_back(SkinBinding{
-            .groups = GpuBuffer{device, bytes.size(),
-                                vk::BufferUsageFlagBits2::eTransferDst |
-                                    vk::BufferUsageFlagBits2::eStorageBuffer |
-                                    vk::BufferUsageFlagBits2::eShaderDeviceAddress},
+            .influences = GpuBuffer{device, bytes.size(),
+                                    vk::BufferUsageFlagBits2::eTransferDst |
+                                        vk::BufferUsageFlagBits2::eStorageBuffer |
+                                        vk::BufferUsageFlagBits2::eShaderDeviceAddress},
             .indices =
                 GpuBuffer{
                     device, topology.size(),
@@ -104,8 +122,9 @@ GpuModel::GpuModel(Device const &device, ModelDefinition::Source model,
         auto const source_mesh = *definition_.nodes()[mesh.node].mesh_index;
         if (!std::ranges::equal(model.vertices(source_mesh), mesh.vertices) ||
             !std::ranges::equal(model.indices(source_mesh), mesh.indices))
-            binding.alternate_mesh = std::make_unique<GpuMesh>(
-                device, std::span<Vertex const>{mesh.vertices}, mesh.indices);
+            binding.alternate_mesh =
+                std::make_unique<GpuMesh>(device, std::span<Vertex const>{mesh.vertices},
+                                          std::span<std::uint32_t const>{mesh.indices}, batch);
         binding.rigid = binding.bounds.size() == 1 && binding.blends.size() == 1 &&
                         binding.blends.front().weights == glm::vec4{1, 0, 0, 0} &&
                         !binding.alternate_mesh;
@@ -115,8 +134,8 @@ GpuModel::GpuModel(Device const &device, ModelDefinition::Source model,
         GpuBuffer index_staging{device, topology.size(), vk::BufferUsageFlagBits2::eTransferSrc,
                                 vma::AllocationCreateFlagBits::eHostAccessSequentialWrite};
         index_staging.upload(topology);
-        one_time_submit(device, [&](vk::raii::CommandBuffer const &cmd) {
-            cmd.copyBuffer(*staging.raii(), *binding.groups.raii(),
+        auto const record = [&](vk::raii::CommandBuffer const &cmd) {
+            cmd.copyBuffer(*staging.raii(), *binding.influences.raii(),
                            vk::BufferCopy{.size = bytes.size()});
             cmd.copyBuffer(*index_staging.raii(), *binding.indices.raii(),
                            vk::BufferCopy{.size = topology.size()});
@@ -131,7 +150,14 @@ GpuModel::GpuModel(Device const &device, ModelDefinition::Source model,
                 .dstAccessMask =
                     vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eIndexRead};
             cmd.pipelineBarrier2(vk::DependencyInfo{}.setMemoryBarriers(ready));
-        });
+        };
+        if (batch) {
+            record(batch->commands);
+            batch->staging.push_back(std::move(staging));
+            batch->staging.push_back(std::move(index_staging));
+        }
+        else
+            one_time_submit(device, record);
     }
     for (std::size_t node = 0; node < bounds.size(); ++node)
         if (bounds[node])
@@ -146,12 +172,17 @@ GpuModel::GpuModel(Device const &device, ModelDefinition::Source model,
             return override;
         if (!image_index)
             return {};
-        auto const &image = source.images.at(*image_index);
+        auto const &input = source.images.at(*image_index);
+        if (auto const *path = std::get_if<std::filesystem::path>(&input)) {
+            auto &textures = shared_textures ? *shared_textures : material_textures_;
+            return textures.load(device, *path, space, batch);
+        }
+        auto const &image = std::get<EmbeddedImage>(input);
         auto &texture = uploaded[*image_index][space == TextureColorSpace::Srgb ? 0 : 1];
         if (!texture) {
-            material_textures_.push_back(std::make_unique<GpuTexture>(
-                device, vk::Extent2D{image.extent.x, image.extent.y}, image.rgba, space));
-            texture = material_textures_.back().get();
+            material_textures_.owned.push_back(std::make_unique<GpuTexture>(
+                device, vk::Extent2D{image.extent.x, image.extent.y}, image.rgba, space, batch));
+            texture = material_textures_.owned.back().get();
         }
         return {.texture = texture};
     };
@@ -179,7 +210,7 @@ GpuModel::GpuModel(std::vector<GpuMesh> meshes, ModelDefinition definition)
     : meshes_(std::move(meshes)), definition_(std::move(definition))
 {
     for (auto const &node : definition_.nodes())
-        if (node.mesh_index && *node.mesh_index >= meshes_.size())
+        if (!node.mesh_indices_in_range(meshes_.size()))
             throw Error("GPU model mesh index is out of range");
 }
 

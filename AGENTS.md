@@ -86,6 +86,10 @@ ctest --test-dir build/linux-x86_64/Debug --output-on-failure --no-tests=error
 
 ## Maintaining guidance
 
+- Keep AI-proposed plans, including additions to existing documents, in
+  [docs/game-design/ai-generated/](docs/game-design/ai-generated/README.md).
+  Treat “记下来” as a request to archive the proposal only. Move a point into the
+  official design documents or Roadmap only after a human explicitly approves it.
 - Keep one primary document per contract; link instead of copying implementation summaries.
 - Put dated investigations and superseded plans in [history](docs/history/README.md).
   Keep active external workarounds in [external defects](docs/technical-design/external-defects.md).

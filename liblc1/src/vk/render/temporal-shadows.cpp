@@ -106,7 +106,7 @@ void RayQueryShadows::filter_history(CommandBuffer &wrapped, FrameResources &res
     wrapped.push_data(std::span{&resources.pass_data, 1});
     // All readers of raw visibility have recorded by this point. Filtering into its
     // image leaves the temporal history unfiltered for the next frame.
-    auto const &output = *resources.shadow.visibility;
+    auto const &output = *resources.attachments->shadow_visibility;
     output.transition_layout(
         commands, vk::ImageLayout::eShaderReadOnlyOptimal, vk::ImageLayout::eColorAttachmentOptimal,
         vk::PipelineStageFlagBits2::eFragmentShader |

@@ -6,13 +6,11 @@
 #include <utility>
 
 namespace lc1 {
-PatrolAiCharacterController::PatrolAiCharacterController(DialogSystem const &dialogs,
-                                                         CharacterLookup characters,
+PatrolAiCharacterController::PatrolAiCharacterController(AiContext const &context,
                                                          std::vector<Waypoint> path,
                                                          float arrival_radius,
                                                          std::optional<glm::vec3> resume_near)
-    : AiCharacterController(dialogs, std::move(characters)), path_(std::move(path)),
-      arrival_radius_(arrival_radius)
+    : AiCharacterController(context), path_(std::move(path)), arrival_radius_(arrival_radius)
 {
     if (path_.empty())
         throw Error("patrol needs a nonempty route");
@@ -32,6 +30,19 @@ void PatrolAiCharacterController::resume_at(std::size_t target, float wait)
         throw Error("invalid patrol progress at waypoint {}", target);
     current_target_ = target;
     wait_remaining_ = wait;
+}
+
+void PatrolAiCharacterController::depart(std::vector<Waypoint> trip)
+{
+    path_ = std::move(trip);
+    resume_at(wait_remaining_ > 0 ? 0 : 1, wait_remaining_);
+}
+
+void PatrolAiCharacterController::wait_for_trade(float seconds)
+{
+    auto const home = path_.front();
+    path_ = {home, {home.position, seconds}};
+    resume_at(1, seconds);
 }
 
 bool PatrolAiCharacterController::patrolling() const
@@ -84,6 +95,7 @@ CharacterIntent PatrolAiCharacterController::decide_behavior(float delta_seconds
             scale = std::min(scale, glm::length(to_target) / stride);
         intent.move = glm::vec2{direction.x, direction.z} * scale;
         intent.face_movement = true;
+        steer_around(intent, glm::length(to_target));
         intent.gait = target.sprint ? Gait::Sprint : Gait::Walk;
     }
 

@@ -125,6 +125,7 @@ void horizon_test(lc1::Device const &device)
                                 oak.definition.trunk_radius = site.radius();
                                 oak.definition.yaw = site.a * 2.F * std::numbers::pi_v<float>;
                                 oak.definition.scale = site.scale;
+                                oak.definition.species = site.species;
                                 oak.instance.position = {p.x, p.y, p.z};
                                 return true;
                             }),

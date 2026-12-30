@@ -17,6 +17,16 @@ enum class GameAction : std::uint8_t {
     MoveBackward,
     MoveLeft,
     MoveRight,
+    ToggleConstruction,
+    PlaceOrHammer,
+    DeliverMaterial,
+    TakeStoredItem,
+    NextBlueprint,
+    RotateBlueprint,
+    SnapBlueprint,
+    Dismantle,
+    AssignBuilders,
+    NextStoredItem,
     ToggleWalk,
     FreeLook,
     Sprint,
@@ -26,28 +36,36 @@ enum class GameAction : std::uint8_t {
     Jump,
     ToggleDebugFlight,
     Nod,
+    ToggleOutfit,
     SwingWeapon,
-    FillSoil,
+    SecondaryAction,
     SelectSoldiers,
     DeploySoldiers,
     Block,
     CancelCommand,
     ToggleInputDebug,
     Interact,
+    Ride,
     ToggleCameraView,
     CycleLighting,
     IncreaseExposure,
     DecreaseExposure,
     ToggleCameraLock,
     RecenterCamera,
+    AdvanceDialog,
     DialogResponse0,
     DialogResponse1,
     DialogResponse2,
     DialogResponse3,
-    QuickSave,
+    DialogResponse4,
+    ToggleMap,
+    SwitchMapView,
+    RecenterMap,
     ToggleGuide,
+    ToggleJournal,
     ToggleRelations,
     TogglePlayerInfo,
+    ClosePlayerInfo,
     ToggleMenu,
     CommandMode,
     ToggleCommandPanel,
@@ -79,12 +97,15 @@ enum class GameAction : std::uint8_t {
 
 inline constexpr std::size_t game_action_count = static_cast<std::size_t>(GameAction::Count);
 
+inline constexpr std::array dialog_responses{
+    GameAction::DialogResponse0, GameAction::DialogResponse1, GameAction::DialogResponse2,
+    GameAction::DialogResponse3, GameAction::DialogResponse4};
+
 template <typename ActionEnum, typename ContextEnum>
 inline int response_index(BasicInputRouter<ActionEnum, ContextEnum> const &input_router)
 {
-    constexpr std::array actions{GameAction::DialogResponse0, GameAction::DialogResponse1,
-                                 GameAction::DialogResponse2, GameAction::DialogResponse3};
-    for (auto const [index, action] : std::ranges::views::zip(std::views::iota(0), actions)) {
+    for (auto const [index, action] :
+         std::ranges::views::zip(std::views::iota(0), dialog_responses)) {
         if (input_router.pressed(action))
             return index;
     }
@@ -96,13 +117,14 @@ enum class GameInputContext : std::uint8_t {
     Global,
     Gameplay,
     Oblique,
+    Building,
     Command,
     FormationOrders,
     Dialog,
     Service,
+    Map,
     Inventory,
     Menu,
-    Modal,
     TextInput,
     Unfocused,
     Count
@@ -110,8 +132,9 @@ enum class GameInputContext : std::uint8_t {
 using GameInputLayer = InputLayer<GameInputContext>;
 
 struct InputModes {
-    bool focused = true, text = false, modal = false, menu = false, inventory = false;
-    bool dialog = false, service = false, orders = false, command = false, oblique = false;
+    bool focused = true, text = false, menu = false, inventory = false, map = false;
+    bool dialog = false, service = false, orders = false, command = false, oblique = false,
+         building = false;
 };
 
 struct GameInputLayers {

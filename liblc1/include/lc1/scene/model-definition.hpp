@@ -12,6 +12,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace lc1::scene {
@@ -33,6 +34,13 @@ class ModelDefinition {
     std::span<ModelNode const> nodes() const;
     std::span<AnimationClip const> animations() const;
     std::size_t draw_count() const;
+
+    struct MeshVariant {
+        std::vector<bool> visible;
+        std::vector<std::size_t> draws;
+    };
+
+    MeshVariant const &mesh_variant(std::string_view name) const;
     // Returns the first matching node; names need not be unique.
     std::optional<std::size_t> find_node(std::string_view name) const;
     std::optional<std::size_t> find_animation(std::string_view name) const;
@@ -41,6 +49,7 @@ class ModelDefinition {
     std::vector<ModelNode> nodes_;
     std::vector<AnimationClip> animations_;
     std::size_t draw_count_ = 0;
+    std::map<std::string, MeshVariant, std::less<>> variants_;
 };
 
 struct EmbeddedImage {
@@ -57,7 +66,7 @@ struct EmbeddedMaterial {
 };
 
 struct EmbeddedMaterials {
-    std::vector<EmbeddedImage> images;
+    std::vector<std::variant<EmbeddedImage, std::filesystem::path>> images;
     std::vector<EmbeddedMaterial> materials;
     std::vector<std::size_t> mesh_materials;
 };

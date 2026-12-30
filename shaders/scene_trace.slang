@@ -80,7 +80,7 @@ float4 trace_scene(uint64_t address, DdgiGeometry *meshes, uint lights_index,
         mr = projected_texture(material.metallic_roughness_texture,
                                material.metallic_roughness_texture_sampler, mr, p, w);
         if (has_masks)
-            ground_finish(masks, vertex_color, normal, albedo, mr);
+            ground_finish(masks, vertex_color, normal, position.xz, float2(0), saturate(uv.x), albedo, mr);
     }
     float3 base_color = saturate(material.base_color_factor.rgb * vertex_color * albedo.rgb);
     if (has_masks && water_depth > 0) {

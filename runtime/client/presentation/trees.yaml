@@ -1,21 +1,51 @@
-# Standing models in order of cut count. The last model holds until the tree falls.
-standing:
-  - models/vegetation/oak/oak.glb
-  - models/vegetation/oak/oak-cut-01.glb
-  - models/vegetation/oak/oak-cut-02.glb
-  - models/vegetation/oak/oak-cut-03.glb
-falling: models/vegetation/oak/oak-felling.glb
-stump: models/vegetation/oak/oak-stump.glb
-sections:
-  - models/vegetation/oak/oak-pruned-0.glb
-  - models/vegetation/oak/oak-pruned-1.glb
-  - models/vegetation/oak/oak-pruned-2.glb
 animation: Fell
 pivot: Fall pivot
-# Scenery starts with the same uncut model as standing[0].
-full_detail_distance: 16
-forest_lods:
-  - {distance: 48, path: models/vegetation/oak/oak-lod-1.glb}
-  - {distance: 125, path: models/vegetation/oak/oak-lod-2.glb}
-  - {distance: 500, path: models/vegetation/oak/oak-lod-3.glb}
-forest_batch: models/vegetation/oak/oak-lod-4.glb
+standing: [Intact, Cut01, Cut02, Cut03]
+falling: Falling
+stump: Stump
+sections: [Section0, Section1, Section2]
+# The first distance uses the uncut standing model. All species switch to batches together.
+distances: [16, 48, 125, 500]
+species:
+  - - Oak
+    - model: models/vegetation/oak/oak.glb
+      forest_lods:
+        - models/vegetation/oak/oak-lod-1.glb
+        - models/vegetation/oak/oak-lod-2.glb
+        - models/vegetation/oak/oak-lod-3.glb
+      forest_batch: models/vegetation/oak/oak-lod-4.glb
+  - - Birch
+    - model: models/vegetation/birch/birch.glb
+      forest_lods:
+        - models/vegetation/birch/birch-lod-1.glb
+        - models/vegetation/birch/birch-lod-2.glb
+        - models/vegetation/birch/birch-lod-3.glb
+      forest_batch: models/vegetation/birch/birch-lod-4.glb
+  - - Spruce
+    - model: models/vegetation/spruce/spruce.glb
+      forest_lods:
+        - models/vegetation/spruce/spruce-lod-1.glb
+        - models/vegetation/spruce/spruce-lod-2.glb
+        - models/vegetation/spruce/spruce-lod-3.glb
+      forest_batch: models/vegetation/spruce/spruce-lod-4.glb
+  - - Pine
+    - model: models/vegetation/pine/pine.glb
+      forest_lods:
+        - models/vegetation/pine/pine-lod-1.glb
+        - models/vegetation/pine/pine-lod-2.glb
+        - models/vegetation/pine/pine-lod-3.glb
+      forest_batch: models/vegetation/pine/pine-lod-4.glb
+  - - Willow
+    - model: models/vegetation/willow/willow.glb
+      forest_lods:
+        - models/vegetation/willow/willow-lod-1.glb
+        - models/vegetation/willow/willow-lod-2.glb
+        - models/vegetation/willow/willow-lod-3.glb
+      forest_batch: models/vegetation/willow/willow-lod-4.glb
+understory:
+  - [Hazel, models/vegetation/understory/hazel.glb]
+  - [Fern, models/vegetation/understory/fern.glb]
+  - [Juniper, models/vegetation/understory/juniper.glb]
+  - [Sage, models/vegetation/understory/sage.glb]
+  - [Reed, models/vegetation/understory/reed.glb]
+  - [Broom, models/vegetation/understory/broom.glb]

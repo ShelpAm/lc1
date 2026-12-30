@@ -4,6 +4,8 @@
 #include "lc1/game/physics/world-collision.hpp"
 #include "lc1/scene/camera.hpp"
 
+#include <algorithm>
+
 namespace lc1 {
 
 void ThirdPersonCameraController::update(scene::FpsCamera &camera, CharacterPose const &player,
@@ -12,7 +14,7 @@ void ThirdPersonCameraController::update(scene::FpsCamera &camera, CharacterPose
                                          Terrain const *terrain) const
 {
     auto const target = player.position() + glm::vec3{0, player.body.height * 0.5F, 0};
-    auto const offset = -player.look_direction() * 10.F;
+    auto const offset = -player.look_direction() * std::max(10.F, 1.6F * player.body.height);
     auto const fraction = player.debug_flying
                               ? 1.0F
                               : WorldCollision{continent, trees, ores, terrain}.camera_fraction(

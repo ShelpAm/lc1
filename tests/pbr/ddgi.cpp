@@ -138,15 +138,17 @@ void ddgi_surface_test(lc1::Device const &device)
     capture(device, renderer, frame, camera, scene, extent);
 
     // Give only the test slot transfer access. The normal passes update its descriptors.
-    std::array slots{&frame.shadow.visibility, &frame.scene_surface, &frame.ddgi_resolved};
+    std::array slots{&frame.attachments->shadow_visibility, &frame.attachments->scene_surface,
+                     &frame.ddgi_resolved};
     for (auto *slot : slots) {
         auto const format = slot->value().format();
         auto const size = slot->value().extent();
         slot->emplace(device, format, size, 1, vk::SampleCountFlagBits::e1,
                       vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled |
                           vk::ImageUsageFlagBits::eTransferSrc |
-                          (slot == &frame.shadow.visibility ? vk::ImageUsageFlagBits::eStorage
-                                                            : vk::ImageUsageFlags{}),
+                          (slot == &frame.attachments->shadow_visibility
+                               ? vk::ImageUsageFlagBits::eStorage
+                               : vk::ImageUsageFlags{}),
                       vk::ImageAspectFlagBits::eColor);
     }
     auto const half = frame.ddgi_resolved->extent();

@@ -1,9 +1,149 @@
 greeting:
-  text: 你好，{talker_name}。什么风把你吹来了？
+  text: 你也闻到了？
   choices:
-    chat: 这儿最近怎么样？
-    goodbye: 再见。
+    bread: 刚出炉的面包？
+    smoke: 有点焦。
+    bye: 我鼻子堵了。
+burnt:
+  text: 再早一会儿是。现在嘛……
+  choices:
+    laugh: 那就挑中间吃。
+crust:
+  text: 我娘管这叫火候正好。刮一刮，底下还能吃。
+  choices:
+    teeth: 得有副好牙。
+boots:
+  text: 你走路怎么一脚轻一脚重的？
+  choices:
+    stone: 鞋里进石子了。
+    listen: 你听得这么细？
+    leave: 赶路要紧。
+trick:
+  text: 我爹教我把石子倒进另一只鞋。
+  choices:
+    why: 那有什么用？
+    laugh: 让这只脚歇歇？
+point:
+  text: 没用。我一生气，就肯停下来脱鞋了。
+  choices:
+    bye: 行，我也歇会儿。
+footsteps:
+  text: 小时候我趴门边听。爹回来我就装睡，娘回来我就喊饿。
+  choices:
+    wise: 你倒会挑人。
+count:
+  text: 十七，十八……哎，你刚才听到我数到几了？
+  choices:
+    right: 十八。
+    wrong: 三十二。
+    sorry: 坏了，我打岔了。
+again:
+  text: 十八。好。十九，二十……
+  choices:
+    bye: 二十一。
+cheat:
+  text: 好哇，白送我十四个。你替我干活去？
+  choices:
+    caught: 你这不记得挺清楚吗？
+home:
+  text: 在外头跑久了，最想家里哪样东西？
+  choices:
+    bed: 自己的床。
+    food: 锅底那层脆的。
+    none: 没什么好想的。
+bed:
+  text: 我倒想念那床的响声。一翻身，隔壁就知道我没睡。
+  choices:
+    leave: 今晚睡个好觉。
+pot:
+  text: 我家得抢。等饭盛到我碗里，锅底都叫哥哥刮干净了。
+  choices:
+    bye: 下回守在灶边。
+quiet:
+  text: 嗯。那就说点别的。
+  choices:
+    news: 路上有消息吗？
+    leave: 改天吧。
+hurry:
+  text: 有话边走边说吧，我赶时间。
+  choices:
+    leave: 那你先走。
+    road: 就一句。路上有事吗？
+letter:
+  text: 写信开头，除了“见字如面”，还能写什么？
+  choices:
+    who: 写给谁的？
+    direct: 你想说什么，就写什么。
+brother:
+  text: 我弟。上回吵完架，三年没说过话了。
+  choices:
+    food: 就写，家里腌的菜开坛了。
+    sorry: 先说声对不住吧。
+pickles:
+  text: 他还真馋这口。成，我给他留半坛。
+  choices:
+    bye: 那就快写。
+ink:
+  text: “你还生我的气吗？”……行，就这句。
+  choices:
+    bye: 嗯，就这句。
+road:
+  text: 找人，还是问路？
+  choices:
+    word: 想打听一下路上的事。
+    pass: 走累了，歇歇脚。
 news:
-  text: 今天挺太平的。一路顺风。
+  text: 我只说我知道的。
   choices:
-    goodbye: 你也保重。
+    bye: 谢了。
+hurt:
+  text: 嘶……轻点，碰着我的伤了。
+  choices:
+    sorry: 抱歉。伤得重吗？
+    leave: 我让开。
+sore:
+  text: 让我一个人缓缓吧。
+  choices:
+    bye: 好。
+blood:
+  text: 你身上有血。是你的？
+  choices:
+    mine: 嗯，还能走。
+    leave: 别问了。
+limp:
+  text: 那也慢点。我替你看着都疼。
+  choices:
+    bye: 知道了，多谢。
+village:
+  text: 去南田？从长风城南门出去，顺着大路一直往南。
+  choices:
+    where: 到了哪儿能住店？
+    work: 想雇人，去哪儿找？
+    bye: 我认得路。
+inn:
+  text: 过了粮摊往东找露西。楼上就一张床，傍晚还有人惦记。
+  choices:
+    who: 谁啊？
+    bye: 那我得快点。
+alo:
+  text: 艾洛。他说只住一晚。我头回听他这么说，还是上个月。
+  choices:
+    bye: 听着像个好地方。
+hire:
+  text: 去酒馆。窗边等活的那两位，得分开谈价。
+  choices:
+    bye: 我去看看。
+courier:
+  text: 借过！露西还等着我回话呢。
+  choices:
+    word: 什么消息这么急？
+    leave: 你先过。
+report:
+  text: 我在粮摊听到的就这些。
+  choices:
+    bye: 快去吧。
+rest:
+  text: 都伤成这样了，还赶路？在这儿歇歇吧。
+  choices:
+    stay: 借我靠一会儿就好。
+    road: 得走。前头有什么消息吗？

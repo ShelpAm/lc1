@@ -4,48 +4,51 @@ nodes:
   - id: greeting
     speaker: Target
     respondent: Talker
-    choices:
-      - id: invite
-        condition: CanRecruit
-        action: None
-        recruiter: Talker
-        npc_priority: 0
-        next: offer
-      - id: goodbye
-        condition: Always
-        action: None
-        recruiter: Talker
-        npc_priority: 0
-        next: end
+    choices: &greeting_choices
+      - {id: invite, condition: CanRecruit, action: None, recruiter: Talker, npc_priority: 0, next: offer}
+      - {id: goodbye, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: pack
+    speaker: Target
+    respondent: Talker
+    choices: *greeting_choices
+  - id: ron
+    speaker: Target
+    respondent: Talker
+    choices: *greeting_choices
+  - id: herman
+    speaker: Target
+    respondent: Talker
+    choices: *greeting_choices
+  - id: claire
+    speaker: Target
+    respondent: Talker
+    choices: *greeting_choices
   - id: offer
     speaker: Target
     respondent: Talker
     choices:
-      - id: recruit
-        condition: CanRecruit
-        action: Recruit
-        recruiter: Talker
-        npc_priority: 10
-        next: joined
-      - id: back
-        condition: Always
-        action: None
-        recruiter: Talker
-        npc_priority: -1
-        next: greeting
-      - id: goodbye
-        condition: Always
-        action: None
-        recruiter: Talker
-        npc_priority: 0
-        next: end
+      - {id: recruit, condition: CanRecruit, action: Recruit, recruiter: Talker, npc_priority: 10, next: joined}
+      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: -1, next: greeting}
+      - {id: goodbye, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
   - id: joined
     speaker: Target
     respondent: Talker
+    choices: &joined_choices
+      - {id: goodbye, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: captive
+    speaker: Target
+    respondent: Talker
     choices:
-      - id: goodbye
-        condition: Always
-        action: None
-        recruiter: Talker
-        npc_priority: 0
-        next: end
+      - {id: invite, condition: CanRecruit, action: None, recruiter: Talker, npc_priority: 0, next: release}
+      - {id: goodbye, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: release
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: recruit, condition: CanRecruit, action: Recruit, recruiter: Talker, npc_priority: 10, next: free}
+      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: -1, next: captive}
+      - {id: goodbye, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: free
+    speaker: Target
+    respondent: Talker
+    choices: *joined_choices

@@ -39,10 +39,6 @@ void check(FT_Error error, std::string_view action, std::filesystem::path const 
     throw Error("{} {}: {}", action, ttf.string(), message != nullptr ? message : "FreeType error");
 }
 
-// Blank texels around every glyph keep linear filtering from pulling a
-// neighbour's coverage across the edge of a quad.
-constexpr std::uint32_t padding = 1;
-
 // Pair kerning is looked up for every ordered pair of rasterized glyphs, so that pass is
 // quadratic. A few hundred glyphs are instant; a large CJK set would spend minutes on pairs
 // that almost never kern, while the pairs that do matter are the Latin ones a shaper would
@@ -129,7 +125,7 @@ GlyphAtlas::GlyphAtlas(std::filesystem::path const &ttf, GlyphAtlasOptions optio
     // atlas width aims for a roughly square bitmap. Deterministic for a face and
     // a codepoint set.
     std::uint32_t const width =
-        std::max({64U, std::bit_ceil(static_cast<std::uint32_t>(std::sqrt(area))), widest});
+        std::bit_ceil(std::max({64U, static_cast<std::uint32_t>(std::sqrt(area)), widest}));
     std::uint32_t cursor_x = 0;
     std::uint32_t cursor_y = 0;
     std::uint32_t shelf_height = 0;

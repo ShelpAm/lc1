@@ -1,35 +1,45 @@
 hello:
-  text: "Come in and warm up. Only one bed upstairs, so ask early."
-  choices:
-    food: "What’s cooking?"
-    room: "About the room…"
-    news: "Any news?"
-    bye: "Farewell."
+  text: Hungry? Take a seat. Sleepy? Ask me first. Just the one bed upstairs.
+  choices: &hello_choices
+    food: Anything left to eat?
+    room: About the bed upstairs…
+    news: What's the talk around here?
+    bye: I'm waiting for someone.
+needle:
+  text: Check the bench before you sit. Alo keeps leaving needles about.
+  choices: *hello_choices
 food:
-  text: "I buy grain from Rosa at noon. One sack makes two meals."
+  text: I buy grain from Rosa at noon. Two meals to a sack. Once they're gone, that's it.
   choices:
-    meal: "Pack me a meal."
-    treat: "A meal for Alo, on me."
-    back: "One more thing."
+    meal: Wrap one up for me.
+    treat: One for Alo, on me.
+    sacks: What happens to the empty sacks?
+    back: Give me a minute.
+sacks:
+  text: I leave them by the window. Alo grumbles about them, then won't let me move them.
+  choices:
+    treat: Send him a meal on my tab.
+    back: I see. What else is there?
 room:
-  text: "Stairs to the north. Check out by eight. No refund for leaving early."
+  text: Two coins till eight in the morning. No refund if you leave early. Stairs to the north.
   choices:
-    rent: "Reserve the bed."
-    checkout: "Check out."
-    back: "One more thing."
+    rent: I'll take the bed.
+    checkout: I'm checking out.
+    back: Let me think.
 news:
-  text: "Alo asked for scissors last night. I expected bandages. He pulled out blue twine."
+  text: I get my road news from whoever makes it through the door.
   choices:
-    job: "Anyone need a hand?"
-    hire: "I need hired swords."
-    back: "One more thing."
+    job: Anyone paying for help?
+    hire: I'm looking to hire.
+    back: Let's talk food and lodging.
 job:
-  text: "Rosa needs grain. Sell her a sack, or ask Alo about the road to the bay."
+  text: Let me check the ledger.
   choices:
-    back: "One more thing."
-    bye: "Farewell."
+    reward: Can we collect our bounty?
+    back: Any other news?
+    bye: I'll look into it.
 hire:
-  text: "Herman and Claire wait by the windows for work. If they’re still here, ask their terms."
+  text: Try the window. Herman picks his jobs, Claire picks her captains. Ask them their rates.
   choices:
-    back: "One more thing."
-    bye: "Farewell."
+    back: Anything else going on?
+    bye: I'll talk to them.

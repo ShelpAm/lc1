@@ -58,6 +58,14 @@ void hierarchy_and_instances()
     check(first.node_world_matrix(2) == first.world_transform * matrices[2] &&
               first.node_world_matrix(3) == first.world_transform * matrices[3],
           "single mount queries preserve root-to-child composition and independent roots");
+    first.set_local_transform(0,
+                              {.translation = {1, 2, 3},
+                               .rotation = glm::angleAxis(glm::radians(90.F), glm::vec3{0, 0, 1}),
+                               .scale = {2, -3, 4}});
+    auto const meshes = first.mesh_placements();
+    check(near(glm::vec3{meshes[1].model_matrix[3]}, {17, 2, 3}) &&
+              meshes[1].model_matrix == first.node_world_matrix(1),
+          "a reflected non-uniform scale acts before rotation and leaves translation unchanged");
     rejects([&] { first.node_world_matrix(4); });
     first.visible = false;
     first.reset_pose();

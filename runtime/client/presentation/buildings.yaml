@@ -32,3 +32,22 @@ models:
   pavilion: models/buildings/village/pavilion.glb
   mill: models/buildings/village/mill.glb
   waterwheel: models/buildings/village/waterwheel.glb
+  curtain_wall: models/buildings/village/curtain_wall.glb
+  merlon: models/buildings/village/merlon.glb
+  wall_tower: models/buildings/village/wall_tower.glb
+  gate_arch: models/buildings/village/gate_arch.glb
+  field_gate: models/buildings/village/field_gate.glb
+  portcullis: models/buildings/village/portcullis.glb
+  watch_post: models/buildings/village/watch_post.glb
+  beacon: models/buildings/village/beacon.glb
+  barricade: models/buildings/village/barricade.glb
+  ditch: models/buildings/village/ditch.glb
+  wall_stairs: models/buildings/village/wall_stairs.glb
+  bell_frame: models/buildings/village/bell_frame.glb
+  bronze_bell: models/buildings/village/bronze_bell.glb
+  barracks: models/buildings/village/barracks.glb
+  stable: models/buildings/village/stable.glb
+  training_ground: models/buildings/village/training_ground.glb
+  armory: models/buildings/village/armory.glb
+  granary: models/buildings/village/granary.glb
+  keep: models/buildings/village/keep.glb

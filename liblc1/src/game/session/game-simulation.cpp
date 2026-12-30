@@ -11,17 +11,16 @@
 namespace lc1 {
 GameSimulation::GameSimulation(Save const &save, std::filesystem::path const &dialog_catalog,
                                std::filesystem::path const &server_root,
-                               SimulationSettings settings)
+                               SimulationSettings settings, std::function<void()> on_change)
     : clock_(settings.world), world_(save, dialog_catalog, server_root, {}, settings),
       time_rate_(clock_.time_scale),
       snapshot_(std::make_shared<WorldSnapshot const>(world_.initial_snapshot(time_rate_))),
-      previous_snapshot_(snapshot_)
+      on_change_(std::move(on_change))
 {
     for (auto const &[id, _] : world_.players())
         inputs_.emplace(id, PlayerInput{});
     next_tick_ = std::chrono::steady_clock::now() +
                  std::chrono::duration<double>{1.0 / (clock_.tick_rate * time_rate_)};
-    presentation_end_ = next_tick_;
     thread_ = std::jthread([this](std::stop_token stop) { run(stop); });
     spdlog::info("[simulation] started tick_rate={} players={}", clock_.tick_rate,
                  world_.players().size());
@@ -38,10 +37,17 @@ void GameSimulation::set_time_rate(float rate)
             return now + (std::max(end, now) - now) * (static_cast<double>(time_rate_) / rate);
         };
         next_tick_ = rescale(next_tick_);
-        presentation_end_ = rescale(presentation_end_);
         time_rate_ = rate;
     }
     wake_.notify_one();
+    if (on_change_)
+        on_change_();
+}
+
+float GameSimulation::time_rate() const
+{
+    std::scoped_lock lock{mutex_};
+    return time_rate_;
 }
 
 void GameSimulation::edit_terrain(TerrainEdit edit)
@@ -65,11 +71,16 @@ GameSimulation::Connection::Connection(GameSimulation &simulation, PlayerId id)
 {
 }
 
+std::uint64_t GameSimulation::Connection::send(CharacterId character, ClientInput input) const
+{
+    return simulation_->submit(id_, character, std::move(input)).sequence;
+}
+
 InputStamp GameSimulation::Connection::submit(PlayerControls input,
                                               std::optional<EquipmentRequest> equipment,
                                               std::optional<DropRequest> drop) const
 {
-    return simulation_->submit(id_, std::move(input), equipment, drop);
+    return simulation_->submit(id_, std::nullopt, {std::move(input), equipment, drop});
 }
 
 void GameSimulation::Connection::transfer_control(CharacterId target) const
@@ -83,7 +94,6 @@ void GameSimulation::transfer_control(PlayerId id, CharacterId target)
     if (failure_)
         std::rethrow_exception(failure_);
     transfer_requests_.insert_or_assign(id, target);
-    inputs_.at(id).pending = PlayerControls{};
 }
 
 PlayerId GameSimulation::Connection::player_id() const
@@ -93,56 +103,34 @@ PlayerId GameSimulation::Connection::player_id() const
 
 GameSimulation::Connection GameSimulation::connect(PlayerId id)
 {
-    // Player IDs are fixed; control transfers change only their character bindings.
+    std::scoped_lock lock{mutex_};
     if (!inputs_.contains(id))
         throw Error("unknown player {}", id.value);
     return Connection{*this, id};
 }
 
-InputStamp GameSimulation::submit(PlayerId id, PlayerControls input,
-                                  std::optional<EquipmentRequest> equipment,
-                                  std::optional<DropRequest> drop)
+InputStamp GameSimulation::submit(PlayerId id, std::optional<CharacterId> character,
+                                  ClientInput input)
 {
     std::scoped_lock lock{mutex_};
     if (failure_)
         std::rethrow_exception(failure_);
+    auto const player = snapshot_->players.find(id);
+    if (player == snapshot_->players.end())
+        throw Error("select a character before sending input");
+    auto const source = character.value_or(player->second.character_id);
     auto &slot = inputs_.at(id);
-    // Several render frames may arrive before the next tick. Keep the newest held state,
-    // accumulate mouse motion, and retain edges across a subsequent release/UI-gated frame.
-    if (slot.pending) {
-        auto const &previous = *slot.pending;
-        input.toggle_debug_flight ^= previous.toggle_debug_flight;
-        input.toggle_prone ^= previous.toggle_prone;
-        input.jump |= previous.jump;
-        if (!input.cancel_attack) {
-            input.swing_weapon |= previous.swing_weapon;
-            input.fill_soil |= previous.fill_soil;
-            input.release_attack |= previous.release_attack;
-        }
-        input.nod |= previous.nod;
-        input.interact |= previous.interact;
-        input.formation_orders.insert(input.formation_orders.begin(),
-                                      previous.formation_orders.begin(),
-                                      previous.formation_orders.end());
-        if (!input.social)
-            input.social = previous.social;
-        if (!input.proportions)
-            input.proportions = previous.proportions;
-        if (input.response_index < 0)
-            input.response_index = previous.response_index;
-        if (!input.view.view_changed) {
-            input.view.look_delta += previous.view.look_delta;
-            input.view.view_changed = previous.view.view_changed;
-            input.view.restored_first_person_angles = previous.view.restored_first_person_angles;
-        }
-    }
-    if (equipment)
-        equipment_requests_.emplace(id, *equipment);
-    if (drop)
-        drop_requests_.emplace(id, *drop);
-    slot.pending = std::move(input);
-    slot.pending_stamp = {.sequence = ++slot.sequence, .tick = tick_ + 1};
-    return slot.pending_stamp;
+    if (slot.pending && slot.pending->character == source)
+        input.controls.merge_previous(slot.pending->controls);
+    else
+        slot.pending.emplace(PendingInput{source});
+    auto &pending = *slot.pending;
+    pending.controls = std::move(input.controls);
+    if (input.equipment)
+        pending.equipment.push_back(*input.equipment);
+    if (input.drop)
+        pending.drops.push_back(*input.drop);
+    return {.sequence = ++slot.sequence, .tick = tick_ + 1};
 }
 
 std::shared_ptr<WorldSnapshot const> GameSimulation::snapshot() const
@@ -153,28 +141,20 @@ std::shared_ptr<WorldSnapshot const> GameSimulation::snapshot() const
     return snapshot_;
 }
 
-WorldSnapshot GameSimulation::presentation_snapshot() const
+GameSimulation::Connection GameSimulation::connect()
 {
-    std::shared_ptr<WorldSnapshot const> previous;
-    std::shared_ptr<WorldSnapshot const> current;
-    float alpha;
-    float rate;
-    {
-        std::lock_guard lock{mutex_};
-        if (failure_)
-            std::rethrow_exception(failure_);
-        previous = previous_snapshot_;
-        rate = time_rate_;
-        current = snapshot_;
-        std::chrono::duration<double> const remaining =
-            presentation_end_ - std::chrono::steady_clock::now();
-        alpha = static_cast<float>(
-            std::clamp(1.0 - remaining.count() * clock_.tick_rate * time_rate_, 0.0, 1.0));
-    }
-    auto frame = interpolate_world(*previous, *current, alpha);
-    // A rate change applies to the pending interval, even before the next tick.
-    frame.time_rate = rate;
-    return frame;
+    std::scoped_lock lock{mutex_};
+    while (inputs_.contains(PlayerId{next_player_}))
+        ++next_player_;
+    PlayerId id{next_player_++};
+    inputs_.try_emplace(id);
+    return Connection{*this, id};
+}
+
+void GameSimulation::Connection::disconnect() const
+{
+    std::scoped_lock lock{simulation_->mutex_};
+    simulation_->departures_.push_back(id_);
 }
 
 std::future<SerializedWorld> GameSimulation::save_data()
@@ -202,11 +182,13 @@ void GameSimulation::run(std::stop_token stop)
 {
     std::vector<std::promise<SerializedWorld>> requests;
     try {
+        std::vector<std::pair<PlayerId, PendingInput>> batch;
         std::map<PlayerId, PlayerControls> controls;
         std::multimap<PlayerId, EquipmentRequest> equipment;
         std::multimap<PlayerId, DropRequest> drops;
         std::vector<TerrainEdit> edits;
         std::map<PlayerId, CharacterId> transfers;
+        std::vector<PlayerId> departures;
         std::optional<Deadline> last_warning;
         double calendar_origin = world_.local_hour();
         while (!stop.stop_requested()) {
@@ -222,25 +204,43 @@ void GameSimulation::run(std::stop_token stop)
                     break;
                 tick = ++tick_;
                 rate = time_rate_;
-                controls.clear();
+                batch.clear();
+                departures.clear();
+                departures.swap(departures_);
+                for (auto id : departures) {
+                    inputs_.erase(id);
+                    transfer_requests_.erase(id);
+                }
                 for (auto &[id, slot] : inputs_) {
                     if (slot.pending) {
-                        controls.emplace(id, std::move(*slot.pending));
-                        slot.applied = slot.pending_stamp;
+                        batch.emplace_back(id, std::move(*slot.pending));
+                        slot.applied = {.sequence = slot.sequence, .tick = tick};
                         slot.pending.reset();
                     }
                 }
                 requests.swap(save_requests_);
                 edits.clear();
                 edits.swap(terrain_edits_);
-                equipment.swap(equipment_requests_);
-                drops.swap(drop_requests_);
                 transfers.clear();
                 transfers.swap(transfer_requests_);
             }
             Deadline const started = std::chrono::steady_clock::now();
+            for (auto id : departures)
+                world_.release_control(id);
             for (auto const &[id, target] : transfers)
                 world_.transfer_control(id, target);
+            // Acknowledge every consumed sequence, but apply only the input sampled
+            // for the binding that survived this tick's transfers.
+            controls.clear();
+            for (auto &[id, input] : batch) {
+                if (world_.player(id).id() != input.character)
+                    continue;
+                controls.emplace(id, std::move(input.controls));
+                for (auto const &request : input.equipment)
+                    equipment.emplace(id, request);
+                for (auto const &request : input.drops)
+                    drops.emplace(id, request);
+            }
             for (auto const &edit : edits)
                 world_.edit_terrain(edit);
             auto const seconds = double(tick) / clock_.tick_rate;
@@ -256,10 +256,13 @@ void GameSimulation::run(std::stop_token stop)
             Deadline const captured = std::chrono::steady_clock::now();
             state.tick = tick;
             state.simulation_seconds = seconds;
-            for (auto const &[id, slot] : inputs_) {
-                auto &player = state.players.at(id);
-                player.input_sequence = slot.applied.sequence;
-                player.input_tick = slot.applied.tick;
+            {
+                std::scoped_lock lock{mutex_};
+                for (auto &[id, player] : state.players) {
+                    auto const &applied = inputs_.at(id).applied;
+                    player.input_sequence = applied.sequence;
+                    player.input_tick = applied.tick;
+                }
             }
             auto published = std::make_shared<WorldSnapshot const>(std::move(state));
             Deadline deadline;
@@ -267,16 +270,15 @@ void GameSimulation::run(std::stop_token stop)
             std::chrono::duration<double> interval;
             {
                 std::lock_guard lock{mutex_};
-                retired = std::move(previous_snapshot_);
-                previous_snapshot_ = std::move(snapshot_);
+                retired = std::move(snapshot_);
                 snapshot_ = std::move(published);
                 // Advance from the planned deadline, never from completion time.
                 interval = std::chrono::duration<double>{1.0 / (clock_.tick_rate * time_rate_)};
                 next_tick_ += interval;
-                // The renderer cannot start blending until both snapshots are available.
-                presentation_end_ = std::chrono::steady_clock::now() + interval;
                 deadline = next_tick_;
             }
+            if (on_change_)
+                on_change_();
             // Destruction may release an entire roster. Never hold up a reader
             // or stamp new input behind it.
             retired.reset();
@@ -315,6 +317,8 @@ void GameSimulation::run(std::stop_token stop)
         for (auto &request : save_requests_)
             request.set_exception(failure);
         save_requests_.clear();
+        if (on_change_)
+            on_change_();
     }
 }
 } // namespace lc1

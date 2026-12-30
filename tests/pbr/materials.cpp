@@ -5,6 +5,7 @@
 #include "lc1/scene/lights/sphere-light.hpp"
 #include "lc1/scene/lights/spot-light.hpp"
 #include "lc1/tangent-space.hpp"
+#include "lc1/vk/resources/gpu-font.hpp"
 #include "tests.hpp"
 #include <algorithm>
 #include <array>
@@ -28,6 +29,74 @@ lc1::scene::GpuModel make_test_plane(lc1::Device const &device)
                                              std::span<std::uint32_t const>{indices}}};
 }
 } // namespace
+
+void world_text_test(lc1::Device const &device)
+{
+    lc1::GpuFont font{
+        device, lc1::text::GlyphAtlas{"runtime/client/assets/fonts/SourceHanSansCN-Regular.otf",
+                                      {.codepoints = U"粮铺1一"}}};
+    auto mesh = make_test_plane(device);
+    lc1::MaterialInfo material;
+    lc1::scene::Scene scene;
+    auto *board = scene.add_model({.asset = &mesh, .material = &material});
+    for (auto samples : {vk::SampleCountFlagBits::e1, vk::SampleCountFlagBits::e4}) {
+        lc1::Renderer renderer{device, {vk::Format::eR8G8B8A8Unorm}, samples};
+        auto frame = renderer.make_frame_resources(1);
+        lc1::scene::FpsCamera camera;
+        camera.set_zfar(128000);
+        // A nearby sign far from the world origin. Move only its dark backing,
+        // so the visible lettering must be identical down to the antialiased edges.
+        constexpr glm::vec3 center{-5774, 1.4F, -12425.5F};
+        camera.set_position(center + glm::vec3{.65F, .22F, 3.25F});
+        camera.look_at(center);
+        lc1::TextFrameInput text{.font = &font,
+                                 .world = {{.text = "粮铺", .center = center, .line_height = .3F}},
+                                 .screen = {}};
+        auto render = [&] {
+            return capture(device, renderer, frame, camera, scene, {192, 128}, {},
+                           vk::Format::eR8G8B8A8Unorm, text);
+        };
+        auto move_board = [&](float z) {
+            board->state.world_transform =
+                glm::translate(glm::mat4{1}, center + glm::vec3{0, 0, z});
+        };
+        move_board(-.5F);
+        auto const reference = render();
+        check(std::ranges::any_of(reference.hdr, [](auto pixel) { return pixel.r > 0; }),
+              "the lettering is visible against the unlit board");
+        move_board(-.011F);
+        check(render().hdr == reference.hdr,
+              "a backing 11 mm behind the lettering hides no strokes");
+        move_board(.011F);
+        check(std::ranges::all_of(render().hdr, [](auto pixel) { return pixel.r == 0; }),
+              "a surface in front of the lettering occludes it");
+
+        // Pan across one pixel. At 90 degrees and 4 m, 128 pixels span 8 m.
+        // Thin strokes should retain most of their ink at every subpixel position.
+        constexpr float pixel_size = 8.F / 128.F;
+        board->state.world_transform = glm::translate(glm::mat4{1}, glm::vec3{0, 0, -.5F});
+        camera.set_fov_y(90);
+        for (bool vertical : {false, true}) {
+            text.world.front() = {.text = vertical ? "一" : "111",
+                                  .center = {0, .5F, 0},
+                                  .line_height = font.atlas().line_height_for_em(9 * pixel_size)};
+            float low = std::numeric_limits<float>::max(), high = 0;
+            for (int i = 0; i < 16; ++i) {
+                float const offset = i * pixel_size / 16;
+                auto const target = vertical ? glm::vec3{0, offset, 0} : glm::vec3{offset, 0, 0};
+                camera.set_position(target + glm::vec3{0, 0, 4});
+                camera.look_at(target);
+                float ink = 0;
+                for (auto color : render().hdr)
+                    ink += color.r;
+                low = std::min(low, ink);
+                high = std::max(high, ink);
+            }
+            check(low > .75F * high,
+                  "subpixel motion preserves at least three quarters of the ink");
+        }
+    }
+}
 
 void cluster_test(lc1::Device const &device)
 {

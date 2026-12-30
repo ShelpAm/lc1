@@ -133,23 +133,26 @@ void add_starter_buildings(ContinentData &data, bool stairs)
     patch({-36, -134}, {-31, -18}, ContinentSurface::Road);
     patch({31, -121}, {36, -21}, ContinentSurface::Road);
     patch({-53, -123}, {50, -118}, ContinentSurface::Road);
-    block({-72, 0, -4}, {-6, 8, 0}, ContinentSurface::Stone);
-    block({6, 0, -4}, {72, 8, 0}, ContinentSurface::Stone);
-    block({-6, 6, -4}, {6, 12, 0}, ContinentSurface::Stone);
-    block({-72, 0, -184}, {54, 8, -180}, ContinentSurface::Stone);
-    block({-72, 0, -180}, {-68, 8, -4}, ContinentSurface::Stone);
-    block({68, 0, -98}, {72, 8, -4}, ContinentSurface::Stone);
-    block({50, 0, -98}, {68, 8, -94}, ContinentSurface::Stone);
-    block({50, 0, -180}, {54, 8, -98}, ContinentSurface::Stone);
+    // The local +Z face carries the merlons, leaving the inner wall walk clear.
+    auto wall = [&](glm::vec2 min, glm::vec2 max, unsigned turns) {
+        data.city_walls.push_back({LocationId{1}, {min, max}, turns});
+    };
+    wall({-62, -4}, {-19, 0}, 0);
+    wall({19, -4}, {62, 0}, 0);
+    wall({-62, -184}, {44, -180}, 2);
+    wall({-72, -174}, {-68, -88}, 3);
+    wall({-72, -78}, {-68, -10}, 3);
+    wall({68, -88}, {72, -10}, 1);
+    wall({50, -98}, {62, -94}, 2);
+    wall({50, -174}, {54, -98}, 1);
+    data.defenses.push_back({BuildKind::Gate, 0, -2, 0, 1});
     for (auto const p : {glm::vec2{-67, -5}, glm::vec2{67, -5}, glm::vec2{67, -93},
-                         glm::vec2{49, -179}, glm::vec2{-67, -179}, glm::vec2{-67, -83}}) {
-        block({p.x - 5, 0, p.y - 5}, {p.x + 5, 13, p.y + 5}, ContinentSurface::Stone, true, false,
-              BlockShape::CylinderY);
-        block({p.x - 5.4F, 12, p.y - 5.4F}, {p.x + 5.4F, 13.5F, p.y + 5.4F}, ContinentSurface::Wood,
-              false, false, BlockShape::CylinderY);
-        block({p.x - 5.6F, 13.5F, p.y - 5.6F}, {p.x + 5.6F, 19, p.y + 5.6F}, ContinentSurface::Roof,
-              true, false, BlockShape::GableX);
-    }
+                         glm::vec2{49, -179}, glm::vec2{-67, -179}, glm::vec2{-67, -83}})
+        data.defenses.push_back({BuildKind::ArrowTower, p.x, p.y, 0, 1});
+    // Only the jambs, stone arch and flanking gatehouses are static.
+    for (float x : {-9.F, 6.F})
+        data.blocks.push_back({.min = {x, 0, -4}, .max = {x + 3, 8, 0}, .model = BlockModel::Part});
+    data.blocks.push_back({.min = {-6, 6, -4}, .max = {6, 12, 0}, .model = BlockModel::GateArch});
     for (float x : {-14.0F, 14.0F}) {
         first = data.blocks.size();
         block({x - 5.0F, 0.0F, -8.0F}, {x + 5.0F, 16.0F, 4.0F}, ContinentSurface::Stone);
@@ -166,14 +169,13 @@ void add_starter_buildings(ContinentData &data, bool stairs)
         block({x - 1, 5, 4.02F}, {x + 1, 9, 4.15F}, ContinentSurface::Roof, false);
         finish_building(data, first, {{{x - 5, -8}, {x + 5, 4}}, 0, {"gatehouse", 16, 6}});
     }
+    first = data.blocks.size();
     block({-9, 12, -5}, {9, 15, 1}, ContinentSurface::Roof, true, false, BlockShape::GableX);
     block({-6, 6, -4.25F}, {6, 6.6F, 0.25F}, ContinentSurface::Wood, false);
     for (float x : {-4.F, -2.F, 0.F, 2.F, 4.F})
         block({x - 0.55F, 8, -0.1F}, {x + 0.55F, 10.8F, 0.12F}, ContinentSurface::Window, false);
-    for (float x = -60.F; x <= 60.F; x += 5.F) {
-        if (std::abs(x) >= 22.0F)
-            block({x - 1.2F, 8.F, -4.F}, {x + 1.2F, 9.5F, 0.F}, ContinentSurface::Stone);
-    }
+    for (auto &part : std::span{data.blocks}.subspan(first))
+        part.model = BlockModel::Part;
 
     // Frontages follow the two lanes, with gaps for cross streets and shared courts.
     struct Lot {
@@ -706,8 +708,7 @@ void add_regional_settlements(ContinentData &data)
 {
     using enum ContinentSurface;
     for (auto const &place : data.locations) {
-        if (place.type != LocationType::Camp && place.type != LocationType::Port &&
-            place.type != LocationType::Fortress && place.type != LocationType::Village)
+        if (place.type == LocationType::City || place.type == LocationType::Wilderness)
             continue;
         if (place.id == LocationId{2})
             continue; // Southfield has its own smithy, inn and market.
@@ -724,11 +725,8 @@ void add_regional_settlements(ContinentData &data)
         auto patch = [&](glm::vec2 a, glm::vec2 b, ContinentSurface surface) {
             data.patches.push_back({{a + origin, b + origin}, surface});
         };
-        patch({-3, -13}, {3, port ? 33.F : 21.F}, Road);
-        patch({-16, -3}, {17, 5}, Road);
-        patch({-9, -10}, {9, -6}, Road);
-        // The open central court connects both doors, the exchange and the work yards.
-        auto dwelling = [&](float x, float z, float width, float length, float height) {
+        auto dwelling = [&](float x, float z, float width, float length, float height,
+                            std::string model = {}) {
             auto first = data.blocks.size();
             float const left = x - width / 2, right = x + width / 2;
             if (camp) {
@@ -762,8 +760,84 @@ void add_regional_settlements(ContinentData &data)
             finish_building(data, first,
                             {{origin + glm::vec2{left, z - length}, origin + glm::vec2{right, z}},
                              0,
-                             {key, height, camp ? 0.F : width * (timber ? .64F : .4F)}});
+                             {model.empty() ? key : std::move(model), height,
+                              camp ? 0.F : width * (timber ? .64F : .4F)}});
         };
+        // Small roadside lots face an open forecourt. Their entrance is off the carriageway.
+        switch (place.type) {
+        case LocationType::Station:
+            dwelling(-2, -2, 10, 7, 4, "inn");
+            for (float x : {4.F, 7.F})
+                block({x, 0, 2}, {x + .3F, 1.4F, 2.3F}, Wood);
+            block({4, 1.1F, 2}, {7, 1.35F, 2.3F}, Wood);
+            continue;
+        case LocationType::Farm:
+        case LocationType::Mill:
+            if (place.type == LocationType::Mill)
+                dwelling(-3, -2, 9, 7, 7, "mill");
+            else
+                dwelling(-3, -2, 9, 7, 3, "cottage");
+            for (int i = 0; i < 5; ++i) {
+                float const z = 2.F + i * 1.4F;
+                block({-8, 0, z}, {7, .55F, z + .8F}, i % 2 ? Foliage : Canvas, false);
+            }
+            continue;
+        case LocationType::Pasture:
+            dwelling(-4, -2, 8, 6, 3.8F, "homestead");
+            for (float z : {2.F, 8.F}) {
+                for (float x : {-8.F, -4.F, 0.F, 4.F, 8.F})
+                    block({x, 0, z}, {x + .2F, 1.25F, z + .2F}, Wood);
+                for (float y : {.4F, .95F})
+                    block({-8, y, z}, {8, y + .16F, z + .16F}, Wood);
+            }
+            continue;
+        case LocationType::Watchtower:
+            dwelling(0, -2, 6, 6, 10, "watchtower");
+            continue;
+        case LocationType::Ruins:
+            block({-8, 0, -7}, {5, 1.7F, -6}, Stone);
+            block({-8, 0, -6}, {-7, 3.2F, 1}, Stone);
+            for (float x : {-6.F, 5.F})
+                block({x, 0, 4}, {x + 1, x < 0 ? 4.F : 2.F, 5}, Stone, true, BlockShape::CylinderY);
+            continue;
+        case LocationType::Quarry:
+            for (int row = 0; row < 3; ++row)
+                for (int i = 0; i < 5 - row; ++i) {
+                    float const x = -8.F + 3.F * i;
+                    block({x, 0, -8.F + row * 2}, {x + 2.8F, 4.5F - row * 1.5F, -6.F + row * 2},
+                          Stone);
+                }
+            continue;
+        case LocationType::Fishery:
+            for (float z : {-4.F, 4.F}) {
+                for (float x : {-6.F, 0.F, 6.F})
+                    block({x, 0, z}, {x + .2F, 2.2F, z + .2F}, Wood);
+                for (int i = 0; i < 3; ++i)
+                    block({-6, .6F + i * .5F, z}, {6, .83F + i * .5F, z + .1F}, Canvas, false);
+            }
+            continue;
+        default:
+            break;
+        }
+        // Keep both axes clear for through traffic and the four market approaches.
+        patch({-3, -13}, {3, port ? 33.F : 21.F}, Road);
+        patch({-16, -3}, {17, 5}, Road);
+        patch({-9, -10}, {9, -6}, Road);
+        if (place.type == LocationType::Town) {
+            patch({-45, -3}, {45, 3}, Road);
+            patch({-3, -45}, {3, 45}, Road);
+            patch({-15, -9}, {15, 6}, Stone);
+            for (float side : {-1.F, 1.F}) {
+                float const x = side * 32;
+                dwelling(x, -10, 12, 11, 6, side < 0 ? "merchant" : "shop");
+                dwelling(x, 21, 12, 11, 5, side < 0 ? "inn" : "smithy");
+                dwelling(x, -32, 16, 10, 8, side < 0 ? "guildhall" : "town");
+                dwelling(x, 42, 16, 10, 6, "warehouse");
+                dwelling(side * 13, -32, 11, 10, 5, "town_end");
+                dwelling(side * 13, 42, 11, 10, 5, "gabled_home");
+                patch({-40, side * 26 - 2}, {40, side * 26 + 2}, Road);
+            }
+        }
         if (port) {
             dwelling(-10, -11, 13, 8, 5.5F);
             dwelling(9, -10, 9, 11, 4);

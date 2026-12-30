@@ -4,10 +4,14 @@
 #include "support/check.hpp"
 
 #include <tiny_gltf.h>
+#include <zstd.h>
 
+#include <algorithm>
 #include <bit>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <initializer_list>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -45,6 +49,7 @@ class Fixture {
     {
         auto const path = directory_ / (binary ? "model.glb" : "model.gltf");
         tinygltf::TinyGLTF writer;
+        writer.SetImageWriter(nullptr, nullptr); // Keep the fixture's original image URIs.
         check(
             writer.WriteGltfSceneToFile(&model, path.string(), true, embed_buffers, false, binary),
             "write fixture");
@@ -201,6 +206,60 @@ void files_and_animation()
                    .contains("Move"),
               "motion must ignore animation channels outside the selected scene");
     }
+}
+
+void external_glb_textures()
+{
+    Fixture fixture;
+    auto source = triangle();
+    auto uv = source.accessors.front();
+    uv.type = TINYGLTF_TYPE_VEC2;
+    auto &primitive = source.meshes[0].primitives[0];
+    primitive.attributes["TEXCOORD_0"] = static_cast<int>(source.accessors.size());
+    source.accessors.push_back(uv);
+    primitive.material = 0;
+    source.materials.emplace_back().pbrMetallicRoughness.baseColorTexture.index = 0;
+    source.textures.emplace_back().source = 0;
+    auto &image = source.images.emplace_back();
+    image.uri = "textures/cloth.png";
+    auto const path = fixture.write(source, true);
+    auto const model = lc1::scene::ModelDefinition::load_from_file(path);
+    auto const &bindings = model.embedded_materials();
+    auto const &material = bindings.materials.at(bindings.mesh_materials.at(0));
+    auto const &texture = bindings.images.at(material.base_color.value());
+    check(std::get<std::filesystem::path>(texture) == path.parent_path() / image.uri,
+          "GLB material resolves its texture beside the model before GPU upload");
+    check(lc1::scene::ModelDefinition::load_animation_durations(path).contains("Move"),
+          "clip extraction does not require the external texture");
+    for (auto uri : {"../outside.png", "/absolute.png", "https://example.org/image.png"}) {
+        image.uri = uri;
+        rejects([&] { lc1::scene::ModelDefinition::load_from_file(fixture.write(source, true)); });
+    }
+}
+
+void compressed_glb()
+{
+    Fixture fixture;
+    auto const path = fixture.write(triangle(), true);
+    auto packed = path;
+    packed += ".zst";
+    std::ifstream input{path, std::ios::binary};
+    std::string const bytes{std::istreambuf_iterator<char>{input}, {}};
+    input.close();
+    std::vector<char> encoded(ZSTD_compressBound(bytes.size()));
+    auto const size = ZSTD_compress(encoded.data(), encoded.size(), bytes.data(), bytes.size(), 1);
+    check(!ZSTD_isError(size), "compress GLB fixture");
+    std::ofstream{packed, std::ios::binary}.write(encoded.data(), size);
+    std::filesystem::remove(path);
+    auto const model = lc1::scene::ModelDefinition::load_from_file(path);
+    check(near(model.vertices(0)[1].position, {1, 0, 0}),
+          "the saved GLB path resolves compressed geometry");
+    check(lc1::scene::ModelDefinition::load_animation_durations(packed).at("Move") == 1,
+          "the packed file can be read directly for animation metadata");
+    std::filesystem::resize_file(packed, size - 1);
+    rejects([&] { lc1::scene::ModelDefinition::load_from_file(path); });
+    std::ofstream{packed} << "version https://git-lfs.github.com/spec/v1\n";
+    rejects([&] { lc1::scene::ModelDefinition::load_from_file(packed); });
 }
 
 void geometry_variants()
@@ -363,6 +422,51 @@ void skinning()
     lc1::scene::ModelState other{model.definition()};
     check(other.skin_vertices(binding)[0].position == rest[0].position,
           "skin instances are independent");
+
+    // Both scenes share the animated hierarchy and joints. Only the garment
+    // (two primitives) and the skin beneath it (one primitive) are exclusive.
+    auto layers = source;
+    layers.meshes.emplace_back(source.meshes.front())
+        .primitives.push_back(source.meshes.front().primitives.front());
+    layers.meshes.push_back(source.meshes.front());
+    auto &garment = layers.nodes.emplace_back(source.nodes.front());
+    garment.name = "garment";
+    garment.mesh = 1;
+    auto &patch = layers.nodes.emplace_back(source.nodes.front());
+    patch.name = "patch";
+    patch.mesh = 2;
+    layers.scenes[0].nodes = {1, 3};
+    layers.scenes.emplace_back().nodes = {4, 1};
+    auto const ordinary = lc1::scene::ModelDefinition::load_from_file(fixture.write(layers, true));
+    check(!ordinary.definition().find_node("patch"),
+          "an unrelated scene must not add nodes to the default hierarchy");
+    layers.scenes[0].extras =
+        tinygltf::Value{tinygltf::Value::Object{{"lc1_alternate_scene", tinygltf::Value{1}}}};
+    auto const layered = lc1::scene::ModelDefinition::load_from_file(fixture.write(layers, true));
+    lc1::scene::ModelState first{layered.definition()}, second_pose{layered.definition()};
+    auto const shows = [](lc1::scene::ModelState const &state,
+                          std::initializer_list<std::size_t> expected) {
+        return std::ranges::is_permutation(state.mesh_placements(), expected, {},
+                                           &lc1::scene::MeshPlacement::mesh);
+    };
+    first.play_animation(0, false, 0.5F);
+    auto const animated = first.model_matrices();
+    check(shows(first, {0, 1, 2}), "the default layer shows both garment primitives");
+    first.use_alternate_layer = true;
+    check(shows(first, {0, 3}) && shows(second_pose, {0, 1, 2}),
+          "only the selected instance replaces the garment and keeps the shared mesh");
+    check(first.model_matrices() == animated, "switching layers preserves the animated pose");
+    auto const patch_skin = std::ranges::find_if(
+        layered.skins(), [&](auto const &mesh) { return first.mesh_index(mesh.node) == 3; });
+    first.set_local_transform(*layered.definition().find_node("joint"), transform);
+    check(patch_skin != layered.skins().end(), "the alternate surface has a skin binding");
+    auto const patch_world = first.node_world_matrix(patch_skin->node) *
+                             glm::vec4{first.skin_vertices(*patch_skin)[2].position, 1};
+    check(near(glm::vec3{patch_world}, {2, 1, 0}),
+          "the alternate surface deforms with the shared joint");
+    first.use_alternate_layer = false;
+    check(shows(first, {0, 1, 2}), "switching back hides the patch and restores the garment");
+
     // Mesh placement is inverted out of the palette, including animation on that node.
     auto const mesh_node = binding.node;
     transform = pose.local_transforms()[mesh_node];
@@ -422,6 +526,41 @@ void skinning()
     rejects([&] { lc1::scene::ModelDefinition::load_from_file(fixture.write(invalid)); });
 }
 
+void mesh_variants()
+{
+    Fixture fixture;
+    auto source = triangle();
+    auto &cut = source.meshes.emplace_back(source.meshes.front());
+    cut.primitives.push_back(source.meshes.front().primitives.front());
+    auto &node = source.nodes.emplace_back();
+    node.name = "cut";
+    node.mesh = 1;
+    node.extras = tinygltf::Value{tinygltf::Value::Object{
+        {"lc1_variants",
+         tinygltf::Value{tinygltf::Value::Array{tinygltf::Value{std::string{"cut"}},
+                                                tinygltf::Value{std::string{"falling"}}}}}}};
+    source.scenes.front().nodes.push_back(2);
+    auto &stump = source.nodes.emplace_back();
+    stump.mesh = 0;
+    stump.extras = tinygltf::Value{tinygltf::Value::Object{
+        {"lc1_variants",
+         tinygltf::Value{tinygltf::Value::Array{tinygltf::Value{std::string{"stump"}}}}}}};
+    source.scenes.front().nodes.push_back(3);
+    auto const model = lc1::scene::ModelDefinition::load_from_file(fixture.write(source, true));
+    lc1::scene::ModelState a{model.definition()}, b{model.definition()};
+    a.play_animation(0, false, .5F);
+    auto const matrices = a.model_matrices();
+    a.select_mesh_variant("cut");
+    b.select_mesh_variant("stump");
+    check(a.mesh_placements().size() == 3 && b.mesh_placements().size() == 2,
+          "instances independently select all primitives and retain shared nodes");
+    a.select_mesh_variant("falling");
+    check(a.model_matrices() == matrices && a.mesh_placements().size() == 3,
+          "a mesh shared across variants retains its animated pose");
+    rejects([&] { a.select_mesh_variant("missing"); });
+    check(a.mesh_placements().size() == 3, "invalid selection preserves the current variant");
+}
+
 void invalid_files()
 {
     Fixture fixture;
@@ -430,6 +569,10 @@ void invalid_files()
         change(source);
         rejects([&] { lc1::scene::ModelDefinition::load_from_file(fixture.write(source)); });
     };
+    invalid([](auto &s) {
+        s.nodes[0].extras =
+            tinygltf::Value{tinygltf::Value::Object{{"lc1_variants", tinygltf::Value{1}}}};
+    });
     invalid([](auto &s) { s.bufferViews[0].byteLength = 8; });
     invalid([](auto &s) { s.accessors[0].count = std::numeric_limits<std::size_t>::max(); });
     invalid([](auto &s) { s.buffers[0].data[76] = 9; });

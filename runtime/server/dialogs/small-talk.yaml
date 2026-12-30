@@ -5,25 +5,114 @@ nodes:
     speaker: Talker
     respondent: Target
     choices:
-      - id: accept
-        condition: Always
-        action: None
-        recruiter: Talker
-        npc_priority: 10
-        next: reply
-      - id: decline
-        condition: Always
-        action: None
-        recruiter: Talker
-        npc_priority: 0
-        next: end
+      - {id: what, condition: Always, action: None, recruiter: Talker, npc_priority: 2, next: reply}
+      - {id: guess, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: hungry}
+      - {id: leave, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
   - id: reply
     speaker: Talker
     respondent: Target
     choices:
-      - id: goodbye
-        condition: Always
-        action: None
-        recruiter: Talker
-        npc_priority: 0
-        next: end
+      - {id: go, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: hungry
+    speaker: Talker
+    respondent: Target
+    choices:
+      - {id: loud, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: lost
+    speaker: Talker
+    respondent: Target
+    choices:
+      - {id: which, condition: Always, action: None, recruiter: Talker, npc_priority: 3, next: dog}
+      - {id: missed, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: dog
+    speaker: Talker
+    respondent: Target
+    choices:
+      - {id: when, condition: Always, action: None, recruiter: Talker, npc_priority: 2, next: winter}
+      - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: winter
+    speaker: Talker
+    respondent: Target
+    choices: &winter_choices
+      - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: rain
+    speaker: Talker
+    respondent: Target
+    choices:
+      - {id: bet, condition: Always, action: None, recruiter: Talker, npc_priority: 2, next: stakes}
+      - {id: clear, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: deal}
+      - {id: pass, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: stakes
+    speaker: Talker
+    respondent: Target
+    choices:
+      - {id: fine, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: deal
+    speaker: Talker
+    respondent: Target
+    choices:
+      - {id: wait, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: rest
+    speaker: Talker
+    respondent: Target
+    choices:
+      - {id: welcome, condition: Always, action: None, recruiter: Talker, npc_priority: 2, next: end}
+      - {id: leaving, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: salt
+    speaker: Talker
+    respondent: Target
+    choices:
+      - {id: after, condition: Always, action: None, recruiter: Talker, npc_priority: 3, next: twice}
+      - {id: never, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: sugar}
+      - {id: pass, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: twice
+    speaker: Talker
+    respondent: Target
+    choices:
+      - {id: water, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: sugar
+    speaker: Talker
+    respondent: Target
+    choices: *winter_choices
+  - id: sleep
+    speaker: Talker
+    respondent: Target
+    choices:
+      - {id: where, condition: Always, action: None, recruiter: Talker, npc_priority: 2, next: bucket}
+      - {id: same, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: bucket
+    speaker: Talker
+    respondent: Target
+    choices: *winter_choices
+  - id: pace
+    speaker: Talker
+    respondent: Target
+    choices:
+      - {id: thanks, condition: Always, action: None, recruiter: Talker, npc_priority: 2, next: end}
+      - {id: knot, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: knot}
+  - id: knot
+    speaker: Talker
+    respondent: Target
+    choices: *winter_choices
+  - id: sigh
+    speaker: Talker
+    respondent: Target
+    choices:
+      - {id: sigh, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}
+      - {id: ask, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: nothing}
+  - id: nothing
+    speaker: Talker
+    respondent: Target
+    choices:
+      - {id: sigh, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: injury
+    speaker: Talker
+    respondent: Target
+    choices:
+      - {id: fine, condition: Always, action: None, recruiter: Talker, npc_priority: 2, next: end}
+      - {id: seen, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: stain}
+  - id: stain
+    speaker: Talker
+    respondent: Target
+    choices:
+      - {id: thanks, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}

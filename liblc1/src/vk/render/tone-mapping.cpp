@@ -21,8 +21,8 @@ void Renderer::tone_map(CommandBuffer &wrapped, FrameResources &resources,
     ToneMapData const data{{output.exposure, output.encoding == OutputEncoding::Srgb ? 1.0F : 0.0F,
                             output.bloom_strength, 0.0F},
                            {target.extent.width, target.extent.height,
-                            resources.hdr_image->extent().width,
-                            resources.hdr_image->extent().height}};
+                            resources.attachments->hdr->extent().width,
+                            resources.attachments->hdr->extent().height}};
     resources.tone_map_buffer.upload(std::as_bytes(std::span{&data, 1}));
     vk::RenderingAttachmentInfo const attachment{
         .imageView = **target.view,

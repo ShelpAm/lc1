@@ -2,15 +2,17 @@
 #include "lc1/game/character/patrol-ai-character-controller.hpp"
 #include "lc1/game/physics/world-collision.hpp"
 #include "lc1/game/resources/catalog.hpp"
-#include "lc1/game/session/game-simulation.hpp"
+#include "lc1/game/session/game-server.hpp"
 #include "lc1/game/world/game-world.hpp"
 #include "lc1/game/world/world-snapshot.hpp"
+#include "support/client.hpp"
 #include "support/save-slot.hpp"
 #include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <random>
 #include <spdlog/spdlog.h>
+#include <string>
 #include <thread>
 using namespace lc1;
 using Clock = std::chrono::steady_clock;
@@ -36,9 +38,14 @@ class WalkingController final : public TestCharacterController {
 int main(int argc, char **argv)
 {
     spdlog::set_level(spdlog::level::err);
-    if (argc == 2 && std::string_view{argv[1]} == "--battle") {
+    if (argc >= 2 && std::string_view{argv[1]} == "--battle") {
+        if (argc > 3)
+            return EXIT_FAILURE;
         tests::TestSaveSlot slot;
         for (unsigned files : {25U, 125U, 250U}) {
+            // Allow the regression runner to retry just one formation size.
+            if (argc == 3 && std::to_string(files * 8) != argv[2])
+                continue;
             auto data = Save{tests::fixtures / "saves/01"}.data();
             data.session.players.clear();
             data.session.example = 0;
@@ -59,7 +66,8 @@ int main(int argc, char **argv)
                     soldier.keyid = 1 + data.characters.size();
                     soldier.party = party.keyid;
                     soldier.x = (float(i % files) - files * .5F) * 1.35F;
-                    soldier.z = 32 + (north ? -1.F : 1.F) * (.7F + 1.4F * (i / files));
+                    // The widest ranks cross the stall on the road at z=30.
+                    soldier.z = 320 + (north ? -1.F : 1.F) * (.7F + 1.4F * (i / files));
                     soldier.y = 0;
                     soldier.body_yaw = north ? 180 : 0;
                     if (!i)
@@ -80,46 +88,68 @@ int main(int argc, char **argv)
             unsigned hits = 0, attacks = 0;
             for (auto *actor : world.characters()) {
                 hits += actor->hit_sequence();
-                attacks += actor->attack_sequence();
+                attacks += actor->melee().sequence();
             }
             std::cout << "battle=" << data.characters.size() << " p50_ms=" << pct(steps)
                       << " p95_ms=" << pct(steps, .95) << " attacks=" << attacks << " hits=" << hits
                       << std::endl;
             if (!hits)
                 return EXIT_FAILURE;
+            if (argc == 3)
+                return EXIT_SUCCESS;
         }
-        return EXIT_SUCCESS;
+        return argc == 2 ? EXIT_SUCCESS : EXIT_FAILURE;
     }
     auto settings = SimulationSettings::load("runtime/server");
     float dt = 1.F / settings.world.tick_rate;
     bool const preview = argc == 2 && std::string_view{argv[1]} == "--preview";
     bool const threaded = argc == 2 && std::string_view{argv[1]} == "--threaded";
+    bool const network = argc == 2 && std::string_view{argv[1]} == "--network";
     Save save{preview || threaded ? "runtime/server/saves/100k" : "runtime/server/saves/01"};
     std::cout << "base " << save.characters().size() << " dt " << 1000 * dt << std::endl;
-    if (threaded) {
+    if (threaded || network) {
         using namespace std::chrono_literals;
-        GameSimulation simulation{save, "runtime/server/dialogs/catalog.yaml", "runtime/server",
-                                  settings};
+        GameServer server{save.directory(), "runtime/server/dialogs/catalog.yaml", "runtime/server",
+                          settings};
+        auto &simulation = server.simulation();
         auto const initial = simulation.snapshot();
-        if (initial->character_count() != 100000 || initial->players.empty())
+        if ((threaded && initial->character_count() != 100000) || !initial->players.empty())
             return EXIT_FAILURE;
-        auto const player = initial->players.begin()->first;
+        GameClient connection{server.endpoint(), "runtime/server",
+                              "runtime/server/dialogs/catalog.yaml"};
+        auto const player = connection.player_id();
+        tests::select_character(connection, {1});
+        auto const sequence = connection.send({});
+        // Exclude startup and any snapshots queued while the client loaded the map.
+        auto const deadline = Clock::now() + 60s;
+        while (connection.presentation_snapshot().players.at(player).input_sequence != sequence) {
+            if (Clock::now() > deadline)
+                return EXIT_FAILURE;
+            std::this_thread::sleep_for(1ms);
+        }
+        auto const first_tick = connection.presentation_snapshot().tick;
+        auto const baseline_bytes = connection.received_bytes();
         auto const start = Clock::now();
-        auto const stamp = simulation.connect(player).submit({});
         unsigned frames = 0;
-        auto state = initial;
-        while (state->tick < initial->tick + 150) {
-            auto const frame = simulation.presentation_snapshot();
+        auto tick = first_tick;
+        while (tick < first_tick + 150) {
+            auto const frame = connection.presentation_snapshot();
             if (frame.character_count() != initial->character_count() || Clock::now() - start > 60s)
                 return EXIT_FAILURE;
             ++frames;
+            tick = frame.tick;
+            if (tick >= first_tick + 150)
+                break;
             std::this_thread::sleep_until(start +
                                           std::chrono::microseconds{frames * 1000000LL / 60});
-            state = simulation.snapshot();
         }
         auto const elapsed = ms(start, Clock::now());
-        auto const &ack = state->players.at(player);
-        if (ack.input_sequence != stamp.sequence || ack.input_tick != stamp.tick)
+        auto const bytes = connection.received_bytes() - baseline_bytes;
+        auto const frame = connection.presentation_snapshot();
+        auto const &ack = frame.players.at(player);
+        auto const host = simulation.snapshot();
+        if (ack.input_sequence != sequence || !ack.input_tick ||
+            ack.input_tick != host->players.at(player).input_tick)
             return EXIT_FAILURE;
         auto const saving = Clock::now();
         auto saved = simulation.save_data().get();
@@ -129,23 +159,24 @@ int main(int argc, char **argv)
         for (std::size_t i = 0; i < saved.characters.size(); ++i)
             if (saved.characters[i].keyid != initial->character_at(i).keyid)
                 return EXIT_FAILURE;
-        std::cout << "threaded ticks=" << state->tick - initial->tick << " elapsed_ms=" << elapsed
-                  << " frames=" << frames << " input_tick=" << ack.input_tick
-                  << " saved_ids=" << saved.characters.size() << " save_request_ms=" << save_ms
-                  << std::endl;
+        std::cout << "threaded ticks=" << tick - first_tick << " elapsed_ms=" << elapsed
+                  << " snapshot_kB_s=" << bytes / elapsed << " frames=" << frames
+                  << " input_tick=" << ack.input_tick << " saved_ids=" << saved.characters.size()
+                  << " save_request_ms=" << save_ms << std::endl;
         return EXIT_SUCCESS;
     }
     std::mt19937 gen(11);
     std::vector<glm::vec3> positions;
     std::uniform_real_distribution<float> x(-15000, 15000), z(-13000, 7000);
-    bool const large = argc == 2 && std::string_view{argv[1]} == "--large";
-    auto const sizes = preview ? std::vector<std::size_t>{100000}
+    bool const mixed = argc == 2 && std::string_view{argv[1]} == "--mixed";
+    bool const large = mixed || (argc == 2 && std::string_view{argv[1]} == "--large");
+    auto const sizes = preview || mixed ? std::vector<std::size_t>{100000}
                        : large
                            ? std::vector<std::size_t>{10000, 100000}
                            : std::vector<std::size_t>{save.characters().size(), 1200, 2000, 4000};
     for (unsigned moving : {0U, 10U, 100U})
         for (std::size_t count : sizes) {
-            if ((preview && moving) || (moving == 10 && !large))
+            if ((preview && moving) || (mixed && moving != 10) || (moving == 10 && !large))
                 continue;
             auto const start = Clock::now();
             if (count < save.characters().size() || (moving && count == save.characters().size()))

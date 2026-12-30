@@ -5,10 +5,9 @@
 #include <utility>
 
 namespace lc1::scene {
-namespace {
-glm::mat4 compose_world_matrix(glm::mat4 const &world, glm::mat4 const &local)
+glm::mat4 ModelState::compose_world_matrix(glm::mat4 const &local) const
 {
-    auto const matrix = world * local;
+    auto const matrix = world_transform * local;
     for (int column = 0; column < 4; ++column)
         for (int row = 0; row < 4; ++row)
             if (!std::isfinite(matrix[column][row]))
@@ -19,6 +18,7 @@ glm::mat4 compose_world_matrix(glm::mat4 const &world, glm::mat4 const &local)
     return matrix;
 }
 
+namespace {
 double playback_time(double time, double duration, bool looping)
 {
     if (duration == 0)
@@ -63,9 +63,10 @@ std::vector<glm::mat4> ModelState::model_matrices() const
 {
     std::vector<glm::mat4> matrices;
     matrices.reserve(local_transforms_.size());
+    auto const nodes = definition_->nodes();
     for (std::size_t i = 0; i < local_transforms_.size(); ++i) {
         auto matrix = local_transforms_[i].matrix();
-        if (auto const parent = definition_->nodes()[i].parent_index)
+        if (auto const parent = nodes[i].parent_index)
             matrix = matrices[*parent] * matrix;
         for (int column = 0; column < 4; ++column)
             for (int row = 0; row < 4; ++row)
@@ -113,33 +114,51 @@ void ModelState::update_animation(float delta_seconds)
     auto const time =
         playback_time(playback_->time + static_cast<double>(delta_seconds) * playback_->rate,
                       clip.duration(), playback_->looping);
+    overlay_animation(playback_->animation, static_cast<float>(time));
+    playback_->time = time;
+}
+
+void ModelState::overlay_animation(std::size_t animation, float time_seconds, float weight)
+{
+    auto const clips = definition_->animations();
+    if (animation >= clips.size() || !std::isfinite(time_seconds) || time_seconds < 0 ||
+        !(weight >= 0 && weight <= 1))
+        throw Error("invalid animation overlay");
+    auto const &clip = clips[animation];
     auto pose = local_transforms_;
-    clip.sample(static_cast<float>(time), pose);
+    clip.sample(time_seconds, pose);
+    if (weight < 1) {
+        // A sparse clip may animate several distinct properties of the same node.
+        for (auto const &channel : clip.channels) {
+            auto const &a = local_transforms_[channel.node];
+            auto &b = pose[channel.node];
+            using enum AnimationChannel::Path;
+            switch (channel.path) {
+            case Translation:
+                b.translation = glm::mix(a.translation, b.translation, weight);
+                break;
+            case Rotation:
+                b.rotation = glm::normalize(glm::slerp(a.rotation, b.rotation, weight));
+                break;
+            case Scale:
+                b.scale = glm::mix(a.scale, b.scale, weight);
+                break;
+            }
+        }
+    }
     for (auto const &transform : pose)
         transform.matrix();
     local_transforms_ = std::move(pose);
-    playback_->time = time;
 }
 
 void ModelState::blend_animation(std::size_t animation, float weight)
 {
     auto const clips = definition_->animations();
-    if (!playback_ || animation >= clips.size() || !(weight >= 0 && weight <= 1))
+    if (!playback_ || animation >= clips.size())
         throw Error("invalid animation blend");
     auto const duration = clips[playback_->animation].duration();
     auto const phase = duration > 0 ? playback_->time / duration : 0;
-    auto const &clip = clips[animation];
-    auto blended = local_transforms_;
-    clip.sample(static_cast<float>(phase * clip.duration()), blended);
-    for (std::size_t i = 0; i < blended.size(); ++i) {
-        auto const &a = local_transforms_[i];
-        auto &b = blended[i];
-        b.translation = glm::mix(a.translation, b.translation, weight);
-        b.rotation = glm::normalize(glm::slerp(a.rotation, b.rotation, weight));
-        b.scale = glm::mix(a.scale, b.scale, weight);
-        b.matrix();
-    }
-    local_transforms_ = std::move(blended);
+    overlay_animation(animation, static_cast<float>(phase * clips[animation].duration()), weight);
 }
 
 std::vector<Vertex> ModelState::skin_vertices(SkinnedMesh const &mesh) const
@@ -216,14 +235,14 @@ glm::mat4 ModelState::node_world_matrix(std::size_t node) const
     auto const nodes = definition_->nodes();
     while (auto const parent = nodes[root].parent_index) {
         if (size == chain.size())
-            return compose_world_matrix(world_transform, model_matrices()[node]);
+            return compose_world_matrix(model_matrices()[node]);
         chain[size++] = root;
         root = *parent;
     }
     auto matrix = local_transforms_[root].matrix();
     while (size > 0)
         matrix = matrix * local_transforms_[chain[--size]].matrix();
-    return compose_world_matrix(world_transform, matrix);
+    return compose_world_matrix(matrix);
 }
 
 glm::quat ModelState::node_rotation(std::size_t node) const
@@ -238,6 +257,21 @@ glm::quat ModelState::node_rotation(std::size_t node) const
     return glm::normalize(rotation);
 }
 
+std::optional<std::size_t> ModelState::mesh_index(std::size_t node) const
+{
+    auto const nodes = definition_->nodes();
+    if (node >= nodes.size())
+        throw Error("model instance node index is out of range");
+    auto const &entry = nodes[node];
+    if (variant_ ? !variant_->visible[node] : !entry.mesh_variants.empty())
+        return std::nullopt;
+    if (entry.layer != MeshLayer::Shared &&
+        (entry.layer == MeshLayer::Alternate) != use_alternate_layer)
+        return std::nullopt;
+    return use_alternate_meshes && entry.alternate_mesh_index ? entry.alternate_mesh_index
+                                                              : entry.mesh_index;
+}
+
 std::vector<MeshPlacement> ModelState::mesh_placements() const
 {
     return mesh_placements(model_matrices());
@@ -247,10 +281,11 @@ std::vector<MeshPlacement> ModelState::mesh_placements(std::span<glm::mat4 const
 {
     std::vector<MeshPlacement> instances;
     instances.reserve(definition_->draw_count());
-    for (std::size_t i = 0; i < definition_->nodes().size(); ++i) {
-        if (auto const mesh = definition_->nodes()[i].mesh_index) {
-            instances.push_back(MeshPlacement{
-                .mesh = *mesh, .model_matrix = compose_world_matrix(world_transform, matrices[i])});
+    auto const nodes = definition_->nodes();
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        if (auto const mesh = mesh_index(i)) {
+            instances.push_back(
+                MeshPlacement{.mesh = *mesh, .model_matrix = compose_world_matrix(matrices[i])});
         }
     }
     return instances;

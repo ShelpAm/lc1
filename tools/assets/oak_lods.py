@@ -3,34 +3,27 @@
 uv run --with numpy --with pillow --with meshoptimizer==0.2.30a0 tools/assets/oak_lods.py
 """
 import io
-import json
-from pathlib import Path
-import struct
 
 import meshoptimizer
 import numpy as np
 from PIL import Image
 
+from glb import write_glb
+from tree_variants import TreeAsset, folder, oak_path
 
-folder = Path(__file__).resolve().parents[2] / "runtime/client/assets/models/vegetation/oak"
-source = (folder / "oak.glb").read_bytes()
-size = struct.unpack_from("<I", source, 12)[0]
-doc = json.loads(source[20:20 + size])
-binary = memoryview(source)[28 + size:]
-leaves, bark = (mesh["primitives"][0] for mesh in doc["meshes"])
+
+oak = TreeAsset(oak_path)
+doc = oak.doc
+meshes = {m["name"]: m["primitives"][0] for m in doc["meshes"]}
+leaves = meshes["Oak leaves"]
+bark = meshes["Oak trunk, roots and branches"]
+leaf_scale = doc["materials"][leaves["material"]]["extras"]["lc1OakLeaves"]["scale"]
 
 
 def read(mesh, name):
     key = mesh["indices"] if name == "indices" else mesh["attributes"][name]
-    item = doc["accessors"][key]
-    view = doc["bufferViews"][item["bufferView"]]
-    kind = {5123: "<u2", 5125: "<u4", 5126: "<f4"}[item["componentType"]]
-    width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[item["type"]]
-    values = np.ndarray((item["count"], width), dtype=kind, buffer=binary,
-                        offset=view.get("byteOffset", 0) + item.get("byteOffset", 0),
-                        strides=(view.get("byteStride", np.dtype(kind).itemsize * width),
-                                 np.dtype(kind).itemsize))
-    return values.astype(np.float32) / 65535 if item.get("normalized") else values
+    values = oak.read(key)
+    return values.astype(np.float32) / 65535 if doc["accessors"][key].get("normalized") else values
 
 
 # Each authored leaf has a ten-point rim and two centres. Keep both faces,
@@ -40,6 +33,8 @@ foliage = read(leaves, "POSITION").reshape(-1, 12, 3)
 centres = foliage.mean(axis=1)
 leaf_normals = read(leaves, "NORMAL").reshape(-1, 12, 3)
 leaf_colors = read(leaves, "COLOR_0").reshape(-1, 12, 4)
+# Restore the authored tint before combining the leaves into an untextured draw.
+leaf_colors[..., :3] = np.rint(leaf_colors[..., :3] * np.asarray(leaf_scale) * 65535) / 65535
 faces = read(leaves, "indices").reshape(-1, 20, 3)
 assert np.array_equal(faces - np.arange(len(faces))[:, None, None] * 12,
                       np.broadcast_to(faces[0], faces.shape))
@@ -48,9 +43,7 @@ assert np.array_equal(faces - np.arange(len(faces))[:, None, None] * 12,
 # can then share one vertex-coloured draw without duplicating any 2K textures.
 texture_id = doc["materials"][bark["material"]]["pbrMetallicRoughness"]["baseColorTexture"]["index"]
 image = doc["images"][doc["textures"][texture_id]["source"]]
-view = doc["bufferViews"][image["bufferView"]]
-start = view["byteOffset"]
-albedo = np.asarray(Image.open(io.BytesIO(binary[start:start + view["byteLength"]])).convert("RGB"))
+albedo = np.asarray(Image.open(io.BytesIO(oak.views[image["bufferView"]])).convert("RGB"))
 u, v = (read(bark, "TEXCOORD_0") % 1 * albedo.shape[1::-1]).astype(int).T
 colors = read(bark, "COLOR_0")[:, :3] * (albedo[v, u] / 255.) ** 2.2
 trunk, keep, remap = np.unique(np.round(read(bark, "POSITION"), 4), axis=0,
@@ -124,13 +117,8 @@ def build(level, leaf_count, triangle_count):
                  meshes=[dict(primitives=[primitive])], materials=[material],
                  accessors=accessors, bufferViews=views,
                  buffers=[dict(byteLength=len(payload))])
-    header = json.dumps(model, separators=(",", ":")).encode()
-    header += b" " * (-len(header) % 4)
-    payload += b"\0" * (-len(payload) % 4)
     output = folder / f"oak-lod-{level}.glb"
-    output.write_bytes(struct.pack("<4sIII4s", b"glTF", 2, 28 + len(header) + len(payload),
-                                   len(header), b"JSON") + header +
-                       struct.pack("<I4s", len(payload), b"BIN\0") + payload)
+    write_glb(output, model, payload)
     print(f"{output.name}: {count} leaves, {len(triangles)//3} triangles")
 
 

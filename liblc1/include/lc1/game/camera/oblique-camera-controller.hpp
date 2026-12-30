@@ -18,6 +18,7 @@ class ObliqueCameraController {
 
     void set_height_limits(float min_height, float max_height);
     void zoom(float scroll);
+    void frame_player(glm::vec3 position, float height);
     void recenter(glm::vec3 player_position);
     void set_recenter_held(bool held);
     void pan(float delta_seconds, glm::vec2 direction, GroundBounds bounds);
@@ -38,8 +39,10 @@ class ObliqueCameraController {
     bool recenter_held_ = false;
     glm::vec3 center_;
     glm::vec3 smoothed_center_;
-    float view_height_ = 48.0F;
-    float smoothed_view_height_ = 48.0F;
+    static constexpr float default_span = 48.F;
+    float player_span_ = default_span;
+    float view_height_ = player_span_;
+    float smoothed_view_height_ = player_span_;
     float min_view_height_ = 16.0F;
     float max_view_height_ = 64 * 96.0F;
 };

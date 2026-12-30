@@ -4,18 +4,29 @@ nodes:
   - id: hello
     speaker: Target
     respondent: Talker
-    choices:
+    choices: &hello_choices
       - {id: grain, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: grain}
       - {id: wood, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: wood}
       - {id: road, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: road}
       - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}
+  - id: thread
+    speaker: Target
+    respondent: Talker
+    choices: *hello_choices
   - id: grain
     speaker: Target
     respondent: Talker
     choices:
       - {id: buy, condition: Always, action: BuyGrain, recruiter: Talker, npc_priority: 0, next: grain}
       - {id: sell, condition: Always, action: SellGrain, recruiter: Talker, npc_priority: 0, next: grain}
+      - {id: fish, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: fish}
       - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
+  - id: fish
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: grain, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: grain}
+      - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
   - id: wood
     speaker: Target
     respondent: Talker
@@ -26,24 +37,7 @@ nodes:
   - id: road
     speaker: Target
     respondent: Talker
+    bulletin: News
     choices:
-      - {id: report, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: report}
-      - {id: where, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: alo}
-      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
-  - id: report
-    speaker: Target
-    respondent: Talker
-    choices:
-      - {id: answer, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: relief}
-      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
-  - id: relief
-    speaker: Target
-    respondent: Talker
-    choices:
-      - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}
-  - id: alo
-    speaker: Target
-    respondent: Talker
-    choices:
-      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
+      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: hello}
       - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}

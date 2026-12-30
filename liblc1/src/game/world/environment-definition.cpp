@@ -20,7 +20,6 @@ struct Zone {
     std::array<float, 2> center;
     float inner_radius;
     float outer_radius;
-    Daylight daylight;
     std::vector<Sound> sounds;
 };
 
@@ -53,6 +52,7 @@ struct Map {
     rfl::DefaultVal<std::map<std::string, glm::vec3>> anchors;
     std::vector<Zone> zones;
     rfl::DefaultVal<std::vector<std::string>> wall_torches;
+    rfl::DefaultVal<std::optional<AlarmSound>> alarm;
     std::vector<Sphere> sphere_lights;
     std::vector<Effect> effects;
 };
@@ -84,7 +84,16 @@ EnvironmentDefinition EnvironmentDefinition::load(std::filesystem::path const &p
                                  {},
                                  {},
                                  base.moonlight,
-                                 found->wall_torches.value()};
+                                 found->wall_torches.value(),
+                                 found->alarm.value()};
+    auto const check_sound = [&](auto const &sound) {
+        if (sound.clip.empty() ||
+            !(sound.reference_distance > 0 && sound.gain >= 0 &&
+              std::isfinite(sound.reference_distance) && std::isfinite(sound.gain)))
+            throw Error("{}: invalid sound emitter {}", path.string(), sound.clip);
+    };
+    if (result.alarm)
+        check_sound(*result.alarm);
     auto anchors = continent.anchors();
     anchors.emplace("World", glm::vec3{0});
     anchors.emplace("Spawn", continent.spawn());
@@ -102,15 +111,10 @@ EnvironmentDefinition EnvironmentDefinition::load(std::filesystem::path const &p
               std::isfinite(zone.outer_radius)))
             throw Error("{}: invalid zone radii for {}", path.string(), id);
         auto const index = result.zones.size();
-        result.zones.push_back({{zone.center[0], zone.center[1]},
-                                zone.inner_radius,
-                                zone.outer_radius,
-                                zone.daylight});
+        result.zones.push_back(
+            {{zone.center[0], zone.center[1]}, zone.inner_radius, zone.outer_radius});
         for (auto const &sound : zone.sounds) {
-            if (sound.clip.empty() ||
-                !(sound.reference_distance > 0 && sound.gain >= 0 &&
-                  std::isfinite(sound.reference_distance) && std::isfinite(sound.gain)))
-                throw Error("{}: invalid sound emitter {}", path.string(), sound.clip);
+            check_sound(sound);
             bool const follow = sound.anchor == "Listener";
             result.sounds.push_back({sound.clip,
                                      follow ? sound.offset : origin(sound.anchor) + sound.offset,

@@ -1,12 +1,147 @@
 greeting:
-  text: Good to see you, {talker_name}.
+  text: Hm? I'm listening.
   choices:
-    chat: Let's discuss your service.
+    chat: How are you getting on with the company?
     follow: Follow me.
     wait: Wait here.
-    goodbye: See you later.
+    goodbye: Carry on.
+pace:
+  text: I knew it was you. I'd know that tread a mile off.
+  choices:
+    chat: Settling in all right?
+    follow: Follow me.
+    wait: Wait here.
+    goodbye: Carry on.
 reply:
-  text: I am glad we are in the same party.
+  text: Fine by me. I used to sleep with one eye open on the road.
+  choices: &reply_choices
+    dismiss: You are released from service.
+    goodbye: All right, carry on.
+waiting:
+  text: There you are. Still want me to hold this spot?
+  choices:
+    chat: Long wait?
+    follow: Follow me.
+    wait: Wait here.
+    goodbye: Carry on.
+watch:
+  text: A bit slow. The ants by my left boot have moved house twice.
   choices:
     dismiss: You are released from service.
-    goodbye: Take care.
+    follow: Wait’s over. Follow me.
+    goodbye: Stay a little longer.
+hurt:
+  text: Easy on that side. It's still sore.
+  choices:
+    chat: Are you fit for duty like this?
+    follow: Follow me.
+    wait: Wait here.
+    goodbye: Carry on.
+hurt_reply:
+  text: I can walk. Wouldn't say no to a breather, though.
+  choices:
+    dismiss: You are released from service.
+    wait: Wait here and rest.
+    goodbye: Take it easy.
+owed:
+  text: Been looking for you. We're not square yet.
+  choices:
+    chat: How much pay is outstanding?
+    follow: Follow me.
+    wait: Wait here.
+    goodbye: Carry on.
+pay:
+  text: I keep count. They'll ask after every last coin back home.
+  choices: *reply_choices
+shield:
+  text: Hear that creak? It's this shield strap again.
+  choices:
+    chat: Heavy, is it?
+    follow: Follow me.
+    wait: Wait here.
+    goodbye: Carry on.
+rim:
+  text: See the little nicks along the rim of my shield?
+  choices:
+    chat: How long have you carried that shield?
+    follow: Follow me.
+    wait: Wait here.
+    goodbye: Carry on.
+shield_reply:
+  text: Feels heavy right up until the arrows fly. Then it feels small.
+  choices: *reply_choices
+rim_reply:
+  text: Since my first payday. Used to be a nice round shield.
+  choices:
+    dismiss: You are released from service.
+    keep: Ever thought of replacing it?
+    goodbye: Look after it.
+bow:
+  text: Easy, I'm listening to the wind.
+  choices:
+    chat: You shoot by ear?
+    follow: Follow me.
+    wait: Wait here.
+    goodbye: Carry on.
+string:
+  text: The fellow next to me ducks every time my bowstring snaps.
+  choices:
+    chat: How are you two getting along?
+    follow: Follow me.
+    wait: Wait here.
+    goodbye: Carry on.
+bow_reply:
+  text: Grass is still, but you can hear the treetops. A high shot will drift.
+  choices:
+    dismiss: You are released from service.
+    lesson: How do you judge the wind?
+    goodbye: I’ll listen next time.
+string_reply:
+  text: Quite well. When he ducks, I get a clear view.
+  choices: *reply_choices
+empty:
+  text: Quiver's empty. I'm out of arrows.
+  choices:
+    chat: Any other arrows you can use?
+    follow: Follow me.
+    wait: Wait here.
+    goodbye: Carry on.
+empty_reply:
+  text: I checked right down to the seams. I'll need more arrows.
+  choices: *reply_choices
+spear:
+  text: Mind the point when you turn.
+  choices:
+    chat: What's the worst part of carrying a spear?
+    follow: Follow me.
+    wait: Wait here.
+    goodbye: Carry on.
+balance:
+  text: Here's the balance point. Lighter than it looks, isn't it?
+  choices:
+    chat: Always been a spearman?
+    follow: Follow me.
+    wait: Wait here.
+    goodbye: Carry on.
+spear_reply:
+  text: The fellow in front stepping back without warning. I leave him a pace.
+  choices: *reply_choices
+balance_reply:
+  text: First time I carried one indoors I put it straight through the roof.
+  choices:
+    dismiss: You are released from service.
+    roof: Did you pay for the roof?
+    goodbye: Keep it outside next time.
+lesson:
+  text: Watch the leaves. When you see the pale undersides, the wind's coming your way.
+  choices:
+    try: I'll try that.
+roof:
+  text: Nothing. It was our roof. Mother made me thatch it myself.
+  choices:
+    laugh: Cheaper to pay, I'd say.
+    tease: At least you know a trade now.
+keep:
+  text: My brother painted the inside. A little door, the one we grew up behind.
+  choices:
+    agree: I'd keep it too.

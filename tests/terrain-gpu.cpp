@@ -1,4 +1,5 @@
 #include "lc1/game/continent/continent.hpp"
+#include "lc1/game/continent/landscape.hpp"
 #include "lc1/game/continent/view.hpp"
 #include "lc1/game/world/tree-presentation.hpp"
 #include "lc1/game/world/world-snapshot.hpp"
@@ -20,7 +21,7 @@
 #include <thread>
 
 namespace tests {
-void terrain_benchmark(lc1::Device const &device, lc1::GpuTexture const &white);
+void terrain_benchmark(lc1::Device const &device, lc1::GpuTexture const &white, bool vegetation);
 }
 
 int main(int argc, char **argv)
@@ -28,8 +29,9 @@ int main(int argc, char **argv)
     using namespace lc1;
     bool const water_only = argc == 2 && std::string_view{argv[1]} == "--water";
     bool const benchmark = argc == 2 && std::string_view{argv[1]} == "--benchmark";
-    if (argc != 1 && !water_only && !benchmark) {
-        std::cerr << "usage: lc1_terrain_gpu_tests [--water | --benchmark]\n";
+    bool const vegetation = argc == 2 && std::string_view{argv[1]} == "--vegetation";
+    if (argc != 1 && !water_only && !benchmark && !vegetation) {
+        std::cerr << "usage: lc1_terrain_gpu_tests [--water | --benchmark | --vegetation]\n";
         return 1;
     }
     VulkanLoader loader;
@@ -44,9 +46,83 @@ int main(int argc, char **argv)
     GpuTexture white{device,
                      Image::load_from_file("runtime/client/assets/textures/prototype-white.png"),
                      TextureColorSpace::Srgb};
-    if (benchmark) {
-        tests::terrain_benchmark(device, white);
+    if (benchmark || vegetation) {
+        tests::terrain_benchmark(device, white, vegetation);
         return 0;
+    }
+    {
+        Continent const paving{ContinentData{
+            .origin = {-16, -16},
+            .tile_size = 16,
+            .tiles = std::vector(2, std::vector<TileData>(2)),
+            .spawn = {},
+            .patches = {{{{-8, -8}, {8, 8}}, ContinentSurface::Stone},
+                        {{{8, -8}, {16, 8}}, ContinentSurface::Road}},
+            .blocks = {},
+            .locations = {},
+            .roads = {},
+        }};
+        ContinentView view{device, white, paving};
+        // Aim at the specular peak. A black base and flat normal isolate the highlight.
+        GpuTexture smooth{
+            device, {1, 1}, std::array<std::uint8_t, 4>{255, 0, 0, 255}, TextureColorSpace::Linear};
+        GpuTexture rough{device,
+                         {1, 1},
+                         std::array<std::uint8_t, 4>{255, 255, 0, 255},
+                         TextureColorSpace::Linear};
+        MaterialInfo ground;
+        scene::Scene plaza;
+        for (auto draw : view.draw_items()) {
+            if (!draw.material || !draw.material->triplanar_scale)
+                continue;
+            ground = *draw.material;
+            draw.material = &ground;
+            plaza.add_model(draw);
+        }
+        ground.parameters.base_color_factor = {0, 0, 0, 1};
+        ground.parameters.normal_scale = 0;
+        plaza.add_light(scene::Light{.direction = glm::normalize(glm::vec3{0, -1, 3})});
+        Renderer renderer{device, {vk::Format::eR8G8B8A8Unorm}, vk::SampleCountFlagBits::e1};
+        auto frame = renderer.make_frame_resources(plaza.draws().size());
+        scene::FpsCamera camera;
+        auto highlight = [&](float x) {
+            camera.set_position({x, 1, 3.25F});
+            camera.look_at({x, 0, .25F});
+            return tests::pbr::capture(device, renderer, frame, camera, plaza).center().r;
+        };
+        ground.metallic_roughness.texture = &rough;
+        float const dry = highlight(.25F);
+        ground.metallic_roughness.texture = &smooth;
+        tests::pbr::near(highlight(.25F), dry, "stone paving ignores the soil roughness map");
+        auto damp = std::make_shared<WaterSurface>();
+        damp->damp.push_back({.25F, 0, .25F, 1});
+        damp->damp.push_back({12, 0, .25F, 1});
+        view.sync_water(plaza, damp);
+        tests::check(highlight(.25F) > dry,
+                     "a receding waterline brightens the specular peak on stone");
+        view.sync_water(plaza, {});
+        tests::pbr::near(highlight(.25F), dry, "drying restores the original stone finish");
+
+        float const smooth_soil = highlight(-12);
+        ground.metallic_roughness.texture = &rough;
+        float const grass = highlight(-12);
+        tests::check(smooth_soil > grass && smooth_soil > dry,
+                     "outside the paving the soil roughness map still controls the highlight");
+
+        // Both the dry map and the unmasked white fallback have unit roughness.
+        float const dirt = highlight(12);
+        ground.metallic_roughness.texture = nullptr;
+        float const reference = highlight(12);
+        tests::check(grass > 0 && grass < reference, "dry grass softens the specular peak");
+        tests::check(dirt > 0 && dirt < reference, "dry dirt roads soften the specular peak");
+
+        view.sync_water(plaza, damp);
+        float const wet = highlight(12);
+        ground.metallic_roughness.texture = &rough;
+        tests::pbr::near(highlight(12), wet, "a wet bank retains the full specular peak");
+        tests::pbr::near(highlight(-12), grass, "nearby water leaves dry grass unchanged");
+        view.sync_water(plaza, {});
+        tests::pbr::near(highlight(12), dirt, "drying restores the dirt finish");
     }
     Continent const world{ContinentData{
         .origin = {-32, -32},
@@ -200,6 +276,20 @@ int main(int argc, char **argv)
         };
         tests::check(glm::length(center()) < .001F,
                      "primary sight line misses both optical targets");
+        // The bind pose is at the lake, but the animated card is 3 km away.
+        scene::SkinnedMesh skin{
+            .node = 0,
+            .skin = {.joints = {1, 2}, .inverse_bind_matrices = {glm::mat4{1}, glm::mat4{1}}},
+            .vertices = {vertices.begin(), vertices.end()},
+            .indices = {indices.begin(), indices.end()},
+            .influences = std::vector<scene::VertexInfluences>(
+                vertices.size(), {.joints = {0, 1, 0, 0}, .weights = {.5F, .5F, 0, 0}})};
+        scene::GpuModel animated{
+            device, scene::ModelDefinition::Source{
+                        {{skin.vertices, skin.indices}}, {{.mesh_index = 0}, {}, {}}, {}, {skin}}};
+        auto *distant = optics.add_model({.asset = &animated, .material = &red});
+        distant->state.set_local_transform(1, {.translation = {0, 0, 2999}});
+        distant->state.set_local_transform(2, {.translation = {0, 0, 3001}});
         auto lake = std::make_shared<WaterSurface>();
         for (int z = -3; z <= 3; ++z)
             for (int x = -3; x <= 3; ++x) {
@@ -210,6 +300,16 @@ int main(int argc, char **argv)
         auto const both = center();
         tests::check(both.r > .05F && both.g > .05F && both.b < .001F,
                      "water reflects the red target and refracts the green one");
+        tests::check(frame.ray_scene.draw_indices().size() == 2 && frame.skinned_geometry.empty(),
+                     "only the reflection and refraction targets are within reach of the lake");
+        settings.shadows = true;
+        renderer.apply_settings(settings);
+        center();
+        tests::check(frame.ray_scene.draw_indices().size() == 3,
+                     "shadow rays still include the distant caster");
+        settings.shadows = false;
+        renderer.apply_settings(settings);
+        optics.remove_model(distant);
         above->state.visible = false;
         auto const only_bed = center();
         tests::check(only_bed.r < .001F && only_bed.g > .05F,
@@ -323,6 +423,53 @@ int main(int argc, char **argv)
         tests::check(attenuated, "distant water covers samples");
         view.sync_water(pools, {});
     }
+    {
+        auto tiles = std::vector(4, std::vector<TileData>(4));
+        tiles[2][2].water_depth = 2;
+        Continent lake{ContinentData{.origin = {-32, -32},
+                                     .tile_size = 16,
+                                     .tiles = std::move(tiles),
+                                     .spawn = {},
+                                     .patches = {},
+                                     .blocks = {},
+                                     .locations = {},
+                                     .roads = {}}};
+        ContinentView shore{device, white, lake};
+        scene::Scene pool;
+        pool.set_sky(scene::Sky{.color = {1, 1, 1}});
+        Renderer renderer{device, {vk::Format::eR8G8B8A8Unorm}, vk::SampleCountFlagBits::e1};
+        auto frame = renderer.make_frame_resources(8);
+        scene::FpsCamera camera;
+        camera.set_position({0, 8, 1});
+        camera.look_at({0, 0, 0});
+        auto const capture = [&](int depth_mm) {
+            auto water = std::make_shared<WaterSurface>();
+            water->regional.push_back({depth_mm, 30, -10});
+            shore.sync_water(pool, water, .25F);
+            return tests::pbr::capture(device, renderer, frame, camera, pool).center().r;
+        };
+        float const deep = capture(2000);
+        float const shallow = capture(400);
+        tests::check(deep < shallow && shallow < .99F && capture(0) > .99F,
+                     "regional water follows changing depth and exposes a dry bed");
+        // A shovel can expose the last few centimetres before the dry node.
+        // High absorption makes this thin margin visible against a white sky.
+        renderer.apply_settings({.msaa = 1,
+                                 .shadows = false,
+                                 .ddgi = false,
+                                 .water_steps = 0,
+                                 .water_absorption = 100,
+                                 .water_scattering = 0,
+                                 .water_foam = 0});
+        auto bank = [&](float x) {
+            camera.set_position({x, 4, .25F});
+            camera.look_at({x, 0, 0});
+            return capture(2000);
+        };
+        tests::check(bank(15.9F) < .96F && bank(16.1F) > .99F,
+                     "the water surface reaches the shoreline without covering dry ground");
+        shore.sync_water(pool, {});
+    }
     if (water_only) {
         device.wait_idle();
         std::cout << "Water surface GPU tests passed\n";
@@ -365,11 +512,43 @@ int main(int argc, char **argv)
     ModelResources resources{device, "runtime/client/assets", {}};
     auto const trees = TreeModels::load("runtime/client/presentation/trees.yaml");
     auto const forest = trees.forest(resources);
-    ModelAssetConfig uncut;
-    uncut.path = trees.standing.front();
-    auto const oak = resources.instantiate(uncut, {});
-    tests::check(oak.asset == forest.front().model.asset,
-                 "the nearest scenery shares the harvestable tree asset");
+    for (auto const &[kind, variant] : trees.species) {
+        ModelAssetConfig uncut;
+        uncut.path = variant.model;
+        tests::check(resources.instantiate(uncut, {}).asset ==
+                         forest.lods.front().models.at(kind).asset,
+                     "the nearest scenery shares each harvestable tree asset");
+        scene::Scene stages;
+        auto &pose = stages.add_model(resources.instantiate(uncut, {}))->state;
+        auto const &definition = pose.definition();
+        auto const animation = definition.find_animation(trees.animation);
+        tests::check(animation.has_value(), "each tree supplies the fall animation");
+        auto check_draws = [&](std::string const &name) {
+            pose.select_mesh_variant(name);
+            auto const placements = pose.mesh_placements();
+            auto const draws = stages.draws();
+            tests::check(!draws.empty() && draws.size() == placements.size() &&
+                             draws.size() <= stages.draw_count(),
+                         "the selected tree fits the scene draw capacity");
+            for (std::size_t i = 0; i < draws.size(); ++i) {
+                auto const &placement = placements[i];
+                auto const *asset = forest.lods.front().models.at(kind).asset;
+                tests::check(draws[i].mesh == &asset->meshes()[placement.mesh] &&
+                                 draws[i].model_matrix == placement.model_matrix,
+                             "each stage reuses the forest geometry at its authored pose");
+            }
+        };
+        for (auto const &name : trees.standing)
+            check_draws(name);
+        pose.play_animation(*animation, false, Tree::fall_duration * .5F);
+        check_draws(trees.falling);
+        pose.play_animation(*animation, false, Tree::fall_duration);
+        check_draws(trees.stump);
+        for (auto const &name : trees.sections)
+            check_draws(name);
+        check_draws(trees.falling);
+    }
+    auto const &oak = forest.lods.front().models.at(TreeSpecies::Oak);
 
     auto const stream_start = Clock::now();
     ContinentView mainland{
@@ -459,13 +638,24 @@ int main(int argc, char **argv)
                             {{{-129, 9}, {-127, 11}}, 0, {"watchtower", 6, 3, 1}}},
         }};
         auto const start = Clock::now();
-        std::array const fixture_lods{ForestLod{10.F, oak}, ForestLod{100.F, forest.back().model}};
+        ForestModels const fixture{
+            .lods = {{10.F, {{TreeSpecies::Oak, oak}}},
+                     {100.F, {{TreeSpecies::Oak, forest.lods.back().models.at(TreeSpecies::Oak)}}}},
+            .batches = {},
+            .understory = forest.understory};
+        glm::vec2 const centre{plain.spawn().x, plain.spawn().z};
+        std::vector<std::pair<glm::vec3, GpuMesh const *>> shrubs;
+        visit_understory(plain, {centre - 20.F, centre + 20.F},
+                         [&](Understory kind, glm::vec3 root, float, float) {
+                             auto const *asset = fixture.understory.at(kind).asset;
+                             shrubs.emplace_back(root, &asset->meshes().front());
+                         });
+        tests::check(!shrubs.empty(), "the plain has understory near spawn");
         auto buildings =
             BuildingModels::load("runtime/client/presentation/buildings.yaml", plain, resources);
         auto const *watchtower = buildings.buildings.at(2).asset;
         auto const *wheel = buildings.wheel->asset;
-        ContinentView region{device,        white,        plain,
-                             plain.spawn(), fixture_lods, std::move(buildings)};
+        ContinentView region{device, white, plain, plain.spawn(), fixture, std::move(buildings)};
         scene::Scene local;
         std::vector<scene::Model *> fixed;
         for (auto const &draw : region.draw_items())
@@ -498,18 +688,28 @@ int main(int argc, char **argv)
                              (position == plain.spawn()),
                          "an unchanged water snapshot follows the observer across the map");
             auto const *expected = position != plain.spawn() ? nullptr
-                                   : overview                ? fixture_lods.back().model.asset
-                                                             : oak.asset;
-            for (auto const &level : fixture_lods)
-                for (auto const &mesh : level.model.asset->meshes()) {
+                                   : overview
+                                       ? fixture.lods.back().models.at(TreeSpecies::Oak).asset
+                                       : oak.asset;
+            for (auto const &level : fixture.lods)
+                for (auto const &part : level.models.at(TreeSpecies::Oak).state.mesh_placements()) {
+                    auto const &mesh = level.models.at(TreeSpecies::Oak).asset->meshes()[part.mesh];
                     auto const count = std::ranges::count_if(draws, [&](auto const &d) {
                         return d.mesh == &mesh &&
                                glm::vec3(d.model_matrix[3]) == glm::vec3{0, 0, 36.5F};
                     });
                     tests::check(
-                        count == (level.model.asset == expected ? 1 : 0),
+                        count == (level.models.at(TreeSpecies::Oak).asset == expected ? 1 : 0),
                         "a single tree follows zoom, unloading and return at the same root");
                 }
+            for (auto const &[root, mesh] : shrubs) {
+                auto const count = std::ranges::count_if(draws, [&](DrawItem const &draw) {
+                    return draw.mesh == mesh && glm::vec3(draw.model_matrix[3]) == root;
+                });
+                tests::check(
+                    count == (position == plain.spawn() ? 1 : 0),
+                    "each nearby shrub shares its species mesh across zoom, unload and return");
+            }
             tests::check(std::ranges::any_of(draws, trench) == pit,
                          "excavation follows the current terrain snapshot");
             tests::check(std::ranges::any_of(draws,
@@ -537,10 +737,12 @@ int main(int argc, char **argv)
         for (auto [range, near] :
              {std::pair{10.5F, true}, {12.F, false}, {9.5F, false}, {8.F, true}}) {
             region.stream(local, dug, fixed, plain.spawn(), glm::vec3{0, range, 36.5F});
-            auto const *expected = near ? oak.asset : fixture_lods.back().model.asset;
+            auto const &expected = near ? oak : fixture.lods.back().models.at(TreeSpecies::Oak);
+            auto const &first_mesh =
+                expected.asset->meshes()[expected.state.mesh_placements().front().mesh];
             tests::check(std::ranges::any_of(local.draws(),
                                              [&](auto const &draw) {
-                                                 return draw.mesh == &expected->meshes().front() &&
+                                                 return draw.mesh == &first_mesh &&
                                                         glm::vec3(draw.model_matrix[3]) ==
                                                             glm::vec3{0, 0, 36.5F};
                                              }),
@@ -573,6 +775,20 @@ int main(int argc, char **argv)
                                                                              !draw.casts_shadow;
                                                                   }),
                  "the regional surface uses the water pass even without local springs");
+    // Report the slowest presentation frame of each hydrology interval.
+    std::array<double, 20> regional_ms{};
+    for (auto &peak : regional_ms) {
+        water.update(present, edits, .25F);
+        for (int frame = 0; frame < 15; ++frame) {
+            auto const start = Clock::now();
+            mainland.sync_water(live, water.surface(), 1.F / 60);
+            peak = std::max(
+                peak, std::chrono::duration<double, std::milli>(Clock::now() - start).count());
+        }
+    }
+    std::ranges::sort(regional_ms);
+    std::cout << "regional sync CPU peak per tick median_ms=" << regional_ms[regional_ms.size() / 2]
+              << " max_ms=" << regional_ms.back() << std::endl;
     mainland.sync_water(live, {});
     tests::check(live.draws().size() == dry, "regional water detaches with the map");
 

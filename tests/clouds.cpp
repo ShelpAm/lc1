@@ -111,7 +111,8 @@ Capture capture(lc1::Device const &device, lc1::Renderer &renderer, lc1::FrameRe
                                  vk::AccessFlagBits2::eColorAttachmentWrite,
                                  vk::PipelineStageFlagBits2::eCopy,
                                  vk::AccessFlagBits2::eTransferRead);
-        lc1::GpuImage const &hdr_image = composited ? *frame.hdr_cloud_image : *frame.hdr_image;
+        lc1::GpuImage const &hdr_image =
+            composited ? *frame.attachments->hdr_cloud : *frame.attachments->hdr;
         hdr_image.transition_layout(
             commands, vk::ImageLayout::eShaderReadOnlyOptimal, vk::ImageLayout::eTransferSrcOptimal,
             vk::PipelineStageFlagBits2::eFragmentShader, vk::AccessFlagBits2::eShaderSampledRead,
@@ -202,6 +203,9 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
     lc1::Renderer renderer{device, {vk::Format::eR8G8B8A8Unorm}, samples};
     auto &clouds = renderer.cloud_settings();
     check(!clouds.enabled, "volumetric clouds must be opt-in");
+    // Fixed cameras sample specific parts of this layer, including an interior occluder.
+    lc1::CloudSettings const low_layer{.bottom = 105.F, .top = 245.F, .max_trace_distance = 2800.F};
+    clouds = low_layer;
 
     // A ground plane below the horizon: rays that hit it must never march the layer.
     lc1::GpuTexture texture{
@@ -245,7 +249,8 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
     clouds.noise_scale = 560.0F;
     auto const first = capture(device, renderer, frame, camera, scene);
     check(first.ldr != clear_sky.ldr, "tone mapping must sample the composited HDR image");
-    check(frame.hdr_cloud_image.has_value(), "cloud rendering must produce a composited HDR image");
+    check(frame.attachments->hdr_cloud.has_value(),
+          "cloud rendering must produce a composited HDR image");
     check(frame.cloud_image.has_value(),
           "cloud rendering must produce a radiance/transmittance image");
 
@@ -391,11 +396,10 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
               "disabling the cloud pass must restore the cloudless frame");
 
     {
-        std::filesystem::create_directories("artifacts");
         // Fixed wind and ground-facing views make the lower silhouette comparable
         // across density changes, for both single-sample and multisampled depth.
         auto const original_settings = clouds;
-        clouds = lc1::CloudSettings{};
+        clouds = low_layer;
         clouds.enabled = true;
         clouds.wind_velocity = glm::vec3{0};
         // Moving the far plane must not move the clouds when looking down from
@@ -449,13 +453,54 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
              "artifacts/clouds-high.ppm");
         clouds.debug = lc1::CloudSettings::Debug::ViewTransmittance;
         auto const deck = capture(device, renderer, frame, high, scene, true, {160, 90});
-        plane->state.world_transform = ground_transform;
         auto const visible =
             std::ranges::count_if(deck.hdr, [](auto pixel) { return pixel.r > .1F; });
         std::cout << "high cloud pixels " << visible << "/" << deck.hdr.size() << std::endl;
         check(visible > 0 && visible < std::ssize(deck.hdr),
               "high map view sees both clouds and gaps over terrain");
         clouds.debug = lc1::CloudSettings::Debug::Off;
+
+        // An absorbing layer over a lit plane isolates transmittance in the normal
+        // composite, including the last row and column of an odd-sized target.
+        auto const high_settings = clouds;
+        clouds.coverage = 1.F;
+        clouds.scattering_albedo = 0.F;
+        clouds.density = .08F;
+        constexpr vk::Extent2D map_extent{161, 91};
+        auto const through_layer = capture(device, renderer, frame, high, scene, true, map_extent);
+        plane->state.world_transform[3].y = std::midpoint(clouds.bottom, clouds.top);
+        auto const through_top = capture(device, renderer, frame, high, scene, true, map_extent);
+        plane->state.world_transform[3].y = clouds.top + 20.F;
+        auto const foreground = capture(device, renderer, frame, high, scene, true, map_extent);
+        auto const unobscured = capture(device, renderer, frame, high, scene, false, map_extent);
+        check(foreground.hdr == unobscured.hdr, "clouds must not cover peaks above the layer");
+        std::vector<bool> const map_pixels(foreground.hdr.size(), true);
+        auto const partial = mean_radiance(through_top, map_pixels);
+        check(mean_radiance(through_layer, map_pixels) < partial &&
+                  partial < mean_radiance(foreground, map_pixels),
+              "terrain inside the layer must be obscured by only the cloud above it");
+
+        // A small peak must not remove clouds from the sky immediately next to it.
+        plane->state.world_transform = ground_transform;
+        plane->state.world_transform[3].y = clouds.top + 20.F;
+        auto const peak_surface = capture(device, renderer, frame, high, scene, false, map_extent);
+        auto const peak_view = capture(device, renderer, frame, high, scene, true, map_extent);
+        plane->state.visible = false;
+        auto const open_view = capture(device, renderer, frame, high, scene, true, map_extent);
+        plane->state.visible = true;
+        std::size_t peak_pixels = 0;
+        for (std::size_t i = 0; i < peak_view.hdr.size(); ++i) {
+            if (peak_view.hdr[i] == open_view.hdr[i])
+                continue;
+            ++peak_pixels;
+            check(peak_view.hdr[i] == peak_surface.hdr[i],
+                  "a peak must only occlude clouds within its silhouette");
+        }
+        check(peak_pixels > 0 && peak_pixels < peak_view.hdr.size(),
+              "the peak must cover part of the sky");
+        plane->state.world_transform = ground_transform;
+        clouds = high_settings;
+
         save(capture(device, renderer, frame, underside_camera, scene, true, {960, 540}, nullptr,
                      {}, display_output),
              "artifacts/clouds-ground.ppm");
@@ -558,7 +603,7 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
         // From above the layer: a view into the deck rather
         // than along it, where the layer's thickness and structure are visible.
         auto showcase_camera = camera;
-        showcase_camera.set_position({0.0F, 350.0F, 0.0F});
+        showcase_camera.set_position({0.0F, clouds.top + 105.F, 0.0F});
         showcase_camera.add_pitch(-65.F);
         clouds.enabled = true;
         // A character-name style world label over the layer: the outline has to keep it
@@ -682,12 +727,12 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
         clouds.enabled = false;
         // Give only the test image transfer-src usage so the independent reader can check the
         // pixels.
-        auto const view = frame.depth_image->view_create_info();
-        frame.depth_image.emplace(device, view.format, test_extent, 1, samples,
-                                  vk::ImageUsageFlagBits::eDepthStencilAttachment |
-                                      vk::ImageUsageFlagBits::eSampled |
-                                      vk::ImageUsageFlagBits::eTransferSrc,
-                                  view.subresourceRange.aspectMask);
+        auto const view = frame.attachments->depth->view_create_info();
+        frame.attachments->depth.emplace(device, view.format, test_extent, 1, samples,
+                                         vk::ImageUsageFlagBits::eDepthStencilAttachment |
+                                             vk::ImageUsageFlagBits::eSampled |
+                                             vk::ImageUsageFlagBits::eTransferSrc,
+                                         view.subresourceRange.aspectMask);
         std::array<std::uint32_t, test_extent.width * test_extent.height> pixels{};
         auto buffer = device.allocator().createBuffer(
             {.size = sizeof(pixels), .usage = vk::BufferUsageFlagBits::eTransferDst},
@@ -695,7 +740,7 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
              .usage = vma::MemoryUsage::eAuto});
         lc1::RenderGraph depth_graph;
         depth_graph.add_pass("Read scene depth", {"scene.depth"}, {}, [&](lc1::CommandBuffer &cmd) {
-            auto const &depth = *frame.depth_image;
+            auto const &depth = *frame.attachments->depth;
             depth.transition_layout(
                 cmd.raii(), vk::ImageLayout::eShaderReadOnlyOptimal,
                 vk::ImageLayout::eTransferSrcOptimal, vk::PipelineStageFlagBits2::eFragmentShader,
@@ -755,6 +800,7 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
 int main()
 {
     try {
+        std::filesystem::create_directories("artifacts");
         lc1::VulkanLoader loader;
         lc1::Window window{64, 64, "volumetric cloud GPU tests"};
         glfwHideWindow(window.handle());

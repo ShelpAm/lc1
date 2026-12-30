@@ -4,9 +4,8 @@
 #include <utility>
 
 namespace lc1 {
-ScriptedAiCharacterController::ScriptedAiCharacterController(DialogSystem const &dialogs,
-                                                             CharacterLookup characters)
-    : AiCharacterController(dialogs, std::move(characters))
+ScriptedAiCharacterController::ScriptedAiCharacterController(AiContext const &context)
+    : AiCharacterController(context)
 {
     throw Error("ScriptedAiCharacterController: Unimplemented");
 }

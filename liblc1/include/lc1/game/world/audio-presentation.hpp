@@ -16,6 +16,7 @@ class AudioPresentation {
     AudioPresentation &operator=(AudioPresentation &&) = delete;
 
     void update(glm::vec3 position, glm::vec3 forward, glm::vec3 up);
+    void update_alarm(WorldSnapshot const &world, glm::vec3 observer);
     void set_volume(float volume_percent);
     void set_time_rate(float rate);
     // Borrowers, including MusicBrowser, must be destroyed before this owner.
@@ -27,5 +28,7 @@ class AudioPresentation {
     audio::Listener listener_{context_};
     // One source per fixed emitter; sources retain buffers and die before context_.
     std::vector<audio::Source> sources_;
+    audio::Sound alarm_;
+    audio::Source bell_{context_};
 };
 } // namespace lc1

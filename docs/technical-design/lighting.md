@@ -13,17 +13,18 @@ H = normalize(L + V)
 alpha = max(roughness, 0.045)²
 F0 = lerp(0.04, base_color, metallic)
 diffuse = (1 - F) * (1 - metallic) * base_color / pi
-specular = D * G * F / (4 * NdotV * NdotL)
+specular = specular_weight * D * G * F / (4 * NdotV * NdotL)
 color = emissive
       + ddgi_irradiance * base_color * (1 - metallic) / pi
       + Σ visibility * radiance * (diffuse + specular) * NdotL
 ```
 
+`specular_weight` 默认为 1，只有[干燥草地和泥土](#地表细节)降低直接光的镜面反射。
 背光、视线处于表面背侧或半程向量退化时，直接光 BRDF 为零。`sample_light` 已计算点光源的距离衰减和
 聚光灯的锥角衰减，这些权重只应用一次。主通道保留最多 4× sample shading，按实际 HDR 和深度格式
 选择支持的采样数。主场景通过局部 DDGI 提供漫反射间接光。
 关闭 DDGI 时，若场景提供了天空辐亮度，使用均匀上半球近似，漫反射项为
-`sky_radiance * (1 + N.y) / 2 * base_color * (1 - metallic)`。该项跟随时间和区域变化，
+`sky_radiance * (1 + N.y) / 2 * base_color * (1 - metallic)`。天空辐亮度随昼夜变化，
 不追踪天空遮挡，封闭空间内也可能收到天空光。DDGI 开启时只使用其 irradiance。
 当前没有镜面 IBL，金属不接收 DDGI 漫反射。
 
@@ -72,9 +73,9 @@ normal 贴图已接入，必须使用 `TextureColorSpace::Linear`；`normal_scal
 材质 UBO 的 `flags` bit 0 表示贴图存在。没有贴图或强度为零时直接用网格法线，不采样默认法线纹理。
 occlusion 仍待 IBL 接入，非空贴图目前明确报未支持。
 普通 PBR 材质仍按不透明单面绘制，alpha 不开启混合；参与投影的几何仍视为不透明遮挡物。
-透明火焰与火星走独立粒子路径，不将普通材质或 glTF alphaMode 自动转换为透明材质。
+火把、炉火和篝火的透明效果独立于普通材质，不将 glTF alphaMode 自动转换为透明材质。
 
-颜色先写入各帧槽的 RGBA16F 附件，在 HDR 空间完成 MSAA resolve，再用单采样全屏通道执行
+颜色先写入 RGBA16F 附件，在 HDR 空间完成 MSAA resolve，再用单采样全屏通道执行
 `mapped = (color * exposure) / (1 + color * exposure)`。渲染器曝光默认 1，主游戏初始曝光为 2，必须有限且大于零。
 输出到 sRGB attachment 时由硬件编码；UNORM 显示输出显式传 `OutputEncoding::Srgb`，
 线性离屏输出使用默认 `Linear`，避免二次 gamma。超出 half-float 范围的亮度饱和到 65504。
@@ -225,8 +226,8 @@ heap `ConstantBuffer` 中的矩阵与 `Light` 都**逐字段读取**，不整块
 矩阵按 GLM 存储的列逐列读取后求线性组合（镜像手性用三列混合积），灯光逐字段读进局部
 `Light` 再传给 `sample_light`。这不是风格偏好，而是绕开两个外部缺陷——NVIDIA 驱动对整块
 矩阵加载的处理，以及 Slang 对 heap 嵌套数组的寻址。现象、触发形状、最小复现、外部链接与
-复测方法见[外部缺陷记录](external-defects.md)第 1、2 条；`shaders/text.slang` 用四个
-`float4` push constant 传矩阵，因此不经过这两条路径。
+复测方法见[外部缺陷记录](external-defects.md)第 1、2 条。[世界文字](text-rendering.md)
+与场景几何共用 `frame_uniforms.slang` 中的相机变换，遵守同一读取约定。
 
 PBR GPU 测试覆盖投影、物体平移、逆转置法线、镜像/非均匀缩放、镜像 UV，以及不同光源。
 保留这些数值检查；升级 Slang 或改变 heap 读取写法时需重新运行，不能只检查编译成功。
@@ -243,11 +244,10 @@ PBR GPU 测试覆盖投影、物体平移、逆转置法线、镜像/非均匀�
 [maps.yaml](../../runtime/client/presentation/maps.yaml) 的每项通过 `continents` 指定适用的大陆 ID。每个 ID 只能匹配一项。
 `present` 和 `prototype` 共享村庄布局和环境配置。要分别调整两张地图，可以把它们分成两项。
 
-- `environment` 指定日光、天空和距离雾。颜色与辐亮度使用线性 RGB。
-- `zones` 按声明顺序混合日光颜色、强度和 DDGI 天空辐亮度。中心为 XZ 坐标，半径单位为米。内圈权重为 1，外圈以外为 0，两圈之间用 smoothstep 过渡。每个区域可配置多个循环音源，`sounds: []` 表示无音源。
-- 光照使用角色位置，音量使用最终相机的 listener 位置。两者共用区域范围，平移相机时可以听到远处的声音，角色周围的光照保持不变。
+- `environment` 指定日光、月光、天空和距离雾。颜色与辐亮度使用线性 RGB。同一时刻，全图共用相同的日光颜色、强度和天空辐亮度，角色和相机的位置不影响这些值。
+- `zones` 只控制循环环境音。按最终相机的 listener 到区域中心的 XZ 距离计算音量权重，半径单位为米。内圈权重为 1，外圈以外为 0，两圈之间用 smoothstep 过渡。每个区域可配置多个循环音源，`sounds: []` 表示无音源。
 - `sphere_lights` 和 `effects` 使用 `anchor` 加世界空间 `offset`。`World` 和 `Spawn` 分别表示世界原点和出生点，音源还可使用 `Listener`。地图布局提供 `Hearth`、`Chimney` 和 `Tower`。可在 maps.yaml 的地图条目中添加与 `zones` 同级的 `anchors: {Waterfall: [5, 0, 0]}`，再用 `anchor: Waterfall` 引用该世界坐标。加载时解析名称，不能覆盖已有地标。
-- `effects` 中的 `Furnace` 和 `Smoke` 可放置多次。每个位置使用 [effects.yaml](../../runtime/client/presentation/effects.yaml) 中对应的参数。速度单位为米/秒，寿命单位为秒，发射率单位为粒子数/秒。
+- `effects` 中的 `Furnace` 和 `Smoke` 可放置多次。[effects.yaml](../../runtime/client/presentation/effects.yaml) 中的 `furnace.scale` 决定炉火的三轴缩放，`smoke` 控制烟雾的数量、漂移、大小和透明度。
 
 ## 昼夜时间
 
@@ -258,7 +258,7 @@ PBR GPU 测试覆盖投影、物体平移、逆转置法线、镜像/非均匀�
 时间和倍率不写入存档。读档时从 [gameplay.yaml](../../runtime/server/gameplay.yaml) 的 `world.initial_hour` 开始，`world.seconds_per_hour` 决定一个游戏小时的长度。初始倍率为 [simulation.yaml](../../runtime/server/simulation.yaml) 的 `world.time_scale`。
 
 太阳在世界 +X 方向于 06:00 升起，12:00 位于头顶，18:00 在 -X 方向落下。
-方向光沿此轨道连续旋转，强度按太阳高度的正弦从零升至正午的区域配置值，再降为零；
+方向光沿此轨道连续旋转，强度按太阳高度角的正弦从零升至正午的 `daylight.intensity`，再降为零。
 日落后同一个 Directional Light 沿相反方向提供月光，颜色和峰值强度取自地图的 `moonlight`，午夜最亮。两者都遵守 F10 的灯光模式选择。
 
 `maps.yaml` 的 `wall_torches` 列出安装壁挂火把的建筑模型。火把按地基朝向固定在正门旁，建筑坍塌后隐藏。
@@ -268,16 +268,10 @@ PBR GPU 测试覆盖投影、物体平移、逆转置法线、镜像/非均匀�
 
 ## DDGI 漫反射间接光
 
-`Environment::update()` 在地图的 `daylight.intensity`（野外 1.2）和区域值（村庄 0.6）之间插值，
-再乘太阳高度的非负正弦值，因此正午最强、夜间关闭。
-
-主场景天空间接光使用较低的补光强度：正午野外 RGB 为 `(0.055, 0.069, 0.09)`，
-村庄阴天为 `(0.038, 0.048, 0.065)`，随日照高度衰减。村庄不再通过提高天空补光来抵消较弱的太阳光，
-以保留大型角色投影的明暗对比。天空背景、体积云与距离雾仍使用各自的表现参数。
-
 `scene::Scene::set_diffuse_gi()` 可选启用局部探针体积，传入世界中心和线性天空辐亮度；
 默认关闭，因此独立材质测试和没有环境设置的场景仍可验证纯直接光。
-主场景以玩家脚底上方 6 米为中心，天空辐亮度随太阳高度变化，日落前后渐变到 `moonlight.sky_radiance`，F10 禁用方向光时为零。
+主场景的探针体积以玩家脚底上方 6 米为中心。天空辐亮度正午取 `daylight.sky_radiance`，
+随太阳高度降低而衰减，日落前后渐变到 `moonlight.sky_radiance`，F10 禁用方向光时为零。
 主场景当前只启用天空和灯光的间接光，优先验证太阳直射、反弹与遮挡；材质自发光仍显示自身亮度，
 默认不照亮周围。`DiffuseGi::emissive_lighting` 仅供显式启用自发光积分，已有 LED 专项测试保留。
 天空背景使用[昼夜时间](#昼夜时间)中的颜色变化。
@@ -382,6 +376,10 @@ Schlick Fresnel 决定反射占比，从水下观察时超过临界角会全反�
 反射和折射射线从零距离开始查询，避免跳过紧贴水面的岸坡。每条场景射线最多追踪 1024 m，
 未命中时使用场景天空色。体积云、粒子、世界文字以及排除在 TLAS 外的物体不出现在倒影里。
 
+只有水面需要 ray query 时，Renderer 在 view space 合并视锥内水面页的 AABB，向各方向扩展一条射线的长度，
+每多一次界面穿越再预留 10 m，覆盖搜索距离和起点偏移。仅排除包围盒完全在范围外的 caster，
+保留可能被反射或折射射线命中的屏外物体。水面页缺少边界、启用阴影或场景使用 DDGI 时保留完整的 caster 集合。
+
 ### 水体效果与调整入口
 
 在 **Graphics → Water** 调整后选择 **Apply & save**。这些设置只影响显示，水量、流速和天气照常推进。
@@ -392,7 +390,7 @@ Schlick Fresnel 决定反射占比，从水下观察时超过临界角会全反�
 | Water interfaces | 1–3 次界面。首次查询反射和折射，后续在不透明命中之前从 0.2 m 步长开始自适应搜索，最多 14 步、9.6 m，离开湿区即停止。再次穿越水位时按 Fresnel 分配能量，继续追踪较强的分支，另一支只查询一次场景。薄水层或很远的界面可能漏过。 |
 | Scattering samples / Scattering | 在水下光路前 12 m 内取 0–8 个中点，积分第一盏方向光的单次散射。启用阴影时在采样点查询遮挡，0 个采样关闭散射。 |
 | Absorption | 按比例缩放 Beer–Lambert 吸收系数。吸收只衰减透射光，不额外混入固定水色。 |
-| Ripples | 控制多尺度波纹幅度。`Hydrology` 根据每步实际交换的体积和方向计算水柱平均水平流速，插值到水面推动波纹。可随改道改变方向，不求解完整的三维涡流。 |
+| Ripples | 控制多尺度波纹幅度。[水面细节](../../shaders/modules/water_detail.slang)按世界坐标生成缓慢起伏的长波，长波使细纹弯曲。模拟风斑在水面上缓慢移动，局部流速来自 `Hydrology`，决定细纹漂移的方向和速度。远处随像素覆盖范围增大依次淡出细纹、短波和长波。波纹只扰动法线，不改变水位或流量。 |
 | Foam | 控制浅滩、急流白沫和急流中的气泡散射。陡坡用高度和水平坐标驱动下落波纹，按屏幕像素覆盖的世界距离滤掉远处的细波。岸线角点按邻列干湿分布调整形状。 |
 | Caustics | 水上折射命中和水下直接可见的地表共用波纹时钟，按相邻太阳光线折射后落点的面积变化估算汇聚程度。随水深增加滤去短波，在 5.5 m 处淡出。 |
 | Wet banks | 岸边地形变暗、粗糙度下降。退水后旧水线在 24 秒模拟时间内干燥，湿痕不写入存档。 |
@@ -407,6 +405,18 @@ Schlick Fresnel 决定反射占比，从水下观察时超过临界角会全反�
 碎石轮廓同时写入底色、粗糙度和高度场，法线由高度场的中心差分得到。
 MR 的 R 和 A 通道保存两种尺度的噪声。HDR 和 DDGI 在世界坐标中斜向采样这些通道，
 扰动细节贴图坐标，并按植被色差和坡度调整干湿色调。湿土的粗糙度低于干土。
+
+`GroundPaint` 将草地和泥土的覆盖率写入 `UV.y`，土路、岩石、积雪和铺装边缘按底色相同的权重过渡。
+挖填处按露出的地层材质更新覆盖率。HDR 在干草地和干土上减弱直接光的 specular，保留 diffuse 和原有 roughness。
+泥土的干湿噪声与 roughness 共用，草地不受泥土湿斑影响。开启 Wet banks 时，岸边和退水湿痕按湿润程度恢复反光。
+完全湿润的地面和水下可见的河床保留完整的 specular。
+
+`Stone` 铺装有独立的程序材质。地形用 `UV.x` 传递[石板覆盖率](world-map.md#road-与-groundpatch)，
+HDR、DDGI 和水面反射按世界坐标 XZ 生成同一套错缝石板。石板只复用 MR 的两路噪声来表现颗粒和边缘磨损，
+底色、接缝和倒角斜率由 [stone_paving](../../shaders/modules/triplanar.slang) 生成。HDR 按像素覆盖范围过滤窄缝和倒角。
+干石板使用高 roughness，泥地的干湿噪声不降低它。开启 Wet banks 时，只有 `WaterField` 中的水线和退水湿痕
+会降低石板的 roughness，湿痕消退后恢复。用 `lc1_terrain_gpu_tests --water` 检查干石板、退水和干燥过程。
+
 地形材质通过 `MaterialInfo::triplanar_scale` 指定每米重复次数，零值沿用 mesh UV。
 HDR 和 DDGI 按平滑法线各分量的四次方归一化后混合三个世界坐标投影，避免坑沿相邻三角形切换投影时出现色块。
 HDR 将各投影的法线贴图斜率混合并投影到切平面。
@@ -415,32 +425,68 @@ HDR 将各投影的法线贴图斜率混合并投影到切平面。
 路沿过渡与噪声规则见[世界地图](world-map.md)。原有棋盘明暗替换为世界坐标连续色差；建筑使用独立的原始材质，不接收地表贴图。
 这些细节不增加几何起伏，不改变碰撞；DDGI 继续使用几何法线计算间接光。
 
+## 体积火焰
+
+`ParticleSystem` 汇集角色、建筑和地图的 [Fire](../../liblc1/include/lc1/scene/fire.hpp)，
+每帧通过 `Scene::set_fires` 一次提交所有火源和累计游戏时间。火焰和火星不写入深度，不进入 TLAS，
+也不改变世界模拟或存档。环境照明和反弹来自显式光源。
+
+每个 `Renderer` 在首个火源进入视野时创建一份 GPU 流场，直到重置渲染历史或销毁 Renderer 才释放。
+四类火源共用局部空间的速度、热量和火星轨迹。每个火源按自身位置、朝向、缩放和拖尾变换射线，
+按稳定的相位扰动细节。剔除视锥外和投影宽高均不足一个像素的火源，没有剩余火源时跳过两个 pass。
+
+[fire-flow.slang](../../shaders/fire-flow.slang) 按游戏时间以 60 Hz 更新流场。热量在木柴表面产生，
+随速度平流和冷却。浮力、侧风、涡量约束和压力投影共同决定气流，火星随气流运动。
+同一时刻重复绘制不会推进模拟。长帧、加速或重新进入视野时，每帧最多推进三步，丢弃多余积压。
+
+[fire.slang](../../shaders/fire.slang) 只在火源投影范围内做 ray marching。射线在最近场景深度处终止，
+沿途累计辐亮度和透射率。火星根据投影速度拉伸，使用同一份场景深度判断遮挡。
+随相对距离增加，逐步增大步长、减少高频扰动，远处省略火星。
+距离雾衰减火焰和火星的可见度。合成在 MSAA resolve 和可选的 Cloud composite 之后、Bloom 之前执行，详见 [RenderGraph](render-graph.md#当前通道)。
+
+在 Release 构建目录运行 `./lc1_pbr_tests --campfire` 验证 1×/4× MSAA 下的遮挡、暂停、跨帧槽显示和移除。
+`LC1_FIRE_BENCHMARK=1 LC1_VALIDATION=0 ./lc1_pbr_tests --campfire` 用相同的场景和机位对比推进与冻结时的 GPU 耗时，
+覆盖视锥外、单堆和多堆篝火、手持火把、12 支壁挂火把及炉火。测试排除木柴模型、场景光照变化和窗口呈现。
+
+## 篝火
+
+[玩家建造的篝火](construction.md#显示与验证)完工后，观察者 100 米内的火堆提交暖色 `SphereLight`、
+位置和朝向。木柴与热源共用 [fire_logs](../../liblc1/include/lc1/scene/fire.hpp) 定义的局部坐标。
+石块和木柴参与普通 PBR 绘制，木柴裂隙通过 emissive map 发光。
+
 ## 火把
 
-`CharacterPresentation` 为每个角色保留独立的 `TorchEmitter`，由 `ParticleSystem` 按装备状态为存活角色生成世界空间火焰粒子，位置跟随手部挂点，木柄保持世界竖直方向。
-每支每秒产生 120000 个小粒子，以独立伪随机样本控制出生位置、速度和寿命，约 0.8% 为火星；火焰寿命 0.021～0.049 秒，初始上升速度 6.3～11.2 米/秒；火星寿命 0.056～0.105 秒，初始上升速度 12.6～26.6 米/秒。
-出生位置均匀分布在半径 0.055 米的圆盘内，水平速度随寿命向轴心收拢，叠加连续横向扰动；整体形成底部宽、顶部细碎的火焰。
-炉火以每秒 1800 个出生样本重建当前存活粒子，采用同样的圆盘分布与上升收拢，寿命 0.315～0.7 秒，初始上升速度 0.91～1.68 米/秒。
-粒子保留出生时的世界坐标并向上运动，因此移动时留下短拖曳；火焰在出生后 0.0025 秒内平滑淡入，再逐渐收缩、变红和消散。
-出生时间由固定发射间隔和剩余发射相位决定，不随每帧粒子数量重新分摊；初次点燃从零开始连续发射。
-停顿后只补生成最近一秒内仍存活的粒子，不积压旧粒子。卸下或死亡时立即清除，不改变模拟或存档状态。
+手持和壁挂火把使用 `effects.yaml` 的 `torch.tip` 和 `torch.scale`，从共享流场上部取样，
+火焰根部收拢到燃烧头。每支火把按角色或建筑 ID 确定局部朝向和闪烁相位。
+点燃后首次推进游戏时间时出现火焰。手持火把跟随手部挂点，木柄保持竖直。
+`TorchEmitter` 根据燃烧头的水平速度平滑调整拖尾，暂停时保持，卸下或死亡时清除。
+壁挂火把按[昼夜时间](#昼夜时间)同步调节火焰和照明强度。
 
-Scene::Particle 是独立于不透明 mesh 的值记录，在入口校验尺寸、颜色、透明度和有限数值；帧注册复制粒子列表。
+手电筒与手持火把共用角色的 SceneLight。两类火把均使用暖色 SphereLight，半径 0.08 米，
+每个接收像素每帧最多两条阴影射线。亮度由连续正弦叠加轻微调制，
+手持和壁挂分别使用 `torch.light.intensity` 和 `torch.light.wall_intensity`。
+F10 的 All / Sphere 模式启用照明，Emission Only 仍显示火焰自身。
+
+## 炉火
+
+地图的 `Furnace` 常亮，从共享流场较宽的下层取样。村庄炉火与暖色 SphereLight 共用 `Hearth` 地标，
+火焰与灯光的位置偏移在 `maps.yaml` 中分别指定。烟囱的 `Smoke` 独立提交。
+
+## 透明粒子
+
+烟雾、水花和降水等使用 `scene::Particle`，在入口校验尺寸、颜色、透明度和有限数值。帧注册复制粒子列表。
 Renderer 在同一 HDR 渲染实例的不透明物体和世界文字之后，按相机空间深度从后到前绘制面向相机的六顶点贴片。
 排序前按贴片的完整宽高在裁剪空间保守剔除屏幕外粒子，为旋转和越过屏幕边缘的贴片保留余量。
-排序后的粒子按每项 48 字节直接写入帧槽独立、按需增长的映射缓冲；一次实例绘制生成所有贴片，
-相机矩阵与基向量每帧只计算和推送一次。实例顺序保留透明混合的深度顺序，缓冲仅在该槽 fence 完成后覆盖或扩容。
-程序 shader 生成圆形软边小光点，火形由粒子分布和运动形成，无贴图依赖；使用直线 alpha 混合，开启深度测试但关闭深度写入。
-粒子不参与阴影、TLAS 或 DDGI，不会遮住自身灯光；这是火焰/火星特效路径，不是任意相交透明物体的完整排序解法。
-同一角色的手电筒与火把共用一个 SceneLight，火把使用暖色 SphereLight，半径 0.08 米、每个接收像素每帧最多两条阴影射线，
-亮度由连续正弦叠加轻微调制。F10 的 All / Sphere 模式启用照明；Emission Only 仍显示火焰自身。
-不启用自发光 GI；环境照明和反弹来自显式球形光。粒子不受展品暂停开关影响。
+排序后的粒子按每项 48 字节直接写入帧槽独立、按需增长的映射缓冲。一次实例绘制生成所有贴片，
+相机矩阵与基向量每帧只计算和推送一次。缓冲仅在该槽 fence 完成后覆盖或扩容。
+程序 shader 生成软边，使用直线 alpha 混合，开启深度测试但关闭深度写入。
+粒子不参与阴影、TLAS 或 DDGI，不受展品暂停开关影响。
 
 ## Bloom
 
 OutputSettings::bloom_strength 默认为零，独立材质测试和工具不改变输出；主场景启用 0.12。
 HDR resolve 后以半分辨率提取高亮，线性 HDR 1 附近使用软阈值，再进行横向、纵向 Gaussian 模糊。
-两张 RGBA16F 图片及 heap 索引由帧槽持有，在该槽 fence 完成后重用/resize；每阶段显式同步写入与读取。
+两张 RGBA16F 图片由 [SceneAttachments](render-graph.md#逻辑资源与同步) 持有，heap 索引仍按帧槽独立分配。每阶段显式同步写入与读取。
 Bloom 在色调映射前加回颜色，不修改原始 HDR 图，不影响 UI；关闭时跳过通道和图片分配。
 采样使用 clamp-to-edge 和线性过滤，奇数尺寸及 1×1 输出均支持。它是屏幕空间光晕，不替代照明或体积散射。
 

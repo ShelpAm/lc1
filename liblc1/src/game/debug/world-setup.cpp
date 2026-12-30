@@ -53,8 +53,7 @@ Continent make_continent(ContinentIdentity const &identity,
 }
 
 std::unique_ptr<AiCharacterController> make_example_controller(Continent const &continent,
-                                                               DialogSystem const &dialogs,
-                                                               CharacterLookup characters,
+                                                               AiContext const &context,
                                                                std::span<Character *const> targets,
                                                                glm::vec3 position)
 {
@@ -63,16 +62,15 @@ std::unique_ptr<AiCharacterController> make_example_controller(Continent const &
         for (auto const point : patrol_house_route())
             route.push_back({.position = point,
                              .wait_seconds = point == glm::vec3{36, 7.8F, 23} ? 2.0F : 0.0F});
-        return std::make_unique<DemoAiCharacterController>(dialogs, std::move(characters), targets,
-                                                           std::move(route), 0.4F, position);
+        return std::make_unique<DemoAiCharacterController>(context, targets, std::move(route), 0.4F,
+                                                           position);
     }
     auto const spawn = continent.spawn();
     route = {{.position = spawn + glm::vec3{3.27F, 0, -1.84F}, .wait_seconds = 1.83F},
              {.position = spawn + glm::vec3{-4.12F, 0, 2.65F}, .wait_seconds = 2.47F},
              {.position = spawn + glm::vec3{1.58F, 0, 4.03F}, .wait_seconds = 2.92F},
              {.position = spawn + glm::vec3{-2.96F, 0, -3.41F}, .wait_seconds = 1.61F}};
-    return std::make_unique<DemoAiCharacterController>(dialogs, std::move(characters), targets,
-                                                       std::move(route), 0.5F);
+    return std::make_unique<DemoAiCharacterController>(context, targets, std::move(route), 0.5F);
 }
 
 std::vector<Waypoint> ambient_route(Continent const &continent, std::string_view name)
@@ -112,10 +110,9 @@ namespace {
 // take priority in AiCharacterController.
 class ResidentController final : public AiCharacterController {
   public:
-    ResidentController(DialogSystem const &dialogs, CharacterLookup characters,
-                       DailyRoutine const &routine, double const &hour,
+    ResidentController(AiContext const &context, DailyRoutine const &routine, double const &hour,
                        std::function<bool(glm::vec3)> near_player, VillagerSettings settings)
-        : AiCharacterController(dialogs, std::move(characters)), routine_(routine), hour_(&hour),
+        : AiCharacterController(context), routine_(routine), hour_(&hour),
           near_player_(std::move(near_player)), settings_(settings)
     {
     }
@@ -123,10 +120,7 @@ class ResidentController final : public AiCharacterController {
     bool patrolling() const override { return autonomous(); }
 
   private:
-    bool allows_coarse_update() const override
-    {
-        return autonomous() && !engaged() && !in_formation();
-    }
+    bool allows_coarse_update() const override { return autonomous(); }
 
     bool waiting_for_event() const override { return *hour_ >= rest_begin_ && *hour_ < rest_end_; }
 
@@ -214,16 +208,15 @@ class ResidentController final : public AiCharacterController {
 
 std::unique_ptr<AiCharacterController>
 make_ambient_controller(Continent const &continent, std::string_view route,
-                        DialogSystem const &dialogs, CharacterLookup characters, glm::vec3 position,
-                        double const &local_hour, std::function<bool(glm::vec3)> near_player,
-                        VillagerSettings settings)
+                        AiContext const &context, glm::vec3 position, double const &local_hour,
+                        std::function<bool(glm::vec3)> near_player, VillagerSettings settings)
 {
     auto const &routines = continent.routines();
     if (auto it = routines.find(route); it != routines.end())
-        return std::make_unique<ResidentController>(dialogs, std::move(characters), it->second,
-                                                    local_hour, std::move(near_player), settings);
-    return std::make_unique<PatrolAiCharacterController>(
-        dialogs, std::move(characters), ambient_route(continent, route),
-        route == "village_square" ? 0.55F : 0.35F, position);
+        return std::make_unique<ResidentController>(context, it->second, local_hour,
+                                                    std::move(near_player), settings);
+    return std::make_unique<PatrolAiCharacterController>(context, ambient_route(continent, route),
+                                                         route == "village_square" ? 0.55F : 0.35F,
+                                                         position);
 }
 } // namespace lc1::demo

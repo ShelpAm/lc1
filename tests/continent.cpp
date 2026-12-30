@@ -21,6 +21,7 @@
 #include <set>
 #include <stdexcept>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 namespace tests {
@@ -113,6 +114,73 @@ void collision_and_sliding()
           "player passes below an overhead lintel");
     check(near(lc1::WorldCollision{lintel}.move({0, 0, 2}, {0, -6}, 0.3F, 2.5F).z, -0.7F),
           "a taller body collides with the same lintel");
+}
+
+void blocked_motion()
+{
+    using namespace lc1;
+    Continent const world{flat_world()};
+    CharacterBody const body{.half_width = .25F};
+    CharacterObstacle obstacle{{4.25F, 0, 0}, .25F, body.height};
+    CharacterGrid grid{std::span{&obstacle, 1}, 1};
+    WorldCollision const collision{world, {}, {}, nullptr, {}, &grid};
+    glm::vec3 feet{3.75F, 0, 0};
+    CharacterMotion motion{collision, body, feet, {.max_step_seconds = 1. / 64}};
+    motion.update(.25F, collision, body, feet, {4, 0, 0});
+    check(feet.x == 3.75F && motion.on_ground(),
+          "a neighbour across a cell boundary blocks every substep");
+    grid.publish(0, {{9, 0, 0}, .25F, body.height});
+    motion.update(.25F, collision, body, feet, {4, 0, 0});
+    check(feet.x == 4.75F, "motion resumes immediately when the neighbour changes cells");
+}
+
+void segment_collision_candidates()
+{
+    using namespace lc1;
+    auto data = flat_world();
+    data.origin = {-256, -256};
+    data.tiles = std::vector(32, std::vector<TileData>(32));
+    for (int z = -80; z <= 80; z += 16)
+        for (int x = -80; x <= 80; x += 16) {
+            glm::vec3 const p{float(x), 0, float(z)};
+            data.blocks.push_back({p - glm::vec3{.5F, 0, 1.F}, p + glm::vec3{1, 3, .5F}});
+            data.blocks.push_back({p + glm::vec3{4, 0, 4}, p + glm::vec3{8, 3, 8},
+                                   ContinentSurface::Stone, false, true});
+        }
+    Continent const world{std::move(data)};
+    WorldCollision const collision{world};
+    // Flat, bare ground below the rays. Use every solid block as an independent oracle.
+    auto compare = [&](glm::vec3 from, glm::vec3 to, float radius) {
+        bool blocked = false;
+        float nearest = 1;
+        for (auto const &block : world.blocks()) {
+            if (!block.solid)
+                continue;
+            if (auto hit = segment_box_fraction(from, to, block.min - radius, block.max + radius)) {
+                blocked = true;
+                nearest = std::min(nearest, *hit);
+            }
+        }
+        check(collision.segment_blocked(from, to, radius) == blocked,
+              "indexed line of sight agrees with all solid boxes including endpoint hits");
+        if (radius > 0)
+            check(collision.camera_fraction(from, to, radius) == nearest,
+                  "camera finds the first expanded box across tile boundaries");
+    };
+    compare({-3, 1, 0}, {-.5F, 1, 0}, 0);
+    compare({0, 1, 0}, {0, 1, 0}, .3F);
+    compare({3, 1, 6}, {9, 1, 6}, .1F);
+    compare({-90, 1, 0}, {90, 1, 0}, .3F);
+    compare({2, 1, 16}, {41, 1, 16}, .1F);
+    compare({2, 1, 20}, {41, 1, 20}, .1F);
+    compare({-300, 1, 16}, {-64, 1, 16}, 0);
+    compare({-4, 1, .75F}, {4, 1, .75F}, .25F);
+    std::mt19937 rng{47};
+    std::uniform_real_distribution<float> pos{-88, 88}, delta{-12, 12};
+    for (int i = 0; i < 2000; ++i) {
+        glm::vec3 const from{pos(rng), 1, pos(rng)};
+        compare(from, from + glm::vec3{delta(rng), 0, delta(rng)}, i % 2 ? 0.F : .3F);
+    }
 }
 
 void terrain_collision_candidates()
@@ -383,6 +451,137 @@ void forest_trunks()
             return true;
         });
     check(found, "forest fixture has an approachable tree");
+}
+
+lc1::ContinentData vegetation_world(lc1::RegionType habitat)
+{
+    auto data = flat_world();
+    data.origin = {-128, -128};
+    data.tiles = std::vector(16, std::vector<lc1::TileData>(16));
+    data.regions.front().type = habitat;
+    return data;
+}
+
+void vegetation_habitats()
+{
+    using namespace lc1;
+    using enum RegionType;
+    std::map<RegionType, std::set<TreeSpecies>> trees;
+    std::map<RegionType, std::set<Understory>> plants;
+    for (auto type : {Forest, Taiga, Archipelago, Tundra, Highlands, Wasteland, Plain}) {
+        Continent const land{vegetation_world(type)};
+        visit_forest(land, land.bounds(), [&](LandscapeSite const &site) {
+            trees[type].insert(site.species);
+            return false;
+        });
+        visit_understory(land, land.bounds(), [&](Understory kind, glm::vec3, float, float) {
+            plants[type].insert(kind);
+        });
+        check(!trees[type].contains(TreeSpecies::Willow) &&
+                  !plants[type].contains(Understory::Reed),
+              "riverbank species stay out of dry terrain");
+    }
+    check(trees[Forest].contains(TreeSpecies::Oak) && trees[Forest].contains(TreeSpecies::Birch) &&
+              plants[Forest].contains(Understory::Hazel) &&
+              plants[Forest].contains(Understory::Fern),
+          "temperate woodland mixes broadleaf trees with shrubs and ferns");
+    check(trees[Taiga].contains(TreeSpecies::Spruce) && trees[Taiga].contains(TreeSpecies::Pine) &&
+              !trees[Taiga].contains(TreeSpecies::Oak),
+          "the northern forest has conifers in place of oak");
+    check(trees[Archipelago].contains(TreeSpecies::Pine) &&
+              !trees[Archipelago].contains(TreeSpecies::Oak) &&
+              plants[Archipelago].contains(Understory::Broom) &&
+              plants[Plain].contains(Understory::Broom),
+          "coastal pine stands and open plains have broom");
+    check(plants[Wasteland].contains(Understory::Sage) &&
+              !plants[Wasteland].contains(Understory::Fern),
+          "dry ground supports sage and excludes woodland ferns");
+    check(plants[Tundra].contains(Understory::Juniper) &&
+              plants[Highlands].contains(Understory::Juniper),
+          "hardy juniper grows in the tundra and highlands");
+}
+
+void vegetation_clearance()
+{
+    using namespace lc1;
+    auto data = vegetation_world(RegionType::Forest);
+    data.rivers = {{{48, -128}, {48, 128}, 6, 1}};
+    for (auto &row : data.tiles) {
+        row.front().region = RegionId{2};
+        row[2].water_depth = 1;
+    }
+    data.locations = {{LocationId{1},
+                       "North",
+                       LocationType::Village,
+                       RegionId{1},
+                       {{-40, -112}, {-24, -96}},
+                       {-32, -104}},
+                      {LocationId{2},
+                       "South",
+                       LocationType::Village,
+                       RegionId{1},
+                       {{-40, 96}, {-24, 112}},
+                       {-32, 104}}};
+    data.roads = {
+        {RoadId{1}, "Forest road", LocationId{1}, LocationId{2}, 8, {{-32, -104}, {-32, 104}}}};
+    Continent const land{std::move(data)};
+    auto clear = [&](glm::vec3 root) {
+        glm::vec2 const p{root.x, root.z};
+        check(!land.road_at(p) && !land.location_at(p),
+              "vegetation leaves roads and villages clear");
+        check(land.ground_height(p).value_or(-1) >= 0 && land.geography(p).y == 0,
+              "vegetation stays out of the sea, river channel and flooded tiles");
+    };
+    bool river_willow = false, river_reed = false, lake_willow = false, lake_reed = false;
+    visit_forest(land, land.bounds(), [&](LandscapeSite const &site) {
+        clear(site.root());
+        if (site.species == TreeSpecies::Willow)
+            (site.base.x > 0 ? river_willow : lake_willow) = true;
+        return false;
+    });
+    visit_understory(land, land.bounds(), [&](Understory kind, glm::vec3 root, float, float) {
+        clear(root);
+        if (kind == Understory::Reed)
+            (root.x > 0 ? river_reed : lake_reed) = true;
+    });
+    check(river_willow && river_reed, "a river supports willows and reeds on its banks");
+    check(lake_willow && lake_reed, "a flooded area supports willows and reeds along its shore");
+}
+
+void vegetation_reload()
+{
+    using namespace lc1;
+    auto sample = [](bool streamed) {
+        Continent const land{vegetation_world(RegionType::Forest)};
+        auto const bounds = land.bounds();
+        std::multiset<std::tuple<TreeSpecies, float, float, float, float, float>> trees;
+        std::multiset<std::tuple<Understory, float, float, float, float, float>> plants;
+        auto tree = [&](LandscapeSite const &site) {
+            auto const p = site.root();
+            trees.emplace(site.species, p.x, p.y, p.z, site.a, site.scale);
+            return false;
+        };
+        auto plant = [&](Understory kind, glm::vec3 p, float yaw, float scale) {
+            plants.emplace(kind, p.x, p.y, p.z, yaw, scale);
+        };
+        if (streamed) {
+            visit_landscape(land, bounds, bounds, 1, false, [&](LandscapeSite const &site, float) {
+                if (site.kind == LandscapeSite::Kind::Tree)
+                    tree(site);
+                return false;
+            });
+            visit_understory(land, {{17, bounds.min.y}, bounds.max}, plant);
+            visit_understory(land, {bounds.min, {17, bounds.max.y}}, plant);
+        }
+        else {
+            visit_forest(land, bounds, tree);
+            visit_understory(land, bounds, plant);
+        }
+        check(!trees.empty() && !plants.empty(), "the forest has both trees and understory");
+        return std::pair{std::move(trees), std::move(plants)};
+    };
+    check(sample(false) == sample(true),
+          "streaming in separate pages preserves vegetation species and transforms");
 }
 
 void present_relief()

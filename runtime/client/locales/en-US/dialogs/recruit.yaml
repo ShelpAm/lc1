@@ -1,15 +1,50 @@
 greeting:
-  text: Hello, I am {target_name}!
+  text: You wanted me?
   choices:
-    invite: Join my party.
-    goodbye: Goodbye.
+    invite: I've room in my company. Interested?
+    goodbye: Never mind.
+pack:
+  text: All packed. Just need somewhere to go.
+  choices:
+    invite: How about coming with us?
+    goodbye: Safe travels, then.
+ron:
+  text: How far's the job? Just had these soles mended.
+  choices:
+    invite: It's a fair walk. Want a place in my company?
+    goodbye: Rest your feet for now.
+herman:
+  text: Escort, night watch, or first into the fray?
+  choices:
+    invite: Depends on your price. Will you join us?
+    goodbye: Just asking.
+claire:
+  text: My last captain paid me with a sack of IOUs.
+  choices:
+    invite: I pay in coin. Name your price.
+    goodbye: Then I can't afford you.
 offer:
-  text: Do you want me to join your party, {talker_name}?
+  text: Let's settle the terms. Say the word and I'm ready.
   choices:
-    recruit: Yes, join us.
-    back: Let me think about it.
-    goodbye: Goodbye.
+    recruit: Agreed. You're with us.
+    back: Hold on. Let me think.
+    goodbye: Another time.
 joined:
-  text: I am now a member of your party.
+  text: I'll get to know the faces. Best do that before the fighting starts.
   choices:
-    goodbye: Welcome aboard.
+    goodbye: Good. Keep up.
+captive:
+  text: More questions?
+  choices:
+    invite: I'm offering you a place in our ranks.
+    goodbye: Not today.
+release:
+  text: You mean it? You'd take me on as one of yours?
+  choices:
+    recruit: Yes. You're one of us now.
+    back: Hold on. Let me think.
+    goodbye: Another time.
+free:
+  text: Thought I'd grow old in chains.
+  choices:
+    goodbye: Come on.

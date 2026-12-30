@@ -1,15 +1,50 @@
 greeting:
-  text: 你好，我是{target_name}！
+  text: 有事找我？
   choices:
-    invite: 加入我的队伍吧。
-    goodbye: 再见。
+    invite: 我这边缺人，愿意来吗？
+    goodbye: 算了。
+pack:
+  text: 行李都收好了，就差找个去处。
+  choices:
+    invite: 跟我们走怎么样？
+    goodbye: 那就祝你一路顺风。
+ron:
+  text: 活儿远不远？我这双鞋刚补过底。
+  choices:
+    invite: 路不近。来我队里干吗？
+    goodbye: 先歇歇脚吧。
+herman:
+  text: 护送，守夜，还是打头阵？
+  choices:
+    invite: 得看你开价。愿意入队吗？
+    goodbye: 我就问问。
+claire:
+  text: 先说好。上个队长拿一袋子欠条当军饷。
+  choices:
+    invite: 咱们谈现钱。开个价吧。
+    goodbye: 那我可雇不起你。
 offer:
-  text: '{talker_name}，你想让我加入你的队伍吗？'
+  text: 咱们把条件说清楚。你点个头，我就走。
   choices:
-    recruit: 是的，加入我们吧。
-    back: 让我再想想。
-    goodbye: 再见。
+    recruit: 就这么定了，跟我走。
+    back: 等一下，我再想想。
+    goodbye: 这次就算了。
 joined:
-  text: 以后我就是你们的一员了。
+  text: 我去认认人，省得打起来认错了。
   choices:
-    goodbye: 欢迎加入。
+    goodbye: 好，跟上。
+captive:
+  text: 又来问口供？
+  choices:
+    invite: 我想放你出来，跟我们一起走。
+    goodbye: 今天不问。
+release:
+  text: 你说真的？让我当你手下的兵？
+  choices:
+    recruit: 是，往后你跟着我。
+    back: 等一下，我再想想。
+    goodbye: 这次就算了。
+free:
+  text: 我还以为得关到老。
+  choices:
+    goodbye: 走吧。

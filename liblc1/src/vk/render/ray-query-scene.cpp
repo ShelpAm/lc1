@@ -4,6 +4,7 @@
 #include "lc1/vk/resources/gpu-mesh.hpp"
 
 #include <algorithm>
+#include <ranges>
 #include <utility>
 
 namespace lc1 {
@@ -39,12 +40,14 @@ void RayQueryScene::update(vk::raii::CommandBuffer const &commands, std::span<Dr
 {
     std::vector<vk::AccelerationStructureInstanceKHR> instances;
     instances.reserve(draws.size());
+    std::vector<GpuMesh::BlasBuild> pending;
     bool deformed = false;
     for (std::size_t i = 0; i < draws.size(); ++i) {
         auto const &draw = draws[i];
         if (!draw.casts_shadow)
             continue;
-        draw.mesh->ensure_acceleration_structure(*device_, commands, scratch_);
+        if (!draw.skin_palette)
+            draw.mesh->prepare_static_blas(*device_, pending);
         auto &instance = instances.emplace_back();
         // GLM is column-major; Vulkan instance transforms are row-major affine 3x4.
         for (int row = 0; row < 3; ++row)
@@ -57,8 +60,11 @@ void RayQueryScene::update(vk::raii::CommandBuffer const &commands, std::span<Dr
         instance.accelerationStructureReference = draw.mesh->acceleration_structure_address();
         deformed |= bool(draw.skin_palette);
     }
+    // Reuse scratch between batches instead of reserving it for the whole world.
+    for (auto batch : std::views::chunk(pending, 64))
+        GpuMesh::build_blas(commands, scratch_, batch);
     // A skinned BLAS can change bounds without changing its address or instance transform.
-    if (storage_ && !deformed && instances == instances_)
+    if (storage_ && pending.empty() && !deformed && instances == instances_)
         return;
     if (!storage_)
         storage_.emplace(*device_, capacity_);

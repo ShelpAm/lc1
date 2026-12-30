@@ -15,6 +15,7 @@
 #include "lc1/vk/render/render-data.hpp"
 #include "lc1/vk/render/text-pass.hpp"
 #include "lc1/vk/render/volumetric-clouds.hpp"
+#include "lc1/vk/render/volumetric-fire.hpp"
 #include "lc1/vk/resources/descriptor-heap.hpp"
 #include "lc1/vk/resources/gpu-mesh.hpp"
 #include "lc1/vk/resources/gpu-texture.hpp"
@@ -38,10 +39,9 @@ namespace scene {
 class FpsCamera;
 } // namespace scene
 
-// Owns material rendering and ray-query shadows.
-// Records using one
-// caller-owned set of FrameResources; neither resource counts nor frame-slot
-// indices are part of this interface.
+// Owns material rendering and ray-query shadows. Submit frames in recording
+// order on the same queue. Intermediate images may be overwritten by the next
+// frame, so record any readback before it. Output targets belong to the caller.
 //
 // Takes the raii command buffer: a non-raii vk::CommandBuffer dispatches
 // through VULKAN_HPP_DEFAULT_DISPATCHER, which this project never defines.
@@ -109,7 +109,7 @@ class Renderer {
     // The caller has waited for the resources' previous GPU use.
     void ensure_attachments(FrameResources &resources, vk::Extent2D extent) const;
     void skin_geometry(CommandBuffer &cmd, FrameResources &resources, FrameScene const &scene,
-                       bool ray_queries) const;
+                       bool compute_skinning) const;
     void prepare_materials(FrameResources &resources, std::span<DrawItem const> draws);
     void record_hdr(CommandBuffer &commands, FrameResources &resources, vk::Extent2D extent,
                     FrameScene const &scene, TextFrameInput const &text,
@@ -127,6 +127,7 @@ class Renderer {
                   OutputSettings output, HeapIndex hdr_index) const;
 
     Device const *device_; // Non-owning, non-null; the device outlives this object.
+    std::shared_ptr<SceneAttachments> attachments_;
     vk::Format color_format_;
     vk::Format depth_format_;
     GraphicsState main_state_;
@@ -146,6 +147,7 @@ class Renderer {
     RayQueryShadows ray_query_shadows_;
     Ddgi ddgi_;
     VolumetricCloudRenderer cloud_renderer_;
+    VolumetricFire fire_;
     CloudSettings cloud_settings_;
     GraphicsSettings settings_;
     vk::SamplerCreateInfo default_sampler_info_;

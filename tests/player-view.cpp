@@ -9,7 +9,9 @@
 #include "lc1/game/character/model-config.hpp"
 #include "lc1/game/continent/continent.hpp"
 #include "lc1/game/physics/world-collision.hpp"
+#include "lc1/game/resources/catalog.hpp"
 #include "lc1/game/session/save.hpp"
+#include "lc1/game/world/character-presentation.hpp"
 #include "lc1/scene/model-state.hpp"
 
 #include <algorithm>
@@ -79,7 +81,7 @@ void shared_position_and_remembered_look()
     check(view.camera().position().y > player.eye_position().y,
           "oblique camera is above the player");
 
-    update_view(0, view, world, player, {lc1::Key::M}, {800, -200});
+    update_view(0, view, world, player, {lc1::Key::O}, {800, -200});
     check(near(player.body_yaw(), 0.0F) && near(player.look_pitch(), 0.0F),
           "entering first person discards motion collected with the visible cursor");
     check(!view.oblique() && near(view.camera().position(), player.eye_position()),
@@ -177,7 +179,7 @@ void disabled_input_preserves_pose()
         auto const camera = view.camera().position();
         lc1::InputState devices;
         for (auto key : {lc1::Key::W, lc1::Key::D, lc1::Key::LeftShift, lc1::Key::Y,
-                         lc1::Key::Space, lc1::Key::M})
+                         lc1::Key::Space, lc1::Key::O})
             devices.on_key(key, true);
         lc1::GameInputRouter input{lc1::default_game_bindings(), lc1::GameInputContext::Gameplay};
         input.update(devices);
@@ -318,23 +320,77 @@ void villager_eye_forward()
     auto const model =
         lc1::load_configured_model(config, "runtime/client/assets", lc1::CharacterBody{});
     lc1::scene::ModelState pose{model.definition()};
-    auto const eyes = *model.definition().find_node(config.eyes.value());
+    lc1::EyeMount const eyes{pose, *model.definition().find_node(config.eyes.value()),
+                             config.eyes_offset.value().transform().matrix()};
     lc1::Character player{world, {.position = world.spawn()}, {}};
+    lc1::CharacterSnapshot actor{};
     lc1::FirstPersonCameraController controller;
     lc1::scene::FpsCamera camera;
     for (float yaw : {0.F, 90.F, -90.F, 180.F}) {
         player.set_body_yaw(yaw);
+        actor.pose = player;
         pose.world_transform = player.transform().model_matrix();
-        for (auto clip : {"Idle", "Walk", "Slash"}) {
+        for (std::string_view clip : {"Idle", "Walk", "Slash"}) {
             pose.play_animation(*model.definition().find_animation(clip), false);
             pose.update_animation(.2F);
-            auto const eye =
-                pose.node_world_matrix(eyes) * config.eyes_offset.value().transform().matrix();
-            controller.update(camera, player, eye);
+            actor.moving = clip == "Walk";
+            controller.update(camera, actor.pose, eyes.camera_transform(pose, actor));
             check(glm::dot(camera.forward(), player.body_heading()) > .85F,
                   "villager camera faces the same direction as W movement and melee attacks");
         }
     }
+}
+
+void steady_first_person()
+{
+    auto const world = make_world();
+    lc1::CharacterSnapshot actor{};
+    auto &pose = actor.pose;
+    auto const model = lc1::make_character_model(actor.base_body);
+    lc1::scene::ModelState instance{model.definition()};
+    auto const offset = glm::vec3{0, 0, -.12F};
+    lc1::EyeMount const eyes{instance, *model.definition().find_node("Eyes"),
+                             glm::translate(glm::mat4{1}, offset)};
+    lc1::PlayerView view{world, pose.position()};
+    view.toggle(pose);
+    auto const update = [&] {
+        instance.world_transform = pose.transform().model_matrix();
+        view.update_camera(0, pose, eyes.camera_transform(instance, actor));
+    };
+    update();
+    auto const standing = view.camera().position();
+    check(near(standing, pose.eye_position() + offset), "standing preserves model eye calibration");
+
+    auto const head = *model.definition().find_node("Head");
+    auto turn = instance.local_transforms()[head];
+    turn.translation += glm::vec3{.08F, .06F, -.05F};
+    turn.rotation = glm::quat{glm::radians(glm::vec3{15, 25, 0})};
+    instance.set_local_transform(head, turn);
+    update();
+    auto const animated = eyes.animated_transform(instance);
+    check(animated[3].y > standing.y && !near(-glm::vec3{animated[2]}, pose.look_direction()),
+          "the visible head and equipment still move");
+    check(near(view.camera().position(), standing) &&
+              near(view.camera().forward(), pose.look_direction()),
+          "idle head motion cannot move or turn the first-person camera");
+
+    actor.moving = true;
+    update();
+    auto const step = view.camera().position();
+    check(near(step.x, standing.x) && near(step.z, standing.z) && step.y > standing.y &&
+              step.y < animated[3].y && near(view.camera().forward(), pose.look_direction()),
+          "walking retains only a reduced vertical step without disturbing aim");
+
+    actor.moving = false;
+    pose.world_transform.position = {2, 1, -4};
+    pose.world_transform.rotation.y = 90;
+    pose.body.eye_height -= .3F;
+    pose.relative_look_yaw = 10;
+    pose.relative_look_pitch = 20;
+    update();
+    check(near(view.camera().position(), pose.eye_position() + glm::vec3{offset.z, 0, 0}) &&
+              near(view.camera().forward(), pose.look_direction()),
+          "stopping removes the step and immediately follows posture, body yaw and mouse look");
 }
 
 void animated_eye_mount()
@@ -369,10 +425,10 @@ void animated_eye_mount()
           "nodding moves the eye mount down and forward through its head parent");
     view.update_camera(0, player, eye_transform());
     check(near(view.camera().position(), animated_eye),
-          "first person follows the animated eye mount");
+          "first person uses the supplied mount position");
     check(near(view.camera().forward(),
                glm::normalize(glm::vec3{eye_transform() * glm::vec4{0, 0, -1, 0}})),
-          "first person inherits the animated eye mount direction");
+          "first person uses the supplied mount direction");
     player.set_body_yaw(90);
     player.set_look_angles(15, 20);
     player.move(world, {2, 0, 1});
@@ -426,7 +482,7 @@ void third_person_follow()
     lc1::Character player{world, {.position = world.spawn()}, {}};
     lc1::PlayerView view{world, player.position()};
     for (int i = 0; i < 2; ++i) {
-        update_view(0, view, world, player, {lc1::Key::M});
+        update_view(0, view, world, player, {lc1::Key::O});
         auto const forward = player.heading();
         for (auto key : {lc1::Key::S, lc1::Key::A, lc1::Key::D}) {
             auto const before = player.position();
@@ -551,6 +607,111 @@ void directional_mouse_input()
     controls.view.mouse_enabled = false;
     controls.release_attack = true;
     check(!controller.decide(0).release_attack, "mouse gating suppresses release attacks");
+}
+
+void guard_mouse_binding()
+{
+    using namespace lc1;
+    auto const world = make_world();
+    Character player{world, {.position = world.spawn()}, {}};
+    PlayerView view{world, player.position()};
+    Shovel shovel{game::shovel.keyid, {.attack = 0, .range = 2}};
+    Character digger{world, {.position = world.spawn()}, {.main_hand = &shovel}};
+    InputState devices;
+    GameInputRouter router{default_game_bindings(), GameInputContext::Gameplay};
+    devices.on_key(Key::MouseRight, true);
+    router.update(devices);
+    check(resolve_player_input(view, player, router, {}, false, true).guard == GuardDirection::High,
+          "holding right mouse guards even with the keyboard captured");
+    auto const fill = resolve_player_input(view, digger, router, {}, true, true);
+    check(fill.fill_soil && fill.swing_weapon && !fill.guard, "the shovel still fills on press");
+    RangedWeapon bow{game::bow.keyid, {.attack = 10, .range = 20}};
+    Character archer{world, {.position = world.spawn()}, {.main_hand = &bow}};
+    check(!resolve_player_input(view, archer, router, {}, true, true).guard,
+          "a bow cannot block a melee attack");
+    devices.begin_frame();
+    router.update(devices);
+    check(resolve_player_input(view, player, router, {}, true, true).guard &&
+              !resolve_player_input(view, digger, router, {}, true, true).swing_weapon,
+          "the guard persists while a shovel stroke does not repeat");
+    router.update_game(devices, {}, false, true);
+    check(!resolve_player_input(view, player, router, {}, true, false).guard,
+          "mouse capture cancels an active guard");
+    devices.begin_frame();
+    router.update_game(devices, {}, false, false);
+    check(!resolve_player_input(view, player, router, {}, true, true).guard,
+          "returning to gameplay requires a fresh press");
+}
+
+void guard_direction_input()
+{
+    using namespace lc1;
+    auto const world = make_world();
+    Character player{world, {.position = world.spawn()}, {}};
+    PlayerControls input{.view = {.mouse_enabled = true, .mode = ViewMode::ThirdPerson}};
+    PlayerCharacterController controller{input};
+    player.set_controller(&controller);
+    for (auto [delta, direction] : {std::pair{glm::vec2{-10, 1}, GuardDirection::Left},
+                                    std::pair{glm::vec2{10, 1}, GuardDirection::Right},
+                                    std::pair{glm::vec2{1, -10}, GuardDirection::High},
+                                    std::pair{glm::vec2{1, 10}, GuardDirection::Low}}) {
+        input.secondary_pressed = input.secondary_held = true;
+        input.view.look_delta = {.2F, -.1F};
+        player.update(.05F, world);
+        check(player.guard() == GuardDirection::High, "a new guard defaults high before selection");
+        input.secondary_pressed = false;
+        input.view.look_delta = delta;
+        player.update(.05F, world);
+        check(player.guard() == direction, "the first deliberate motion selects the guard");
+        auto const yaw = player.body_yaw();
+        input.view.look_delta = -delta;
+        player.update(.05F, world);
+        check(player.guard() == direction && player.body_yaw() != yaw,
+              "opposite mouse movement turns the character without switching guard");
+        input.secondary_held = false;
+        player.update(.05F, world);
+        check(!player.guard(), "releasing right mouse clears the direction");
+    }
+    input.secondary_pressed = input.secondary_held = true;
+    input.view.look_delta = {-8, 0};
+    player.update(.05F, world);
+    check(player.guard() == GuardDirection::Left, "motion on the press frame selects a direction");
+    input.view.look_delta = {8, 0};
+    player.update(.05F, world);
+    check(player.guard() == GuardDirection::Right,
+          "a fresh press between ticks starts a new guard");
+}
+
+void guard_attack_priority()
+{
+    using namespace lc1;
+    auto const world = make_world();
+    MeleeWeapon sword{game::sword.keyid, {.attack = 10, .range = 1}};
+    Character player{world, {.position = world.spawn()}, {.main_hand = &sword}};
+    PlayerControls input{
+        .view = {.mouse_enabled = true}, .swing_weapon = true, .hold_attack = true};
+    PlayerCharacterController controller{input};
+    player.set_controller(&controller);
+    player.update(combat::windup, world);
+    check(player.preparing_attack(), "left mouse starts a windup");
+    input.swing_weapon = false;
+    input.secondary_held = true;
+    player.update(combat::windup, world);
+    check(player.guard() && !player.melee().active() && !player.take_melee_sweep(),
+          "raising a guard cancels windup without striking");
+    input.hold_attack = false;
+    input.swing_weapon = input.release_attack = true;
+    player.update(combat::windup, world);
+    check(player.guard() && !player.melee().active(), "a click cannot attack through a guard");
+    input.secondary_held = false;
+    player.update(0, world);
+    check(!player.guard() && player.melee().active(), "a fresh click can attack after guarding");
+    input.swing_weapon = input.release_attack = false;
+    input.secondary_held = true;
+    player.update(combat::windup, world);
+    check(!player.guard() && player.melee().active(), "a committed swing cannot be cancelled");
+    player.update(player.melee().duration(), world);
+    check(player.guard().has_value(), "a held guard takes effect once the swing finishes");
 }
 
 void weapon_mouse_binding()

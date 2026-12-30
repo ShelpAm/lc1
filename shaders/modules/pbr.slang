@@ -2,7 +2,7 @@ static const float pi = 3.14159265359;
 
 // Returns BRDF only. The caller applies radiance, N dot L and visibility.
 float3 evaluate_pbr(float3 base_color, float metallic, float roughness,
-                    float3 normal, float3 view, float3 light)
+                    float3 normal, float3 view, float3 light, float specular_weight = 1.0)
 {
     float n_dot_v = saturate(dot(normal, view));
     float n_dot_l = saturate(dot(normal, light));
@@ -28,5 +28,5 @@ float3 evaluate_pbr(float3 base_color, float metallic, float roughness,
     float3 f0 = lerp(float3(0.04), base_color, metallic);
     float3 fresnel = f0 + (1.0 - f0) * pow(1.0 - v_dot_h, 5.0);
     float3 diffuse = (1.0 - fresnel) * (1.0 - metallic) * base_color / pi;
-    return diffuse + distribution * visibility * fresnel;
+    return diffuse + distribution * visibility * fresnel * specular_weight;
 }

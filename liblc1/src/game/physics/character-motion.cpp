@@ -112,6 +112,8 @@ void CharacterMotion::update(float delta_seconds, WorldCollision const &collisio
         // Fail explicitly if subtraction cannot represent progress, rather than loop forever.
         if (remaining - step_seconds == remaining)
             throw Error("character motion time exceeds stepping precision");
+        auto const start = position;
+        bool const grounded = on_ground_ && !jump_requested_ && vertical_velocity_ == 0;
         step(static_cast<float>(step_seconds), collision, body, position, desired_velocity);
         if (on_ground_ && desired_velocity == glm::vec3{} && vertical_velocity_ == 0) {
             resting_revision_ = revision;
@@ -120,6 +122,12 @@ void CharacterMotion::update(float delta_seconds, WorldCollision const &collisio
             break;
         }
         remaining -= step_seconds;
+        // Bodies are published between actors, never between substeps. If a full
+        // step was entirely blocked, identical full steps have the same result.
+        // Still integrate the shorter tail, and retry next tick as neighbours move.
+        if (remaining >= max_step && grounded && on_ground_ && position == start &&
+            vertical_velocity_ == 0)
+            remaining = std::fmod(remaining, max_step);
     }
 }
 

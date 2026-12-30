@@ -1,7 +1,7 @@
 # 文档导航
 
-lc1 是 C++23 / Vulkan 1.4 的本地 RPG / 策略沙盒原型。已有可行走大陆与城市场景、角色碰撞、双视角、对话招募、队员命令、本地存档和 PBR 渲染。
-已有近战挥砍命中、扣血、受击与死亡倒地；成长、完整寻路、城市经济与网络服务端尚未实现。玩法设计中的目标不代表当前功能。
+lc1 是 C++23 / Vulkan 1.4 的 RPG / 策略沙盒原型。已有可行走大陆与城市场景、角色碰撞、双视角、对话招募、队员命令、本地存档和 PBR 渲染。
+已有近战挥砍命中、扣血、受击与死亡倒地；[征途](game-design/campaign.md) 已有战斗成长、骑乘、商路和据点争夺。[村镇生产和商队往返贸易](game-design/world-simulation.md#聚落生产和消费)已接入区域市场。已有[单机和局域网共用的 TCP 连接](technical-design/simulation/network-sync.md)。完整寻路尚未实现。玩法设计中的目标不代表当前功能。
 
 初次了解项目，先读[游戏愿景](game-design/vision.md)，再看[演进路线草案](roadmap/roadmap.md)中各轮试玩要回答的问题。
 [Gameplay Feature 实现表](roadmap/features.md) 跟踪玩法进度和验收条件。
@@ -25,6 +25,7 @@ lc1 是 C++23 / Vulkan 1.4 的本地 RPG / 策略沙盒原型。已有可行走�
 | 核对尚待决定的 gameplay 规则 | [Gameplay 待确认项](game-design/gameplay-questions.md) | |
 | 修改外交、队伍敌对、决斗和通缉 | [势力关系与战斗 AI](technical-design/character.md#势力关系与战斗-ai) | [关系与执法](technical-design/save-data.md#关系与执法) |
 | 修改角色、移动、近战或视角 | [角色与坐标修正](technical-design/character.md) | [大陆与相机设计](technical-design/continent.md) |
+| 运行独立 Server、连接远程游戏或测量流量 | [网络同步](technical-design/simulation/network-sync.md) | [启动配置](../BUILD.zh-cn.md#tcp-联机) |
 | 修改玩家身份、多玩家输入或观察者 | [玩家与多人模拟](technical-design/players.md) | [代码边界](technical-design/code-layout.md)、[存档](technical-design/save-data.md) |
 | 修改设备输入、动作绑定或焦点行为 | [输入约定](technical-design/input.md) | [会话时序](technical-design/code-layout.md#每帧时序) |
 | 修改背包或打造 | [资源](game-design/resources/README.md)、[背包](game-design/背包物品.md) | [存档](technical-design/save-data.md) |
@@ -34,8 +35,10 @@ lc1 是 C++23 / Vulkan 1.4 的本地 RPG / 策略沙盒原型。已有可行走�
 | 修改重力、角色碰撞或运动步长 | [角色物理](technical-design/physics.md) | [角色与坐标修正](technical-design/character.md) |
 | 查看大陆地貌、板块运动和水系 | [博宇大陆地形规划](technical-design/map/geography.md) | [生成与检查](technical-design/continent-outline.md#生成与检查) |
 | 修改地图内容或空间查询 | [世界地图结构](technical-design/world-map.md) | [轮廓约定](technical-design/continent-outline.md)、[地图工具](technical-design/map/README.md) |
+| 规划玩家建造、营地、村庄与城防 | [建造与聚落](game-design/construction.md) | [动态建筑](technical-design/construction.md)、[分阶段验收](roadmap/construction.md#分阶段验收) |
 | 查看地形挖填、坍塌与水循环的需求和进度 | [可编辑地形](technical-design/continent.md#可编辑地形) | [角色物理](technical-design/physics.md)、[地形存档](technical-design/save-data.md#地形编辑) |
 | 编队、阵型和战术指挥 | [编队操作](game-design/party.md#编队操作) | [角色与战斗](technical-design/character.md)、[存档](technical-design/save-data.md) |
+| 修改任务笔记和据点悬赏 | [征途](game-design/campaign.md#任务笔记) | [对话接单和领赏](technical-design/dialog.md#据点悬赏)、[存档](technical-design/save-data.md#征途) |
 | 修改对话、招募、跟随 | [对话与招募](technical-design/dialog.md) | [存档格式](technical-design/save-data.md) |
 | 修改存档或内容数据 | [存档格式与装配](technical-design/save-data.md) | [对话目录](technical-design/dialog.md) |
 | 理解渲染调用链 | [项目 Vulkan 入门](technical-design/vulkan-minimal.md) | [Vulkan 分层](technical-design/vulkan-layers.md)、[RenderGraph](technical-design/render-graph.md) |

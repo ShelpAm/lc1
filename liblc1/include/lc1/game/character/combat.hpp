@@ -10,8 +10,14 @@
 #include <vector>
 
 namespace lc1 {
+struct CombatPressure {
+    float value{};
+    float training{};
+};
+
 enum class CombatBehavior { Defensive, Aggressive };
 enum class AttackDirection { Overhead, Left, Right, Thrust };
+enum class GuardDirection : std::uint8_t { High, Left, Right, Low };
 
 // A committed AI strike survives a save, including already resolved contacts.
 // Reach and damage come from the saved loadout, never from the event.
@@ -20,10 +26,43 @@ struct MeleeProgress {
     bool unarmed;
     std::vector<std::uint32_t> victims;
     rfl::DefaultVal<AttackDirection> direction{AttackDirection::Thrust};
+    rfl::DefaultVal<std::vector<unsigned>> mount_victims{};
+    rfl::DefaultVal<bool> struck_wall{false};
 };
 } // namespace lc1
 
 namespace lc1::combat {
+constexpr glm::vec2 guard_axis(GuardDirection direction)
+{
+    switch (direction) {
+    case GuardDirection::High:
+        return {0, 1};
+    case GuardDirection::Left:
+        return {-1, 0};
+    case GuardDirection::Right:
+        return {1, 0};
+    case GuardDirection::Low:
+        return {0, -1};
+    }
+    std::unreachable();
+}
+
+// Both directions are local to their owner. A left cut approaches the defender's right.
+constexpr GuardDirection guard_against(AttackDirection attack)
+{
+    switch (attack) {
+    case AttackDirection::Overhead:
+        return GuardDirection::High;
+    case AttackDirection::Left:
+        return GuardDirection::Right;
+    case AttackDirection::Right:
+        return GuardDirection::Left;
+    case AttackDirection::Thrust:
+        return GuardDirection::Low;
+    }
+    std::unreachable();
+}
+
 // Hysteresis keeps a retreat in effect until the unit has rallied.
 constexpr bool routing(bool retreating, float morale, float discipline)
 {

@@ -126,7 +126,7 @@ void write_terrain(std::filesystem::path const &path, std::span<TerrainRecord co
             out.put(std::bit_cast<char>(static_cast<std::uint8_t>(bits >> (8 * i))));
     };
     out.write("LC1T", 4);
-    put(std::uint32_t{7});
+    put(std::uint32_t{8});
     put(static_cast<std::uint64_t>(records.size()));
     for (auto const &brick : records) {
         for (auto coordinate : {brick.x, brick.y, brick.z})
@@ -160,6 +160,9 @@ void write_terrain(std::filesystem::path const &path, std::span<TerrainRecord co
         put(std::bit_cast<std::uint32_t>(c.discharge_x));
         put(std::bit_cast<std::uint32_t>(c.discharge_z));
     }
+    put(static_cast<std::uint64_t>(water.regional_depths.size()));
+    for (double depth : water.regional_depths)
+        put(std::bit_cast<std::uint64_t>(depth));
     out.close();
     if (!out)
         throw Error("cannot write terrain staging file {}", path_utf8(path));
@@ -183,7 +186,7 @@ std::pair<std::vector<TerrainRecord>, WaterState> read_terrain(std::filesystem::
     std::array<char, 4> magic{};
     in.read(magic.data(), 4);
     auto const version = get(std::uint32_t{});
-    if (std::string_view{magic.data(), 4} != "LC1T" || (version < 2 || version > 7))
+    if (std::string_view{magic.data(), 4} != "LC1T" || (version < 2 || version > 8))
         throw Error("unsupported terrain file {}", path_utf8(path));
     auto const count = get(std::uint64_t{});
     std::vector<TerrainRecord> records;
@@ -226,6 +229,9 @@ std::pair<std::vector<TerrainRecord>, WaterState> read_terrain(std::filesystem::
         }
         water.columns.push_back(c);
     }
+    if (version >= 8)
+        for (auto n = get(std::uint64_t{}); n > 0; --n)
+            water.regional_depths.push_back(std::bit_cast<double>(get(std::uint64_t{})));
     if (in.peek() != std::char_traits<char>::eof() || in.bad())
         throw Error("invalid terrain file length {}", path_utf8(path));
     return {std::move(records), std::move(water)};
@@ -289,7 +295,8 @@ std::vector<std::string> Save::slots(std::filesystem::path const &root)
     return result;
 }
 
-Save::Save(std::filesystem::path directory) : directory_{std::move(directory)}, session_{}
+Save::Save(std::filesystem::path directory, std::optional<std::vector<SerializedPlayer>> players)
+    : directory_{std::move(directory)}, session_{}
 {
     auto const started = std::chrono::steady_clock::now();
     spdlog::info("[save] loading {}", path_utf8(directory_));
@@ -300,6 +307,8 @@ Save::Save(std::filesystem::path directory) : directory_{std::move(directory)}, 
     read_parties();
     read_characters();
     read_session();
+    if (players)
+        session_.players = std::move(*players);
     continent_ = read_save_file_single<ContinentIdentity>(directory_, "continent.yaml");
     validate_references();
     spdlog::info("[save] loaded {} continent={} players={} characters={} parties={} factions={} "
@@ -398,19 +407,23 @@ void Save::write(std::filesystem::path const &directory, SerializedWorld const &
         Relations relations;
         std::vector<SerializedPlayer> players;
         std::uint32_t example;
+        Construction construction;
         std::vector<Tree> trees;
         std::vector<OreNode> ore_nodes;
         std::vector<DroppedItem> dropped_items;
         bool terrain_binary;
         std::vector<std::uint32_t> ruins;
         std::optional<Southfield> southfield;
+        std::optional<Campaign> campaign;
+        std::optional<double> world_hours;
     };
 
     auto const &session = data.session;
     stage("session", SessionMetadata{session.relations.value(), session.players, session.example,
-                                     session.trees.value(), session.ore_nodes.value(),
-                                     session.dropped_items.value(), true, session.ruins.value(),
-                                     session.southfield});
+                                     session.construction.value(), session.trees.value(),
+                                     session.ore_nodes.value(), session.dropped_items.value(), true,
+                                     session.ruins.value(), session.southfield, session.campaign,
+                                     session.world_hours});
     write_terrain(directory / "terrain.bin.tmp", session.terrain.value(), session.water.value());
     stage("continent", data.continent);
     // Only a complete staged set can be published. A load or retry finishes interrupted renames.
@@ -466,8 +479,21 @@ void Save::read_parties()
 
 void Save::read_characters()
 {
-    for (auto const &record :
+    for (auto &record :
          read_save_file_sequence<SerializedCharacter>(directory_, "characters.yaml")) {
+        // Old saves also serialized the default Standard explicitly. Migrate the three
+        // former path bindings here so changing the asset later preserves its motion.
+        auto &model = record.model.value();
+        if (model.motion_profile.value() == MotionProfile::Standard &&
+            !model.path.value().starts_with("builtin:")) {
+            auto const path = path_from_utf8(model.path.value()).lexically_normal();
+            if (path == "models/characters/runtime/knight.glb")
+                model.motion_profile = MotionProfile::Knight;
+            else if (path == "models/characters/runtime/bandit.glb")
+                model.motion_profile = MotionProfile::Bandit;
+            else if (path == "models/characters/runtime/villager.glb")
+                model.motion_profile = MotionProfile::Villager;
+        }
         insert_unique(characters_, record, "character");
         spdlog::debug("[save] {}: character {} {} loaded", path_utf8(directory_), record.keyid,
                       record.name);
@@ -482,6 +508,7 @@ void Save::read_session()
         std::vector<SerializedPlayer> players;
         std::uint32_t example;
         rfl::DefaultVal<std::vector<AmbientPatrolBinding>> ambient_patrols{};
+        rfl::DefaultVal<Construction> construction{};
         rfl::DefaultVal<std::vector<Tree>> trees{};
         rfl::DefaultVal<std::vector<OreNode>> ore_nodes{};
         rfl::DefaultVal<std::vector<DroppedItem>> dropped_items{};
@@ -490,6 +517,8 @@ void Save::read_session()
         rfl::DefaultVal<std::vector<std::uint32_t>> ruins{};
         rfl::DefaultVal<WaterState> water{};
         rfl::DefaultVal<std::optional<Southfield>> southfield{};
+        rfl::DefaultVal<std::optional<Campaign>> campaign{};
+        rfl::DefaultVal<std::optional<double>> world_hours{};
     };
 
     auto file = read_save_file_single<SessionFile>(directory_, "session.yaml");
@@ -503,6 +532,7 @@ void Save::read_session()
     session_.relations = std::move(file.relations);
     session_.players = std::move(file.players);
     session_.example = std::move(file.example);
+    session_.construction = std::move(file.construction);
     session_.trees = std::move(file.trees);
     session_.ore_nodes = std::move(file.ore_nodes);
     session_.dropped_items = std::move(file.dropped_items);
@@ -510,6 +540,8 @@ void Save::read_session()
     session_.ruins = std::move(file.ruins);
     session_.water = std::move(file.water);
     session_.southfield = file.southfield.value();
+    session_.campaign = std::move(file.campaign.value());
+    session_.world_hours = file.world_hours.value();
     std::unordered_set<std::uint32_t> migrated;
     for (auto const &binding : file.ambient_patrols.value()) {
         auto found = characters_.find(binding.character);
@@ -530,6 +562,10 @@ void Save::read_session()
 
 void Save::validate_references()
 {
+    auto valid_hour = [](double hour) { return std::isfinite(hour) && hour >= 0; };
+    if ((session_.world_hours && !valid_hour(*session_.world_hours)) ||
+        (session_.campaign && !valid_hour(session_.campaign->hour)))
+        throw Error("invalid world calendar");
     std::set<std::pair<std::uint32_t, std::uint32_t>> wars;
     for (auto const &[id, faction] : factions_)
         for (auto enemy : faction.wars.value()) {
@@ -537,6 +573,71 @@ void Save::validate_references()
                 !wars.emplace(std::min(id, enemy), std::max(id, enemy)).second)
                 throw Error("invalid or duplicate war between factions {} and {}", id, enemy);
         }
+    if (auto const &state = session_.campaign) {
+        auto role = [&](unsigned id) {
+            if (id)
+                character(id, "campaign");
+        };
+        for (auto &m : state->markets) {
+            character(m.vendor, "market");
+            role(m.owner);
+            if (auto const &e = m.economy.value();
+                e && (!e->land || !parties_.contains(e->residents)))
+                throw Error("invalid local economy for vendor {}", m.vendor);
+            std::unordered_set<unsigned> items;
+            for (auto const &lot : m.materials.value()) {
+                auto const *item = game::find_resource(lot.item);
+                if (!item || item->category != game::ResourceCategory::Material ||
+                    item == &game::grain || item == &game::wood || !items.insert(lot.item).second ||
+                    !lot.quantity || !lot.sell || lot.sell > lot.buy)
+                    throw Error("invalid material trade {} for vendor {}", lot.item, m.vendor);
+            }
+            if (!m.grain_base || !std::isfinite(m.hours) || m.hours < 0 || m.hours >= 12)
+                throw Error("invalid harvest time");
+        }
+        for (auto &camp : state->camps) {
+            if (!std::isfinite(camp.hours) || camp.hours < 0 || !parties_.contains(camp.party) ||
+                !parties_.at(camp.party).raid_zone.value() ||
+                (camp.ruler && !parties_.contains(camp.ruler)))
+                throw Error("invalid campaign outpost {}", camp.party);
+            role(camp.contractor);
+        }
+        for (auto const &quest : state->journal.value()) {
+            character(quest.actor, "quest");
+            bool const known =
+                quest.kind == QuestKind::Bounty
+                    ? std::ranges::contains(state->camps, quest.target, &Outpost::party)
+                    : state->market(quest.target) != nullptr;
+            if (!known || (quest.issuer && !state->market(quest.issuer)) || quest.notes.empty() ||
+                std::ranges::any_of(quest.notes,
+                                    [&](auto const &note) { return !valid_hour(note.hour); }))
+                throw Error("invalid quest for character {} and target {}", quest.actor,
+                            quest.target);
+        }
+        for (auto &r : state->reports) {
+            character(r.witness, "witness");
+            character(r.subject, "subject");
+        }
+        for (auto &w : state->wounded) {
+            character(w.person, "casualty");
+            role(w.captor);
+        }
+        std::set<unsigned> horse_ids, owners;
+        for (auto &horse : state->horses) {
+            role(horse.owner);
+            auto const &brain = horse.ai.value();
+            if (!(horse.hp() >= 0 && horse.hp() <= Horse::max_health) ||
+                !std::isfinite(brain.flee_seconds) || !std::isfinite(brain.danger_x) ||
+                !std::isfinite(brain.danger_z) || !std::isfinite(horse.reaction.value()) ||
+                !std::isfinite(horse.speed.value()) || (horse.dead() && horse.rider))
+                throw Error("invalid horse condition {}", horse.keyid);
+            if (!horse.keyid || !horse_ids.insert(horse.keyid).second ||
+                (horse.owner && !owners.insert(horse.owner).second) ||
+                (horse.rider && horse.rider != horse.owner) || !std::isfinite(horse.x) ||
+                !std::isfinite(horse.y) || !std::isfinite(horse.z) || !std::isfinite(horse.yaw))
+                throw Error("invalid horse {}", horse.keyid);
+        }
+    }
     auto const &relations = session_.relations.value();
     for (auto r : relations.diplomacy)
         if (r.first == r.second || !factions_.contains(r.first) || !factions_.contains(r.second) ||
@@ -585,6 +686,10 @@ void Save::validate_references()
 
     for (auto const &item : session_.dropped_items.value()) {
         if (auto const &hit = item.impact.value()) {
+            if (hit->horse.value() && (hit->attached || !session_.campaign ||
+                                       !std::ranges::contains(session_.campaign->horses,
+                                                              hit->horse.value(), &Horse::keyid)))
+                throw Error("invalid horse arrow target {}", hit->horse.value());
             auto finite = [](float v) { return std::isfinite(v); };
             float norm = std::hypot(hit->direction[0], hit->direction[1], hit->direction[2]);
             if (!game::ammunition(item.resource) || !finite(norm) || std::abs(norm - 1.F) > .01F ||
@@ -599,6 +704,52 @@ void Save::validate_references()
     }
 
     std::unordered_set<std::uint32_t> ore_ids;
+    auto const &build = construction();
+    if (!build.next_id)
+        throw Error("invalid construction sequence");
+    std::unordered_set<unsigned> sites, workers, posted;
+    for (auto const &site : build.sites) {
+        if (!site.id || site.id >= build.next_id || !sites.insert(site.id).second ||
+            (site.town.value() ? site.party || site.kind < BuildKind::StoneWall ||
+                                     !build.walls_initialized.value()
+                               : !parties_.contains(site.party)) ||
+            !std::isfinite(site.x) || !std::isfinite(site.y) || !std::isfinite(site.z) ||
+            site.turns > 3 || !(site.length() > 0 && std::isfinite(site.length())) ||
+            !site.cost.valid(site.kind) || site.delivered > site.cost.quantity() ||
+            !(site.work >= 0 && site.work <= site.work_limit()) ||
+            !(site.durability.value() >= 0 && site.durability.value() <= 100) ||
+            !(site.repair_limit.value() >= 0 && site.repair_limit.value() <= 100) ||
+            (site.complete() && !site.durability.value()) ||
+            (!site.wall() && (site.durability.value() != 100 || site.repair_limit.value())) ||
+            (!site.complete() && site.repair_limit.value()) ||
+            (!site.contents.empty() && (!site.complete() || !site.storage())) ||
+            (!site.guards.value().empty() && !site.post()) ||
+            (site.open.value() && site.kind != BuildKind::Gate) ||
+            (site.lit.value() && site.kind != BuildKind::Beacon && site.kind != BuildKind::Bell) ||
+            site.contents.size() > BuildSite::chest_capacity ||
+            std::ranges::any_of(site.contents, [&](unsigned id) {
+                return !game::find_resource(id) || !site.can_store(id);
+            }))
+            throw Error("invalid construction site {}", site.id);
+        for (auto id : site.guards.value()) {
+            character(id, "guard");
+            if (!posted.insert(id).second || (site.party && characters_.at(id).party != site.party))
+                throw Error("invalid guard assignment {}", id);
+        }
+        for (auto id : site.helpers) {
+            character(id, "construction worker");
+            if (!workers.insert(id).second)
+                throw Error("duplicate construction worker {}", id);
+        }
+    }
+    std::set<std::pair<unsigned, unsigned>> defenses;
+    for (auto const &state : build.defenses.value()) {
+        if (!defenses.emplace(state.town, state.party).second ||
+            (state.town ? state.party != 0 : !parties_.contains(state.party)) ||
+            (state.suspect && !characters_.contains(state.suspect)) || !std::isfinite(state.x) ||
+            !std::isfinite(state.z) || !(state.remaining >= 0 && std::isfinite(state.remaining)))
+            throw Error("invalid defense state");
+    }
     for (auto const &node : session_.ore_nodes.value()) {
         auto const &d = node.definition;
         auto const &i = node.instance;
@@ -652,6 +803,32 @@ void Save::validate_references()
             character(id, "Southfield resident");
         if (v->guest)
             character(v->guest, "Southfield guest");
+        if (v->courier.value())
+            character(v->courier.value(), "Southfield courier");
+        for (auto const &q : v->quotes.value()) {
+            character(q.person, "market report");
+            if (!std::isfinite(q.hour) || q.hour < 0)
+                throw Error("invalid market report time");
+        }
+        for (auto const &r : v->robberies.value()) {
+            if (r.finisher.value())
+                character(r.finisher.value(), "bounty victor");
+            for (auto const &a : r.accounts.value()) {
+                character(a.person, "robbery witness");
+                if (a.source)
+                    character(a.source, "robbery source");
+                if (!a.stolen || a.stolen > r.stolen)
+                    throw Error("invalid robbery account");
+            }
+            character(r.trader, "robbed merchant");
+            character(r.raider, "caravan raider");
+            if (!parties_.contains(r.gang) || !r.stolen || !std::isfinite(r.hour) ||
+                !std::isfinite(r.arrival) || r.hour < 0 ||
+                (r.heard_by(v->host) && r.arrival < r.hour) || !std::isfinite(r.x) ||
+                !std::isfinite(r.z) || (r.victor && !parties_.contains(r.victor)) ||
+                (r.paid && !r.victor))
+                throw Error("invalid robbery of merchant {}", r.trader);
+        }
     }
     Continent::validate_identity(continent_);
     terrain_ = Terrain{session_.terrain.value()};
@@ -787,8 +964,19 @@ void Save::validate_references()
             !std::isfinite(state.look_pitch) || std::abs(state.look_yaw) > 85.0F ||
             std::abs(state.look_pitch) > 89.0F)
             throw Error("character {} has invalid saved pose", id);
+        if (auto const bow = state.stowed_bow.value();
+            bow && (!state.main_hand ||
+                    weapons_.at(state.main_hand).action.value() != WeaponAction::MeleeAttack ||
+                    !weapons_.contains(bow) ||
+                    weapons_.at(bow).action.value() != WeaponAction::RangedAttack ||
+                    !bag.quantity_of(bow)))
+            throw Error("character {} has an invalid stowed bow {}", state.keyid, bow);
         if (!std::isfinite(state.attack_recovery.value()) || state.attack_recovery.value() < 0)
             throw Error("character {} has invalid attack recovery", id);
+        auto const &fall = state.fall.value();
+        if (!(fall.remaining >= 0 && fall.remaining <= Fall::duration) || !std::isfinite(fall.vx) ||
+            !std::isfinite(fall.vz))
+            throw Error("invalid fall for character {}", id);
         if (!std::isfinite(state.hit_reaction.value()) || state.hit_reaction.value() < 0)
             throw Error("character {} has invalid hit reaction", id);
         if (auto const &strike = state.thrust.value(); strike) {
@@ -813,6 +1001,31 @@ void Save::validate_references()
                     (stop.market && (journey->stops.size() < 2 ||
                                      !characters_.contains(stop.market) || stop.market == id)))
                     throw Error("character {} has invalid route stop", id);
+            if (auto const &caravan = journey->caravan.value()) {
+                if (!caravan->max_lots || journey->stops.empty() || !journey->stops.front().market)
+                    throw Error("caravan {} needs a source and a positive load limit", id);
+                auto const trade_good = [](unsigned key) {
+                    auto const *item = game::find_resource(key);
+                    return item && item->category != game::ResourceCategory::Currency;
+                };
+                std::set<std::pair<unsigned, unsigned>> quotes;
+                for (auto const &bid : caravan->bids)
+                    if (!trade_good(bid.item) || !bid.quantity ||
+                        !characters_.contains(bid.buyer) || bid.buyer == id ||
+                        (bid.observed.value() && !valid_hour(bid.observed.value()->hour)) ||
+                        !quotes.emplace(bid.buyer, bid.item).second)
+                        throw Error("invalid caravan bid for character {}", id);
+                auto space = caravan->max_lots;
+                for (auto const *load : {&caravan->cargo.value(), &caravan->backhaul.value()}) {
+                    if (!*load)
+                        continue;
+                    auto const &cargo = **load;
+                    if (!trade_good(cargo.item) || !cargo.quantity || !cargo.cost || !cargo.lots ||
+                        cargo.lots > space)
+                        throw Error("invalid shipment for character {}", id);
+                    space -= cargo.lots;
+                }
+            }
         }
         if (state.patrol && id != session_.example && state.patrol_route.value().empty() &&
             !journey)

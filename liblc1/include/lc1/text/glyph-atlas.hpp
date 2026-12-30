@@ -44,6 +44,10 @@ struct GlyphAtlasOptions {
 // the constructor, so layout code and its tests never touch it.
 class GlyphAtlas {
   public:
+    // One transparent texel per side at the coarsest usable mip.
+    static constexpr std::uint32_t max_mip_level = 3;
+    static constexpr std::uint32_t padding = 1U << max_mip_level;
+
     explicit GlyphAtlas(std::filesystem::path const &ttf, GlyphAtlasOptions options = {});
 
     GlyphAtlas(GlyphAtlas const &) = delete;

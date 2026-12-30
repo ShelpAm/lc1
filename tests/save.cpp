@@ -375,15 +375,44 @@ template <typename Function> void rejects_write(Function &&function, std::string
     check(message.contains(expected), std::format("expected '{}', got '{}'", expected, message));
 }
 
+void invalid_material_trades()
+{
+    using namespace lc1;
+    ScratchSave slot{"invalid-lots"};
+    auto data = save_data();
+    auto &campaign = data.session.campaign.emplace();
+    campaign.markets.push_back({100025, 0, 0, 0, 0});
+    auto &lots = campaign.markets.front().materials.value();
+    auto reject = [&] {
+        rejects_write([&] { Save::write(slot.directory(), data); }, "invalid material trade");
+    };
+    for (MaterialTrade lot : {MaterialTrade{12, 0, 2, 1},
+                              {12, 1, 2, 0},
+                              {12, 1, 1, 2},
+                              {1, 1, 1, 1},
+                              {1001, 1, 6, 5},
+                              {10, 1, 3, 2},
+                              {2, 1, 1, 1},
+                              {999999, 1, 3, 2}}) {
+        lots = {lot};
+        reject();
+    }
+    lots = {{12, 10, 2, 1}, {12, 7, 2, 1}};
+    reject();
+}
+
 void saved_files_remain_editable()
 {
     ScratchSave scratch{"editable-records"};
     lc1::Save const authored{fixtures / "saves/01"};
     lc1::GameWorld world{authored, dialog_catalog, fixtures};
     lc1::Save::write(scratch.directory(), world.snapshot());
-    check(rfl::yaml::write(authored.data()) ==
-              rfl::yaml::write(lc1::Save{scratch.directory()}.data()),
-          "initial character records restore every field without implicit state changes");
+    auto expected = authored.data();
+    expected.session.construction.value().seed_walls(world.continent(),
+                                                     lc1::ConstructionSettings{}.stone_wall);
+    expected.session.construction.value().seed_defenses(world.continent(), {});
+    check(rfl::yaml::write(expected) == rfl::yaml::write(lc1::Save{scratch.directory()}.data()),
+          "the first save preserves all authored fields and installs the initial city walls");
     auto const data = save_data();
     lc1::Save::write(scratch.directory(), data);
     check(!std::filesystem::exists(scratch.directory() / "checkpoint.yaml") &&
@@ -547,6 +576,19 @@ void save_round_trip()
     check_rejected_in(scratch, "cannot read save file");
 }
 
+void invalid_stowed_bow()
+{
+    ScratchSave scratch{"stowed-bow"};
+    auto data = save_data();
+    auto &actor = data.characters.front();
+    actor.main_hand = 1001;
+    actor.bag = {{1001, 1}};
+    for (auto id : {1001U, 1004U, 99999U}) {
+        actor.stowed_bow = id;
+        rejects_write([&] { lc1::Save::write(scratch.directory(), data); }, "invalid stowed bow");
+    }
+}
+
 void inventory_saves()
 {
     ScratchSave scratch{"inventory"};
@@ -632,6 +674,39 @@ void character_levels()
           "an invalid level cannot replace the last good save");
 }
 
+void motion_profile_migration()
+{
+    using namespace lc1;
+    ScratchSave slot{"motion-profile"};
+    slot.patch("characters.yaml", "name: player",
+               "name: player\n  model: {path: ./models/characters/runtime/knight.glb}");
+    slot.patch("characters.yaml", "name: example",
+               "name: example\n  model: {path: models/characters/runtime/bandit.glb, "
+               "motion_profile: Standard}");
+    slot.patch("characters.yaml", "name: Ed",
+               "name: Ed\n  model: {path: models/characters/runtime/villager.glb}");
+    Save const legacy{slot.directory()};
+    check(legacy.characters().at(1).model.value().motion_profile.value() == MotionProfile::Knight &&
+              legacy.characters().at(2).model.value().motion_profile.value() ==
+                  MotionProfile::Bandit &&
+              legacy.characters().at(100024).model.value().motion_profile.value() ==
+                  MotionProfile::Villager,
+          "legacy paths resolve once for both missing and previously serialized defaults");
+    auto data = legacy.data();
+    for (auto &actor : data.characters) {
+        if (actor.keyid == 1)
+            actor.model.value().path = "models/reskinned.glb";
+        if (actor.keyid == 2)
+            actor.model.value().motion_profile = MotionProfile::Clips;
+    }
+    Save::write(slot.directory(), data);
+    GameWorld const world{Save{slot.directory()}, dialog_catalog, fixtures};
+    auto const frame = capture_world(world);
+    check(frame.character({1}).model->motion_profile.value() == MotionProfile::Knight &&
+              frame.character({2}).model->motion_profile.value() == MotionProfile::Clips,
+          "a reskin keeps its profile and an explicit clip-only binding wins over a legacy path");
+}
+
 void model_configuration_round_trip()
 {
     ScratchSave scratch{"models"};
@@ -653,6 +728,9 @@ void model_configuration_round_trip()
               character->animation_name(lc1::CharacterAnimation::Action) == "Nod",
           "explicit bindings can reuse asset clips and coexist with legacy slots");
     data.characters.front().model = *character;
+    data.characters.front().base_walk_speed = 2;
+    data.characters.front().stride_scale = std::optional{.5F};
+    data.characters.front().proportions.value().scale = .5F;
     data.characters.front().jump_height = 2;
     data.weapons.front().model = *weapon;
     for (auto &record : data.characters)
@@ -665,13 +743,18 @@ void model_configuration_round_trip()
           "model hierarchy, animations and material survive save round trip");
     lc1::GameWorld const world{restored, dialog_catalog, fixtures};
     auto const snapshot = world.snapshot();
+    auto const expected_walk = 2.F * std::pow(.5F * .5F, 2.F / 3.F);
+    check(std::abs(world.characters().front()->walk_speed() - expected_walk) < 1e-6F &&
+              snapshot.characters.front().stride_scale.value() == .5F &&
+              snapshot.characters.front().base_walk_speed.value() == 2,
+          "save and world capture retain the base stride and speed without baking in body scale");
     check(world.characters().front()->jump_height() == 2 &&
               snapshot.characters.front().jump_height.value() == 2,
           "configured jump height reaches runtime physics and survives snapshot capture");
     check(snapshot.characters.front().model.value() == *character &&
               snapshot.weapons.front().model.value() == *weapon,
           "runtime objects retain model configuration for saving without a device");
-    check(world.characters().front()->attack_sequence() == 0,
+    check(world.characters().front()->melee().sequence() == 0,
           "headless characters start without attacks");
 
     data.characters.back().main_hand = data.weapons.front().keyid;
@@ -752,8 +835,10 @@ int main(int argc, char **argv)
     if (argc == 2 && !std::string_view{argv[1]}.starts_with("--"))
         return tests::run_case("runtime_save_data", [&] {
             lc1::Save const save{argv[1]};
-            tests::check(save.characters().contains(save.player(lc1::PlayerId{1})),
-                         "the runtime player must be a character record");
+            tests::check(save.players().empty(),
+                         "the default world must not reserve any characters");
+            tests::check(save.characters().size() >= 2,
+                         "the default world needs enough characters for two clients");
         });
     return tests::run(tests::cases, argc, argv);
 }

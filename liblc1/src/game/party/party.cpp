@@ -34,8 +34,47 @@ void Party::restore_roster(Character *leader, std::vector<Character *> members,
     roster_restored_ = true;
 }
 
+Formation const *Party::order_for(std::uint32_t member) const
+{
+    for (auto const *orders : {&selection_orders_, &formations_})
+        for (auto const &order : *orders)
+            if (std::ranges::contains(order.members, member))
+                return &order;
+    return nullptr;
+}
+
+Formation Party::selection(std::span<std::uint32_t const> members) const
+{
+    Formation view{.number = 0};
+    if (!members.empty()) {
+        auto const *source = order_for(members.front());
+        if (source &&
+            std::ranges::all_of(members, [&](auto id) { return order_for(id) == source; })) {
+            view = *source;
+            view.number = 0;
+            if (view.members.size() == members.size())
+                return view;
+            if (!std::ranges::contains(members, view.commander))
+                view.commander = 0;
+        }
+    }
+    view.members.assign(members.begin(), members.end());
+    return view;
+}
+
+void Party::clear_selection_orders(std::span<std::uint32_t const> members)
+{
+    for (auto &order : selection_orders_) {
+        std::erase_if(order.members, [&](auto id) { return std::ranges::contains(members, id); });
+        if (std::ranges::contains(members, order.commander))
+            order.commander = 0;
+    }
+    std::erase_if(selection_orders_, [](auto const &order) { return order.members.empty(); });
+}
+
 void Party::remove_from_formation(CharacterId member)
 {
+    clear_selection_orders({&member.value, 1});
     for (auto &group : formations_) {
         std::erase(group.members, member.value);
         if (group.commander == member.value)
@@ -68,6 +107,7 @@ void Party::change_leader(CharacterLookup const &characters, std::optional<Chara
     leader_ = leader;
     if (!leader_) {
         formations_.clear();
+        selection_orders_.clear();
         for (auto id : members()) {
             auto &member = characters(id);
             if (member.companion_order() != CompanionOrder::None)

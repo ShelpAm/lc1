@@ -13,7 +13,8 @@ def build_platform(conanfile):
     so a MinGW cross build running on Linux lands in build/windows-x86_64/ -- the same
     tree a native Windows build would use, and never the one it is compiled from.
     """
-    return f"{conanfile.settings.os}-{conanfile.settings.arch}".lower()
+    platform = f"{conanfile.settings.os}-{conanfile.settings.arch}".lower()
+    return platform + "-server" if conanfile.options.server_only else platform
 
 
 class Lc1Recipe(ConanFile):
@@ -24,11 +25,12 @@ class Lc1Recipe(ConanFile):
     # generators by hand, because CMakeToolchain needs a per-platform presets_prefix
     # that the attribute form cannot express.
 
-    options = {"with_validation_layers": [True, False]}
+    options = {"with_validation_layers": [True, False], "server_only": [True, False]}
     # Project dependency defaults belong here; profiles describe the toolchain
     # and environment. Explicit profile/CLI options can still override these.
     default_options = {
         "with_validation_layers": True,
+        "server_only": False,
         # Name our static libraries explicitly: a propagated "*:shared" default
         # can override transitive dependencies' shared-library exceptions.
         "glfw/*:shared": False,
@@ -54,17 +56,22 @@ class Lc1Recipe(ConanFile):
     }
 
     def requirements(self):
-        self.requires("vulkan-headers/1.4.350.0")
-        self.requires("glfw/3.4")
+        self.requires("asio/1.36.0")
+        self.requires("zstd/1.5.7")
         self.requires("glm/1.0.3")
         self.requires("spdlog/1.17.0")
         self.requires("stb/cci.20240531")
+        self.requires("reflect-cpp/0.25.0")
+        if self.options.server_only:
+            return
+
+        self.requires("vulkan-headers/1.4.350.0")
+        self.requires("glfw/3.4")
         self.requires("tinyobjloader/2.0.0-rc10")
         self.requires("tinygltf/2.9.7")
         self.requires("ktx/4.4.2")
         self.requires("mikktspace/cci.20200325")
         self.requires("imgui/1.92.9b")
-        self.requires("reflect-cpp/0.25.0")
         self.requires("freetype/2.14.3")
         self.requires("openal-soft/1.24.3")
         self.requires("drmp3/0.6.38")
@@ -112,6 +119,7 @@ class Lc1Recipe(ConanFile):
         CMakeDeps(self).generate()
 
         toolchain = CMakeToolchain(self)
+        toolchain.cache_variables["LC1_SERVER_ONLY"] = bool(self.options.server_only)
         reflect_cpp = self.dependencies["reflect-cpp"]
         if (
             reflect_cpp.ref.version == "0.25.0"

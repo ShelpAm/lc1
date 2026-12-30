@@ -5,24 +5,48 @@ nodes:
     speaker: Target
     respondent: Talker
     choices:
-      - {id: blood, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: blood}
-      - {id: route, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: road}
+      - {id: sew, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: fish}
+      - {id: room, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: room}
+      - {id: road, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: road}
       - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}
-  - id: blood
+  - id: window
     speaker: Target
     respondent: Talker
     choices:
-      - {id: where, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: road}
-      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
+      - {id: sew, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: fish}
+      - {id: road, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: road}
+      - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}
+  - id: fish
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: why, condition: Always, action: None, recruiter: Talker, npc_priority: 2, next: debt}
+      - {id: promise, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: swam}
+  - id: debt
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: more, condition: Always, action: None, recruiter: Talker, npc_priority: 2, next: bill}
+      - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: bill
+    speaker: Target
+    respondent: Talker
+    choices: &bill_choices
+      - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: end}
+  - id: swam
+    speaker: Target
+    respondent: Talker
+    choices: *bill_choices
+  - id: room
+    speaker: Target
+    respondent: Talker
+    choices:
+      - {id: road, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: road}
+      - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}
   - id: road
     speaker: Target
     respondent: Talker
+    bulletin: News
     choices:
-      - {id: camp, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: camp}
-      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
-  - id: camp
-    speaker: Target
-    respondent: Talker
-    choices:
-      - {id: back, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: hello}
+      - {id: room, condition: Always, action: None, recruiter: Talker, npc_priority: 0, next: room}
       - {id: bye, condition: Always, action: None, recruiter: Talker, npc_priority: 1, next: end}

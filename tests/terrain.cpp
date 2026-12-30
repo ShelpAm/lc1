@@ -1,10 +1,11 @@
 #include "lc1/game/terrain/terrain.hpp"
 #include "lc1/game/physics/character-motion.hpp"
 #include "lc1/game/physics/world-collision.hpp"
-#include "lc1/game/session/game-simulation.hpp"
+#include "lc1/game/session/game-server.hpp"
 #include "lc1/game/world/game-world.hpp"
 #include "lc1/game/world/world-snapshot.hpp"
 #include "support/check.hpp"
+#include "support/client.hpp"
 #include "support/save-slot.hpp"
 #include "support/valley.hpp"
 #include <algorithm>
@@ -34,6 +35,21 @@ Continent plain(float z = 0)
 }
 
 TerrainEdit const tunnel{{-10, -4, 4}, {10, -4, 4}, 1.15F, 10};
+
+Continent channel(float upstream = 2, float downstream = 1)
+{
+    auto tiles = std::vector(4, std::vector<TileData>(4, {RegionId{1}, 3}));
+    tiles[2][1] = {RegionId{1}, 0, upstream};
+    tiles[2][2] = {RegionId{1}, 0, downstream};
+    return Continent{ContinentData{.origin = {-32, -32},
+                                   .tile_size = 16,
+                                   .tiles = std::move(tiles),
+                                   .spawn = {0, 3, 16},
+                                   .patches = {},
+                                   .blocks = {},
+                                   .locations = {},
+                                   .roads = {}}};
+}
 } // namespace
 
 void terrain_edits()
@@ -293,12 +309,17 @@ void terrain_stability()
 
 void terrain_simulation()
 {
-    GameSimulation simulation{Save{fixtures / "saves/01"}, dialog_catalog, fixtures};
+    GameServer server{fixtures / "saves/01", dialog_catalog, fixtures};
+    auto &simulation = server.simulation();
+    GameClient client{server.endpoint(), fixtures, dialog_catalog};
+    select_character(client, {1});
     auto const before = simulation.snapshot();
     simulation.edit_terrain({{-1, -4, 4}, {1, -4, 4}, 0.75F, 10});
     simulation.edit_terrain({{0, -5, 4}, {0, -4, 4}, 0.35F, 0, TerrainMaterial::Soil});
     auto const saved = simulation.save_data().get();
-    auto const after = simulation.presentation_snapshot();
+    auto const after = wait_frame(client, [&](auto const &s) {
+        return s.terrain.records() == saved.session.terrain.value();
+    });
     check(before->terrain.empty() &&
               after.terrain.sample(simulation.continent(), {0, -16, 16}).material ==
                   TerrainMaterial::Soil &&
@@ -342,7 +363,7 @@ void terrain_save()
     std::filesystem::resize_file(binary, size - 1);
     reject();
     // Legacy formats: no edits, one catchment, one metre of water at the origin.
-    for (int version : {2, 3, 4, 5, 6}) {
+    for (int version : {2, 3, 4, 5, 6, 7}) {
         std::ofstream old{binary, std::ios::binary | std::ios::trunc};
         old.write("LC1T", 4);
         auto little = [&](std::uint64_t value, int bytes) {
@@ -367,7 +388,10 @@ void terrain_save()
         little(1, 8); // column count
         for (int axis = 0; axis < 3; ++axis)
             little(0, 4);
-        little(std::bit_cast<std::uint32_t>(1.F), 4);
+        if (version >= 7)
+            little(std::bit_cast<std::uint64_t>(1.), 8);
+        else
+            little(std::bit_cast<std::uint32_t>(1.F), 4);
         if (version >= 4)
             little(0, 8); // horizontal discharge
         old.close();
@@ -941,6 +965,231 @@ void divert_river()
               h.surface()->velocity == reloaded.surface()->velocity,
           "edited banks produce the same flow as rebuilding from the saved water");
     check(h.surface()->depth_at({4, -2.F, -3}) > 0, "sealing a branch leaves standing water");
+}
+
+void regional_flow()
+{
+    auto const land = channel();
+    Hydrology h;
+    h.load(land, {}, {});
+    auto const start = h.surface();
+    h.update(land, {}, .25F);
+    auto const state = h.save();
+    check(state.regional_depths[0] < 2 && state.regional_depths[1] > 1 &&
+              std::abs(state.regional_depths[0] + state.regional_depths[1] - 3) < 1e-10,
+          "water moves down the surface gradient without loss");
+    check(start->depth_at(land, {-16, 0, 0}) == 2 && h.surface()->depth_at(land, {-16, 0, 0}) < 2 &&
+              h.surface()->regional.front().x_cm_s > 0,
+          "published depth and current follow flow without mutating the previous snapshot");
+    Hydrology restored;
+    restored.load(land, {}, state);
+    restored.update(land, {}, 2);
+    h.update(land, {}, 2);
+    check(restored.save().regional_depths == h.save().regional_depths,
+          "reloading continues the same water exchange");
+    auto reversed = state;
+    reversed.regional_depths = {0, 1};
+    restored.load(land, {}, reversed);
+    restored.update(land, {}, .25F);
+    check(restored.save().regional_depths.front() > 0 &&
+              restored.surface()->regional.back().x_cm_s < 0,
+          "a dry reach refills from the opposite direction");
+}
+
+void regional_shallows()
+{
+    auto const land = channel();
+    auto fraction = [&](double depth) {
+        // Hold the head difference constant while reducing the depth.
+        Hydrology h;
+        h.load(land, {}, WaterState{.runoff = {0}, .regional_depths = {depth, depth - .05}},
+               {.flow_rate = 1, .max_transfer_fraction = .5});
+        h.update(land, {}, .25F);
+        return (depth - h.save().regional_depths.front()) / depth;
+    };
+    auto const film = fraction(.05);
+    check(film > 0 && film < fraction(.2),
+          "shallower water loses a smaller share of its volume without a hard depth floor");
+}
+
+void regional_dam()
+{
+    auto const land = channel();
+    Hydrology h;
+    Terrain terrain;
+    h.load(land, terrain, {});
+    terrain.edit(land, {{-8, 1, -9}, {-8, 1, 9}, 1.5F, 10, TerrainMaterial::Rock});
+    h.reshape(land, terrain);
+    h.update(land, terrain, .5F);
+    check(h.save().regional_depths == std::vector<double>{2, 1},
+          "a filled cross section stops regional exchange");
+    auto const dam = terrain;
+    // Remove the dam down to the bed without cutting a new intake below it.
+    terrain.edit(land, {{-11, 1.5F, 0}, {-5, 1.5F, 0}, 1.5F, 10});
+    h.reshape(land, terrain, dam);
+    h.update(land, terrain, .25F);
+    check(h.save().regional_depths[1] > 1, "opening the dam restores downstream supply");
+}
+
+void regional_diversion()
+{
+    auto const land = channel(2, 2);
+    Hydrology h;
+    Terrain terrain;
+    h.load(land, terrain, {}, {}, {.rain_per_second = 0, .surface_evaporation = 0});
+    terrain.edit(land, {{0, 0, 6}, {0, 0, 19}, 1.25F, 10});
+    h.reshape(land, terrain);
+    // The front cannot cross more than one 0.25 m face per substep.
+    h.update(land, terrain, 80);
+    auto const saved = h.save();
+    double const withdrawn = (4 - saved.regional_depths[0] - saved.regional_depths[1]) * 256;
+    double volume = 0;
+    for (auto const &c : saved.columns)
+        volume += c.depth * Terrain::spacing * Terrain::spacing;
+    check(withdrawn > 0 && std::abs(withdrawn - volume) < 1e-8,
+          "a channel cut draws real volume from the lake");
+    check(h.surface()->depth_at({0, -1.25F, 17}) > 0,
+          "water reaches the tunnel outside the atlas lake");
+    Hydrology restored;
+    restored.load(land, terrain, saved, {}, {.rain_per_second = 0, .surface_evaporation = 0});
+    h.update(land, terrain, 1);
+    restored.update(land, terrain, 1);
+    check(h.save().regional_depths == restored.save().regional_depths &&
+              h.save().columns == restored.save().columns,
+          "reloaded cuts conserve the same flow");
+}
+
+void shovel_riverbank()
+{
+    // The sloping shore is higher than the water level at the nearest
+    // river node, but the interpolated water surface still covers it.
+    auto const land = channel(2, 2);
+    Terrain t;
+    Hydrology h;
+    h.load(land, t, {}, {}, {.rain_per_second = 0, .surface_evaporation = 0});
+    glm::vec3 const eye{-8, 4.65F, 16.5F};
+    auto dig = [&](float z) {
+        glm::vec3 const target{-8, Terrain::relief(land, {-8, z}), z};
+        auto const stroke = WorldCollision{land, {}, {}, &t}.shovel_stroke(
+            eye, glm::normalize(target - eye) * 2.8F, false);
+        check(stroke.has_value(), "the shovel reaches the bank from dry land");
+        auto const previous = t;
+        check(!t.edit(land, *stroke).empty(), "the shovel removes soil");
+        h.reshape(land, t, previous);
+        h.update(land, t, 2);
+    };
+    dig(16.75F);
+    check(h.surface()->columns.empty(), "a scoop behind an intact bank remains dry");
+    dig(16.25F);
+    dig(15.75F);
+    dig(15.25F);
+    h.update(land, t, 4);
+    auto const state = h.save();
+    double volume = 0;
+    for (auto const &column : state.columns)
+        volume += column.depth * Terrain::spacing * Terrain::spacing;
+    auto const withdrawn = (4 - state.regional_depths[0] - state.regional_depths[1]) *
+                           land.tile_size() * land.tile_size();
+    check(h.surface()->depth_at({-8, 2.75F, 16.5F}) > .005F,
+          "river water reaches the dry side of a shovel trench");
+    check(volume > 0 && std::abs(withdrawn - volume) < 1e-8,
+          "the bank draws its water from the adjacent river nodes");
+}
+
+void shovel_river_edge()
+{
+    auto const land = channel(2, 2);
+    Terrain t;
+    Hydrology h;
+    h.load(land, t, {}, {}, {.rain_per_second = 0, .surface_evaporation = 0});
+    glm::vec3 const eye{-8, 4.65F, 17.5F};
+    auto const stroke = WorldCollision{land, {}, {}, &t}.shovel_stroke(
+        eye, glm::normalize(glm::vec3{-8, 3, 16.25F} - eye) * 2.8F, false);
+    check(stroke && !t.edit(land, *stroke).empty(), "a shovel opens the last dry column");
+    h.reshape(land, t);
+    h.update(land, t, 3);
+    check(h.surface()->depth_at({-8, 2.75F, 16}) > .005F,
+          "an exposed side face draws water without excavating the submerged bed");
+    auto const previous = t;
+    auto const upstream = h.save().regional_depths;
+    t.edit(land, {{-9, 3, 15.75F}, {-7, 3, 15.75F}, .18F, 1, TerrainMaterial::Soil});
+    h.reshape(land, t, previous);
+    h.update(land, t, 2);
+    auto const sealed = h.save();
+    check(std::abs(upstream[0] + upstream[1] - sealed.regional_depths[0] -
+                   sealed.regional_depths[1]) < 1e-10 &&
+              !sealed.columns.empty(),
+          "backfilling the river side stops inflow without deleting the pool");
+}
+
+void regional_weather()
+{
+    auto const land = channel(1, 1);
+    Hydrology h;
+    h.load(land, {}, {}, {.time_scale = 0, .runoff_fraction = 1},
+           {.rain_start = 1,
+            .rain_duration = 1,
+            .initial_vapor_depth = .01,
+            .rain_per_second = .001,
+            .land_evaporation = 0,
+            .surface_evaporation = .00001,
+            .temperature = 20,
+            .daily_amplitude = 0,
+            .lapse_rate = 0,
+            .relative_humidity = .5});
+    h.update(land, {}, 1);
+    auto const wet = h.save();
+    h.update(land, {}, 1);
+    auto const dry = h.save();
+    check(wet.regional_depths[0] > 1 && dry.regional_depths[0] < wet.regional_depths[0] &&
+              std::abs((dry.regional_depths[0] + dry.regional_depths[1] - 2) * 256 + dry.vapor -
+                       .01 * 4096) < 1e-8,
+          "rainfall and evaporation exchange volume even while transport is paused");
+}
+
+void present_water()
+{
+    auto const land = Continent::make_present();
+    Hydrology h;
+    h.load(land, {}, {});
+    auto const initial = h.surface();
+    h.update(land, {}, 1);
+    check(!initial->regional.empty() &&
+              std::ranges::any_of(h.surface()->regional,
+                                  [](auto r) { return r.x_cm_s || r.z_cm_s; }) &&
+              !std::ranges::equal(h.surface()->regional, initial->regional, {},
+                                  &RegionalWater::depth_mm, &RegionalWater::depth_mm),
+          "the shipped continent publishes flowing inland water");
+    TestSaveSlot slot;
+    auto data = Save{slot.directory()}.data();
+    data.session.water = h.save();
+    Save::write(slot.directory(), data);
+    auto const saved = Save{slot.directory()};
+    check(saved.water().regional_depths == data.session.water.value().regional_depths,
+          "continental water levels survive the binary save");
+}
+
+void present_water_sync()
+{
+    auto settings = SimulationSettings::load("runtime/server");
+    settings.world.time_scale = 1;
+    settings.hydrology.time_scale = 1;
+    settings.hydrology.tick_rate = 4;
+    settings.hydrology.flow_rate = 1;
+    settings.hydrology.max_transfer_fraction = .5;
+    GameServer server{"runtime/server/saves/01", "runtime/server/dialogs/catalog.yaml",
+                      "runtime/server", settings};
+    GameClient client{server.endpoint(), "runtime/server", "runtime/server/dialogs/catalog.yaml"};
+    auto const first = client.presentation_snapshot().water;
+    check(first && first->regional.size() == client.continent().water_tiles().size(),
+          "the initial client snapshot covers the whole river network");
+    auto const next = wait_frame(client, [&](auto const &frame) {
+        return frame.water &&
+               !std::ranges::equal(frame.water->regional, first->regional, {},
+                                   &RegionalWater::depth_mm, &RegionalWater::depth_mm);
+    });
+    check(std::ranges::any_of(next.water->regional, [](auto r) { return r.x_cm_s || r.z_cm_s; }),
+          "the client receives current and level changes over TCP");
 }
 
 void foundation_failure()

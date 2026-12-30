@@ -1,5 +1,6 @@
 #pragma once
 
+#include "lc1/scene/fire.hpp"
 #include "lc1/scene/gpu-model.hpp"
 #include "lc1/scene/lights/light.hpp"
 #include "lc1/scene/model.hpp"
@@ -18,15 +19,25 @@ struct BatchWorkers;
 
 namespace lc1::scene {
 
+// Axis-aligned enclosure after an affine transform, including non-uniform scale.
+inline std::array<glm::vec3, 2> transformed_bounds(glm::mat4x3 const &m,
+                                                   std::array<glm::vec3, 2> const &bounds)
+{
+    auto const &[lo, hi] = bounds;
+    auto const center = m * glm::vec4{(lo + hi) * 0.5F, 1};
+    auto const radius =
+        glm::mat3{glm::abs(m[0]), glm::abs(m[1]), glm::abs(m[2])} * ((hi - lo) * 0.5F);
+    return {center - radius, center + radius};
+}
+
 // Camera-facing emissive effects. Size is the full world-space width/height.
-// Opacity uses straight alpha; sparks use a tighter radial profile.
+// Opacity uses straight alpha.
 struct Particle {
     glm::vec3 position{};
     glm::vec2 size{0.1F};
     glm::vec3 radiance{1};
     float opacity = 1;
     float rotation = 0;
-    bool spark = false;
     bool mist = false;
 };
 
@@ -91,11 +102,18 @@ class Scene {
     void update_animations(float delta_seconds);
     void set_particles(std::vector<Particle> particles);
     std::span<Particle const> particles() const;
+    void set_fires(std::vector<Fire> fires, double seconds);
+
+    std::span<Fire const> fires() const { return fires_; }
+
+    double fire_seconds() const { return fire_seconds_; }
 
     // Value snapshots, with unspecified collection order.
     // Subsequent scene edits cannot change them.
     std::vector<Light> lights() const;
-    bool has_visible_water(glm::mat4 const &view_projection) const;
+    // Enclose visible pages in view space so diagonal views keep the foreground separate.
+    std::optional<std::array<glm::vec3, 2>>
+    visible_water_bounds(glm::mat4 const &view, glm::mat4 const &view_projection) const;
     // Ray queries need deformed off-camera casters. Raster-only snapshots can
     // retain their draw indices without materializing invisible skin vertices.
     enum class Skinning { Cpu, Compute };
@@ -107,6 +125,8 @@ class Scene {
   private:
     std::shared_ptr<WaterField const> water_field_;
     std::vector<Particle> particles_;
+    std::vector<Fire> fires_;
+    double fire_seconds_ = 0;
     std::optional<DiffuseGi> diffuse_gi_;
     std::optional<Sky> sky_;
     std::optional<DistanceFog> fog_;
@@ -122,6 +142,9 @@ class Scene {
     struct ModelEntry {
         Model model;
         GpuModel const *skin_source = nullptr;
+        Skinning skin_mode = Skinning::Cpu;
+        bool alternate_layer = false;
+        ModelDefinition::MeshVariant const *skin_variant = nullptr;
         std::vector<glm::mat4> skin_matrices{};
         std::vector<SkinResult> skinned_vertices{};
     };

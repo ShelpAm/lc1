@@ -1,20 +1,14 @@
-"""Transfer the shared humanoid rig's combat and movement clips to the bandit."""
-import json
+"""Transfer the shared humanoid rig's combat, movement and gesture clips to the bandit."""
 import struct
 from pathlib import Path
 
+from glb import read_glb, write_glb
+
 root = Path(__file__).resolve().parents[2] / "runtime/client/assets/models/characters/runtime"
 
-
-def read(path):
-    raw = path.read_bytes()
-    size, = struct.unpack_from("<I", raw, 12)
-    return json.loads(raw[20:20 + size]), bytearray(raw[28 + size:])
-
-
 path = root / "bandit.glb"
-model, data = read(path)
-source, motion = read(root / "knight.glb")
+model, data = read_glb(path)
+source, motion = read_glb(root / "knight.glb")
 names = {node["name"]: i for i, node in enumerate(model["nodes"]) if "name" in node}
 # Retain the authored Idle and the original mesh, texture and skin data on re-runs.
 idle, = [animation for animation in model["animations"] if animation["name"] == "Idle"]
@@ -22,7 +16,8 @@ model["animations"] = [idle]
 last = max(sampler[k] for sampler in idle["samplers"] for k in ("input", "output"))
 last = max(last, *(skin["inverseBindMatrices"] for skin in model["skins"]))
 del model["accessors"][last + 1:]
-last_view = max(x["bufferView"] for group in ("accessors", "images") for x in model[group])
+last_view = max(x["bufferView"] for group in ("accessors", "images") for x in model[group]
+                if "bufferView" in x)
 del model["bufferViews"][last_view + 1:]
 end = model["bufferViews"][-1]
 del data[end.get("byteOffset", 0) + end["byteLength"]:]
@@ -56,8 +51,12 @@ def transfer(index, translation):
 
 
 for clip in source["animations"]:
-    if clip["name"] not in {"Walk", "Sprint", "Slash", "HitReact", "Death"}:
+    if clip["name"] not in {"Idle", "Walk", "Sprint", "Slash", "HitReact", "Death", "Nod"}:
         continue
+    # Keep the original unarmed Idle available for existing residents.
+    if clip["name"] == "Idle":
+        clip["name"] = "ArmedIdle"
+        clip["extras"]["clip"] = clip["name"]
     for channel in clip["channels"]:
         target = channel["target"]
         target["node"] = names[source["nodes"][target["node"]]["name"]]
@@ -66,11 +65,7 @@ for clip in source["animations"]:
         sampler["output"] = transfer(sampler["output"], target["path"] == "translation")
     model["animations"].append(clip)
 model["buffers"][0]["byteLength"] = len(data)
-metadata = json.dumps(model, separators=(",", ":")).encode()
-metadata += b" " * (-len(metadata) % 4)
-size = 28 + len(metadata) + len(data)
-path.write_bytes(struct.pack("<4sIII4s", b"glTF", 2, size, len(metadata), b"JSON")
-                 + metadata + struct.pack("<I4s", len(data), b"BIN\0") + data)
+size = write_glb(path, model, data)
 lines = [f'LC1CLIPS1 {size} {len(model["animations"])}']
 for clip in sorted(model["animations"], key=lambda c: c["name"]):
     duration = max(model["accessors"][s["input"]]["max"][0] for s in clip["samplers"])

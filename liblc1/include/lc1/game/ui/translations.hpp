@@ -1,12 +1,17 @@
 #pragma once
 #include "lc1/game/player/action-feedback.hpp"
+#include "lc1/game/world/construction.hpp"
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <format>
 #include <map>
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace lc1 {
+enum class LocationType : std::uint8_t;
 enum class Language { English, SimplifiedChinese };
 
 inline std::filesystem::path locale_path(Language language)
@@ -16,9 +21,12 @@ inline std::filesystem::path locale_path(Language language)
 }
 
 struct MenuText {
+    std::string choose_character;
+    std::string find_character;
+    std::string occupied;
+    std::string joining;
     std::string title;
     std::string start;
-    std::string load;
     std::string settings;
     std::string quit;
     std::string close;
@@ -30,28 +38,9 @@ struct SettingsText {
     std::string volume;
     std::string scale;
     std::string reset;
+    std::string show_attack_direction;
+    std::string show_guard_direction;
     std::string back;
-};
-
-struct SaveText {
-    std::string title;
-    std::string open;
-    std::string name;
-    std::string warning;
-    std::string reserved;
-    std::string overwrite;
-    std::string save;
-    std::string cancel;
-    std::string load_title;
-    std::string refresh;
-    std::string empty;
-    std::string load;
-    std::string replace;
-    std::string hint;
-    std::string list_failed;
-    std::string saved;
-    std::string save_failed;
-    std::string load_failed;
 };
 
 struct GraphicsText {
@@ -137,6 +126,7 @@ struct InventoryText {
     std::string transfer;
     std::string no_transfer;
     std::string discard_title;
+    std::string cancel;
     std::string quantity;
     std::string count;
     std::string each;
@@ -180,6 +170,8 @@ struct HudText {
     std::string runtime;
     std::string window;
     std::string party;
+    std::string defense, own_camp, nearby_camp, defense_stock, warned;
+    std::array<std::string, 4> defense_phase;
     std::string owed;
     std::string leaving;
     std::string flight;
@@ -189,7 +181,7 @@ struct HudText {
     std::string closed;
     std::string sleeping;
     std::array<std::string, 3> occupancy;
-    std::array<std::string, 7> service_result;
+    std::array<std::string, 8> service_result;
     std::string pickup;
     std::string full;
     std::string prune;
@@ -200,12 +192,32 @@ struct HudText {
     std::string wilderness;
     std::array<std::string, 6> lighting;
     std::map<std::string, std::string> places;
+
+    std::string_view place(std::string_view continent, std::string_view kind,
+                           auto const &entry) const
+    {
+        if (!places.empty()) {
+            auto const it =
+                places.find(std::format("{}.{}.{}", continent, kind, std::to_underlying(entry.id)));
+            if (it != places.end())
+                return it->second;
+        }
+        return entry.name;
+    }
+};
+
+struct MapPlaceText {
+    std::string label, description;
+};
+
+struct MapText {
+    std::string world, region, player, road, pin, remove_pin, locate, explore, navigate;
+    std::map<LocationType, MapPlaceText> places;
 };
 
 struct DebugText {
     std::string title;
     std::string time;
-    std::string speed;
     std::string flight;
     std::string terrain;
     std::string weather;
@@ -213,12 +225,6 @@ struct DebugText {
     std::string rain;
     std::string clear;
     std::string collapsed;
-    std::string ahead;
-    std::string height;
-    std::string radius;
-    std::string power;
-    std::string dig;
-    std::string fill;
     std::string grass;
     std::string fog;
     std::string start;
@@ -293,19 +299,66 @@ struct FormationText {
     std::string face, strict, flexible;
 };
 
+struct CampaignText {
+    std::string title, escape, horse_killed, horse_health, dismount, horse_position, mount;
+    std::string markets, buy_horse, buy_farm, fields, expand, harvest, delivery, trade, capacity;
+    std::string item, stock, carried, per_trade, buy, sell, buy_price, sell_price, ransom;
+    std::string outposts, bounty_hint, camp, raiders, control, bounty, contract;
+    std::string your_party, bandits, vacant, accepted, claim;
+    std::string nearby, corpse, wounded, trust, victory, capture, treat, give, loot;
+};
+
+struct JournalText {
+    std::string title, active, leads, completed, lapsed, empty, date;
+    std::string bounty, delivery, farm;
+    std::string bounty_lead, delivery_lead, farm_lead;
+    std::string accepted, cleared, secured, raided, lost, paid;
+    std::string shortage, delivered, restocked, purchased, expanded;
+};
+
 struct GuideText {
     std::string title, factions, search, hint, custody, released, hurt, empty_ammo, fine, paid,
-        health, guard, nearby, crime, change, opinion, cut;
+        health, guard, crime, change, opinion, cut;
     std::array<std::string, static_cast<unsigned>(ActionResult::Count)> result;
-    std::array<std::string, 9> topics, pages;
+    std::array<std::string, 10> topics, pages;
+};
+
+struct ConstructionText {
+    std::array<std::string, build_kinds.size()> names;
+    std::array<std::string, 4> placement;
+    std::string tools;
+    std::string plan;
+    std::string work;
+    std::string supplies;
+    std::string durability;
+    std::string repair;
+    std::string foundation;
+    std::string chest;
+    std::string storage;
+    std::string donate;
+    std::string granary;
+    std::string armory;
+    std::string open_gate, close_gate, guarded_gate;
+    std::string ring_bell, light_beacon, alarm;
+    std::string guards, station, recall;
+    std::string empty_chest;
+    std::string clear_site;
+    std::string approach;
+    std::string occupied;
+    std::string remove;
+    std::string other;
+    std::string missing;
 };
 
 struct Translations {
+    MapText map;
+    ConstructionText construction;
     GuideText guide;
+    CampaignText campaign;
+    JournalText journal;
     FormationText formation;
     MenuText menu;
     SettingsText settings;
-    SaveText save;
     GraphicsText graphics;
     CharacterText character;
     InventoryText inventory;

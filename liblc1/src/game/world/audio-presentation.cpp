@@ -17,6 +17,12 @@ AudioPresentation::AudioPresentation(EnvironmentDefinition const &environment,
         source.set_position(emitter.position.x, emitter.position.y, emitter.position.z);
         source.play(audio::Sound::load_from_file(context_, asset_root / emitter.clip));
     }
+    if (auto const &alarm = environment.alarm) {
+        alarm_ = audio::Sound::load_from_file(context_, asset_root / alarm->clip);
+        bell_.set_pitch(rate);
+        bell_.set_gain(alarm->gain);
+        bell_.set_reference_distance(alarm->reference_distance);
+    }
     set_volume(50.0F);
 }
 
@@ -33,8 +39,19 @@ void AudioPresentation::update(glm::vec3 position, glm::vec3 forward, glm::vec3 
     }
 }
 
+void AudioPresentation::update_alarm(WorldSnapshot const &world, glm::vec3 observer)
+{
+    if (!alarm_)
+        return;
+    if (auto position = soundscape_.alarm(world, observer)) {
+        bell_.set_position(position->x, position->y, position->z);
+        bell_.play(alarm_);
+    }
+}
+
 void AudioPresentation::set_time_rate(float rate)
 {
+    bell_.set_pitch(rate);
     for (auto &source : sources_)
         source.set_pitch(rate);
 }

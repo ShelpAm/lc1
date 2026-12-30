@@ -46,9 +46,14 @@ for onset in (0.4, 1.15, 1.95, 3.4, 4.2, 5.05):
     strike(forge, onset, 1.2, 730, ((1, 1, 0.55), (2.73, 1.9, 0.25), (4.12, 3, 0.12)), 5, 0.65)
 write('hammer.wav', forge)
 
+bell_modes = ((0.5, 0.6, 0.3), (1, 0.8, 0.4), (1.19, 1.1, 0.18),
+              (2.76, 1.8, 0.1), (4.07, 2.5, 0.05))
 bell = [0.0] * (48 * RATE)
 for onset in (0.5, 3.0):
-    strike(bell, onset, 12, 185, ((0.5, 0.6, 0.3), (1, 0.8, 0.4), (1.19, 1.1, 0.18),
-                               (2.76, 1.8, 0.1), (4.07, 2.5, 0.05)), 0.65, 0.48)
+    strike(bell, onset, 12, 185, bell_modes, 0.65, 0.48)
 write('bell.wav', bell)
-print(f'Generated wind, hammer and bell ambience in {OUTPUT}')
+
+alarm = [0.0] * (6 * RATE)
+strike(alarm, 0, 6, 284, bell_modes, 2, 0.9)
+write('alarm.wav', alarm)
+print(f'Generated wind, hammer, bell ambience and alarm in {OUTPUT}')

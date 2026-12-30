@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -198,6 +199,14 @@ void wrapped_lines()
               std::abs(vertices[0].position.y - vertices[24].position.y - 2 * height) < .001F &&
               vertices[24].position.x > vertices[0].position.x,
           "each wrapped row is centered independently");
+    std::vector<lc1::Vertex> partial;
+    append_text(
+        partial, atlas, "队伍队伍\n队",
+        {.line_height = height, .center_x = true, .max_width = width, .visible_codepoints = 3});
+    check(partial.size() == 18 &&
+              std::ranges::equal(partial, vertices | std::views::take(18), {},
+                                 &lc1::Vertex::position, &lc1::Vertex::position),
+          "revealing Chinese text never shifts the visible prefix or changes its line breaks");
     auto const english =
         measure_text(atlas, "one two", height, atlas.measure("one t", height).width);
     check(english.lines == 2 && english.width < atlas.measure("one t", height).width,

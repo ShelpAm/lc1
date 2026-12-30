@@ -30,6 +30,19 @@ namespace {
 
 constexpr float ground_texture_metres = 4.0F;
 
+struct GroundFinish {
+    glm::vec3 color;
+    float paving = 0.F;
+    float soil = 0.F; // Bare or grass-covered soil.
+
+    void overlay(GroundFinish layer, float coverage)
+    {
+        color = glm::mix(color, layer.color, coverage);
+        paving = glm::mix(paving, layer.paving, coverage);
+        soil = glm::mix(soil, layer.soil, coverage);
+    }
+};
+
 struct Geometry {
     glm::vec3 origin;
     std::vector<Vertex> vertices;
@@ -102,10 +115,13 @@ struct Geometry {
             }
     }
 
-    void terrain_vertex(glm::vec3 point, glm::vec3 normal, glm::vec3 color)
+    void terrain_vertex(glm::vec3 point, glm::vec3 normal, GroundFinish finish)
     {
-        vertices.push_back(
-            {.position = point - origin, .normal = normal, .color = color, .uv = {}});
+        // Triplanar terrain samples world coordinates, leaving UV for surface coverage.
+        vertices.push_back({.position = point - origin,
+                            .normal = normal,
+                            .color = finish.color,
+                            .uv = {finish.paving, finish.soil}});
     }
 };
 
@@ -201,13 +217,26 @@ float snow_retention(Continent const &land, glm::vec2 point, float height, glm::
     return glm::smoothstep(.67F, .98F, shelter) * glm::smoothstep(.45F, .8F, up);
 }
 
+std::vector<Road const *> nearby_roads(Continent const &continent, GroundBounds bounds,
+                                       float margin)
+{
+    std::vector<Road const *> roads;
+    auto const center = (bounds.min + bounds.max) * .5F;
+    auto const reach = glm::distance(center, bounds.max) + margin;
+    for (auto const &road : continent.roads())
+        if (road_distance(road, center) < reach + road.width * .5F)
+            roads.push_back(&road);
+    return roads;
+}
+
 struct GroundPaint {
     std::vector<GroundPatch> patches;
     std::vector<Road const *> roads;
     std::vector<River const *> streams;
     Continent const &land;
 
-    GroundPaint(Continent const &continent, GroundBounds bounds) : land(continent)
+    GroundPaint(Continent const &continent, GroundBounds bounds)
+        : roads(nearby_roads(continent, bounds, 1.2F)), land(continent)
     {
         auto const center = (bounds.min + bounds.max) * 0.5F;
         auto const reach = glm::distance(center, bounds.max) + 1.2F;
@@ -219,17 +248,15 @@ struct GroundPaint {
         for (auto const &patch : continent.patches())
             if (patch_distance(patch, center) < reach)
                 patches.push_back(patch);
-        for (auto const &road : continent.roads())
-            if (road_distance(road, center) < reach + road.width * 0.5F)
-                roads.push_back(&road);
     }
 
-    glm::vec3 operator()(glm::vec2 point, float height, glm::vec3 normal, RegionType region) const
+    GroundFinish operator()(glm::vec2 point, float height, glm::vec3 normal,
+                            RegionType region) const
     {
         float const up = normal.y;
         auto color = terrain_color(region);
         if (region == RegionType::Sea)
-            return color;
+            return {color};
         float const meadow = ground_noise(point / 36.F, 4096);
         float const flecks = ground_noise(point / 7.F, 4096);
         float const dry = glm::smoothstep(0.24F, 0.78F, meadow * 0.7F + flecks * 0.3F);
@@ -238,11 +265,14 @@ struct GroundPaint {
         bool const arid = region == RegionType::Wasteland;
         if (arid)
             color = glm::mix(glm::vec3{0.51F, 0.17F, 0.045F}, glm::vec3{0.95F, 0.56F, 0.18F}, dry);
-        if (region == RegionType::Archipelago)
-            color = glm::mix(glm::vec3{0.92F, 0.75F, 0.41F}, glm::vec3{0.08F, 0.35F, 0.16F},
-                             glm::smoothstep(0.F, 9.F, height + 4.F * (meadow - 0.5F)));
-        float const rock = std::max(1.F - glm::smoothstep(0.64F, 0.96F, up),
-                                    glm::smoothstep(23.F, 84.F, height + 10.F * (meadow - 0.5F)));
+        float soil = region == RegionType::Mountain ? 0.F : 1.F;
+        if (region == RegionType::Archipelago) {
+            soil = glm::smoothstep(0.F, 9.F, height + 4.F * (meadow - 0.5F));
+            color = glm::mix(glm::vec3{0.92F, 0.75F, 0.41F}, glm::vec3{0.08F, 0.35F, 0.16F}, soil);
+        }
+        float const flat = glm::smoothstep(0.64F, 0.96F, up);
+        float const rock =
+            std::max(1.F - flat, glm::smoothstep(23.F, 84.F, height + 10.F * (meadow - 0.5F)));
         auto const stone =
             arid
                 ? glm::mix(glm::vec3{0.43F, 0.10F, 0.025F}, glm::vec3{0.86F, 0.36F, 0.09F},
@@ -251,7 +281,8 @@ struct GroundPaint {
         // Sediment follows the contour of the slope, broken by local erosion.
         float const strata =
             std::sin(height * 1.25F + point.x * .15F + point.y * .08F + flecks * 4.F);
-        color = glm::mix(color, stone * (1.F + .14F * strata * (1.F - up)), rock);
+        GroundFinish finish{.color = color, .soil = soil};
+        finish.overlay({stone * (1.F + .14F * strata * (1.F - up))}, rock);
         // Tilted, discontinuous sediment bands on the gorge walls, moss
         // pockets on the shoulder and a narrow wet margin at the stream.
         float margin = 6.F;
@@ -267,9 +298,9 @@ struct GroundPaint {
                 std::sin(4.1F * height + .54F * point.x - .33F * point.y + flecks * 4.F);
             auto const shale = glm::mix(glm::vec3{.092F, .105F, .11F}, glm::vec3{.38F, .31F, .22F},
                                         glm::smoothstep(-1.F, 1.F, layer) * .58F + flecks * .38F);
-            color = glm::mix(color, shale,
-                             exposure * std::max(rock, 1.F - glm::smoothstep(-1.F, .6F, margin)));
-            color *= .65F + .35F * glm::smoothstep(-1.6F, 1.F, margin);
+            finish.overlay({shale},
+                           exposure * std::max(rock, 1.F - glm::smoothstep(-1.F, .6F, margin)));
+            finish.color *= .65F + .35F * glm::smoothstep(-1.6F, 1.F, margin);
         }
         // Snow supply increases with altitude. Retention is separate: exposed
         // ribs and steep faces still shed snow above the permanent snowline.
@@ -283,12 +314,11 @@ struct GroundPaint {
                 auto const snow =
                     glm::mix(glm::vec3{.82F, 1.04F, 1.38F}, glm::vec3{1.4F, 1.6F, 1.85F},
                              glm::smoothstep(30.F, 260.F, elevation));
-                color = glm::mix(color, snow, glm::smoothstep(0.F, 205.F, elevation) * cover);
+                finish.overlay({snow}, glm::smoothstep(0.F, 205.F, elevation) * cover);
             }
         }
         float const noise = (ground_noise(point / 2.7F, 4096) - 0.5F) * 0.8F +
                             (ground_noise(point / 0.65F, 4096) - 0.5F) * 0.25F;
-        auto paving_color = color;
         float const wander = ground_noise(point / 6.F, 4096) - .5F;
         for (auto const &patch : patches) {
             float const coverage =
@@ -307,7 +337,12 @@ struct GroundPaint {
                 float const rut = (1 - glm::smoothstep(.06F, .47F, track)) * (1 - rock);
                 patch_color *= 1 - rut * (.5F - .3F * flecks);
             }
-            paving_color = glm::mix(paving_color, patch_color, coverage);
+            bool const grass_or_dirt =
+                patch.surface == ContinentSurface::Grass || patch.surface == ContinentSurface::Road;
+            finish.overlay({.color = patch_color,
+                            .paving = patch.surface == ContinentSurface::Stone ? flat : 0.F,
+                            .soil = grass_or_dirt ? 1.F - rock : 0.F},
+                           coverage);
         }
         float coverage = 0.0F;
         float rut = 0.F;
@@ -328,10 +363,11 @@ struct GroundPaint {
         if (trail.w < 2.F) {
             auto const pavers =
                 glm::mix(glm::vec3{.29F, .215F, .14F}, glm::vec3{.56F, .45F, .3F}, flecks);
-            paving_color = glm::mix(paving_color, pavers,
-                                    1 - glm::smoothstep(.9F, 1.7F, trail.w + noise * .55F));
+            finish.overlay({pavers}, 1 - glm::smoothstep(.9F, 1.7F, trail.w + noise * .55F));
         }
-        return glm::mix(paving_color, dirt, coverage) * (0.88F + 0.24F * flecks);
+        finish.overlay({.color = dirt, .soil = 1.F}, coverage);
+        finish.color *= 0.88F + 0.24F * flecks;
+        return finish;
     }
 };
 
@@ -482,22 +518,7 @@ std::optional<GroundSample> decoration_ground(Continent const &continent, glm::v
     if (!region || (region->type != RegionType::Plain && region->type != RegionType::Forest) ||
         !sample || sample->normal.y < 0.85F || (place && place->type != LocationType::Village))
         return std::nullopt;
-    auto const &chunk = continent.chunk_at(point);
-    bool const occupied = std::ranges::any_of(chunk.blocks,
-                                              [&](auto index) {
-                                                  auto const &block = continent.blocks()[index];
-                                                  return point.x >= block.min.x - building_margin &&
-                                                         point.x <= block.max.x + building_margin &&
-                                                         point.y >= block.min.z - building_margin &&
-                                                         point.y <= block.max.z + building_margin;
-                                              }) ||
-                          std::ranges::any_of(chunk.patches, [&](auto index) {
-                              auto const &patch = continent.patches()[index];
-                              return patch.surface != ContinentSurface::Grass &&
-                                     glm::all(glm::greaterThanEqual(point, patch.bounds.min)) &&
-                                     glm::all(glm::lessThanEqual(point, patch.bounds.max));
-                          });
-    return occupied ? std::nullopt : sample;
+    return clear_ground(continent, point, building_margin) ? sample : std::nullopt;
 }
 
 // Four staggered strips of ripe and green grain on the inside of Harvest Bend.
@@ -543,9 +564,10 @@ void mill_fields(Geometry &geometry, Continent const &continent, GroundBounds ch
 }
 
 // Generated on the worker. Only the render thread attaches a borrowed Scene placement.
-struct ForestTree {
+template <class Species> struct ForestPlant {
     glm::vec3 root;
     float yaw, scale;
+    Species species;
     scene::Model *placement = nullptr;
 
     scene::Model instantiate(scene::Model model) const
@@ -557,13 +579,16 @@ struct ForestTree {
     }
 };
 
+using ForestTree = ForestPlant<TreeSpecies>;
+using GroundPlant = ForestPlant<Understory>;
+
 void wild_landscape(Geometry &geometry, Continent const &continent, GroundBounds chunk,
                     bool distant, std::vector<ForestTree> &trees, int stride = 1)
 {
     visit_landscape(
         continent, chunk, chunk, stride, false,
         [&](LandscapeSite const &site, float bank_distance) {
-            auto const &[kind, base, normal, a, b, seed, cover, scale, alpine, highland, wooded] =
+            auto const &[kind, base, normal, a, b, seed, cover, scale, alpine, highland, species] =
                 site;
             glm::vec2 const p{base.x, base.z};
             glm::vec3 const up{0, 1, 0};
@@ -606,25 +631,7 @@ void wild_landscape(Geometry &geometry, Continent const &continent, GroundBounds
                 return false;
             }
             if (kind == LandscapeSite::Kind::Tree) {
-                // Ground the understory at its own root, not the nearby trunk.
-                auto const shrub = p + glm::vec2{a - .5F, b - .5F} * 2.F;
-                if (wooded && !alpine && !distant && seed < .22F && !continent.road_at(shrub)) {
-                    if (auto const ground = continent.exterior(shrub)) {
-                        auto const root = glm::vec3{shrub.x, ground->height - .03F, shrub.y};
-                        auto const tint =
-                            glm::mix(glm::vec3{.09F, .25F, .055F}, glm::vec3{.33F, .48F, .11F}, b);
-                        for (int stem = 0; stem < 6; ++stem) {
-                            float const theta = 2.F * std::numbers::pi_v<float> * (a + stem / 6.F);
-                            glm::vec3 const radial{std::cos(theta), 0, std::sin(theta)};
-                            auto const side = glm::cross(up, radial) * .19F;
-                            auto const leaf = root + up * (.4F + b * .4F) + radial * .38F;
-                            auto const tip = leaf + radial * (.32F + .35F * a) - up * .14F;
-                            geometry.triangle(root, leaf - side, leaf + side, tint * .7F, true);
-                            geometry.triangle(leaf + side, leaf - side, tip, tint, true);
-                        }
-                    }
-                }
-                trees.push_back({site.root(), a * 2.F * std::numbers::pi_v<float>, scale});
+                trees.push_back({site.root(), a * 2.F * std::numbers::pi_v<float>, scale, species});
                 return false;
             }
             // Sandstone outcrops in the wastes.
@@ -662,7 +669,9 @@ void wild_landscape(Geometry &geometry, Continent const &continent, GroundBounds
 
 void roadside_details(Geometry &geometry, Continent const &continent, GroundBounds chunk)
 {
-    for (auto const &road : continent.roads()) {
+    auto const roads = nearby_roads(continent, chunk, 7.F);
+    for (auto const *candidate : roads) {
+        auto const &road = *candidate;
         for (std::size_t segment = 1; segment < road.points.size(); ++segment) {
             auto const start = road.points[segment - 1];
             auto const end = road.points[segment];
@@ -690,8 +699,8 @@ void roadside_details(Geometry &geometry, Continent const &continent, GroundBoun
                         glm::any(glm::greaterThanEqual(point, chunk.max)))
                         continue;
                     auto const sample = decoration_ground(continent, point, 0.6F);
-                    if (!sample || std::ranges::any_of(continent.roads(), [&](auto const &r) {
-                            return road_distance(r, point) < r.width * 0.5F + 0.9F;
+                    if (!sample || std::ranges::any_of(roads, [&](auto const &r) {
+                            return road_distance(*r, point) < r->width * 0.5F + 0.9F;
                         }))
                         continue;
                     glm::vec3 const base{point.x, sample->height - 0.025F, point.y};
@@ -733,6 +742,8 @@ void roadside_details(Geometry &geometry, Continent const &continent, GroundBoun
 void ground_grass(std::array<Geometry, 8> &grass, Continent const &continent, GroundBounds chunk,
                   bool streamed)
 {
+    constexpr float verge_width = 10.0F;
+    auto const roads = nearby_roads(continent, chunk, verge_width);
     // Use a broad grid across all natural ground and retain fine sampling by roads.
     auto emit = [&](glm::vec2 point, glm::vec2 cell, float random, float variation,
                     float edge_distance, int blade_count) {
@@ -821,18 +832,18 @@ void ground_grass(std::array<Geometry, 8> &grass, Continent const &continent, Gr
                 ground_noise(point / 4.0F, 4096) < 0.25F)
                 continue;
             float edge_distance = std::numeric_limits<float>::max();
-            for (auto const &road : continent.roads())
+            for (auto const *road : roads)
                 edge_distance =
-                    std::min(edge_distance, road_distance(road, point) - road.width * 0.5F);
+                    std::min(edge_distance, road_distance(*road, point) - road->width * 0.5F);
             if (edge_distance <= 10.0F)
                 continue;
             emit(point, cell, random, variation, edge_distance, 3);
         }
 
     float const spacing = streamed ? 0.32F : 0.6F;
-    constexpr float verge_width = 10.0F;
     std::set<std::pair<int, int>> cells;
-    for (auto const &road : continent.roads()) {
+    for (auto const *candidate : roads) {
+        auto const &road = *candidate;
         float const margin = road.width * 0.5F + verge_width;
         for (std::size_t i = 1; i < road.points.size(); ++i) {
             auto const lo =
@@ -856,8 +867,9 @@ void ground_grass(std::array<Geometry, 8> &grass, Continent const &continent, Gr
             glm::any(glm::greaterThanEqual(point, chunk.max)))
             continue;
         float edge_distance = std::numeric_limits<float>::max();
-        for (auto const &road : continent.roads())
-            edge_distance = std::min(edge_distance, road_distance(road, point) - road.width * 0.5F);
+        for (auto const *road : roads)
+            edge_distance =
+                std::min(edge_distance, road_distance(*road, point) - road->width * 0.5F);
         if (edge_distance < -0.35F || edge_distance > verge_width ||
             random > glm::clamp((verge_width - edge_distance) / 3.0F, 0.0F, 1.0F) ||
             ground_noise(point / 4.0F, 4096) < 0.25F)
@@ -866,10 +878,9 @@ void ground_grass(std::array<Geometry, 8> &grass, Continent const &continent, Gr
     }
 }
 
-// Bake the authored grove LOD into a shared mesh, preserving the tree's original
-// yaw, trunk, vertex colours and normals. Coarse cells represent a wider stand.
-void append_oak(Geometry &g, ForestTree const &tree, scene::ModelDefinition::Source const &source,
-                int stride)
+// These static assets use a single mesh in root space with baked vertex colours.
+void append_tree(Geometry &g, ForestTree const &tree, scene::ModelDefinition::Source const &source,
+                 int stride)
 {
     auto const first = static_cast<std::uint32_t>(g.vertices.size());
     auto const rotate = glm::mat3{glm::rotate(glm::mat4{1}, tree.yaw, glm::vec3{0, 1, 0})};
@@ -883,7 +894,16 @@ void append_oak(Geometry &g, ForestTree const &tree, scene::ModelDefinition::Sou
         g.indices.push_back(first + index);
 }
 
-constexpr float forest_range = 3000, settlement_range = 5000, landmark_range = 12000;
+void ground_understory(std::vector<GroundPlant> &plants, Continent const &continent,
+                       GroundBounds bounds)
+{
+    visit_understory(continent, bounds,
+                     [&](Understory kind, glm::vec3 root, float yaw, float scale) {
+                         plants.push_back({root, yaw, scale, kind});
+                     });
+}
+
+constexpr float forest_range = 3000, settlement_range = 5000;
 
 void gable(Geometry &buildings, ContinentBlock const &block, bool detail)
 {
@@ -928,10 +948,74 @@ void gable(Geometry &buildings, ContinentBlock const &block, bool detail)
     buildings.quad(base + along, across, -along, color);
 }
 
+// Inlaid faces share the static scenery mesh with the collidable timber panel.
+void shop_sign(Geometry &mesh, ShopSign const &sign)
+{
+    bool const grain = sign.goods == ShopSign::Goods::Grain;
+    glm::vec3 const brass{.78F, .42F, .095F}, light{1, .78F, .31F}, iron{.09F, .10F, .11F};
+    auto const paint = grain ? glm::vec3{.026F, .16F, .115F} : glm::vec3{.035F, .072F, .15F};
+    auto const base = sign.base;
+    mesh.box(base + glm::vec3{-.93F, ShopSign::top, -.14F},
+             base + glm::vec3{.93F, ShopSign::top + .08F, .14F}, color_of(ContinentSurface::Wood));
+    for (float x : {-.75F, .75F}) {
+        mesh.box(base + glm::vec3{x - .12F, 0, -.12F}, base + glm::vec3{x + .12F, .24F, .12F},
+                 color_of(ContinentSurface::Stone));
+        mesh.box(base + glm::vec3{x - .084F, .24F, -.09F}, base + glm::vec3{x + .084F, .3F, .09F},
+                 iron);
+    }
+    for (float face : {-1.F, 1.F}) {
+        auto point = [&](float x, float y, float z = .10F) {
+            return base + glm::vec3{x * face, y, z * face};
+        };
+        auto plate = [&](float x, float y, float w, float h, float z, glm::vec3 color) {
+            mesh.quad(point(x, y, z), {face * w, 0, 0}, {0, h, 0}, color);
+        };
+        constexpr float height = ShopSign::top - ShopSign::bottom;
+        plate(-.8F, ShopSign::bottom + .06F, 1.6F, height - .12F, .082F, brass);
+        plate(-.78F, ShopSign::bottom + .08F, 1.56F, height - .16F, .085F, paint);
+        plate(-.7F, 1.748F, 1.4F, .012F, .09F, brass);
+        for (float x : {-.726F, .726F})
+            for (float y : {ShopSign::bottom + .14F, ShopSign::top - .14F})
+                mesh.ellipsoid(point(x, y, .087F), {.022F, .022F, .012F}, light);
+        if (grain) {
+            plate(-.493F, 1.8F, .022F, .32F, .096F, brass);
+            for (float side : {-1.F, 1.F})
+                for (int i = 0; i < 4; ++i) {
+                    float const y = 1.83F + i * .067F;
+                    auto a = point(-.48F, y), b = point(-.48F + .09F * side, y + .024F);
+                    auto tip = point(-.48F + .14F * side, y + .096F),
+                         c = point(-.48F + .058F * side, y + .07F);
+                    mesh.triangle(a, b, tip, brass, true);
+                    mesh.triangle(a, tip, c, light, true);
+                }
+            mesh.triangle(point(-.524F, 2.13F), point(-.436F, 2.13F), point(-.48F, 2.22F), light);
+        }
+        else {
+            // A steel blade set over a red heater shield.
+            glm::vec3 const red{.52F, .055F, .028F}, steel{.79F, .87F, .93F};
+            plate(-.65F, 1.93F, .34F, .165F, .092F, red);
+            mesh.triangle(point(-.65F, 1.93F, .092F), point(-.48F, 1.8F, .092F),
+                          point(-.31F, 1.93F, .092F), red);
+            plate(-.515F, 1.93F, .07F, .22F, .098F, steel);
+            mesh.triangle(point(-.515F, 2.15F), point(-.445F, 2.15F), point(-.48F, 2.23F), steel);
+            plate(-.50F, 1.835F, .04F, .09F, .098F, brass);
+            plate(-.61F, 1.909F, .26F, .035F, .1F, light);
+            mesh.ellipsoid(point(-.48F, 1.844F), {.035F, .03F, .018F}, light);
+        }
+    }
+}
+
 // A tower keeps its complete roof and wall model out to the landmark range.
 bool landmark(Foundation const &f)
 {
     return f.appearance.eaves - f.bottom >= 15.F || f.appearance.model == "watchtower";
+}
+
+bool has_model(Continent const &continent, ContinentBlock const &block)
+{
+    return block.model != BlockModel::None ||
+           (block.building &&
+            !continent.foundations()[block.building - 1].appearance.model.empty());
 }
 
 std::map<std::uint32_t, Geometry> scenery(Continent const &continent, GroundBounds chunk,
@@ -945,8 +1029,7 @@ std::map<std::uint32_t, Geometry> scenery(Continent const &continent, GroundBoun
         auto const &block = continent.blocks()[index];
         if (distant && block.shape != BlockShape::TreeTrunk && block.max.y - block.min.y < .6F)
             continue;
-        if (use_models && block.building &&
-            !continent.foundations()[block.building - 1].appearance.model.empty())
+        if (use_models && has_model(continent, block))
             continue;
         glm::vec3 const min{std::max(block.min.x, chunk.min.x), block.min.y,
                             std::max(block.min.z, chunk.min.y)};
@@ -966,7 +1049,7 @@ std::map<std::uint32_t, Geometry> scenery(Continent const &continent, GroundBoun
                 continue;
             if (block.shape == BlockShape::TreeTrunk) {
                 auto const root = trunk_position(block);
-                trees.push_back({root, trunk_yaw(root), 1.F});
+                trees.push_back({root, trunk_yaw(root), 1.F, TreeSpecies::Oak});
                 continue;
             }
             if (block.shape >= BlockShape::CylinderX) {
@@ -1021,16 +1104,22 @@ std::map<std::uint32_t, Geometry> scenery(Continent const &continent, GroundBoun
 
     wild_landscape(groups[0], continent, chunk, distant, trees);
     if (!distant) {
+        for (auto const &[_, sign] : continent.shop_signs()) {
+            glm::vec2 const at{sign.base.x, sign.base.z};
+            if (glm::all(glm::greaterThanEqual(at, chunk.min)) &&
+                glm::all(glm::lessThan(at, chunk.max)))
+                shop_sign(groups[0], sign);
+        }
         mill_fields(groups[0], continent, chunk);
         roadside_details(groups[0], continent, chunk);
     }
     return groups;
 }
 
-// Only merge geometry without an authored model. City walls are clipped at the
-// same seams as scenery() and keep their own landmark range.
+// Only merge geometry without an authored model, clipped at the same seams as scenery().
 std::pair<Geometry, Geometry> settlement_meshes(Continent const &continent, Terrain const &terrain,
-                                                GroundBounds bounds, bool include_houses)
+                                                GroundBounds bounds, bool include_houses,
+                                                bool use_models)
 {
     Geometry houses{.origin = {bounds.min.x, 0, bounds.min.y}, .vertices = {}, .indices = {}};
     Geometry landmarks = houses;
@@ -1040,9 +1129,8 @@ std::pair<Geometry, Geometry> settlement_meshes(Continent const &continent, Terr
             auto const &cell = continent.chunk_at({x, z});
             for (auto index : cell.blocks) {
                 auto const &b = continent.blocks()[index];
-                if (b.building &&
-                    (!continent.foundations()[b.building - 1].appearance.model.empty() ||
-                     terrain.collapsed(b.building)))
+                if ((use_models && has_model(continent, b)) ||
+                    (b.building && terrain.collapsed(b.building)))
                     continue;
                 auto const size = b.max - b.min;
                 if (size.y < 2 || std::min(size.x, size.z) < .2F ||
@@ -1226,10 +1314,19 @@ Geometry detailed_ground(Continent const &continent, Terrain const &terrain, Gro
                     auto const smooth = terrain.surface_normal(continent, p);
                     auto const point = glm::vec2(p.x, p.z);
                     float const depth = Terrain::relief(continent, point) - p.y;
-                    auto const shade =
-                        glm::mix(paint(point, p.y, smooth, region->type),
-                                 glm::vec3(0.33F, 0.29F, 0.23F), glm::smoothstep(0.F, 0.5F, depth));
-                    geometry.terrain_vertex(stitch(p), smooth, shade);
+                    auto finish = paint(point, p.y, smooth, region->type);
+                    finish.color = glm::mix(finish.color, glm::vec3(0.33F, 0.29F, 0.23F),
+                                            glm::smoothstep(0.F, 0.5F, depth));
+                    float const displaced = glm::smoothstep(0.F, 0.5F, std::abs(depth));
+                    if (displaced > 0) {
+                        // Read the exposed material one grid step inside the edited surface.
+                        glm::ivec3 const inside{glm::round(p / Terrain::spacing - smooth)};
+                        auto const material = terrain.sample(continent, inside).material;
+                        finish.soil = glm::mix(
+                            finish.soil, material == TerrainMaterial::Soil ? 1.F : 0.F, displaced);
+                        finish.paving *= 1.F - displaced;
+                    }
+                    geometry.terrain_vertex(stitch(p), smooth, finish);
                 }
             }
         }
@@ -1247,6 +1344,23 @@ struct StreamPage {
     bool detail;
     StreamMesh ground;
     std::array<StreamMesh, 8> grass{};
+    std::vector<GroundPlant> understory{};
+
+    void update_understory(scene::Scene &scene, ForestModels const &forest, glm::vec2 focus)
+    {
+        // Keep one GPU mesh per species even on flat, chunk-sized ground pages.
+        constexpr float range = 80.F;
+        for (auto &plant : understory) {
+            auto const d = glm::distance(focus, glm::vec2{plant.root.x, plant.root.z});
+            if (!plant.placement && d <= range)
+                plant.placement =
+                    scene.add_model(plant.instantiate(forest.understory.at(plant.species)));
+            else if (plant.placement && d > range * 1.05F) {
+                scene.remove_model(plant.placement);
+                plant.placement = nullptr;
+            }
+        }
+    }
 };
 
 struct Grove {
@@ -1271,31 +1385,21 @@ struct PageChange {
 // The worker owns the recording pool. Only the render thread submits to the queue.
 // Once submitted, the batch retains staging and the assets replaced in the scene.
 struct PageUpload {
-    vk::raii::CommandPool pool;
-    vk::raii::CommandBuffers commands;
-    vk::raii::Fence fence;
-    std::vector<GpuBuffer> staging;
+    UploadCommands transfer;
     std::optional<glm::ivec2> focus;
     std::map<TerrainNode, StreamChunk> chunks;
     std::vector<TerrainNode> remove;
     std::vector<PageChange> changes;
 
-    explicit PageUpload(Device const &device)
-        : pool(device.raii(), {.flags = vk::CommandPoolCreateFlagBits::eTransient,
-                               .queueFamilyIndex = device.queue_family()}),
-          commands(device.raii(), {.commandPool = *pool,
-                                   .level = vk::CommandBufferLevel::ePrimary,
-                                   .commandBufferCount = 1}),
-          fence(device.raii(), vk::FenceCreateInfo{})
-    {
-    }
+    explicit PageUpload(Device const &device) : transfer(device) {}
 };
 
 } // namespace
 
 struct ContinentView::Stream {
     bool use_models = false;
-    std::vector<ForestLod> forest;
+    std::size_t first_fortification = 0;
+    ForestModels forest;
     std::optional<glm::vec3> forest_eye;
     glm::vec3 forest_center{};
 
@@ -1308,10 +1412,14 @@ struct ContinentView::Stream {
             return;
         forest_eye = eye;
         forest_center = observer;
+        auto const &lods = forest.lods;
         // Streaming follows the point of interest. Zoom only changes mesh detail,
         // so a high oblique camera still sees the forest around its target.
         glm::vec2 const focus{observer.x, observer.z};
         for (auto &[node, chunk] : resident) {
+            if (!node.span)
+                for (auto &page : chunk.pages)
+                    page.update_understory(scene, forest, focus);
             for (auto *mesh : {&chunk.houses, &chunk.landmarks}) {
                 if (!mesh->placement)
                     continue;
@@ -1326,7 +1434,7 @@ struct ContinentView::Stream {
                 float const d = glm::distance(focus, grove.center);
                 bool const individual =
                     !grove.trees.empty() &&
-                    d <= forest.back().distance * (grove.trees.front().placement ? 1.05F : 1.F);
+                    d <= lods.back().distance * (grove.trees.front().placement ? 1.05F : 1.F);
                 if (grove.crowns.placement)
                     grove.crowns.placement->state.visible =
                         !individual && d <= forest_range && (node.span > 1 || !grove.trees.empty());
@@ -1341,24 +1449,25 @@ struct ContinentView::Stream {
                     float const distance = glm::distance(eye, tree.root) / tree.scale;
                     // Retain the current mesh within a narrow band on either side
                     // of each transition when the camera rocks back and forth.
-                    auto const lod =
-                        std::ranges::lower_bound(forest, std::min(distance, forest.back().distance),
-                                                 {}, &ForestLod::distance);
+                    auto const lod = std::ranges::lower_bound(
+                        lods, std::min(distance, lods.back().distance), {}, &ForestLod::distance);
                     if (tree.placement) {
-                        if (lod != forest.begin() &&
-                            tree.placement->asset == (lod - 1)->model.asset &&
+                        if (lod != lods.begin() &&
+                            tree.placement->asset == (lod - 1)->models.at(tree.species).asset &&
                             distance < (lod - 1)->distance * 1.08F)
                             continue;
-                        if (lod + 1 != forest.end() &&
-                            tree.placement->asset == (lod + 1)->model.asset &&
+                        if (lod + 1 != lods.end() &&
+                            tree.placement->asset == (lod + 1)->models.at(tree.species).asset &&
                             distance > lod->distance * .92F)
                             continue;
                     }
-                    if (tree.placement && tree.placement->asset == lod->model.asset)
+                    if (tree.placement &&
+                        tree.placement->asset == lod->models.at(tree.species).asset)
                         continue;
                     if (tree.placement)
                         scene.remove_model(tree.placement);
-                    tree.placement = scene.add_model(tree.instantiate(lod->model));
+                    tree.placement =
+                        scene.add_model(tree.instantiate(lod->models.at(tree.species)));
                 }
             }
         }
@@ -1367,6 +1476,9 @@ struct ContinentView::Stream {
     std::set<TerrainNode> dirty_nodes;
     std::optional<glm::ivec2> focus;
     std::optional<glm::ivec2> water_focus;
+    std::size_t water_batch = 0;
+    std::vector<std::size_t> water_group;
+    std::vector<bool> nearby_water;
     std::map<TerrainNode, StreamChunk> resident;
     int density = 4;
     static constexpr int flock_count = 4;
@@ -1393,21 +1505,22 @@ struct ContinentView::Stream {
 ContinentView::~ContinentView()
 {
     if (stream_ && stream_->submitted)
-        (void)device_->raii().waitForFences(*stream_->submitted->fence, vk::True,
+        (void)device_->raii().waitForFences(*stream_->submitted->transfer.fence, vk::True,
                                             std::numeric_limits<std::uint64_t>::max());
 }
 
 ContinentView::ContinentView(Device const &device, GpuTexture const &texture,
                              Continent const &continent, std::optional<glm::vec3> observer,
-                             std::span<ForestLod const> forest, BuildingModels models)
+                             ForestModels forest, BuildingModels models)
     : device_(&device), continent_(&continent),
       material_(MaterialInfo{.parameters = {.metallic_factor = 0.0F, .roughness_factor = 0.8F},
                              .base_color = {.texture = &texture}})
 {
+    bool const use_models = !models.buildings.empty() || !models.fortifications.empty();
     if (observer) {
         stream_ = std::make_unique<Stream>();
-        stream_->forest.assign(forest.begin(), forest.end());
-        stream_->use_models = !models.buildings.empty();
+        stream_->forest = std::move(forest);
+        stream_->use_models = use_models;
     }
     // Store two independent erosion masks in unused MR channels. The shader
     // samples them at larger world scales than the gravel and soil relief.
@@ -1538,6 +1651,7 @@ ContinentView::ContinentView(Device const &device, GpuTexture const &texture,
     // Small offline captures explicitly request every page at full resolution.
     // In game the first stream() call attaches the initial terrain to the scene.
     std::vector<ForestTree> offline_trees;
+    std::vector<GroundPlant> offline_plants;
     if (!stream_) {
         std::array<Geometry, 8> grass{};
         for (float z = bounds.min.y; z < bounds.max.y; z += chunk_size) {
@@ -1545,6 +1659,8 @@ ContinentView::ContinentView(Device const &device, GpuTexture const &texture,
                 GroundBounds const chunk{{x, z},
                                          glm::min(glm::vec2{x, z} + chunk_size, bounds.max)};
                 ground_grass(grass, continent, chunk, false);
+                if (!forest.understory.empty())
+                    ground_understory(offline_plants, continent, chunk);
                 for (auto page : ground_pages(continent, chunk)) {
                     Geometry terrain{
                         .origin = {page.min.x, 0, page.min.y}, .vertices = {}, .indices = {}};
@@ -1553,7 +1669,7 @@ ContinentView::ContinentView(Device const &device, GpuTexture const &texture,
                     append_geometry(terrain, ground_material_);
                 }
                 for (auto &[id, geometry] :
-                     scenery(continent, chunk, false, offline_trees, !models.buildings.empty())) {
+                     scenery(continent, chunk, false, offline_trees, use_models)) {
                     if (geometry.vertices.empty())
                         continue;
                     if (id)
@@ -1681,7 +1797,7 @@ ContinentView::ContinentView(Device const &device, GpuTexture const &texture,
     std::vector<GpuBuffer> staging;
     staging.reserve(pending.size() * 2);
     one_time_submit(device, [&](vk::raii::CommandBuffer const &commands) {
-        MeshUploadBatch batch{commands, staging};
+        UploadBatch batch{commands, staging};
         water_model_ = std::make_unique<scene::GpuModel>(
             GpuMesh{device, grid.vertices, std::span<std::uint32_t const>{grid.indices}, &batch});
         for (auto const &entry : pending)
@@ -1699,9 +1815,11 @@ ContinentView::ContinentView(Device const &device, GpuTexture const &texture,
         state.visible = entry.grass_level <= 4;
         state.local_bounds = entry.bounds;
     }
-    if (!forest.empty())
+    for (auto const &plant : offline_plants)
+        draws_.push_back(plant.instantiate(forest.understory.at(plant.species)));
+    if (!stream_ && !forest.lods.empty())
         for (auto const &tree : offline_trees)
-            draws_.push_back(tree.instantiate(forest.front().model));
+            draws_.push_back(tree.instantiate(forest.lods.front().models.at(tree.species)));
     if (stream_) {
         auto const first = stream_->first_wing;
         for (auto &part : std::span{draws_}.subspan(first))
@@ -1739,6 +1857,10 @@ ContinentView::ContinentView(Device const &device, GpuTexture const &texture,
             }
         draws_.push_back(std::move(*models.wheel));
     }
+    if (stream_)
+        stream_->first_fortification = draws_.size();
+    for (auto &model : models.fortifications)
+        draws_.push_back(std::move(model));
 }
 
 } // namespace lc1
@@ -1752,7 +1874,7 @@ void ContinentView::animate_wildlife(std::span<scene::Model *> placements, glm::
     if (state.wheel && water_) {
         auto &wheel = placements[*state.wheel]->state;
         auto const hub = glm::vec3(wheel.world_transform[3]);
-        float const immersion = water_->depth_at(hub - glm::vec3{0, 2.57F, 0});
+        float const immersion = water_->depth_at(*continent_, hub - glm::vec3{0, 2.57F, 0});
         if (wheel.visible && immersion > 0) {
             state.wheel_angle -= delta_seconds * std::min(.52F, immersion);
             wheel.world_transform = glm::rotate(glm::translate(glm::mat4(1), hub),
@@ -1905,7 +2027,7 @@ bool ContinentView::stream(scene::Scene &scene, Terrain const &terrain,
     if (first || terrain != displayed_)
         sync_terrain(scene, terrain, placements);
     if (state.submitted) {
-        if (state.submitted->fence.getStatus() == vk::Result::eNotReady)
+        if (state.submitted->transfer.fence.getStatus() == vk::Result::eNotReady)
             return false;
         state.submitted.reset();
     }
@@ -1913,6 +2035,10 @@ bool ContinentView::stream(scene::Scene &scene, Terrain const &terrain,
     if (state.settled && glm::distance(*state.settled, eye) < 8.F)
         return true;
     state.settled.reset();
+    for (auto *model : placements.subspan(state.first_fortification)) {
+        auto const &center = model->state.world_transform[3];
+        model->state.visible = glm::distance(eye, glm::vec2{center.x, center.z}) <= landmark_range;
+    }
     for (auto [index, id] : buildings_) {
         auto const &f = continent_->foundations()[id - 1];
         auto const range = landmark(f) ? landmark_range : settlement_range;
@@ -1985,15 +2111,15 @@ bool ContinentView::stream(scene::Scene &scene, Terrain const &terrain,
             if (requests.size() > 4)
                 requests.resize(4);
         }
-        auto prepare = [oak = state.forest.empty() ? nullptr : state.forest.back().batch,
-                        device = device_, continent = continent_, terrain, edits = state.edits, eye,
-                        use_models = state.use_models, has_forest = !state.forest.empty(), focus,
-                        size, add = std::move(add), remove = std::move(remove),
+        auto prepare = [batches = state.forest.batches,
+                        has_understory = !state.forest.understory.empty(), device = device_,
+                        continent = continent_, terrain, edits = state.edits, eye,
+                        use_models = state.use_models, has_forest = !state.forest.lods.empty(),
+                        focus, size, add = std::move(add), remove = std::move(remove),
                         requests = std::move(requests)]() mutable {
             auto upload = std::make_unique<PageUpload>(*device);
-            auto const &commands = upload->commands.front();
-            commands.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
-            MeshUploadBatch batch{commands, upload->staging};
+            auto batch = upload->transfer.begin();
+            auto const &commands = batch.commands;
             auto mesh = [&](Geometry const &g) {
                 return std::make_unique<scene::GpuModel>(GpuMesh{
                     *device, g.vertices, std::span<std::uint32_t const>{g.indices}, &batch});
@@ -2011,6 +2137,8 @@ bool ContinentView::stream(scene::Scene &scene, Terrain const &terrain,
                     for (auto &group : grass)
                         group.origin = surface.origin;
                     ground_grass(grass, *continent, bounds, true);
+                    if (has_understory)
+                        ground_understory(page.understory, *continent, bounds);
                     for (std::size_t i = 0; i < grass.size(); ++i)
                         if (!grass[i].vertices.empty())
                             page.grass[i].asset = mesh(grass[i]);
@@ -2058,14 +2186,15 @@ bool ContinentView::stream(scene::Scene &scene, Terrain const &terrain,
                 }
                 else {
                     if (node.span * size <= landmark_range) {
-                        auto [houses, landmarks] = settlement_meshes(
-                            *continent, terrain, bounds, node.span * size <= settlement_range);
+                        auto [houses, landmarks] =
+                            settlement_meshes(*continent, terrain, bounds,
+                                              node.span * size <= settlement_range, use_models);
                         if (!houses.vertices.empty())
                             chunk.houses.asset = mesh(houses);
                         if (!landmarks.vertices.empty())
                             chunk.landmarks.asset = mesh(landmarks);
                     }
-                    if (oak && node.span * size <= forest_range) {
+                    if (!batches.empty() && node.span * size <= forest_range) {
                         Geometry unused{.origin = {lo.x, 0, lo.y}, .vertices = {}, .indices = {}};
                         wild_landscape(unused, *continent, bounds, true, trees, node.span);
                     }
@@ -2084,12 +2213,15 @@ bool ContinentView::stream(scene::Scene &scene, Terrain const &terrain,
                         auto const center =
                             lo + (glm::vec2{index % width, index / width} + .5F) * side;
                         auto &grove = chunk.groves.emplace_back(Grove{center, {}});
-                        if (oak) {
+                        if (!batches.empty()) {
                             Geometry g{.origin = {lo.x, 0, lo.y}, .vertices = {}, .indices = {}};
-                            g.vertices.reserve(group.size() * oak->vertices(0).size());
-                            g.indices.reserve(group.size() * oak->indices(0).size());
+                            auto const &first = *batches.at(group.front().species);
+                            g.vertices.reserve(group.size() * first.vertices(0).size());
+                            g.indices.reserve(group.size() * first.indices(0).size());
+                            // A coarse sample represents a wider stand of the same species.
                             for (auto const &tree : group)
-                                append_oak(g, tree, *oak, std::max(1, node.span));
+                                append_tree(g, tree, *batches.at(tree.species),
+                                            std::max(1, node.span));
                             grove.crowns.asset = mesh(g);
                         }
                         if (node.span <= 1)
@@ -2112,8 +2244,7 @@ bool ContinentView::stream(scene::Scene &scene, Terrain const &terrain,
 
     // Submit the complete cover change at once. Keep the old models with the upload
     // until its fence covers all earlier frames on the same graphics queue.
-    vk::CommandBufferSubmitInfo command{.commandBuffer = *ready->commands.front()};
-    device_->raii_queue().submit2(vk::SubmitInfo2{}.setCommandBufferInfos(command), *ready->fence);
+    ready->transfer.submit(*device_);
     state.submitted = std::move(ready);
     auto &upload = *state.submitted;
     auto attach = [&](StreamMesh &mesh, glm::vec2 origin, MaterialInfo const &material,
@@ -2132,6 +2263,9 @@ bool ContinentView::stream(scene::Scene &scene, Terrain const &terrain,
     };
     auto detach_page = [&](StreamPage const &page) {
         scene.remove_model(page.ground.placement);
+        for (auto const &plant : page.understory)
+            if (plant.placement)
+                scene.remove_model(plant.placement);
         for (auto const &g : page.grass)
             if (g.placement)
                 scene.remove_model(g.placement);
@@ -2184,6 +2318,7 @@ bool ContinentView::stream(scene::Scene &scene, Terrain const &terrain,
             continue;
         auto &previous = state.resident.at(node).pages[index];
         attach_page(page);
+        page.update_understory(scene, state.forest, eye);
         detach_page(previous);
         std::swap(page, previous);
     }
@@ -2240,9 +2375,9 @@ void ContinentView::sync_water(scene::Scene &scene,
     delta_seconds *= float(settings.time_scale);
     water_time_ += delta_seconds;
     water_blend_ = std::min(1.F, water_blend_ + delta_seconds * settings.tick_rate);
-    // Regional water is a separate optical surface. Each page spans one terrain
-    // chunk and uses the same halo and vertex reconstruction as simulated water.
-    if (water && !water_) {
+    // Regional samples are vertices, including the dry endpoints on the bank.
+    // Cache only the corners of quads that can contain water.
+    if (water && !water_ && !water->regional.empty()) {
         constexpr int side = WaterGrid::side;
         float const span = continent_->chunk_size();
         float const spacing = span / side;
@@ -2253,43 +2388,143 @@ void ContinentView::sync_water(scene::Scene &scene,
                 auto const origin = continent_->bounds().min + glm::vec2{x, z} * span;
                 if (!continent_->chunk_at(origin).inland_water)
                     continue;
-                auto grid = std::make_shared<WaterGrid>();
-                grid->samples.resize(WaterGrid::stride, glm::vec4{0});
-                float low = std::numeric_limits<float>::max(), high = -low;
-                for (int j = -1; j <= side; ++j)
-                    for (int i = -1; i <= side; ++i) {
+                RegionalPage page{};
+                page.chunk = {x, z};
+                std::array<bool, WaterGrid::stride> active{};
+                for (int j = 0; j <= side; ++j)
+                    for (int i = 0; i <= side; ++i) {
                         auto const p = origin + glm::vec2{i, j} * spacing;
-                        auto const sample = continent_->geography(p);
-                        if (sample.y < .45F)
+                        if (continent_->geography(p).y <= 0)
                             continue;
-                        auto const level = sample.x + sample.y;
-                        grid->samples[(j + 1) * WaterGrid::pitch + i + 1] = {level, level, sample.y,
-                                                                             .5F};
-                        low = std::min(low, level);
-                        high = std::max(high, level);
+                        for (int v = std::max(0, j - 1); v <= std::min(side, j + 1); ++v)
+                            for (int u = std::max(0, i - 1); u <= std::min(side, i + 1); ++u)
+                                active[(v + 1) * WaterGrid::pitch + u + 1] = true;
                     }
-                if (low > high)
+                for (int slot = 0; slot < WaterGrid::stride; ++slot) {
+                    if (!active[slot])
+                        continue;
+                    auto const p = origin + glm::vec2{slot % WaterGrid::pitch - 1,
+                                                      slot / WaterGrid::pitch - 1} *
+                                                spacing;
+                    page.points.push_back(
+                        {slot, continent_->geography(p).x, WaterStencil{*continent_, p}});
+                }
+                if (page.points.empty())
                     continue;
-                auto *model =
+                page.model =
                     scene.add_model({.asset = water_model_.get(), .material = &water_material_});
-                model->water.grid = std::move(grid);
-                model->state.casts_shadow = false;
-                model->state.world_transform =
+                page.model->state.casts_shadow = false;
+                page.model->state.world_transform =
                     glm::scale(glm::translate(glm::mat4{1}, glm::vec3{origin.x, 0, origin.y}),
                                glm::vec3{scale, 1, scale});
-                constexpr float g = Terrain::spacing;
-                model->state.local_bounds =
-                    std::array{glm::vec3{-g, low, -g}, glm::vec3{side * g, high, side * g}};
-                regional_water_.push_back(model);
+                regional_water_.push_back(std::move(page));
             }
+        if (stream_) {
+            // Pages sharing a halo must swap levels and start blending together.
+            // Assign connected chunks to one batch, including diagonal corners.
+            std::unordered_map<glm::ivec2, std::size_t> remaining;
+            for (std::size_t i = 0; i < regional_water_.size(); ++i)
+                remaining.emplace(regional_water_[i].chunk, i);
+            auto &groups = stream_->water_group;
+            groups.resize(regional_water_.size());
+            stream_->nearby_water.clear();
+            std::vector<glm::ivec2> stack;
+            for (auto const &page : regional_water_) {
+                if (!remaining.contains(page.chunk))
+                    continue;
+                stack.push_back(page.chunk);
+                auto const group = stream_->nearby_water.size();
+                stream_->nearby_water.push_back(false);
+                while (!stack.empty()) {
+                    auto const here = stack.back();
+                    stack.pop_back();
+                    for (int z = -1; z <= 1; ++z)
+                        for (int x = -1; x <= 1; ++x) {
+                            auto it = remaining.find(here + glm::ivec2{x, z});
+                            if (it == remaining.end())
+                                continue;
+                            groups[it->second] = group;
+                            stack.push_back(it->first);
+                            remaining.erase(it);
+                        }
+                }
+            }
+        }
     }
     if (!water && water_) {
-        for (auto *model : regional_water_)
-            scene.remove_model(model);
+        for (auto const &page : regional_water_)
+            scene.remove_model(page.model);
         regional_water_.clear();
     }
-    for (auto *model : regional_water_)
-        model->water.time = water_time_;
+    // Refresh nearby pages on arrival. Distribute distant uploads across
+    // four render frames, always consuming the latest available snapshot.
+    constexpr std::size_t batches = 4;
+    if (stream_) {
+        stream_->water_batch = (stream_->water_batch + 1) % batches;
+        if (stream_->focus && (!water_ || stream_->focus != stream_->water_focus)) {
+            auto &nearby = stream_->nearby_water;
+            std::fill(nearby.begin(), nearby.end(), false);
+            for (std::size_t i = 0; i < regional_water_.size(); ++i)
+                if (glm::all(glm::lessThanEqual(
+                        glm::abs(regional_water_[i].chunk - *stream_->focus), glm::ivec2{3})))
+                    nearby[stream_->water_group[i]] = true;
+        }
+    }
+    for (std::size_t i = 0; i < regional_water_.size(); ++i) {
+        auto &page = regional_water_[i];
+        auto const &points = page.points;
+        auto *model = page.model;
+        auto &placement = model->water;
+        placement.time = water_time_;
+        placement.blend = std::min(1.F, placement.blend + delta_seconds * settings.tick_rate);
+        if (!page.pending && water != water_)
+            page.pending = std::ranges::any_of(points, [&](auto const &point) {
+                for (int index : point.stencil.indices)
+                    if (index >= 0 && water_->regional[index] != water->regional[index])
+                        return true;
+                return false;
+            });
+        if (!page.pending)
+            continue;
+        if (placement.grid && stream_ && stream_->focus) {
+            auto const group = stream_->water_group[i];
+            if (!stream_->nearby_water[group] && group % batches != stream_->water_batch)
+                continue;
+        }
+        page.pending = false;
+        auto next = std::make_shared<WaterGrid>();
+        next->regional = true;
+        next->samples.resize(WaterGrid::stride, glm::vec4{0});
+        float low = std::numeric_limits<float>::max(), high = -low;
+        bool wet = false;
+        for (auto const &[slot, bed, stencil] : points) {
+            auto const sample = stencil.sample(water->regional);
+            wet |= sample.x >= .005F;
+            float const level = bed + sample.x;
+            float previous = level;
+            if (placement.grid) {
+                auto const &old = placement.grid->samples[slot];
+                if (old.z > 0)
+                    previous = std::lerp(old.x, old.y, placement.blend);
+            }
+            // Two biased 12-bit speeds fit exactly in the float significand.
+            // The solver bounds each component to [-4, 4] m/s.
+            float const x = std::round(sample.y * 500) + 2048;
+            float const z = std::round(sample.z * 500) + 2048;
+            next->samples[slot] = {previous, level, sample.x, x + z * 4096};
+            low = std::min(low, std::min(level, previous));
+            high = std::max(high, std::max(level, previous));
+        }
+        placement.grid = std::move(next);
+        placement.blend = 0;
+        model->state.visible = wet;
+        if (model->state.visible) {
+            constexpr float g = Terrain::spacing;
+            constexpr float end = WaterGrid::side * g;
+            model->state.local_bounds =
+                std::array{glm::vec3{-g, low, -g}, glm::vec3{end, high, end}};
+        }
+    }
     if (water != water_ || (stream_ && stream_->water_focus != stream_->focus)) {
         constexpr int side = WaterGrid::side;
         constexpr int pitch = WaterGrid::pitch;
@@ -2421,8 +2656,12 @@ void ContinentView::sync_water(scene::Scene &scene,
                 model->water.layer = layer;
                 model->state.world_transform =
                     glm::translate(glm::mat4{1}, glm::vec3{key.first * g, 0, key.second * g});
-                model->state.local_bounds = std::array{glm::vec3{-g, page.low, -g},
-                                                       glm::vec3{side * g, page.high, side * g}};
+                // water_vertex rounds shoreline corners by up to one cell from the
+                // half-cell offset grid. Include the displaced origin of every water ray.
+                constexpr float low = -1.5F * g;
+                constexpr float high = (side + .5F) * g;
+                model->state.local_bounds =
+                    std::array{glm::vec3{low, page.low, low}, glm::vec3{high, page.high, high}};
             }
         }
         while (water_draws_.size() > draw) {
@@ -2528,7 +2767,7 @@ void ContinentView::sync_terrain(scene::Scene &scene, Terrain const &terrain,
         // Submit the whole edit together. Keep old scene assets alive until the
         // upload fence on the graphics queue has covered the preceding draws.
         one_time_submit(*device_, [&](vk::raii::CommandBuffer const &commands) {
-            MeshUploadBatch upload{commands, staging};
+            UploadBatch upload{commands, staging};
             for (auto const &[index, mesh, g] : replacements)
                 uploads.push_back(std::make_unique<scene::GpuModel>(GpuMesh{
                     *device_, g.vertices, std::span<std::uint32_t const>{g.indices}, &upload}));

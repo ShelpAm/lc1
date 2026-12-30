@@ -14,7 +14,7 @@ GpuFont::GpuFont(Device const &device, text::GlyphAtlas atlas)
       sampler_info_{
           .magFilter = vk::Filter::eLinear,
           .minFilter = vk::Filter::eLinear,
-          .mipmapMode = vk::SamplerMipmapMode::eNearest,
+          .mipmapMode = vk::SamplerMipmapMode::eLinear,
           .addressModeU = vk::SamplerAddressMode::eClampToEdge,
           .addressModeV = vk::SamplerAddressMode::eClampToEdge,
           .addressModeW = vk::SamplerAddressMode::eClampToEdge,
@@ -24,7 +24,7 @@ GpuFont::GpuFont(Device const &device, text::GlyphAtlas atlas)
           .compareEnable = vk::False,
           .compareOp = vk::CompareOp::eAlways,
           .minLod = 0.0F,
-          .maxLod = 0.0F,
+          .maxLod = text::GlyphAtlas::max_mip_level,
           .borderColor = vk::BorderColor::eIntOpaqueBlack,
           .unnormalizedCoordinates = vk::False,
       }

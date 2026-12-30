@@ -1,9 +1,9 @@
 request:
-  text: '{target_name}, may I join your party?'
+  text: I carry loads for a living. Heard of you. Any room for me?
   choices:
-    accept: Yes, join us.
-    decline: Not now.
+    accept: Sure. Come with us.
+    decline: I've got all the hands I need.
 joined:
-  text: Thank you. I am now a member of your party.
+  text: Much obliged. Don't worry about me keeping up.
   choices:
-    goodbye: Welcome aboard.
+    goodbye: Let's go, then.

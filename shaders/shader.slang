@@ -20,8 +20,8 @@ static const bool dry_opaque = false;
 struct PushData {
     uint frame_buffer_index;
     uint padding;
-    uint *skin_groups;
-    float *skin_transforms;
+    VertexInfluences *skin_influences;
+    float *skin_palette;
 };
 
 [[vk::push_constant]]
@@ -41,7 +41,7 @@ struct FrameBufferObject {
     uint64_t geometry;
     WaterSample *water_field;
     float4 water_optics; // absorption, scattering, wave strength, foam
-    float4 water_detail; // caustic strength, water column depth at camera, wave time
+    float4 water_detail; // caustic strength, water column depth at camera, wave time, ray length
     uint4 water_budget; // interfaces, volume samples, table mask, wet banks
 };
 
@@ -66,7 +66,7 @@ struct VSOutput {
     LC1_INTERPOLATION float3 world_normal;
     LC1_INTERPOLATION float4 world_tangent;
 #ifdef LC1_WATER
-    float2 water_profile;
+    float4 water_profile;
 #endif
 };
 
@@ -74,8 +74,8 @@ struct VSOutput {
 VSOutput vertMain(VSInput input, uint vertex : SV_VertexID)
 {
 #ifndef LC1_WATER
-    if (uint64_t(push_data.skin_groups) != 0)
-        input = skin_vertex(input, push_data.skin_transforms + 12u * push_data.skin_groups[vertex]);
+    if (uint64_t(push_data.skin_influences) != 0)
+        input = skin_vertex(input, push_data.skin_influences[vertex], push_data.skin_palette);
 #endif
     ConstantBuffer<FrameBufferObject> frame_buffer =
         ResourceDescriptorHeap[push_data.frame_buffer_index];
@@ -85,7 +85,7 @@ VSOutput vertMain(VSInput input, uint vertex : SV_VertexID)
 #ifdef LC1_WATER
     output.water_profile = water_vertex(object_data.water, object_data.water_pitch,
                                       object_data.water_layer, object_data.water_layers,
-                                      object_data.water_blend, input.uv,
+                                      object_data.water_blend, object_data.regional_water != 0, input.uv,
                                       input.position, input.normal);
 #endif
     // Read GLM's stored columns explicitly: whole-matrix loads through heap
@@ -93,10 +93,7 @@ VSOutput vertMain(VSInput input, uint vertex : SV_VertexID)
     float4 world_position = object_data.model[0] * input.position.x +
                             object_data.model[1] * input.position.y +
                             object_data.model[2] * input.position.z + object_data.model[3];
-    float4 view_position = camera.view[0] * world_position.x + camera.view[1] * world_position.y +
-                           camera.view[2] * world_position.z + camera.view[3] * world_position.w;
-    output.pos = camera.proj[0] * view_position.x + camera.proj[1] * view_position.y +
-                 camera.proj[2] * view_position.z + camera.proj[3] * view_position.w;
+    output.pos = world_to_clip(camera, world_position);
     output.clip_xyw = output.pos.xyw;
     output.world_position = world_position.xyz;
     output.uv = input.uv;
@@ -161,24 +158,30 @@ float4 fragMain(VSOutput input, uint sample_index: SV_SampleIndex) : SV_TARGET
     float4 mr = material.metallic_roughness_texture.Sample(
         material.metallic_roughness_texture_sampler, primary);
     float3 w = projection_weights(surface_normal);
+    float paving = has_masks ? saturate(input.uv.x) : 0;
+    GroundDetail ground = {float2(0), 0};
     if (projected) {
         albedo = projected_texture(material.base_color_texture, material.base_color_texture_sampler,
                                    albedo, p, w);
         mr = projected_texture(material.metallic_roughness_texture,
                                material.metallic_roughness_texture_sampler, mr, p, w);
         if (has_masks)
-            ground_finish(masks, input.color, surface_normal, albedo, mr);
+            ground = ground_finish(masks, input.color, surface_normal, input.world_position.xz,
+                                   fwidth(input.world_position.xz), paving, albedo, mr);
     }
     if (!dry_opaque && projected && frame_buffer.water_budget.w != 0 && frame_buffer.water_budget.z != 0) {
         float wet = wet_bank(frame_buffer.water_field, frame_buffer.water_budget.z, input.world_position);
+        ground.dryness *= 1 - wet;
         albedo.rgb *= 1 - 0.44 * wet;
-        mr.g = lerp(mr.g, 0.31, wet);
+        // Damp paving retains its coarse finish beneath the waterline sheen.
+        float wet_roughness = lerp(0.31, 0.55, paving);
+        mr.g = lerp(mr.g, wet_roughness, wet);
     }
     if ((material.flags & 1u) != 0 && material.normal_scale > 0.0) {
         float3 texel = material.normal_texture.Sample(material.normal_texture_sampler, primary).rgb;
         if (projected)
             normal = projected_normal(material.normal_texture, material.normal_texture_sampler,
-                                      texel, p, w, surface_normal, material.normal_scale);
+                                      texel, p, w, surface_normal, material.normal_scale, paving, ground.paving_slope);
         else
             normal = mapped_normal(surface_normal, input.world_tangent, texel, material.normal_scale);
     }
@@ -187,18 +190,23 @@ float4 fragMain(VSOutput input, uint sample_index: SV_SampleIndex) : SV_TARGET
     float3 glints = 0;
     float foam_coverage = 0;
     float bubble_density = 0;
-    float2 flow = current_at(frame_buffer.water_field, frame_buffer.water_budget.z, input.world_position);
+    float2 flow = surface.regional_water != 0 ? input.water_profile.zw :
+        current_at(frame_buffer.water_field, frame_buffer.water_budget.z, input.world_position);
     {
         float2 p = input.world_position.xz;
         float t = surface.water_time;
         float rapid = 1.0 - smoothstep(0.64, 0.995, surface_normal.y);
-        // XZ alone collapses a vertical fall to a line. Move foam downhill
-        // in a second coordinate that follows the height of the water sheet.
-        float3 wave = moving_water(p, flow, t);
-        float2 fall = float2(dot(p, float2(0.81, -0.59)), input.world_position.y);
-        wave = lerp(wave, moving_water(fall, float2(0, -2.6), t), rapid);
+        // Filter each band as its wavelength becomes subpixel. Longer
+        // waves remain visible across the river after the fine ripples fade.
         float footprint = max(length(ddx(input.world_position)), length(ddy(input.world_position)));
-        float resolved = 1 - smoothstep(0.05, 0.38, footprint);
+        float2 detail = 1 - smoothstep(float2(0.06, 0.018), float2(0.26, 0.086), footprint);
+        float3 wave = moving_water(p, flow, t, detail);
+        if (rapid > 0) {
+            // XZ alone collapses a vertical fall to a line.
+            float2 fall = float2(dot(p, float2(0.81, -0.59)), input.world_position.y);
+            wave = lerp(wave, moving_water(fall, float2(0, -2.6), t, detail), rapid);
+        }
+        float resolved = 1 - smoothstep(0.35, 1.45, footprint);
         wave = lerp(float3(0, 0, 0.5), wave, resolved);
         float bank = input.water_profile.y * (1.0 - smoothstep(0.04, 0.5, input.water_profile.x));
         float crest = smoothstep(0.42, 0.86, wave.z);
@@ -220,12 +228,15 @@ float4 fragMain(VSOutput input, uint sample_index: SV_SampleIndex) : SV_TARGET
     if (column_depth > 0 && has_masks) {
         WaterSample bed = water_at(frame_buffer.water_field, frame_buffer.water_budget.z,
                                    int2(round(input.world_position.xz * 4)), input.world_position.y, false);
-        if (abs(input.world_position.y - bed.motion.w) < 0.5) {
+        if (bed.motion.z > 0 && abs(input.world_position.y - bed.motion.w) < 0.5) {
+            ground.dryness = 0;
             bed_motion = bed.motion.xyz;
             base_color = submerged_ground(base_color, input.world_position, surface_normal, masks,
                                           mr.r, bed.motion.z, distance(camera.position.xyz, input.world_position));
         }
     }
+    // UV.y carries the grass and soil fraction, including transitions to rock and paving.
+    float specular_weight = 1.0 - 0.35 * saturate(input.uv.y) * ground.dryness;
 #endif
     float metallic = saturate(material.metallic_factor * mr.b);
     float roughness = saturate(material.roughtness_factor * mr.g);
@@ -307,8 +318,8 @@ float4 fragMain(VSOutput input, uint sample_index: SV_SampleIndex) : SV_TARGET
             glints += shadow * sample.radiance * brdf * n_dot_l;
             color += shadow * sample.radiance * base_color * (n_dot_l / pi);
 #else
-            float3 brdf =
-                evaluate_pbr(base_color, metallic, roughness, normal, view_direction, sample.direction);
+            float3 brdf = evaluate_pbr(base_color, metallic, roughness, normal, view_direction,
+                                       sample.direction, specular_weight);
             float direct = shadow * n_dot_l;
             if (bed_motion.z > 0 && light.type == 0 && direct > 0)
                 direct *= bed_focus(input.world_position, sample.direction, bed_motion.z,
@@ -320,7 +331,6 @@ float4 fragMain(VSOutput input, uint sample_index: SV_SampleIndex) : SV_TARGET
     }
 
 #ifdef LC1_WATER
-    const float limit = 1024;
     bool underwater = dot(view_direction, surface_normal) < 0;
     float3 n = underwater ? -normal : normal;
     if (dot(n, view_direction) <= 0)

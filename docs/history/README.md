@@ -5,6 +5,7 @@
 
 | 记录 | 用途 | 现行说明 |
 |---|---|---|
+| [区域贸易两年模拟（2026-12-25）](regional-economy-2026-12-25.md) | 对比真实行走与按商路耗时结算的交易、库存和现金余额 | [聚落生产和消费](../game-design/world-simulation.md#聚落生产和消费) |
 | [大陆人口扩展测量](population-scale.md) | 对照 680 至 10 万人分散场景的 CPU 成本 | [Simulation LOD](../technical-design/simulation/simulation-lod.md) |
 | [原生 4K 默认启动复测（2026-12-06）](4k-default-startup-2026-12-06.md) | 复现默认 High 的约 10 FPS，并验证未保存设置时的初始画质选择 | [RenderGraph](../technical-design/render-graph.md#graphics-settings) |
 | [Graphics settings 与 Release 测量（2026-12-03）](graphics-settings-2026-12-03.md) | 画质配置、按需 ray-query 和测量边界 | [RenderGraph](../technical-design/render-graph.md#graphics-settings) |

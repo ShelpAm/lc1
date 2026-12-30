@@ -50,33 +50,19 @@ void GpuMesh::finish_deformations(Device const &device, vk::raii::CommandBuffer 
 {
     if (updates.empty())
         return;
-    std::vector<vk::AccelerationStructureGeometryKHR> geometries(updates.size());
-    std::vector<vk::AccelerationStructureBuildGeometryInfoKHR> builds;
-    std::vector<vk::AccelerationStructureBuildRangeInfoKHR> ranges(updates.size());
-    std::vector<vk::AccelerationStructureBuildRangeInfoKHR const *> range_pointers;
-    vk::DeviceSize scratch_bytes = 0;
-    builds.reserve(updates.size());
-    range_pointers.reserve(updates.size());
-    for (std::size_t i = 0; i < updates.size(); ++i) {
-        auto &mesh = *updates[i].mesh;
-        mesh.bounds_ = updates[i].bounds;
-        mesh.has_tangents_ = updates[i].has_tangents;
-        geometries[i] = mesh.acceleration_geometry();
+    std::vector<BlasBuild> pending;
+    pending.reserve(updates.size());
+    for (auto const &update : updates) {
+        auto &mesh = *update.mesh;
+        mesh.bounds_ = update.bounds;
+        mesh.has_tangents_ = update.has_tangents;
+        auto const &build = pending.emplace_back(&mesh, mesh.acceleration_geometry());
         if (!mesh.acceleration_structure_)
             mesh.acceleration_structure_.emplace(
-                device, vk::AccelerationStructureTypeKHR::eBottomLevel, geometries[i],
-                mesh.index_count_ / 3,
+                device, vk::AccelerationStructureTypeKHR::eBottomLevel, build.geometry,
+                mesh.triangle_count(),
                 vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastBuild |
                     vk::BuildAccelerationStructureFlagBitsKHR::eAllowUpdate);
-        auto const mode = mesh.acceleration_initialized_
-                              ? vk::BuildAccelerationStructureModeKHR::eUpdate
-                              : vk::BuildAccelerationStructureModeKHR::eBuild;
-        // Resolve aligned offsets once the full batch size is known.
-        builds.push_back(
-            mesh.acceleration_structure_->build_info(geometries[i], mode, scratch_bytes));
-        scratch_bytes += scratch.aligned(mesh.acceleration_structure_->scratch_size(mode));
-        ranges[i].primitiveCount = mesh.index_count_ / 3;
-        range_pointers.push_back(&ranges[i]);
     }
     vk::MemoryBarrier2 const ready{
         .srcStageMask =
@@ -91,27 +77,47 @@ void GpuMesh::finish_deformations(Device const &device, vk::raii::CommandBuffer 
                          vk::AccessFlagBits2::eIndexRead | vk::AccessFlagBits2::eShaderRead |
                          vk::AccessFlagBits2::eAccelerationStructureReadKHR};
     commands.pipelineBarrier2(vk::DependencyInfo{}.setMemoryBarriers(ready));
+    build_blas(commands, scratch, pending);
+}
+
+void GpuMesh::prepare_static_blas(Device const &device, std::vector<BlasBuild> &pending) const
+{
+    if (acceleration_structure_)
+        return;
+    auto const &build = pending.emplace_back(this, acceleration_geometry());
+    acceleration_structure_.emplace(device, vk::AccelerationStructureTypeKHR::eBottomLevel,
+                                    build.geometry, triangle_count());
+}
+
+void GpuMesh::build_blas(vk::raii::CommandBuffer const &commands, AccelerationScratch &scratch,
+                         std::span<BlasBuild const> pending)
+{
+    std::vector<vk::AccelerationStructureBuildGeometryInfoKHR> builds;
+    std::vector<vk::AccelerationStructureBuildRangeInfoKHR> ranges(pending.size());
+    std::vector<vk::AccelerationStructureBuildRangeInfoKHR const *> range_pointers;
+    vk::DeviceSize scratch_bytes = 0;
+    builds.reserve(pending.size());
+    range_pointers.reserve(pending.size());
+    for (std::size_t i = 0; i < pending.size(); ++i) {
+        auto const &mesh = *pending[i].mesh;
+        auto const mode = mesh.acceleration_initialized_
+                              ? vk::BuildAccelerationStructureModeKHR::eUpdate
+                              : vk::BuildAccelerationStructureModeKHR::eBuild;
+        // Resolve aligned offsets once the full batch size is known.
+        builds.push_back(
+            mesh.acceleration_structure_->build_info(pending[i].geometry, mode, scratch_bytes));
+        scratch_bytes += scratch.aligned(mesh.acceleration_structure_->scratch_size(mode));
+        ranges[i].primitiveCount = mesh.triangle_count();
+        range_pointers.push_back(&ranges[i]);
+    }
     auto const base = scratch.reserve(scratch_bytes);
     for (auto &build : builds)
         build.scratchData.deviceAddress += base;
     commands.buildAccelerationStructuresKHR(builds, range_pointers);
     AccelerationStructure::finish_batch(commands);
-    for (auto const &update : updates) {
-        update.mesh->acceleration_initialized_ = true;
+    for (auto const &build : pending) {
+        build.mesh->acceleration_initialized_ = true;
     }
-}
-
-void GpuMesh::ensure_acceleration_structure(Device const &device,
-                                            vk::raii::CommandBuffer const &commands,
-                                            AccelerationScratch &scratch) const
-{
-    if (acceleration_initialized_)
-        return;
-    auto const geometry = acceleration_geometry();
-    acceleration_structure_.emplace(device, vk::AccelerationStructureTypeKHR::eBottomLevel,
-                                    geometry, index_count_ / 3);
-    acceleration_structure_->build(commands, geometry, index_count_ / 3, scratch);
-    acceleration_initialized_ = true;
 }
 
 void GpuMesh::draw(vk::raii::CommandBuffer const &command_buffer,

@@ -115,7 +115,7 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
     auto second_frame = renderer.make_frame_resources(1);
 
     auto const first_lit = render(device, renderer, normal_frame, camera, lights, draws);
-    check(normal_frame.ray_scene.address() != 0 && normal_frame.shadow.visibility,
+    check(normal_frame.ray_scene.address() != 0 && normal_frame.attachments->shadow_visibility,
           "normal rendering did not prepare ray-query resources");
     check(render(device, renderer, second_frame, camera, lights, draws) == first_lit,
           "fresh frame slot changed a static hard-lit scene");
@@ -131,7 +131,7 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
         auto const sky =
             render(device, material_renderer, frame, camera, {}, draws, {64, 64}, true);
         constexpr auto center = (32 * 64 + 32) * 4;
-        check(sky[center] > dark[center] && !frame.ddgi_rays && !frame.scene_surface,
+        check(sky[center] > dark[center] && !frame.ddgi_rays && !frame.attachments->scene_surface,
               "sky illuminates diffuse receivers without DDGI or ray resources");
         std::array<std::uint8_t, 4> const red{255, 0, 0, 255};
         lc1::GpuTexture red_texture{device, {1, 1}, red, lc1::TextureColorSpace::Srgb};
@@ -197,9 +197,19 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
 
     // Resize both slots, then restore the original extent. Each render waits for
     // completion, so shared temporal resources are idle before resizing.
-    auto const resized = render(device, renderer, second_frame, camera, lights, draws, {96, 48});
-    check(render(device, renderer, normal_frame, camera, lights, draws, {96, 48}) == resized,
+    auto const live_bytes = [&] {
+        vk::DeviceSize bytes = 0;
+        for (auto const &heap : device.allocator().getHeapBudgets())
+            bytes += heap.statistics.allocationBytes;
+        return bytes;
+    };
+    // Both slots are warm. Only the first needs to allocate the larger scene images.
+    constexpr vk::Extent2D larger{320, 160};
+    auto const resized = render(device, renderer, second_frame, camera, lights, draws, larger);
+    auto const after_resize = live_bytes();
+    check(render(device, renderer, normal_frame, camera, lights, draws, larger) == resized,
           "resized frame slots produced different static images");
+    check(live_bytes() <= after_resize, "rotating slots duplicated the resized scene images");
     check(render(device, renderer, normal_frame, camera, lights, draws) == first_lit,
           "resizing changed a static hard-lit scene");
     check(render(device, renderer, second_frame, camera, lights, draws) == first_lit,
@@ -350,6 +360,10 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
              .indices = face,
              .influences = std::vector<lc1::scene::VertexInfluences>(
                  dense_patch.size(), {.joints = {0, 1, 0, 0}, .weights = {0.5F, 0.5F, 0, 0}})});
+    // Distinct influences across workgroups catch wrong strides and skipped weight lanes.
+    dense_skins.front().influences[128] = {.joints = {1, 0, 0, 1},
+                                           .weights = {0.125F, 0.25F, 0.125F, 0.5F}};
+    dense_skins.front().influences.back() = {.joints = {1, 1, 1, 0}, .weights = {0, 0, 0, 1}};
     lc1::scene::GpuModel dense_model{
         device,
         lc1::scene::ModelDefinition::Source{
@@ -596,11 +610,12 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
           "shadow switch must change shadowed pixels");
     check(std::ranges::empty(low_frame.ray_scene.draw_indices()),
           "no ray consumers must skip TLAS population");
-    check(!low_frame.scene_surface && !low_frame.shadow.visibility,
+    check(!low_frame.attachments->scene_surface && !low_frame.attachments->shadow_visibility,
           "no ray consumers must skip surface and shadow attachments");
     check(low_pixels == render(device, renderer, skin_frame, camera, lights, skinned) &&
-              skin_frame.skinned_geometry.empty() && !skin_frame.scene_surface &&
-              !skin_frame.shadow.visibility && skin_frame.ray_scene.draw_indices().empty(),
+              skin_frame.skinned_geometry.empty() && !skin_frame.attachments->scene_surface &&
+              !skin_frame.attachments->shadow_visibility &&
+              skin_frame.ray_scene.draw_indices().empty(),
           "disabling rays on a used slot releases ray-only resources and preserves raster pixels");
     skinned.front().state.set_local_transform(2, {.translation = {0.4F, 0, 0}});
     render(device, renderer, low_frame, camera, lights, skinned);
@@ -614,7 +629,7 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
     quality.msaa = 1;
     renderer.apply_settings(quality);
     render(device, renderer, low_frame, camera, lights, skinned);
-    check(low_frame.hdr_image->extent() == vk::Extent2D{32, 32},
+    check(low_frame.attachments->hdr->extent() == vk::Extent2D{32, 32},
           "render scale must change internal resolution");
     renderer.apply_settings(high);
     auto const full = render(device, renderer, low_frame, camera, lights, skinned);
@@ -631,7 +646,7 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
     renderer.apply_settings(quality);
     render(device, renderer, low_frame, camera, lights, skinned, {64, 64}, true);
     render(device, renderer, low_frame, camera, lights, skinned, {64, 64}, true);
-    check(low_frame.scene_surface && low_frame.ddgi_rays,
+    check(low_frame.attachments->scene_surface && low_frame.ddgi_rays,
           "DDGI must work independently of shadows");
     renderer.apply_settings(high);
 
@@ -651,12 +666,12 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
     // Seed one known receiver so the motion check is independent of earlier scene draw order.
     draws[0].state.world_transform = glm::translate(glm::mat4{1}, glm::vec3{-0.25F, 0, 0});
     render(device, renderer, normal_frame, camera, lights, draws, extent);
-    normal_frame.shadow.visibility.emplace(
+    normal_frame.attachments->shadow_visibility.emplace(
         device, vk::Format::eR32G32B32A32Uint, extent, 1, vk::SampleCountFlagBits::e1,
         vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled |
             vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eTransferSrc,
         vk::ImageAspectFlagBits::eColor);
-    normal_frame.scene_surface.emplace(
+    normal_frame.attachments->scene_surface.emplace(
         device, vk::Format::eR32G32B32A32Sfloat, extent, 1, vk::SampleCountFlagBits::e1,
         vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled |
             vk::ImageUsageFlagBits::eTransferSrc,
@@ -684,8 +699,8 @@ void exercise(lc1::Device const &device, vk::SampleCountFlagBits samples)
         auto read_pixel = [&](std::size_t index) {
             return [&, index](lc1::CommandBuffer &wrapped) {
                 auto const &commands = wrapped.raii();
-                auto const &visibility =
-                    index == 2 ? *normal_frame.scene_surface : *normal_frame.shadow.visibility;
+                auto const &visibility = index == 2 ? *normal_frame.attachments->scene_surface
+                                                    : *normal_frame.attachments->shadow_visibility;
                 visibility.transition_layout(commands, vk::ImageLayout::eShaderReadOnlyOptimal,
                                              vk::ImageLayout::eTransferSrcOptimal,
                                              vk::PipelineStageFlagBits2::eFragmentShader |

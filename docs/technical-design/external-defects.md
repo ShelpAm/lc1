@@ -22,12 +22,11 @@ GPU 驱动与工具链的缺陷，以及为它们保留的写法。每条包含�
   [NVIDIA 论坛：Incorrect RowMajor MatrixStride handling for whole matrix OpLoad through an untyped Uniform pointer](https://forums.developer.nvidia.com/t/vulkan-615-71-09-rtx-4050-descriptor-heap-incorrect-rowmajor-matrixstride-handling-for-whole-matrix-opload-through-an-untyped-uniform-pointer/383932)；
   最小复现 <https://github.com/OppositeNor/matrix-vector-load-stride-reproduce>。
 - 该项目受影响的位置（全部为 heap `ConstantBuffer` 中的 `float4x4`）：
-  `shaders/shader.slang` 的 `object_data.model`、`camera.view`、`camera.proj`、
-  `object_data.normal_transform` 与切线变换；`shaders/visibility.slang` 的同一段；
-  `shaders/temporal-shadows.slang` 的 `previous_view_projection`。
+  `shaders/shader.slang` 和 `shaders/visibility.slang` 的模型与法线变换、主材质的切线变换，
+  以及两者与 `shaders/text.slang` 共用的 `frame_uniforms.slang` 中的 `camera.view`、`camera.proj`。
+  时间重投影还会读取 `shaders/temporal-shadows.slang` 中的 `previous_view_projection`。
 - 现有绕行：不整块读矩阵。按 GLM 存储的列逐列读取后线性组合，等价于四次 `OpLoad %v4float`；
-  镜像手性用三列混合积，切线只用前三列。`shaders/text.slang` 更彻底：矩阵以四个 `float4`
-  push constant 传入，根本不出现矩阵类型。
+  镜像手性用三列混合积，切线只用前三列。
 - 复测 / 撤销条件：把上述位置改回 `mul(matrix, float4(position, 1))`，在本机 GPU 上重跑
   `lc1_pbr_tests`（覆盖投影、物体平移、旋转×非均匀缩放、镜像与镜像 UV，并与 CPU `glm`
   结果对照），同时要求 validation 与 synchronization validation 无消息。全部通过才能删除

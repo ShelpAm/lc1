@@ -19,17 +19,30 @@ namespace lc1 {
 class GpuMesh;
 struct FrameScene;
 
-struct ShadowAttachments {
-    std::optional<HeapIndex> storage_index;
-    std::optional<GpuImage> visibility;
+// GPU-only intermediates. Each frame overwrites them on the same queue after
+// the previous readers. The images hold no history and are never mapped.
+struct SceneAttachments {
+    vk::Extent2D extent;
+    vk::SampleCountFlagBits samples;
+    bool needs_surface;
+
+    std::optional<GpuImage> shadow_visibility;
+    std::optional<GpuImage> shadow_depth;
+    // xyz is world position, w is the packed normal or -1 for sky.
+    std::optional<GpuImage> scene_surface;
     std::optional<GpuImage> depth;
+    std::optional<GpuImage> msaa_color;
+    std::optional<GpuImage> hdr;
+    std::optional<GpuImage> hdr_cloud;
+    std::array<std::optional<GpuImage>, 2> bloom;
 };
 
 // One independently reusable set of drawing resources. The caller must wait
 // for its previous GPU use before recording, replacing or destroying it.
 // Device and Renderer must outlive these resources.
 struct FrameResources {
-    vk::SampleCountFlagBits attachment_samples = vk::SampleCountFlagBits::e1;
+    // Selected at graph registration. Keep even replaced images alive until this slot retires.
+    std::shared_ptr<SceneAttachments> attachments;
     FrameResources(Device const &device, std::uint32_t capacity,
                    std::unique_ptr<DescriptorHeap> heap, GpuBuffer camera, GpuBuffer lights,
                    GpuBuffer temporal, GpuBuffer tone_map, GpuBuffer cloud);
@@ -61,10 +74,7 @@ struct FrameResources {
     std::optional<GpuBuffer> field_buffer;
     std::shared_ptr<WaterField const> uploaded_field;
     RayQueryScene ray_scene;
-    ShadowAttachments shadow;
-    // Written alongside shadow receiver metadata. xyz is world position; w is packed normal or -1
-    // for sky.
-    std::optional<GpuImage> scene_surface;
+    std::optional<HeapIndex> shadow_storage_index;
     std::optional<GpuBuffer> ddgi_uniform;
     std::optional<GpuBuffer> ray_geometry;
     std::optional<GpuBuffer> ddgi_emitters;
@@ -78,22 +88,13 @@ struct FrameResources {
     std::optional<HeapIndex> ddgi_index;
     std::array<std::optional<HeapIndex>, 8> ddgi_images;
     std::optional<HeapIndex> ddgi_sampler;
-    // Main material pass attachments; created lazily from the output extent.
-    std::optional<GpuImage> depth_image;
-    std::optional<GpuImage> color_image;
-    // Single-sampled linear HDR resolve, kept for tone mapping and debug readback.
-    std::optional<GpuImage> hdr_image;
-    std::array<std::optional<GpuImage>, 2> bloom_images;
+    std::optional<HeapIndex> depth_index;
     std::array<std::optional<HeapIndex>, 2> bloom_indices;
     std::optional<HeapIndex> bloom_sampler;
-    // Volumetric clouds: marched radiance/transmittance, then the HDR image with the
-    // layer composited into it. Both are created lazily from the output extent; the
-    // depth and shape-volume slots borrow resources owned by the caller.
+    // March resolution can change with altitude independently of the scene extent.
     std::optional<GpuImage> cloud_image;
-    std::optional<GpuImage> hdr_cloud_image;
     std::optional<HeapIndex> cloud_image_index;
     std::optional<HeapIndex> hdr_cloud_index;
-    std::optional<HeapIndex> cloud_depth_index;
     std::optional<HeapIndex> cloud_noise_index;
     std::optional<HeapIndex> cloud_detail_index;
     std::optional<HeapIndex> cloud_noise_sampler;
@@ -101,8 +102,8 @@ struct FrameResources {
     struct PushData {
         HeapIndex frame_buffer_index;
         std::uint32_t padding = 0;
-        vk::DeviceAddress skin_groups{};
-        vk::DeviceAddress skin_transforms{};
+        vk::DeviceAddress skin_influences{};
+        vk::DeviceAddress skin_palette{};
     };
 
     struct FrameBufferObject {

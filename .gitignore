@@ -1,5 +1,6 @@
 # conan
 build/
+test-results/performance/
 CMakeUserPresets.json
 
 # editor / tooling

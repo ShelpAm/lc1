@@ -17,6 +17,8 @@ struct PbrParameters {
     float roughness_factor = 1.0F;
     float normal_scale = 1.0F;
     float occlusion_strength = 1.0F;
+
+    void validate() const;
 };
 
 struct PbrMaterial {

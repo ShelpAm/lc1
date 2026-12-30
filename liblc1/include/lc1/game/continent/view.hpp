@@ -2,6 +2,7 @@
 
 #include "lc1/game/terrain/hydrology.hpp"
 #include "lc1/game/world/building-models.hpp"
+#include "lc1/game/world/tree-presentation.hpp"
 #include "lc1/scene/scene.hpp"
 
 #include "lc1/vk/render/material.hpp"
@@ -21,7 +22,6 @@ namespace lc1 {
 class Continent;
 class Device;
 class GpuTexture;
-struct ForestLod;
 
 // GPU snapshot, divided into 16 x 16 tile chunks (256 m at the current scale).
 // Ground follows tile/patch edges and refines locally for blended road borders.
@@ -30,7 +30,7 @@ struct ForestLod;
 class ContinentView {
   public:
     ContinentView(Device const &device, GpuTexture const &texture, Continent const &continent,
-                  std::optional<glm::vec3> observer = {}, std::span<ForestLod const> forest = {},
+                  std::optional<glm::vec3> observer = {}, ForestModels forest = {},
                   BuildingModels models = {});
     ~ContinentView();
     // The view owns dynamic placements in this Scene. Returns true once this focus
@@ -79,7 +79,21 @@ class ContinentView {
     scene::Model *rubble_draw_ = nullptr;
     std::shared_ptr<WaterSurface const> water_;
     std::unique_ptr<scene::GpuModel> water_model_;
-    std::vector<scene::Model *> regional_water_; // Borrowed from the scene until water detaches.
+
+    struct RegionalPage {
+        struct Point {
+            int slot;
+            float bed;
+            WaterStencil stencil;
+        };
+
+        std::vector<Point> points;
+        scene::Model *model; // Borrowed from the scene until water detaches.
+        glm::ivec2 chunk;
+        bool pending = true;
+    };
+
+    std::vector<RegionalPage> regional_water_;
     std::vector<scene::Model *> water_draws_;
     std::map<std::pair<int, int>, std::shared_ptr<WaterGrid const>> water_grids_;
     float water_time_ = 0;

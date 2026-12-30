@@ -12,12 +12,9 @@ namespace lc1::scene {
 
 ModelDefinition::Source ModelDefinition::load_from_file(std::filesystem::path const &path)
 {
-    auto extension = path.extension();
-    if (extension == ".obj")
+    if (path.extension() == ".obj")
         return load_from_obj(path);
-    if (extension == ".gltf" || extension == ".glb")
-        return load_from_gltf(path);
-    throw Error("unsupported model file extension: {}", path.extension().string());
+    return load_from_gltf(path);
 }
 
 ModelDefinition::Source ModelDefinition::load_from_obj(std::filesystem::path const &path)
@@ -100,6 +97,8 @@ ModelDefinition::Source::Source(std::vector<Mesh> meshes, std::vector<ModelNode>
             mesh.skin.joints.size() != mesh.skin.inverse_bind_matrices.size() ||
             mesh.vertices.size() != mesh.influences.size())
             throw Error("invalid skinned mesh binding");
+        if (definition_.nodes()[mesh.node].alternate_mesh_index)
+            throw Error("skinned nodes cannot switch meshes");
         if (mesh.view_index_count &&
             (*mesh.view_index_count > mesh.indices.size() || *mesh.view_index_count % 3 != 0))
             throw Error("skin view index prefix must contain complete triangles within the mesh");

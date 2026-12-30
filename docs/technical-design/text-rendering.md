@@ -25,12 +25,14 @@
 `GlyphAtlasOptions::codepoints` 为空时用 `text::ascii_codepoints()`（可打印 ASCII，U+0020..U+007E）。
 图集一旦构造就固定，而布局会**静默跳过**图集里没有的码位，所以"画什么就必须请求什么"是调用方的
 责任，不是靠字体覆盖自动兜底：`WorldPresentation` 传入的是 `ascii_codepoints()` 加上存档里会画出来的
-角色名、标牌译文、职业、NPC 姓名和[两种语言](dialog.md#台词与翻译)的所有节点台词、选项、动态模板、物品名、HUD、地名和存读档反馈的码位（`font_codepoints`）。重复的码位在光栅化前排序去重，不会占两份图集空间。
+角色名、标牌译文、职业、NPC 姓名和[两种语言](dialog.md#台词与翻译)的所有节点台词、选项、动态模板、物品名、HUD 和地名的码位（`font_codepoints`）。重复的码位在光栅化前排序去重，不会占两份图集空间。
 
-- 采样固定在 mip 0：`GpuTexture` 总会生成 mipmap，图集一旦降到 mip 0 以上，相邻字形就会互相
-  渗透。`GpuFont::sampler_info()` 因此返回钳位到边缘、`maxLod = 0` 的采样器，shader 里用
-  `SampleLevel(..., 0)` 采样。
-- 字形之间留一个像素空白，四周覆盖率都是 0，线性过滤不会把邻居的覆盖率带过来。
+- 世界文字在每个像素内按 2×2 取样，每次按半个像素的 UV 梯度选取 mip，在相邻两级之间做线性过滤。
+  四次采样的平均覆盖率能减少镜头移动时细笔画的闪烁。`GpuFont` 将采样限制在
+  `GlyphAtlas::max_mip_level` 以内。屏幕文字仍单次采样 mip 0。
+- 每个字形四周留出最粗可用 mip 的一个 texel，覆盖率为 0。世界文字的 quad 和 UV 向外扩展
+  半个这样的 texel，保留细笔画边缘的过滤结果。文字顶点复用 `Vertex::tangent` 传递 quad 的 UV 范围，
+  范围外的采样按零覆盖率计算，避免采到相邻字形。字距和排版宽度不变。
 - 未映射的码位（字体没有该字形，或不在字符集内）不产生条目，也不占位：布局直接跳过，笔位不前进。
 - 空格有度量没有位图，会推进笔位但不产生几何。
 - 成对字距是 O(n²) 的（每个字形和每个字形查一次 `FT_Get_Kerning`）。字形数超过
@@ -57,7 +59,9 @@
   不适合用作需要连续旋转的朝向插值。
 
 
-- 世界文字：`WorldTextItem::line_height`、`max_width` 用世界单位，绘制时乘相机的 view-projection。
+- 世界文字的 `WorldTextItem::line_height`、`max_width` 用世界单位。文字、场景几何和 visibility
+  共用当帧的 `CameraData` 和 `world_to_clip`，先变换到 view space 再做 projection。
+  预乘 VP 会让大地图坐标下的平移误差进入深度计算，导致牌面错误遮挡近处的字。
 - 屏幕文字：`ScreenTextItem::line_height` 用 framebuffer 像素，`position` 的原点在**左上角**，
   +x 向右、+y 向下。绘制时用 `y = H - position.y` 转换到界面 pass 的左下角像素空间；正高度
   viewport 配上 `y_ndc = 1 - 2y/H` 的变换，正好和场景 pass 的负高度 viewport 对应，
@@ -71,6 +75,11 @@
 屏幕文字按默认界面缩放下的逻辑像素指定 em。HUD 为 14，调试信息为 13，对话正文和交互提示为 18，选项为 16。`GameUi::screen_labels` 将字号、边距和行间距乘以 `DisplayFramebufferScale.y` 和当前界面缩放相对默认值的比例，再用图集度量定位。切换显示器后按当前帧更新。世界文字仍使用世界单位。
 
 `max_width` 为正时，测量和绘制按相同宽度换行，保留显式换行，英文优先在空格处分行，中文和超长单词可在字形间断行。居中的文字逐行居中。HUD 按实际高度向下排布，对话正文和选项作为一组靠近画面下方，空间不足时整体上移。
+
+[正式对话](dialog.md)的姓名和正文各占一行，选项按最长选项的宽度居中，编号左对齐。
+逐字显示时，`ScreenTextItem::visible_codepoints` 限制可见的 Unicode 码位数，包含空格与换行。
+`append_text` 始终用整句决定换行和居中位置，再按可见范围生成顶点。HUD 提前给选项留出高度，显示下一字或展开选项时台词不会移动。
+对话用 `shadow_offset` 在右下方绘制暗色投影，保证明亮背景上的可读性。其他文字默认没有投影。
 
 ## 绘制通路
 
@@ -130,5 +139,8 @@ ImGui 在 `Application` 初始化时也从同一素材目录加载这份字体�
 `SourceHanSansCN-Regular.otf` 验证中文字形、去重和基线字符集。
 `runtime_data.dialog_glyphs` 用中英文对话资源构建图集，检查全部可见字符的字形及动态报价的文字布局。
 如果字体缺失，依赖它的用例会报错。[CI](development/ci.md) 会下载这两份字体。
+
+`./lc1_pbr_tests --world-text` 用固定的黑色背板在 1× 和 4× MSAA 下检查远离世界原点的文字与前后遮挡，
+并在镜头平移一个像素的过程中检查数字和中文横画的亮度变化。
 
 历史结果见[验证记录](../history/text-rendering-validation.md)。运行与测试入口见[构建指南](../../BUILD.zh-cn.md)。

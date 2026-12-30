@@ -5,26 +5,30 @@
 - {keyid: 4, path: models/equipment/iron-helmet.glb, keep_upright: true, preview_yaw_degrees: 180}
 - {keyid: 5, path: "builtin:body-armor", material: {metallic: 0.8, roughness: 0.7}}
 - {keyid: 6, path: "builtin:boots", material: {metallic: 0, roughness: 0.7}}
-- {keyid: 7, path: "builtin:iron", material: {metallic: 0, roughness: 0.7}}
+- {keyid: 7, path: models/inventory/iron-ingot.glb}
 - {keyid: 1001, path: models/kingdom/KingdomLongsword.obj}
 - {keyid: 1002, path: models/kingdom/KingdomLongsword.obj}
 - {keyid: 1003, path: models/kingdom/KingdomLongsword.obj}
-- {keyid: 13, path: "builtin:bodkin"}
-- {keyid: 14, path: "builtin:broadhead"}
+- {keyid: 13, path: "builtin:bodkin", preview_yaw_degrees: 70}
+- {keyid: 14, path: "builtin:broadhead", preview_yaw_degrees: 70}
 - {keyid: 1011, path: "builtin:shortbow"}
 - {keyid: 1012, path: "builtin:longbow"}
 - {keyid: 1013, path: "builtin:recurve"}
-- {keyid: 1014, path: "builtin:crossbow"}
-- {keyid: 12, path: "builtin:arrow"}
+- {keyid: 1014, path: "builtin:crossbow", preview_yaw_degrees: 38}
+- {keyid: 12, path: "builtin:arrow", preview_yaw_degrees: 70}
 - {keyid: 1004, path: "builtin:bow", material: {metallic: 0, roughness: 0.7}}
-- {keyid: 1005, path: "builtin:flashlight"}
+- {keyid: 1005, path: "builtin:flashlight", preview_yaw_degrees: 60}
 - {keyid: 1006, path: "builtin:torch"}
-- {keyid: 1007, path: "builtin:axe"}
-- {keyid: 1008, path: "builtin:pickaxe"}
+- {keyid: 1007, path: "builtin:axe", preview_yaw_degrees: 70}
+- {keyid: 1008, path: "builtin:pickaxe", preview_yaw_degrees: 70}
 
 - {keyid: 8, path: "builtin:soil"}
 - {keyid: 1009, path: "builtin:shovel"}
 - {keyid: 9, path: "builtin:shield"}
 - {keyid: 1010, path: "builtin:spear"}
-- {keyid: 10, path: "builtin:grain"}
+- {keyid: 10, path: "builtin:grain", preview_yaw_degrees: 25}
 - {keyid: 11, path: "builtin:meal"}
+- {keyid: 15, path: "builtin:lamb", keep_upright: true, preview_yaw_degrees: 35}
+- {keyid: 16, path: "builtin:wool"}
+- {keyid: 17, path: "builtin:cloth"}
+- {keyid: 18, path: "builtin:construction/rock"}

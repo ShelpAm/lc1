@@ -25,6 +25,10 @@ bool Formation::allows_pursuit(glm::vec2 position, glm::vec2 leader) const
 
 float Formation::pitch(float diameter) const
 {
+    if (shape == FormationShape::Unformed) {
+        // Leave a lane for late arrivals even if both neighbours stopped short of their dots.
+        return std::max(spacing, 2 * (diameter + FormationGoal{}.stop_distance()));
+    }
     auto const multiplier = shape == FormationShape::Loose        ? 1.8F
                             : shape == FormationShape::ShieldWall ? .55F
                                                                   : 1.F;
@@ -91,7 +95,7 @@ unsigned Formation::effective_depth() const
 
 void Formation::set_width(unsigned width)
 {
-    if (!supports_width())
+    if (!supports_width() && shape != FormationShape::Unformed)
         return;
     columns = width;
     depth = 0U;
@@ -198,8 +202,6 @@ std::vector<FormationSlot> formation_slots(Formation const &group, float diamete
     std::vector<FormationSlot> result;
     if (!n)
         return result;
-    if (group.shape == FormationShape::Unformed)
-        return {{{group.x, group.z}, {0, 0}, true}};
     result.reserve(n);
     auto const angle = glm::radians(group.yaw);
     glm::vec2 const forward{-std::sin(angle), -std::cos(angle)}, right{-forward.y, forward.x};
@@ -207,6 +209,20 @@ std::vector<FormationSlot> formation_slots(Formation const &group, float diamete
     using enum FormationShape;
     auto shape = group.shape;
     float const pitch = group.pitch(diameter);
+    if (shape == Unformed) {
+        // A ground order spreads the soldiers around the click. Follow has no ranks.
+        auto const width =
+            group.columns ? group.columns : unsigned(std::ceil(std::sqrt(double(n))));
+        auto const rows = 1 + (n - 1) / width;
+        for (unsigned row = 0; row < rows; ++row) {
+            auto const count = n / rows + (row < n % rows);
+            auto const center = origin + forward * (pitch * (.5F * (rows - 1) - row));
+            for (unsigned col = 0; col < count; ++col)
+                result.push_back(
+                    {center + right * (pitch * (float(col) - .5F * (count - 1))), forward, true});
+        }
+        return result;
+    }
     if (!group.passage && (shape == Circle || shape == Square) && n >= 2) {
         // A compact odd-sided square has a protected centre in addition to its frames.
         bool const centre =
@@ -291,7 +307,8 @@ std::vector<glm::vec2> deployment_centers(std::vector<Formation> const &groups, 
         float half = 0;
         for (auto slot : formation_slots(group, diameter))
             half = std::max(half, std::abs(slot.position.x));
-        half += std::max(.8F, diameter * .5F + .4F);
+        half += std::max(.8F, group.shape == FormationShape::Unformed ? .5F * group.pitch(diameter)
+                                                                      : diameter * .5F + .4F);
         result.push_back(point + right * (total + half));
         total += 2 * half;
     }

@@ -62,6 +62,7 @@ vk::SampleCountFlagBits hdr_sample_count(Device const &device, vk::Format depth_
 
 constexpr std::array<std::uint8_t, 4> white_pixel{255, 255, 255, 255};
 constexpr std::array<std::uint8_t, 4> normal_pixel{128, 128, 255, 255};
+constexpr float water_ray_length = 1024.F;
 
 } // namespace
 
@@ -109,6 +110,7 @@ void Renderer::reset_history() noexcept
 {
     ray_query_shadows_.reset_history();
     ddgi_.reset_history();
+    fire_.reset_history();
 }
 
 FrameResources Renderer::make_frame_resources(std::uint32_t object_capacity) const
@@ -159,14 +161,8 @@ FrameResources Renderer::make_frame_resources(std::uint32_t object_capacity) con
 
 void Renderer::ensure_attachments(FrameResources &resources, vk::Extent2D extent) const
 {
-    if (resources.attachment_samples != main_state_.samples) {
-        resources.depth_image.reset();
-        resources.color_image.reset();
-        resources.attachment_samples = main_state_.samples;
-    }
-    // The caller has waited for these resources. Other submissions use their
-    // own resources, so replacing these images needs no device-wide wait here.
-    if (!resources.depth_image || resources.depth_image->extent() != extent) {
+    auto &images = *resources.attachments;
+    if (!images.depth) {
         vk::ImageAspectFlags depth_aspects = vk::ImageAspectFlagBits::eDepth;
         if (depth_format_ == vk::Format::eD32SfloatS8Uint ||
             depth_format_ == vk::Format::eD24UnormS8Uint) {
@@ -174,28 +170,22 @@ void Renderer::ensure_attachments(FrameResources &resources, vk::Extent2D extent
             // of a combined format even though only depth is attached.
             depth_aspects |= vk::ImageAspectFlagBits::eStencil;
         }
-        // Readers of scene.depth sample this frame slot's depth attachment.
-        resources.depth_image.emplace(*device_, depth_format_, extent, 1, main_state_.samples,
-                                      vk::ImageUsageFlagBits::eDepthStencilAttachment |
-                                          vk::ImageUsageFlagBits::eSampled,
-                                      depth_aspects);
-    }
-    if (main_state_.samples != vk::SampleCountFlagBits::e1 &&
-        (!resources.color_image || resources.color_image->extent() != extent)) {
-        resources.color_image.emplace(*device_, hdr_format, extent, 1, main_state_.samples,
+        images.depth.emplace(*device_, depth_format_, extent, 1, main_state_.samples,
+                             vk::ImageUsageFlagBits::eDepthStencilAttachment |
+                                 vk::ImageUsageFlagBits::eSampled,
+                             depth_aspects);
+        if (images.samples != vk::SampleCountFlagBits::e1)
+            images.msaa_color.emplace(*device_, hdr_format, extent, 1, main_state_.samples,
                                       vk::ImageUsageFlagBits::eColorAttachment |
                                           vk::ImageUsageFlagBits::eTransientAttachment,
                                       vk::ImageAspectFlagBits::eColor);
+        images.hdr.emplace(*device_, hdr_format, extent, 1, vk::SampleCountFlagBits::e1,
+                           vk::ImageUsageFlagBits::eColorAttachment |
+                               vk::ImageUsageFlagBits::eSampled |
+                               vk::ImageUsageFlagBits::eTransferSrc,
+                           vk::ImageAspectFlagBits::eColor);
     }
-    if (!resources.hdr_image || resources.hdr_image->extent() != extent) {
-        // The caller waited this slot's fence before replacing the image.
-        resources.hdr_image.emplace(*device_, hdr_format, extent, 1, vk::SampleCountFlagBits::e1,
-                                    vk::ImageUsageFlagBits::eColorAttachment |
-                                        vk::ImageUsageFlagBits::eSampled |
-                                        vk::ImageUsageFlagBits::eTransferSrc,
-                                    vk::ImageAspectFlagBits::eColor);
-    }
-    resources.image_index(resources.hdr_index, *resources.hdr_image);
+    resources.image_index(resources.hdr_index, *images.hdr);
 }
 
 void Renderer::record(CommandBuffer &cmd, FrameResources &resources, RenderTarget const &target,
@@ -223,12 +213,42 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
     for (auto &light : lights)
         light.shadow_sample_count = std::min(light.shadow_sample_count, settings_.shadow_samples);
     bool const gi = settings_.ddgi && input.diffuse_gi().has_value();
-    auto const vp = camera.view_projection_matrix();
-    // Off-screen skins can appear in reflections even with shadows and GI disabled.
-    bool const water = input.has_visible_water(vp);
-    bool const ray_queries = settings_.shadows || gi || water;
+    auto const view = camera.view_matrix();
+    auto const vp = camera.projection_matrix() * view;
+    auto const water_bounds = input.visible_water_bounds(view, vp);
+    bool const water = water_bounds.has_value();
+    bool const lighting_rays = settings_.shadows || gi;
+    bool const ray_queries = lighting_rays || water;
     auto draws = input.draws(vp, ray_queries, scene::Scene::Skinning::Compute);
     validate_draws(resources, target.extent, draws);
+
+    // Slot fences protect CPU writes to descriptors and buffers. The queue
+    // barriers between passes also order the next frame's attachment writes.
+    if (!attachments_ || attachments_->extent != extent ||
+        attachments_->samples != main_state_.samples ||
+        attachments_->needs_surface != lighting_rays)
+        attachments_ =
+            std::make_shared<SceneAttachments>(extent, main_state_.samples, lighting_rays);
+    resources.attachments = attachments_;
+
+    bool compute_skinning = lighting_rays;
+    if (water && !lighting_rays) {
+        // Reflections can hit off-screen meshes, but a distant lake cannot see the
+        // entire foreground. Each extra interface advances at most 9.6 m plus bias.
+        float const reach = water_ray_length + 10.F * (settings_.water_bounces - 1);
+        auto const low = (*water_bounds)[0] - reach;
+        auto const high = (*water_bounds)[1] + reach;
+        for (auto &draw : draws) {
+            if (!draw.casts_shadow)
+                continue;
+            auto const &bounds = draw.skin_palette ? draw.skinned_bounds : draw.mesh->bounds();
+            auto const [lo, hi] = scene::transformed_bounds(view * draw.model_matrix, bounds);
+            if (glm::any(glm::lessThan(hi, low)) || glm::any(glm::greaterThan(lo, high)))
+                draw.casts_shadow = false;
+            else if (draw.skin_palette)
+                compute_skinning = true;
+        }
+    }
     resources.ray_scene.begin_frame(ray_queries);
     if (!water && !gi)
         resources.ray_geometry.reset();
@@ -236,7 +256,7 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
     // redistribute displaced allocations by skin binding within this idle frame slot.
     std::unordered_map<GpuBuffer const *, std::vector<FrameResources::SkinnedGeometry>> displaced;
     auto &slots = resources.skinned_geometry;
-    if (!ray_queries)
+    if (!compute_skinning)
         slots.clear();
     for (std::size_t i = 0; i < slots.size(); ++i) {
         auto &slot = slots[i];
@@ -245,7 +265,7 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
         displaced[slot.source].push_back(std::move(slot));
         slot.source = nullptr;
     }
-    if (ray_queries)
+    if (compute_skinning)
         slots.resize(draws.size());
     // Scene shares immutable palettes only within the same skin binding.
     std::unordered_map<std::vector<glm::mat4x3> const *, std::size_t> poses;
@@ -254,7 +274,7 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
     for (std::size_t i = 0; i < draws.size(); ++i) {
         auto &draw = draws[i];
         if (!draw.skin_palette ||
-            (!ray_queries && (draw.outside_view || draw.view_index_count == 0)))
+            (!compute_skinning && (draw.outside_view || draw.view_index_count == 0)))
             continue;
         auto const [pose, inserted] = poses.try_emplace(draw.skin_palette.get(), i);
         if (!inserted) {
@@ -270,7 +290,7 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
                                *draw.skin_palette,
                                draw.skinned_bounds,
                                draw.skinned_has_tangents};
-        if (!ray_queries) {
+        if (!compute_skinning) {
             updates.push_back(update);
             draw.skin_offset = transform_bytes;
             transform_bytes += update.palette.size_bytes();
@@ -285,8 +305,8 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
                 found->second.pop_back();
             }
             else
-                geometry.mesh = std::make_unique<GpuMesh>(
-                    *device_, draw.skin_input->size() / sizeof(std::uint32_t), *draw.skin_indices);
+                geometry.mesh = std::make_unique<GpuMesh>(*device_, draw.mesh->vertex_count(),
+                                                          *draw.skin_indices);
             geometry.source = draw.skin_input;
         }
         draw.mesh = geometry.mesh.get();
@@ -358,8 +378,8 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
                                vk::DependencyInfo{}.setMemoryBarriers(ready));
                        });
     graph.add_pass("Skinned geometry", {"frame.inputs"}, {"geometry.ready"},
-                   [this, &resources, scene, ray_queries](CommandBuffer &cmd) {
-                       skin_geometry(cmd, resources, *scene, ray_queries);
+                   [this, &resources, scene, compute_skinning](CommandBuffer &cmd) {
+                       skin_geometry(cmd, resources, *scene, compute_skinning);
                    });
     graph.add_pass(
         "Material preparation", {"frame.inputs"}, {"material.frame"},
@@ -389,7 +409,7 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
     }
     graph.add_attachment_pass(
         "HDR lighting", std::move(hdr_inputs),
-        {{"hdr.color", resources.hdr_image}, {"scene.depth", resources.depth_image}},
+        {{"hdr.color", resources.attachments->hdr}, {"scene.depth", resources.attachments->depth}},
         [this, &resources, extent, scene, text,
          output](CommandBuffer &commands, std::span<vk::AttachmentStoreOp const> stores) {
             record_hdr(commands, resources, extent, *scene, text, stores[0], stores[1],
@@ -401,9 +421,15 @@ void Renderer::add_passes(RenderGraph &graph, FrameResources &resources, RenderT
     if (clouds_enabled) {
         cloud_renderer_.add_passes(graph, resources, extent, cloud_settings_, scene);
     }
-    auto const [hdr_name, hdr_slot] = clouds_enabled
-                                          ? std::pair{"hdr.cloud", &resources.hdr_cloud_index}
-                                          : std::pair{"hdr.color", &resources.hdr_index};
+    // The sky replaces uncovered background pixels, so depth-tested flames must
+    // blend into its result, even when there is no opaque geometry behind them.
+    RenderGraph::SampledAttachment const background{
+        clouds_enabled ? "hdr.cloud" : "hdr.color",
+        clouds_enabled ? resources.attachments->hdr_cloud : resources.attachments->hdr};
+    auto const *hdr_slot = clouds_enabled ? &resources.hdr_cloud_index : &resources.hdr_index;
+    bool const fire =
+        fire_.add_passes(graph, *device_, resources, extent, background, camera, input);
+    auto const hdr_name = fire ? "hdr.fire" : background.name;
     std::vector<std::string> tone_map_inputs{hdr_name};
     if (output.bloom_strength > 0) {
         graph.add_pass("Bloom", {hdr_name}, {"bloom.color"},
@@ -512,15 +538,21 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
     ensure_attachments(resources, extent);
     cmd.bind_descriptor_heap(*resources.descriptor_heap);
 
-    GpuImage const &depth_image = *resources.depth_image;
+    auto const &images = *resources.attachments;
+    GpuImage const &depth_image = *images.depth;
+    if (depth_store == vk::AttachmentStoreOp::eStore)
+        resources.image_index(resources.depth_index, depth_image);
 
     constexpr auto depth_stages = vk::PipelineStageFlagBits2::eEarlyFragmentTests |
                                   vk::PipelineStageFlagBits2::eLateFragmentTests;
-    // Depth is cleared every frame, so discard its old contents. Keep the
-    // dependency on earlier depth writes when reusing an existing image.
+    // Clouds and fire may still be sampling the preceding frame's depth.
     depth_image.transition_layout(command_buffer, vk::ImageLayout::eUndefined,
-                                  vk::ImageLayout::eDepthStencilAttachmentOptimal, depth_stages,
-                                  vk::AccessFlagBits2::eDepthStencilAttachmentWrite, depth_stages,
+                                  vk::ImageLayout::eDepthStencilAttachmentOptimal,
+                                  depth_stages | vk::PipelineStageFlagBits2::eFragmentShader |
+                                      vk::PipelineStageFlagBits2::eComputeShader,
+                                  vk::AccessFlagBits2::eDepthStencilAttachmentWrite |
+                                      vk::AccessFlagBits2::eShaderSampledRead,
+                                  depth_stages,
                                   vk::AccessFlagBits2::eDepthStencilAttachmentRead |
                                       vk::AccessFlagBits2::eDepthStencilAttachmentWrite);
 
@@ -538,33 +570,33 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
         std::array<float, 4>{scene.sky_color.x, scene.sky_color.y, scene.sky_color.z,
                              transparent_background ? 0.0F : 1.0F}};
 
-    // Preserve the dependency on prior shader reads when this frame slot is reused.
-    resources.hdr_image->transition_layout(
+    // Overwrite only after all reads of the preceding HDR resolve.
+    images.hdr->transition_layout(
         command_buffer, vk::ImageLayout::eUndefined, vk::ImageLayout::eColorAttachmentOptimal,
-        vk::PipelineStageFlagBits2::eFragmentShader |
+        vk::PipelineStageFlagBits2::eFragmentShader | vk::PipelineStageFlagBits2::eComputeShader |
             vk::PipelineStageFlagBits2::eColorAttachmentOutput,
         vk::AccessFlagBits2::eShaderSampledRead | vk::AccessFlagBits2::eColorAttachmentWrite,
         vk::PipelineStageFlagBits2::eColorAttachmentOutput,
         vk::AccessFlagBits2::eColorAttachmentWrite);
     vk::RenderingAttachmentInfo color_attachment{
-        .imageView = *resources.hdr_image->view(),
+        .imageView = *images.hdr->view(),
         // The HDR barrier above establishes this layout before rendering.
         .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
         .loadOp = vk::AttachmentLoadOp::eClear,
         .storeOp = color_store,
         .clearValue = vk::ClearValue{}.setColor(clear_color),
     };
-    if (resources.color_image) {
-        resources.color_image->transition_layout(
+    if (images.msaa_color) {
+        images.msaa_color->transition_layout(
             command_buffer, vk::ImageLayout::eUndefined, vk::ImageLayout::eColorAttachmentOptimal,
             vk::PipelineStageFlagBits2::eColorAttachmentOutput,
             vk::AccessFlagBits2::eColorAttachmentWrite,
             vk::PipelineStageFlagBits2::eColorAttachmentOutput,
             vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eColorAttachmentWrite);
-        color_attachment.imageView = *resources.color_image->view();
+        color_attachment.imageView = *images.msaa_color->view();
         if (color_store == vk::AttachmentStoreOp::eStore) {
             color_attachment.resolveMode = vk::ResolveModeFlagBits::eAverage;
-            color_attachment.resolveImageView = *resources.hdr_image->view();
+            color_attachment.resolveImageView = *images.hdr->view();
             color_attachment.resolveImageLayout = vk::ImageLayout::eColorAttachmentOptimal;
         }
         // Only the single-sampled output must survive the rendering pass.
@@ -666,7 +698,8 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
                 .water_field = scene.water_field ? resources.field_buffer->device_address() : 0,
                 .water_optics = {scene.graphics.water_absorption, scene.graphics.water_scattering,
                                  scene.graphics.water_waves, scene.graphics.water_foam},
-                .water_detail = {scene.graphics.water_caustics, camera_water_depth, wave_time, 0},
+                .water_detail = {scene.graphics.water_caustics, camera_water_depth, wave_time,
+                                 water_ray_length},
                 .water_budget = {scene.graphics.water_bounces, scene.graphics.water_steps,
                                  scene.water_field
                                      ? static_cast<unsigned>(scene.water_field->cells.size() - 1)
@@ -676,8 +709,8 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
             resources.frames.write(i, frame_bo);
             FrameResources::PushData push_data{.frame_buffer_index = resources.frames.indices[i]};
             if (item.skin_input && !item.source_mesh) {
-                push_data.skin_groups = item.skin_input->device_address();
-                push_data.skin_transforms =
+                push_data.skin_influences = item.skin_input->device_address();
+                push_data.skin_palette =
                     resources.skin_parameters->device_address() + item.skin_offset;
             }
             cmd.push_data(std::span{&push_data, 1});
@@ -704,8 +737,7 @@ void Renderer::record_hdr(CommandBuffer &cmd, FrameResources &resources, vk::Ext
     // attachments, so it is occluded like any other scene geometry, needs no
     // second resolve, and the transient MSAA attachment keeps loadOp Clear.
     if (text.font != nullptr && !text.world.empty())
-        text_pass_.draw_world(cmd, resources, *text.font, text.world,
-                              scene.camera.view_projection_matrix());
+        text_pass_.draw_world(cmd, resources, *text.font, text.world);
 
     record_particles(cmd, resources, scene.camera, scene.particles, scene.fog,
                      scene.graphics.water_mist);

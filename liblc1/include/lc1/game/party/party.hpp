@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <ranges>
 
 #include <algorithm>
 #include <cstdint>
@@ -16,6 +17,9 @@
 
 namespace lc1 {
 
+namespace net {
+struct SnapshotStream;
+}
 class Character;
 
 // Authored in world XZ metres. Only this party's members raid passing travellers.
@@ -77,6 +81,12 @@ class Party {
 
     std::vector<Formation> const &formations() const { return formations_; }
 
+    // Orders issued to an explicit selection override the numbered roster until superseded.
+    std::vector<Formation> const &selection_orders() const { return selection_orders_; }
+
+    Formation const *order_for(std::uint32_t member) const;
+    Formation selection(std::span<std::uint32_t const> members) const;
+
     void remove_from_formation(CharacterId member);
     bool can_recruit(Character const &recruiter, Character const &candidate) const;
     // Requires can_recruit(). Transfers membership and releases our own captives.
@@ -86,6 +96,7 @@ class Party {
 
   private:
     friend class GameWorld;
+    friend struct net::SnapshotStream; // Reconstruct the read-only roster without live Characters.
     bool roster_restored_ = false;
     std::uint32_t keyid_;
     std::uint32_t faction_;
@@ -97,6 +108,14 @@ class Party {
     std::vector<CharacterId> &edit_members();
     std::vector<CharacterId> captives_;
     std::vector<Formation> formations_;
+    std::vector<Formation> selection_orders_;
+
+    auto orders()
+    {
+        return std::array{std::span{formations_}, std::span{selection_orders_}} | std::views::join;
+    }
+
+    void clear_selection_orders(std::span<std::uint32_t const> members);
     std::vector<ServiceContract> contracts_;
     std::vector<CharacterId> dismissals_;
 };

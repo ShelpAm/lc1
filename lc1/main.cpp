@@ -1,4 +1,4 @@
-#include "application.hpp"
+#include "main.hpp"
 
 #include "lc1/error.hpp"
 
@@ -10,7 +10,7 @@
 
 namespace {
 
-// Signal handlers only set a flag; GLFW calls are not async-signal-safe.
+// Signal handlers only set a flag. Each event loop checks it at its next iteration.
 std::sig_atomic_t volatile interrupted = 0;
 
 void interrupt_handler(int /*unused*/)
@@ -28,8 +28,7 @@ int main(int argc, char **argv)
         std::signal(SIGINT, interrupt_handler);
         std::signal(SIGTERM, interrupt_handler);
 
-        lc1::app::Application application{argc, argv};
-        application.run([] { return interrupted != 0; });
+        lc1::app::run(argc, argv, [] { return interrupted != 0; });
         spdlog::info("[app] run completed; shutting down");
     }
     catch (lc1::Error const &error) {
@@ -40,7 +39,6 @@ int main(int argc, char **argv)
 #endif
         return EXIT_FAILURE;
     }
-    // Vulkan exceptions already name the failing call and VkResult.
     catch (std::exception const &error) {
         spdlog::critical("[app] fatal: {}", error.what());
 #ifndef NDEBUG

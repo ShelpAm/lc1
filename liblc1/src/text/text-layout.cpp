@@ -13,10 +13,10 @@
 namespace lc1::text {
 namespace {
 
-std::vector<std::u32string> split_lines(GlyphAtlas const &atlas, std::u32string_view text,
-                                        float limit)
+std::vector<std::u32string_view> split_lines(GlyphAtlas const &atlas, std::u32string_view text,
+                                             float limit)
 {
-    std::vector<std::u32string> lines;
+    std::vector<std::u32string_view> lines;
     std::size_t start = 0, word = 0;
     float pen = 0;
     char32_t previous = 0;
@@ -60,7 +60,7 @@ std::vector<std::u32string> split_lines(GlyphAtlas const &atlas, std::u32string_
 }
 
 // Pen position after the last glyph, in atlas pixels.
-float line_width(GlyphAtlas const &atlas, std::u32string const &line)
+float line_width(GlyphAtlas const &atlas, std::u32string_view line)
 {
     float pen = 0.0F;
     char32_t previous = 0;
@@ -95,7 +95,8 @@ float layout_scale(GlyphAtlas const &atlas, float line_height)
 
 TextMetrics measure_text_atlas_pixels(GlyphAtlas const &atlas, std::string_view text, float limit)
 {
-    auto const lines = split_lines(atlas, decode_utf8(text), limit);
+    auto const decoded = decode_utf8(text);
+    auto const lines = split_lines(atlas, decoded, limit);
     TextMetrics metrics{.lines = lines.size()};
     for (auto const &line : lines)
         metrics.width = std::max(metrics.width, line_width(atlas, line));
@@ -136,19 +137,28 @@ void append_text(std::vector<Vertex> &vertices, GlyphAtlas const &atlas, std::st
 {
     auto const baseline_step = atlas.line_height();
     auto const scale = layout_scale(atlas, placement.line_height);
-    auto const lines = split_lines(atlas, decode_utf8(text), placement.max_width / scale);
+    auto const decoded = decode_utf8(text);
+    auto const lines = split_lines(atlas, decoded, placement.max_width / scale);
+    auto const *end = decoded.data() + std::min(decoded.size(), placement.visible_codepoints);
     // The quad's front must agree with the rest of the project: the same vertex
     // order as Geometry::quad, whose normal is cross(right, up).
     auto const basis = plane_basis(placement.normal);
     auto const &plane_right = basis.right;
     auto const &plane_up = basis.up;
     auto const &plane_normal = basis.normal;
+    // A thin stroke may be narrower than one screen pixel. Keep half a coarse
+    // texel of its filtered coverage on each side without changing the advance.
+    float const margin = placement.mipmapped ? GlyphAtlas::padding * .5F : 0.F;
+    auto const uv_margin = margin / glm::vec2{atlas.extent()};
 
     float baseline = first_baseline(atlas);
-    for (auto const &line : lines) {
+    for (auto line : lines) {
+        if (line.data() >= end)
+            break;
         float pen = 0.0F;
         if (placement.center_x)
             pen = -line_width(atlas, line) * 0.5F;
+        line = line.substr(0, static_cast<std::size_t>(end - line.data()));
         char32_t previous = 0;
         for (auto const &code_point : line) {
             auto const *glyph = atlas.glyph(code_point);
@@ -164,23 +174,28 @@ void append_text(std::vector<Vertex> &vertices, GlyphAtlas const &atlas, std::st
                 return placement.origin + (plane_right * x + plane_up * y) * scale;
             };
             if (glyph->size.x > 0.0F && glyph->size.y > 0.0F) {
-                auto const bottom_left = place(left, top - glyph->size.y);
-                auto const right = place(left + glyph->size.x, top - glyph->size.y) - bottom_left;
-                auto const up = place(left, top) - bottom_left;
+                auto const bottom = top - glyph->size.y - margin;
+                auto const bottom_left = place(left - margin, bottom);
+                auto const right = place(left + glyph->size.x + margin, bottom) - bottom_left;
+                auto const up = place(left - margin, top + margin) - bottom_left;
+                auto const uv_min = glyph->uv_min - uv_margin;
+                auto const uv_max = glyph->uv_max + uv_margin;
                 // Same corner order as the mesh quads: bottom-left, then u, then
-                // u + v, then v.
+                // u + v, then v. Text uses the spare tangent slot for the bounds
+                // of this quad so the shader can reject taps outside its cell.
                 auto const corner = [&](glm::vec3 point, glm::vec2 uv) {
                     vertices.push_back({.position = point,
                                         .normal = plane_normal,
                                         .color = placement.color,
-                                        .uv = uv});
+                                        .uv = uv,
+                                        .tangent = {uv_min, uv_max}});
                 };
-                corner(bottom_left, {glyph->uv_min.x, glyph->uv_max.y});
-                corner(bottom_left + right, {glyph->uv_max.x, glyph->uv_max.y});
-                corner(bottom_left + right + up, {glyph->uv_max.x, glyph->uv_min.y});
-                corner(bottom_left, {glyph->uv_min.x, glyph->uv_max.y});
-                corner(bottom_left + right + up, {glyph->uv_max.x, glyph->uv_min.y});
-                corner(bottom_left + up, {glyph->uv_min.x, glyph->uv_min.y});
+                corner(bottom_left, {uv_min.x, uv_max.y});
+                corner(bottom_left + right, uv_max);
+                corner(bottom_left + right + up, {uv_max.x, uv_min.y});
+                corner(bottom_left, {uv_min.x, uv_max.y});
+                corner(bottom_left + right + up, {uv_max.x, uv_min.y});
+                corner(bottom_left + up, uv_min);
             }
             pen += glyph->advance;
         }

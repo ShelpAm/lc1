@@ -26,6 +26,11 @@ class PlayerView {
   public:
     PlayerView(Continent const &continent, glm::vec3 player_position);
 
+    void frame_player(CharacterPose const &player)
+    {
+        oblique_camera_.frame_player(player.position(), player.body.height);
+    }
+
     void toggle(CharacterPose const &player);
 
     // Handles view switching, lock and recenter before prepare_input() each frame.
@@ -38,7 +43,7 @@ class PlayerView {
     // Call only while mouse input is enabled; pointer_active additionally gates edge pan.
     void update_pointer(float delta_seconds, InputState const &devices, glm::vec2 viewport_size,
                         bool pointer_active);
-    // Optional animated eye world transform adds mount rotation to gameplay look in first person.
+    // First person adds mouse look to the stabilized eye mount supplied by the presentation.
     void update_camera(float delta_seconds, CharacterPose const &player,
                        std::optional<glm::mat4> eye_transform = {},
                        std::span<Tree const> trees = {}, std::span<OreNode const> ores = {},

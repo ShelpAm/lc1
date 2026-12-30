@@ -27,6 +27,10 @@ struct TextPlacement {
     // Finite, nonzero front direction. Up is projected +Y, falling back to +Z
     // when nearly parallel to +Y; the resulting basis preserves front winding.
     glm::vec3 normal{0.0F, 0.0F, 1.0F};
+    // Include the filter footprint around the bitmap when sampling smaller mips.
+    bool mipmapped = false;
+    // Lay out the entire string, then draw only its prefix, counting Unicode code points.
+    std::size_t visible_codepoints = std::string_view::npos;
 };
 
 // Orthonormal axes of the plane facing `normal`: right first, then up. Up is world +Y

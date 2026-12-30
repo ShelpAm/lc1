@@ -31,8 +31,8 @@ struct CloudSettings {
     // generated and the HDR chain keeps its single image.
     bool enabled = false;
 
-    float bottom = 105.0F;
-    float top = 245.0F;
+    float bottom = 1200.0F;
+    float top = 1340.0F;
     // Fraction of the sky covered by cloud; the density threshold moves with it.
     float coverage = 0.45F;
     float density = 1.0F;
@@ -52,7 +52,7 @@ struct CloudSettings {
     std::uint32_t view_steps = 48;
     std::uint32_t light_steps = 6;
     float light_march_distance = 420.0F;
-    float max_trace_distance = 2800.0F;
+    float max_trace_distance = 16000.0F;
     // Fraction of the scene's sky colour used as ambient cloud lighting. The sky and
     // the layer therefore brighten and darken together instead of disagreeing.
     float ambient_scale = 0.45F;
@@ -79,7 +79,7 @@ struct CloudData {
     glm::vec4 wind_frequency;           // xyz wind velocity in m/s; w mass frequency, 1/m
     glm::vec4 detail;                   // x detail frequency multiplier, y erosion strength
     glm::vec4 march;                    // x max trace distance, y light march distance
-    glm::uvec4 steps;                   // x view steps, y light steps, z debug mode, w reserved
+    glm::uvec4 steps;                   // x view steps, y light steps, z debug, w march divisor
     glm::vec4 sky_color;                // scene background before directional sky shading
     glm::vec4 horizon;                  // rgb distant atmosphere, w blend enabled
 };
@@ -91,8 +91,8 @@ static_assert(offsetof(CloudData, steps) == 192);
 
 // Layer-based volumetric clouds: one ray-march pass into a radiance/transmittance
 // image, then one composite pass into a second HDR image before Bloom and tone
-// mapping. Both intermediates belong to the frame slot, the two noise volumes are
-// owned here. Device outlives this object.
+// mapping. The frame slot owns the march image, SceneAttachments owns the
+// composite and this renderer owns the noise volumes. Device outlives this object.
 class VolumetricCloudRenderer {
   public:
     explicit VolumetricCloudRenderer(Device const &device);
